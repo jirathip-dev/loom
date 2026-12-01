@@ -11,7 +11,7 @@ pub struct Tone {
 }
 
 impl Tone {
-    pub fn new(device: &Device) -> Self {
+    pub fn new(device: &Device, format: TextureFormat) -> Self {
         let layout = layout(
             device,
             "tone",
@@ -29,7 +29,7 @@ impl Tone {
                 layouts: &[&layout],
                 mesh: false,
                 cull: None,
-                target: Some(OUTPUT),
+                target: Some(format),
                 depth: None,
             },
         );

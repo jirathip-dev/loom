@@ -6,6 +6,7 @@ use crate::passes::{
     sky::Sky,
     tone::{OUTPUT, Tone},
 };
+use crate::surface::{self, Window};
 use crate::{
     FrameStats, GpuError, Instance, Material, MaterialId, MeshId, Scene, TextureId, Vertex,
 };
@@ -68,6 +69,7 @@ pub struct Gpu {
     meshes: Vec<Option<Mesh>>,
     textures: Vec<wgpu::TextureView>,
     materials: Vec<wgpu::BindGroup>,
+    window: Option<Window>,
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {
@@ -262,17 +264,51 @@ fn ms(range: Range<Instant>) -> f32 {
     range.end.duration_since(range.start).as_secs_f32() * 1000.0
 }
 
+fn adapter(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), GpuError> {
+    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        compatible_surface: surface,
+        ..wgpu::RequestAdapterOptions::default()
+    }))
+    .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
+    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        .map_err(|e| GpuError::NoDevice(e.to_string()))?;
+    Ok((adapter, device, queue))
+}
+
 impl Gpu {
     /// A GPU that renders into an image of `size` pixels, with no window.
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-            .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
-        let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .map_err(|e| GpuError::NoDevice(e.to_string()))?;
+        let (_, device, queue) = adapter(&instance, None)?;
+        Ok(Self::new(device, queue, size, None))
+    }
+
+    /// A GPU that presents each rendered frame to `window`, `size` pixels large.
+    pub fn on_window(
+        window: impl Into<wgpu::SurfaceTarget<'static>>,
+        size: (u32, u32),
+    ) -> Result<Self, GpuError> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let surface = instance
+            .create_surface(window)
+            .map_err(|e| GpuError::NoSurface(e.to_string()))?;
+        let (adapter, device, queue) = adapter(&instance, Some(&surface))?;
+        let config = surface::configure(&surface, &adapter, &device, size)?;
+        Ok(Self::new(device, queue, size, Some((surface, config))))
+    }
+
+    fn new(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        size: (u32, u32),
+        window: Option<Window>,
+    ) -> Self {
         let lit = Lit::new(&device);
         let sky = Sky::new(&device, &lit.frame_layout);
-        let tone = Tone::new(&device);
+        let tone = Tone::new(&device, window.as_ref().map_or(OUTPUT, |(_, c)| c.format));
         let shadow = Shadow::new(&device);
         let prepass = Prepass::new(&device, &lit.frame_layout);
         let ao = Ao::new(&device, &lit.frame_layout);
@@ -291,7 +327,7 @@ impl Gpu {
             ..wgpu::SamplerDescriptor::default()
         });
         let targets = targets(&device, size, (&tone, &ao, &lit, &shadow));
-        Ok(Self {
+        Self {
             flat: upload(&device, &queue, &[128, 128, 255, 255], (1, 1)),
             device,
             queue,
@@ -309,7 +345,23 @@ impl Gpu {
             meshes: Vec::new(),
             textures: Vec::new(),
             materials: Vec::new(),
-        })
+            window,
+        }
+    }
+
+    /// Resizes the image, and the window's surface on a window.
+    pub fn resize(&mut self, size: (u32, u32)) {
+        self.size = size;
+        self.targets = targets(
+            &self.device,
+            size,
+            (&self.tone, &self.ao, &self.lit, &self.shadow),
+        );
+        if let Some((surface, config)) = &mut self.window {
+            config.width = size.0.max(1);
+            config.height = size.1.max(1);
+            surface.configure(&self.device, config);
+        }
     }
 
     pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId {
@@ -402,12 +454,19 @@ impl Gpu {
                 contents: bytemuck::cast_slice(&instances),
                 usage: wgpu::BufferUsages::VERTEX,
             });
+        let shown = surface::acquire(self.window.as_ref(), &self.device)?;
+        if self.window.is_some() && shown.is_none() {
+            return Ok(FrameStats::default());
+        }
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        self.passes(&mut encoder, &instance_buffer, &draws);
+        self.passes(&mut encoder, &instance_buffer, &draws, shown.as_ref());
         let submitted = Instant::now();
         self.queue.submit([encoder.finish()]);
+        if let Some(frame) = shown {
+            self.queue.present(frame);
+        }
         self.wait()?;
         let triangles = draws
             .iter()
@@ -426,6 +485,7 @@ impl Gpu {
         encoder: &mut wgpu::CommandEncoder,
         instances: &wgpu::Buffer,
         draws: &[Drawn],
+        frame: Option<&wgpu::SurfaceTexture>,
     ) {
         let targets = &self.targets;
         let clear = wgpu::LoadOp::Clear(1.0);
@@ -456,14 +516,25 @@ impl Gpu {
         pass.set_pipeline(&self.sky.pipeline);
         pass.draw(0..3, 0..1);
         drop(pass);
-        let mut pass = begin(encoder, "tone", Some(&targets.output_view), None);
+        let view = frame.map_or_else(
+            || targets.output_view.clone(),
+            |frame| {
+                frame
+                    .texture
+                    .create_view(&wgpu::TextureViewDescriptor::default())
+            },
+        );
+        let mut pass = begin(encoder, "tone", Some(&view), None);
         pass.set_pipeline(&self.tone.pipeline);
         pass.set_bind_group(0, &targets.tone, &[]);
         pass.draw(0..3, 0..1);
     }
 
-    /// The last rendered image: RGBA8 in sRGB, row by row from the top left.
+    /// The last image rendered offscreen: RGBA8 in sRGB, row by row from the top left.
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError> {
+        if self.window.is_some() {
+            return Err(GpuError::Readback("a window's frames are not kept".into()));
+        }
         let size = extent(self.size);
         let row = size.width * 4;
         let padded = row.div_ceil(ROW_ALIGN) * ROW_ALIGN;
