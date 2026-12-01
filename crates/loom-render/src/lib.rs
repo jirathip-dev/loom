@@ -6,6 +6,7 @@
 
 mod gpu;
 mod scene;
+mod surface;
 
 mod passes {
     pub mod ao;

@@ -6,6 +6,7 @@ use crate::passes::{
     sky::Sky,
     tone::{OUTPUT, Tone},
 };
+use crate::surface::{self, Window};
 use crate::{
     FrameStats, GpuError, Instance, Material, MaterialId, MeshId, Scene, TextureId, Vertex,
 };
@@ -68,7 +69,7 @@ pub struct Gpu {
     meshes: Vec<Option<Mesh>>,
     textures: Vec<wgpu::TextureView>,
     materials: Vec<wgpu::BindGroup>,
-    window: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
+    window: Option<Window>,
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {
@@ -295,25 +296,7 @@ impl Gpu {
             .create_surface(window)
             .map_err(|e| GpuError::NoSurface(e.to_string()))?;
         let (adapter, device, queue) = adapter(&instance, Some(&surface))?;
-        let formats = surface.get_capabilities(&adapter).formats;
-        let format = formats
-            .iter()
-            .copied()
-            .find(wgpu::TextureFormat::is_srgb)
-            .or(formats.first().copied())
-            .ok_or_else(|| GpuError::NoSurface("the adapter cannot present to it".into()))?;
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            color_space: wgpu::SurfaceColorSpace::Auto,
-            width: size.0.max(1),
-            height: size.1.max(1),
-            desired_maximum_frame_latency: 2,
-            present_mode: wgpu::PresentMode::Fifo,
-            alpha_mode: wgpu::CompositeAlphaMode::Auto,
-            view_formats: vec![],
-        };
-        surface.configure(&device, &config);
+        let config = surface::configure(&surface, &adapter, &device, size)?;
         Ok(Self::new(device, queue, size, Some((surface, config))))
     }
 
@@ -321,7 +304,7 @@ impl Gpu {
         device: wgpu::Device,
         queue: wgpu::Queue,
         size: (u32, u32),
-        window: Option<(wgpu::Surface<'static>, wgpu::SurfaceConfiguration)>,
+        window: Option<Window>,
     ) -> Self {
         let lit = Lit::new(&device);
         let sky = Sky::new(&device, &lit.frame_layout);
@@ -471,7 +454,7 @@ impl Gpu {
                 contents: bytemuck::cast_slice(&instances),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-        let shown = self.acquire()?;
+        let shown = surface::acquire(self.window.as_ref(), &self.device)?;
         if self.window.is_some() && shown.is_none() {
             return Ok(FrameStats::default());
         }
@@ -495,27 +478,6 @@ impl Gpu {
             draws: u32::try_from(draws.len()).unwrap_or(u32::MAX),
             triangles,
         })
-    }
-
-    fn acquire(&self) -> Result<Option<wgpu::SurfaceTexture>, GpuError> {
-        let Some((surface, config)) = &self.window else {
-            return Ok(None);
-        };
-        match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => Ok(Some(frame)),
-            wgpu::CurrentSurfaceTexture::Suboptimal(_)
-            | wgpu::CurrentSurfaceTexture::Outdated
-            | wgpu::CurrentSurfaceTexture::Lost => {
-                surface.configure(&self.device, config);
-                Ok(None)
-            }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                Ok(None)
-            }
-            wgpu::CurrentSurfaceTexture::Validation => {
-                Err(GpuError::NoSurface("acquiring a frame failed".into()))
-            }
-        }
     }
 
     fn passes(
