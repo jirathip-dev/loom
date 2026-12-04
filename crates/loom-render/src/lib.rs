@@ -4,11 +4,12 @@
     reason = "one doc line a public item; each error type names its failures"
 )]
 
+mod device;
 mod gpu;
+pub mod recipe;
 mod scene;
-mod surface;
 
-mod passes {
+mod modules {
     pub mod ao;
     pub mod lit;
     pub mod prepass;
@@ -17,9 +18,15 @@ mod passes {
     pub mod tone;
 }
 
+pub use device::{
+    Attach, CASCADES, Device, Extent, Frame, Load, Module, Pass, Recorded, SceneUniform, Target,
+    TargetSpec,
+};
 pub use glam::{Mat4, Vec3};
-pub use gpu::Gpu;
+pub use gpu::{DefaultModules, Gpu};
+pub use modules::{ao::Ao, lit::Lit, prepass::Prepass, shadow::Shadow, sky::Sky, tone::Tone};
 pub use scene::{Eye, Instance, Light, Scene};
+pub use wgpu;
 
 /// One corner of a mesh: the single vertex layout every mesh uses.
 #[repr(C)]

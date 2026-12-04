@@ -15,7 +15,7 @@ dir = "docs/architecture/crates"
 glob = "*.md"
 
 [[collect]]
-dir = "crates/loom-render/src/passes"
+dir = "crates/loom-render/src/modules"
 glob = "*.rs"
 
 [[collect]]
@@ -49,6 +49,33 @@ reason = "a public repo runs on GitHub's hosted runners only"
 pattern = "pull_request_target"
 paths = [".github/**"]
 reason = "a fork's pull request never runs with this repo's secrets"
+
+[[ban]]
+pattern = "pub(crate)"
+paths = ["crates/loom-render/src/device/**"]
+reason = "a module of this crate reaches the device and the frame through the pub API a caller's module has"
+
+[[ban]]
+pattern = "modules::"
+paths = ["crates/loom-render/src/modules/**"]
+reason = "a module names no other module; they meet through targets handed to new"
+
+[[ban]]
+pattern = "super::"
+paths = ["crates/loom-render/src/modules/**"]
+reason = "a module names no other module; they meet through targets handed to new"
+
+[[layer]]
+name = "render-device"
+paths = ["crates/loom-render/src/device/**"]
+mods = ["crate::device"]
+may_use = []
+
+[[layer]]
+name = "render-modules"
+paths = ["crates/loom-render/src/modules/**"]
+mods = ["crate::modules"]
+may_use = ["render-device"]
 
 [[size]]
 paths = ["crates/*/src/**/*.rs", "xtask/src/**/*.rs"]

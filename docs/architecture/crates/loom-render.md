@@ -1,8 +1,8 @@
 # loom-render
 
 The GPU through `wgpu`, game-blind, offscreen or on a window: shadow cascades, a prepass, ambient occlusion, the
-lit pass, the sky, tone mapping with FXAA. It knows meshes, materials, a sun, an eye and a list of draws; it knows
-no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
+lit pass, the sky, tone mapping with FXAA, each a module a caller can reorder or add to. It knows meshes,
+materials, a sun, an eye and a list of draws; it knows no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
 `../crate-rules.md`), and is expected to need none.
 
 May use: `wgpu`, `glam`, `bytemuck`. Never: `winit`, `loom-procgen`, any type of a game.
@@ -10,17 +10,50 @@ May use: `wgpu`, `glam`, `bytemuck`. Never: `winit`, `loom-procgen`, any type of
 ## Shapes
 
 ```rust
+pub struct Gpu { pub device: Device, pub modules: DefaultModules }
 impl Gpu {
     pub fn on_window(window: impl Into<SurfaceTarget<'static>>, size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError>;
+    pub fn recording(size: (u32, u32)) -> Result<Self, GpuError>;
+    pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
+    // and resize, mesh, free, texture, material, pixels: each one line onto `device`
+}
+
+pub trait Module { fn record(&mut self, frame: &mut Frame<'_>); }
+
+impl Device {
+    pub fn on_window(..) / offscreen(size) / recording(size) -> Result<Self, GpuError>;
+    pub fn wgpu(&self) -> &wgpu::Device;
+    pub fn queue(&self) -> &wgpu::Queue;
+    pub fn scene_layout(&self) -> &wgpu::BindGroupLayout;
+    pub fn material_layout(&self) -> &wgpu::BindGroupLayout;
+    pub fn target(&mut self, spec: TargetSpec) -> Target;
+    pub fn output(&self) -> Target;
+    pub fn format(&self, target: Target) -> wgpu::TextureFormat;
     pub fn resize(&mut self, size: (u32, u32));
     pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId;
     pub fn free(&mut self, mesh: MeshId);
     pub fn texture(&mut self, pixels: &[u8], size: (u32, u32)) -> TextureId;
     pub fn material(&mut self, material: &Material) -> MaterialId;
-    pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
+    pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError>;
+    pub fn recorded(&self) -> &[Recorded];
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError>;
 }
+
+impl Frame<'_> {
+    pub fn wgpu(&self) -> &wgpu::Device;
+    pub fn queue(&self) -> &wgpu::Queue;
+    pub fn scene(&self) -> &SceneUniform;
+    pub fn view(&self, target: Target) -> &wgpu::TextureView;
+    pub fn layer(&self, target: Target, layer: u32) -> wgpu::TextureView;
+    pub fn pass(&mut self, label: &'static str, colour: Option<Attach>, depth: Option<Attach>) -> Pass<'_>;
+    pub fn submit(self) -> Result<FrameStats, GpuError>;
+}
+
+pub struct TargetSpec { pub label: &'static str, pub format: wgpu::TextureFormat, pub extent: Extent }
+pub enum Extent { Screen, Fixed { width: u32, height: u32, layers: u32 } }
+pub struct Attach { pub target: Target, pub layer: Option<u32>, pub load: Load }
+pub struct Recorded { pub pass: &'static str, pub colour: Option<&'static str>, pub depth: Option<&'static str>, pub draws: u32 }
 
 pub struct Vertex { pub at: [f32; 3], pub normal: [f32; 3], pub uv: [f32; 2], pub colour: [u8; 4] }
 pub struct Material { pub colour: [f32; 3], pub sheen: [f32; 3], pub roughness: f32, pub fuzz: f32, pub fibre: TextureId }
@@ -36,9 +69,32 @@ pub struct Light { pub towards: Vec3, pub colour: [f32; 3] }
 pub struct FrameStats { pub cpu_ms: f32, pub gpu_ms: f32, pub draws: u32, pub triangles: u32 }
 ```
 
-One vertex layout and one material model for everything. The passes are fixed, one Rust file and one WGSL
-file each: three shadow cascades, a depth and normal prepass, ambient occlusion, the lit pass (physically
-based, with a cloth sheen term, the fibre texture and a normal map), the sky, then tone mapping with FXAA.
+One vertex layout and one material model for everything. The ADR is `../render-modules/`.
+
+## Modules
+
+Each pass is a module: one Rust file in `src/modules/` and one WGSL file. A module is made once by its own
+`new(&mut Device, …)` on the caller's device; it makes the targets it writes, shows them as `pub` fields, and
+takes the `Target`s it reads. A frame is opened by `device.frame(&scene)`, holds one encoder, and is submitted
+once by the caller; each module's `record` adds its passes to it. The device owns every target, and `resize`
+makes the screen-sized ones again; a module asks the frame for a target's view while it records, so it never
+holds a dead texture. `recipe` holds the pipeline and bind group helpers a module builds with, and `wgpu` is
+re-exported so a game's own module builds against our version. A module names no other module: they meet only
+through the targets handed to `new` (`.drover/arch.toml`).
+
+Built, in the default list's order (`DefaultModules`, the list `render` records):
+
+| Module | Reads | Makes | Records |
+|---|---|---|---|
+| `Shadow` | | `map`: depth, 2048 x 2048, 3 layers | `shadow` three times, one a cascade, the scene's draws |
+| `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws |
+| `Ao` | depth, normal | `occlusion` | `ao`, one draw |
+| `Lit` | depth, the shadow map, occlusion | `hdr` | `lit`, the scene's draws: the material model with sheen, fibre and normal map |
+| `Sky` | hdr, depth | | `sky`, one draw where the depth is clear |
+| `Tone` | hdr, the output | | `tone`, one draw: tone mapping with FXAA |
+
+Planned, each its own module after this list's `Lit` and `Sky` and before `Tone`: bloom, auto exposure and
+colour grading.
 
 ## Usage
 
@@ -51,17 +107,33 @@ scene.draw(mesh, cloth, &[Instance { place, tint }]);
 gpu.render(&scene)?;
 ```
 
-`Gpu::offscreen` and `pixels` render to an image with no window, for tests and for a caller's screenshots.
+A game with a pass of its own makes it once on `gpu.device`, from the targets of `gpu.modules`, and each frame
+records the modules it wants in its order:
 
-Built so far: `on_window`, `offscreen`, `resize`, `mesh`, `free`, `texture`, `material`, `render` and
-`pixels`; every pass. A fibre texture's rgb is a tangent-space normal and its alpha the fibre's shade. The three
-shadow cascades cover 0 to 8, 8 to 30 and 30 to 120 metres along the eye's frustum; ambient occlusion darkens
-only the ambient light, the shadows only the direct light. On a window, `render` presents the frame and skips
-it while the surface is lost or covered; `pixels` reads offscreen images only.
+```rust
+let Some(mut frame) = gpu.device.frame(&scene)? else { return Ok(FrameStats::default()) };
+gpu.modules.lit.record(&mut frame);
+gpu.modules.sky.record(&mut frame);
+outline.record(&mut frame);
+gpu.modules.tone.record(&mut frame);
+frame.submit()?;
+```
+
+`Gpu::offscreen` and `pixels` render to an image with no window, for tests and for a caller's screenshots.
+`Gpu::recording` is the same code on `wgpu`'s noop backend (decision 004): no GPU, every pipeline, bind group
+and pass still validated, and `device.recorded()` the last frame's passes, their targets and draw counts in
+order; its `pixels` is an error.
+
+A fibre texture's rgb is a tangent-space normal and its alpha the fibre's shade. The three shadow cascades
+cover 0 to 8, 8 to 30 and 30 to 120 metres along the eye's frustum; ambient occlusion darkens only the ambient
+light, the shadows only the direct light. On a window, `device.frame` is `None` while the surface is lost or
+covered, and `render` skips that frame; `pixels` reads offscreen images only.
 
 ## Tests
 
-The tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
+`tests/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
+and draw counts in order, a test's own module between sky and tone, a resize then a second frame, and a
+miswired module failing with `wgpu`'s message. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
 byte-identical), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,
 the GPU tests report themselves skipped, and every shader still validates there.
