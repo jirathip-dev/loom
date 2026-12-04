@@ -1,8 +1,11 @@
 # loom-procgen
 
-Recipes in, plain data out. No GPU, no threads, no files, no clock. A game's simulation calls it, so it runs
-under the determinism lints (D1 to D6, `determinism.md`). Names below are decided; exact bounds and private
-fields are the implementer's. A world unit is one metre; y is up.
+Recipes in, plain data out: seeded terrain and chunk meshes, soft-part meshes, a fibre texture, a sky. No GPU,
+no threads, no files, no clock. A game's simulation calls it, so it runs under the determinism lints (D1 to D6,
+`../determinism.md`). Names below are decided; exact bounds and private fields are the implementer's. A world
+unit is one metre; y is up.
+
+May use: `loom-core` ids, `glam`, `libm`, `serde`. Never: threads, a clock, files, `wgpu`.
 
 ## Terrain
 

@@ -4,23 +4,22 @@ A Rust engine for deterministic, headless-first simulation, built for fast work 
 A game built on loom runs its whole world without a window, gets the same state hash from the same seed and
 input log on one platform and binary, and is tested by running it.
 
-Status: early. One crate exists, `loom-core`; the others arrive when a game first needs them.
+Status: early.
 
 ## Crates
 
-| Crate | What | State |
-|---|---|---|
-| `loom-core` | ticks, ids, seeded random streams, the canonical state hash, the state registry, the input log and save header, the single-threaded schedule runner | built |
-| `loom-procgen` | terrain, chunk meshes, soft-part meshes, a fibre texture and a sky, as plain data from a seed and a recipe | planned |
-| `loom-render` | the GPU through `wgpu`: meshes, materials, a scene of draws, fixed passes, to a window or an image | planned |
-| `loom-app` | the window and its event loop through `winit`, the tick pacer, input actions | planned |
+| Crate | What |
+|---|---|
+| [`loom-core`](docs/architecture/crates/loom-core.md) | ticks, ids, seeded random streams, the canonical state hash, the state registry, the input log and save header, the single-threaded schedule runner |
+| [`loom-procgen`](docs/architecture/crates/loom-procgen.md) | terrain, chunk meshes, soft-part meshes, a fibre texture and a sky, as plain data from a seed and a recipe |
+| [`loom-render`](docs/architecture/crates/loom-render.md) | the GPU through `wgpu`: meshes, materials, a scene of draws, fixed passes, to a window or an image |
+| [`loom-app`](docs/architecture/crates/loom-app.md) | the window and its event loop through `winit`, the tick pacer, input actions |
 
 ## Docs
 
-- [How the crates fit together, and their rules](docs/architecture/crates.md)
+- [How the crates fit together, and their rules](docs/architecture/crate-rules.md)
 - [The determinism promise, rule by rule](docs/architecture/determinism.md)
-- [`loom-procgen`](docs/architecture/procgen.md), [`loom-render`](docs/architecture/render.md),
-  [`loom-app`](docs/architecture/app.md): the planned crates' shapes
+- [Each crate's doc, one file a crate](docs/architecture/crates/)
 - [Decisions](docs/DECISIONS.md), starting with [001, the foundation](docs/decisions/001-foundation.md)
 - [Working in this repo](AGENTS.md)
 

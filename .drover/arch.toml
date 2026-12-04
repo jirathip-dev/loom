@@ -1,4 +1,4 @@
-frozen = [".github/workflows/ci.yml", "docs/DECISIONS.md"]
+frozen = [".github/workflows/ci.yml", "docs/DECISIONS.md", "docs/architecture/crates.md"]
 generated = ["Cargo.lock"]
 generate = "ci/lock"
 
@@ -8,6 +8,10 @@ glob = "*.toml"
 
 [[collect]]
 dir = "docs/decisions"
+glob = "*.md"
+
+[[collect]]
+dir = "docs/architecture/crates"
 glob = "*.md"
 
 [[collect]]

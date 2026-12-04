@@ -5,7 +5,7 @@ The promise: on one platform and one binary, the same setup and the same input l
 resumed. loom holds the parts; a game built on it checks the whole promise with its own runs, since loom has
 no simulation of its own. Identical results across platforms are not promised.
 
-"Simulation code" below is `loom-core`, `loom-procgen` once it exists, and the caller's own simulation crate.
+"Simulation code" below is `loom-core`, `loom-procgen`, and the caller's own simulation crate.
 
 ## The rules and their enforcers
 

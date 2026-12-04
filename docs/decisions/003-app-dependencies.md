@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-25.
 
-`loom-app` is the window, the pacer and the action layer that `docs/architecture/app.md` plans. This record
+`loom-app` is the window, the pacer and the action layer that `docs/architecture/crates/loom-app.md` plans. This record
 pins what it links.
 
 | Crate | Used by | Why | Pinned |

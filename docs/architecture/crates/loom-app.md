@@ -5,6 +5,8 @@ input layer that turns keys, mouse and gamepad into the caller's own actions. It
 rate is handed in. Gamepads are read through `gilrs` on macOS and Windows; on Linux the layer builds with no
 device behind it, so CI needs no system package.
 
+May use: `winit`, `gilrs`, `loom-render`. Never: any type of a game; the tick length is handed in.
+
 ## Shapes
 
 ```rust

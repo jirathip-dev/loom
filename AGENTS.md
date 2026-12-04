@@ -21,7 +21,7 @@ the reverse.
 
 ## Rules
 
-- Every crate root starts with `#![forbid(unsafe_code)]` (R5, `docs/architecture/crates.md`).
+- Every crate root starts with `#![forbid(unsafe_code)]` (R5, `docs/architecture/crate-rules.md`).
 - A new crate is a folder under `crates/`; the workspace finds it by glob.
 - `xtask` links no workspace crate; it starts processes.
 - A new dependency is the maintainers' call first, then a line in `.gatekeeper/deps.toml`.

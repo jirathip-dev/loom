@@ -1,8 +1,11 @@
 # loom-render
 
-The GPU through `wgpu`, game-blind. It knows meshes, materials, a sun, an eye and a list of draws; it knows no
-terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
-`crates.md`), and is expected to need none.
+The GPU through `wgpu`, game-blind, offscreen or on a window: shadow cascades, a prepass, ambient occlusion, the
+lit pass, the sky, tone mapping with FXAA. It knows meshes, materials, a sun, an eye and a list of draws; it knows
+no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
+`../crate-rules.md`), and is expected to need none.
+
+May use: `wgpu`, `glam`, `bytemuck`. Never: `winit`, `loom-procgen`, any type of a game.
 
 ## Shapes
 
