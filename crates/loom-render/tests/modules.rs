@@ -2,7 +2,7 @@ use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::recipe::{Recipe, pipeline};
 use loom_render::{
     Attach, Device, Eye, Frame, Gpu, GpuError, Instance, Light, Mat4, Material, Module, Scene,
-    Target, Vec3, Vertex, wgpu,
+    Target, Tone, Vec3, Vertex, wgpu,
 };
 
 const SIZE: (u32, u32) = (320, 180);
@@ -59,7 +59,9 @@ fn ran(device: &Device) -> Vec<Line> {
         .collect()
 }
 
-const DEFAULT_LIST: [Line; 8] = [
+const BLOOM: Line = ("bloom", Some("bloom"), None, 1);
+
+const DEFAULT_LIST: [Line; 20] = [
     ("shadow", None, Some("shadow"), 2),
     ("shadow", None, Some("shadow"), 2),
     ("shadow", None, Some("shadow"), 2),
@@ -67,6 +69,18 @@ const DEFAULT_LIST: [Line; 8] = [
     ("ao", Some("occlusion"), None, 1),
     ("lit", Some("hdr"), Some("depth"), 2),
     ("sky", Some("hdr"), Some("depth"), 1),
+    BLOOM,
+    BLOOM,
+    BLOOM,
+    BLOOM,
+    BLOOM,
+    BLOOM,
+    BLOOM,
+    BLOOM,
+    BLOOM,
+    ("bloom", Some("hdr"), None, 1),
+    ("exposure", Some("exposure"), None, 1),
+    ("grade", Some("lut"), None, 1),
     ("tone", Some("output"), None, 1),
 ];
 
@@ -107,6 +121,7 @@ impl Haze {
                 mesh: false,
                 cull: None,
                 target: Some(device.format(hdr)),
+                blend: None,
                 depth: None,
             },
         );
@@ -144,6 +159,26 @@ fn a_callers_module_runs_where_the_caller_records_it() {
             "shadow", "shadow", "shadow", "prepass", "ao", "lit", "sky", "haze", "tone"
         ]
     );
+}
+
+#[test]
+fn a_list_may_leave_out_bloom_exposure_and_grade() {
+    let mut gpu = Gpu::recording(SIZE).unwrap();
+    let scene = two_draws(&mut gpu);
+    let output = gpu.device.output();
+    let mut plain = Tone::new(&mut gpu.device, gpu.modules.lit.hdr, output, None, None);
+    let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
+    let list = &mut gpu.modules;
+    list.shadow.record(&mut frame);
+    list.prepass.record(&mut frame);
+    list.ao.record(&mut frame);
+    list.lit.record(&mut frame);
+    list.sky.record(&mut frame);
+    plain.record(&mut frame);
+    frame.submit().unwrap();
+    let mut passes: Vec<Line> = DEFAULT_LIST.to_vec();
+    passes.retain(|line| !matches!(line.0, "bloom" | "exposure" | "grade"));
+    assert_eq!(ran(&gpu.device), passes);
 }
 
 #[test]

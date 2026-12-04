@@ -20,6 +20,7 @@ impl Sky {
                 mesh: false,
                 cull: None,
                 target: Some(device.format(hdr)),
+                blend: None,
                 depth: Some(depth(false, CompareFunction::LessEqual)),
             },
         );

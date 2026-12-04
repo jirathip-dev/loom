@@ -91,10 +91,14 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Ao` | depth, normal | `occlusion` | `ao`, one draw |
 | `Lit` | depth, the shadow map, occlusion | `hdr` | `lit`, the scene's draws: the material model with sheen, fibre and normal map |
 | `Sky` | hdr, depth | | `sky`, one draw where the depth is clear |
-| `Tone` | hdr, the output | | `tone`, one draw: tone mapping with FXAA |
+| `Bloom` | hdr | its own five targets, the screen halved 1 to 5 times | `bloom` ten times: the threshold, four downsamples, four upsamples, then the glow added into hdr by `intensity` |
+| `Exposure` | hdr | `ev`: 1 x 1, the exposure in stops | `exposure`, one draw: the log mean luminance of the lit pixels sets `key / mean`, clamped to `min` and `max`, moving `adapt` of the way each frame (the first frame at once) |
+| `Grade` | | `lut`: the table's offset from identity | `grade`, one draw: the caller's lookup table (`Grade::new`, `mood`) by `strength` |
+| `Tone` | hdr, the output, `ev` and `lut` when given | | `tone`, one draw: exposure, tone mapping, the grade in sRGB, FXAA |
 
-Planned, each its own module after this list's `Lit` and `Sky` and before `Tone`: bloom, auto exposure and
-colour grading.
+A list may leave bloom, exposure or grade out: bloom adds into hdr in place, and a `Tone` given no `ev` or no
+`lut` reads a zero target, which is no exposure change and no grade. The sky's pixels (hdr alpha 0) are not
+measured, exposed or tone mapped; bloom and the grade reach them. Exposure adapts per frame, not per second.
 
 ## Usage
 
@@ -132,9 +136,11 @@ covered, and `render` skips that frame; `pixels` reads offscreen images only.
 ## Tests
 
 `tests/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
-and draw counts in order, a test's own module between sky and tone, a resize then a second frame, and a
+and draw counts in order, a test's own module between sky and tone, a list without bloom, exposure and grade, a resize then a second frame, and a
 miswired module failing with `wgpu`'s message. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
-byte-identical), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
+byte-identical; `tests/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
+bright ground to a similar mean and adapts over frames, an identity table leaves the frame and a swapping one
+swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,
 the GPU tests report themselves skipped, and every shader still validates there.
 

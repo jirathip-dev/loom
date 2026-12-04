@@ -39,6 +39,7 @@ impl Ao {
                 mesh: false,
                 cull: None,
                 target: Some(device.format(occlusion)),
+                blend: None,
                 depth: None,
             },
         );

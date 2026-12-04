@@ -24,6 +24,7 @@ pub struct Recipe<'a> {
     pub mesh: bool,
     pub cull: Option<Face>,
     pub target: Option<TextureFormat>,
+    pub blend: Option<wgpu::BlendState>,
     pub depth: Option<DepthStencilState>,
 }
 
@@ -96,6 +97,17 @@ pub fn group(
     })
 }
 
+/// A uniform buffer of one `vec4<f32>`, a module's settings written each frame.
+#[must_use]
+pub fn settings(device: &Device, label: &str) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: 16,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 #[must_use]
 pub fn depth(write: bool, compare: CompareFunction) -> DepthStencilState {
     DepthStencilState {
@@ -128,7 +140,11 @@ pub fn pipeline(device: &Device, recipe: Recipe) -> RenderPipeline {
             attributes: &INSTANCE_ATTRIBUTES,
         }),
     ];
-    let targets = [recipe.target.map(Into::into)];
+    let targets = [recipe.target.map(|format| wgpu::ColorTargetState {
+        format,
+        blend: recipe.blend,
+        write_mask: wgpu::ColorWrites::ALL,
+    })];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(recipe.label),
         layout: Some(&layout),

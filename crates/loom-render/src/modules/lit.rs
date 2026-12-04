@@ -60,6 +60,7 @@ impl Lit {
                 mesh: true,
                 cull: Some(Face::Back),
                 target: Some(device.format(hdr)),
+                blend: None,
                 depth: Some(depth(false, CompareFunction::LessEqual)),
             },
         );

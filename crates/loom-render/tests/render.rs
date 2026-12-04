@@ -11,7 +11,11 @@ const RIGHT_BALL: Vec3 = Vec3::new(1.3, 1.0, 0.0);
 
 fn gpu() -> Option<Gpu> {
     match Gpu::offscreen(SIZE) {
-        Ok(gpu) => Some(gpu),
+        Ok(mut gpu) => {
+            gpu.modules.exposure.min = 1.0;
+            gpu.modules.exposure.max = 1.0;
+            Some(gpu)
+        }
         Err(e) => {
             assert_ne!(
                 std::env::var("LOOM_GPU").as_deref(),

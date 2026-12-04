@@ -11,6 +11,9 @@ mod scene;
 
 mod modules {
     pub mod ao;
+    pub mod bloom;
+    pub mod exposure;
+    pub mod grade;
     pub mod lit;
     pub mod prepass;
     pub mod shadow;
@@ -24,7 +27,10 @@ pub use device::{
 };
 pub use glam::{Mat4, Vec3};
 pub use gpu::{DefaultModules, Gpu};
-pub use modules::{ao::Ao, lit::Lit, prepass::Prepass, shadow::Shadow, sky::Sky, tone::Tone};
+pub use modules::{
+    ao::Ao, bloom::Bloom, exposure::Exposure, grade::Grade, lit::Lit, prepass::Prepass,
+    shadow::Shadow, sky::Sky, tone::Tone,
+};
 pub use scene::{Eye, Instance, Light, Scene};
 pub use wgpu;
 

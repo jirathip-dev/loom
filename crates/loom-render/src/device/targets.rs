@@ -10,10 +10,11 @@ pub struct TargetSpec {
     pub extent: Extent,
 }
 
-/// A target's size: the screen's, made again on a resize, or its own.
+/// A target's size: the screen's or a part of it, made again on a resize, or its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Extent {
     Screen,
+    Halved(u32),
     Fixed {
         width: u32,
         height: u32,
@@ -43,6 +44,10 @@ pub fn extent((width, height): (u32, u32)) -> wgpu::Extent3d {
 fn make(device: &wgpu::Device, size: (u32, u32), spec: TargetSpec) -> Entry {
     let size = match spec.extent {
         Extent::Screen => extent(size),
+        Extent::Halved(times) => extent((
+            size.0.checked_shr(times).unwrap_or(0),
+            size.1.checked_shr(times).unwrap_or(0),
+        )),
         Extent::Fixed {
             width,
             height,
@@ -80,7 +85,7 @@ impl Table {
 
     pub fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         for entry in &mut self.entries {
-            if entry.spec.extent == Extent::Screen {
+            if !matches!(entry.spec.extent, Extent::Fixed { .. }) {
                 *entry = make(device, size, entry.spec);
             }
         }

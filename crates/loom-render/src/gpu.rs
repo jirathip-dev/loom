@@ -1,15 +1,20 @@
 use crate::{
-    Ao, Device, Frame, FrameStats, GpuError, Lit, Material, MaterialId, MeshId, Module, Prepass,
-    Scene, Shadow, Sky, TextureId, Tone, Vertex,
+    Ao, Bloom, Device, Exposure, Frame, FrameStats, GpuError, Grade, Lit, Material, MaterialId,
+    MeshId, Module, Prepass, Scene, Shadow, Sky, TextureId, Tone, Vertex,
 };
 
-/// The default list: shadow, prepass, ao, lit, sky and tone, each fed the targets of the ones before.
+const LUT_SIZE: u32 = 16;
+
+/// The default list: shadow, prepass, ao, lit, sky, bloom, exposure, grade and tone, each fed the targets of the ones before.
 pub struct DefaultModules {
     pub shadow: Shadow,
     pub prepass: Prepass,
     pub ao: Ao,
     pub lit: Lit,
     pub sky: Sky,
+    pub bloom: Bloom,
+    pub exposure: Exposure,
+    pub grade: Grade,
     pub tone: Tone,
 }
 
@@ -20,14 +25,20 @@ impl DefaultModules {
         let ao = Ao::new(device, prepass.depth, prepass.normal);
         let lit = Lit::new(device, prepass.depth, shadow.map, ao.occlusion);
         let sky = Sky::new(device, lit.hdr, prepass.depth);
+        let bloom = Bloom::new(device, lit.hdr);
+        let exposure = Exposure::new(device, lit.hdr);
+        let grade = Grade::new(device, LUT_SIZE, |colour| colour);
         let output = device.output();
-        let tone = Tone::new(device, lit.hdr, output);
+        let tone = Tone::new(device, lit.hdr, output, Some(exposure.ev), Some(grade.lut));
         Self {
             shadow,
             prepass,
             ao,
             lit,
             sky,
+            bloom,
+            exposure,
+            grade,
             tone,
         }
     }
@@ -40,6 +51,9 @@ impl Module for DefaultModules {
         self.ao.record(frame);
         self.lit.record(frame);
         self.sky.record(frame);
+        self.bloom.record(frame);
+        self.exposure.record(frame);
+        self.grade.record(frame);
         self.tone.record(frame);
     }
 }

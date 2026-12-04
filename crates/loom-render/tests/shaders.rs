@@ -23,7 +23,7 @@ fn every_shader_validates_without_a_gpu() {
     }
     assert_eq!(
         checked.len(),
-        6,
-        "ao, lit, prepass, shadow, sky and tone: {checked:?}"
+        11,
+        "ao, bloom's three, exposure, grade, lit, prepass, shadow, sky and tone: {checked:?}"
     );
 }

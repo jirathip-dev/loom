@@ -1,25 +1,49 @@
 use crate::recipe::{Recipe, group, layout, pipeline, texture};
-use crate::{Attach, Device, Frame, Module, Target};
-use wgpu::{BindGroupLayout, RenderPipeline, TextureSampleType, TextureViewDimension};
+use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
+use wgpu::{
+    BindGroupLayout, RenderPipeline, TextureFormat, TextureSampleType, TextureViewDimension,
+};
 
-/// Tone mapping with FXAA, from the lit image into the output.
+/// Tone mapping with FXAA, from the lit image into the output, under an exposure and a grade when given.
 pub struct Tone {
     hdr: Target,
+    exposure: Target,
+    lut: Target,
     output: Target,
     layout: BindGroupLayout,
     pipeline: RenderPipeline,
 }
 
 impl Tone {
-    pub fn new(device: &mut Device, hdr: Target, output: Target) -> Self {
+    pub fn new(
+        device: &mut Device,
+        hdr: Target,
+        output: Target,
+        exposure: Option<Target>,
+        lut: Option<Target>,
+    ) -> Self {
+        let mut neutral = || {
+            device.target(TargetSpec {
+                label: "neutral",
+                format: TextureFormat::R16Float,
+                extent: Extent::Fixed {
+                    width: 1,
+                    height: 1,
+                    layers: 1,
+                },
+            })
+        };
+        let exposure = exposure.unwrap_or_else(&mut neutral);
+        let lut = lut.unwrap_or_else(neutral);
+        let unfiltered = TextureSampleType::Float { filterable: false };
         let layout = layout(
             device.wgpu(),
             "tone",
-            &[texture(
-                0,
-                TextureSampleType::Float { filterable: false },
-                TextureViewDimension::D2,
-            )],
+            &[
+                texture(0, unfiltered, TextureViewDimension::D2),
+                texture(1, unfiltered, TextureViewDimension::D2),
+                texture(2, unfiltered, TextureViewDimension::D2),
+            ],
         );
         let pipeline = pipeline(
             device.wgpu(),
@@ -30,11 +54,14 @@ impl Tone {
                 mesh: false,
                 cull: None,
                 target: Some(device.format(output)),
+                blend: None,
                 depth: None,
             },
         );
         Self {
             hdr,
+            exposure,
+            lut,
             output,
             layout,
             pipeline,
@@ -47,7 +74,11 @@ impl Module for Tone {
         let read = group(
             frame.wgpu(),
             &self.layout,
-            &[wgpu::BindingResource::TextureView(frame.view(self.hdr))],
+            &[
+                wgpu::BindingResource::TextureView(frame.view(self.hdr)),
+                wgpu::BindingResource::TextureView(frame.view(self.exposure)),
+                wgpu::BindingResource::TextureView(frame.view(self.lut)),
+            ],
         );
         let mut pass = frame.pass("tone", Some(Attach::clear(self.output)), None);
         pass.set_pipeline(&self.pipeline);

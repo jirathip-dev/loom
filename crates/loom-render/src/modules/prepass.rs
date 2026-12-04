@@ -30,6 +30,7 @@ impl Prepass {
                 mesh: true,
                 cull: Some(Face::Back),
                 target: Some(device.format(normal)),
+                blend: None,
                 depth: Some(depth(true, CompareFunction::Less)),
             },
         );

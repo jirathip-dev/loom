@@ -1,4 +1,6 @@
 @group(0) @binding(0) var hdr: texture_2d<f32>;
+@group(0) @binding(1) var exposure: texture_2d<f32>;
+@group(0) @binding(2) var lut: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -11,10 +13,43 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn encode(c: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
+}
+
+fn decode(c: vec3<f32>) -> vec3<f32> {
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn shift(r: u32, g: u32, b: u32, n: u32) -> vec3<f32> {
+    return textureLoad(lut, vec2<u32>(r + b * n, g), 0).rgb;
+}
+
+fn graded(c: vec3<f32>) -> vec3<f32> {
+    let n = textureDimensions(lut).y;
+    let e = encode(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let at = e * f32(n - 1u);
+    let lo = vec3<u32>(floor(at));
+    let hi = min(lo + 1u, vec3<u32>(n - 1u));
+    let f = at - floor(at);
+    let low = mix(
+        mix(shift(lo.x, lo.y, lo.z, n), shift(hi.x, lo.y, lo.z, n), f.x),
+        mix(shift(lo.x, hi.y, lo.z, n), shift(hi.x, hi.y, lo.z, n), f.x),
+        f.y,
+    );
+    let high = mix(
+        mix(shift(lo.x, lo.y, hi.z, n), shift(hi.x, lo.y, hi.z, n), f.x),
+        mix(shift(lo.x, hi.y, hi.z, n), shift(hi.x, hi.y, hi.z, n), f.x),
+        f.y,
+    );
+    return decode(clamp(e + mix(low, high, f.z), vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
 fn mapped(at: vec2<i32>) -> vec3<f32> {
     let last = vec2<i32>(textureDimensions(hdr)) - 1;
     let texel = textureLoad(hdr, clamp(at, vec2<i32>(0), last), 0);
-    return mix(texel.rgb, aces(texel.rgb), texel.a);
+    let gain = exp2(textureLoad(exposure, vec2<i32>(0), 0).r);
+    return graded(mix(texel.rgb, aces(texel.rgb * gain), texel.a));
 }
 
 fn luma(c: vec3<f32>) -> f32 {

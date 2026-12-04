@@ -44,6 +44,7 @@ impl Shadow {
                 mesh: true,
                 cull: None,
                 target: None,
+                blend: None,
                 depth: Some(wgpu::DepthStencilState {
                     bias: wgpu::DepthBiasState {
                         constant: 2,
