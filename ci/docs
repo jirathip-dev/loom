@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+git ls-files '*.toml' | python3 -c 'import sys, tomllib; [tomllib.load(open(p, "rb")) for p in sys.stdin.read().split()]'
+status=0
+while IFS= read -r file; do
+  dir=$(dirname "$file")
+  while IFS= read -r target; do
+    path="${target%%#*}"
+    [ -z "$path" ] && continue
+    [ -e "$dir/$path" ] || { echo "$file: broken link $target"; status=1; }
+  done < <(grep -oE '\]\([^)]+\)' "$file" | sed -E 's/^\]\(//; s/\)$//' | grep -vE '^[a-z]+:' || true)
+done < <(git ls-files '*.md')
+exit $status

@@ -1,0 +1,7 @@
+on = ["head"]
+
+[[step]]
+name = "docs"
+heavy = false
+timeout = "5m"
+run = "mise exec python@3.12 -- bash ci/docs"
