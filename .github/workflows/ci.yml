@@ -1,0 +1,10 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+jobs:
+  gates:
+    uses: jirathip-dev/gatekeeper/.github/workflows/gates.yml@5b6969143a0bcb7e231c57db057c059523aa67bb # v1.3.0
+    secrets:
+      private-names: ${{ secrets.PRIVATE_NAMES }}

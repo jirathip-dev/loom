@@ -1,0 +1,14 @@
+growth = 10
+
+[cargo]
+serde_json = "xtask tests: the crate-rules graph test reads cargo metadata; loom-core: the state registry values and the JSON-lines input log"
+bevy_ecs = "loom-core: the ECS world, queries for in_order and the single-threaded schedule runner (decision 001)"
+rand_pcg = "loom-core: one PCG stream per system (decision 001)"
+serde = "loom-procgen: the recipe types; loom-core: the canonical writer is a serde Serializer; state, logs and headers derive it (decision 001)"
+xxhash-rust = "loom-core: the XXH3-128 state hash and the stream selector (decision 001)"
+glam = "loom-render: matrices and vectors of the eye, the light and instances; loom-procgen: points and meshes; loom-core: pins glam onto libm (R6) for the copy bevy_ecs's optional reflect reaches"
+wgpu = "loom-render: the GPU on Metal, DX12 and Vulkan, a window surface, naga to validate the WGSL passes (decision 002), and its noop backend for the recording test device (decision 004)"
+bytemuck = "loom-render: vertices, instances and uniforms as bytes for wgpu (decision 002)"
+libm = "loom-procgen: the transcendental maths of seeded noise, terrain and soft-part meshes (D4)"
+winit = "loom-app: the window and its event loop, keys and the mouse; X11 only on Linux, loaded at run time (decision 003)"
+gilrs = "loom-app: gamepads on macOS and Windows only, so Linux needs no libudev (decision 003)"

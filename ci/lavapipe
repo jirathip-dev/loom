@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+if [ "$(uname -s)" = Linux ]; then
+    icd() { ls /usr/share/vulkan/icd.d/lvp_icd.*.json 2>/dev/null | head -n 1; }
+    if [ -z "$(icd)" ]; then
+        [ "${GITHUB_ACTIONS:-}" = true ] || {
+            echo "ci/lavapipe: no lavapipe; install the mesa-vulkan-drivers package" >&2
+            exit 1
+        }
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends mesa-vulkan-drivers libvulkan1
+    fi
+    VK_DRIVER_FILES=$(icd)
+    export VK_DRIVER_FILES
+fi
+LOOM_GPU=required
+export LOOM_GPU
+exec "$@"

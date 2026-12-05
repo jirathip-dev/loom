@@ -1,0 +1,94 @@
+frozen = [".github/workflows/ci.yml", "docs/DECISIONS.md", "docs/architecture/crates.md"]
+generated = ["Cargo.lock"]
+generate = "ci/lock"
+
+[[collect]]
+dir = ".gatekeeper/gates"
+glob = "*.toml"
+
+[[collect]]
+dir = "docs/decisions"
+glob = "*.md"
+
+[[collect]]
+dir = "docs/architecture/crates"
+glob = "*.md"
+
+[[collect]]
+dir = "crates/loom-render/src/modules"
+glob = "*.rs"
+
+[[collect]]
+dir = "crates/loom-render/src/shaders"
+glob = "*.wgsl"
+
+[[collect]]
+dir = "ci/sim-lints/fixture/src"
+glob = "*.rs"
+
+[[collect]]
+dir = "xtask/tests/fixtures/crate-rules"
+glob = "**"
+
+[[ban]]
+pattern = "std::fs"
+paths = ["crates/*/src/**"]
+reason = "a library takes and returns values; only a binary reads or writes a file (R10)"
+
+[[ban]]
+pattern = "loom_procgen"
+paths = ["crates/loom-render/src/**", "crates/loom-app/src/**", "crates/loom-core/src/**"]
+reason = "loom-render knows no procgen: only a game, or a test, names both"
+
+[[ban]]
+pattern = "cargo "
+paths = [".github/workflows/ci.yml"]
+reason = "a gate is a file in .gatekeeper/gates/; ci.yml only calls gatekeeper"
+
+[[ban]]
+pattern = "self-hosted"
+paths = [".github/**", ".gatekeeper/**"]
+reason = "a public repo runs on GitHub's hosted runners only"
+
+[[ban]]
+pattern = "pull_request_target"
+paths = [".github/**"]
+reason = "a fork's pull request never runs with this repo's secrets"
+
+[[ban]]
+pattern = "pub(crate)"
+paths = ["crates/loom-render/src/device/**"]
+reason = "a module of this crate reaches the device and the frame through the pub API a caller's module has"
+
+[[ban]]
+pattern = "modules::"
+paths = ["crates/loom-render/src/modules/**"]
+reason = "a module names no other module; they meet through targets handed to new"
+
+[[ban]]
+pattern = "super::"
+paths = ["crates/loom-render/src/modules/**"]
+reason = "a module names no other module; they meet through targets handed to new"
+
+[[layer]]
+name = "render-device"
+paths = ["crates/loom-render/src/device/**"]
+mods = ["crate::device"]
+may_use = []
+
+[[layer]]
+name = "render-modules"
+paths = ["crates/loom-render/src/modules/**"]
+mods = ["crate::modules"]
+may_use = ["render-device"]
+
+[[size]]
+paths = ["crates/*/src/**/*.rs", "xtask/src/**/*.rs"]
+max_file_lines = 600
+
+[comments]
+policy = "strict"
+
+[docs]
+paths = ["docs/**/*.md", "README.md"]
+watch = [".cargo/config.toml", ".gatekeeper/config.toml"]
