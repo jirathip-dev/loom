@@ -313,9 +313,7 @@ impl Device {
     }
 
     pub fn material(&mut self, material: &Material) -> MaterialId {
-        let [r, g, b] = material.colour;
-        let [sr, sg, sb] = material.sheen;
-        let values = [r, g, b, material.roughness, sr, sg, sb, material.fuzz];
+        let values = material.uniform();
         let uniform = self
             .wgpu
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {

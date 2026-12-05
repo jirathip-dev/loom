@@ -1,4 +1,4 @@
-use crate::recipe::{DEPTH, Recipe, depth, pipeline};
+use crate::recipe::{DEPTH, PLACE, Recipe, depth, pipeline, wgsl};
 use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
 use wgpu::{CompareFunction, Face, RenderPipeline, TextureFormat};
 
@@ -25,7 +25,7 @@ impl Prepass {
             device.wgpu(),
             Recipe {
                 label: "prepass",
-                shader: wgpu::include_wgsl!("../shaders/prepass.wgsl"),
+                shader: wgsl("prepass", &[PLACE, include_str!("../shaders/prepass.wgsl")]),
                 layouts: &[device.scene_layout()],
                 mesh: true,
                 cull: Some(Face::Back),

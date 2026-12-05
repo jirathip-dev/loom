@@ -36,6 +36,11 @@ paths = ["crates/*/src/**"]
 reason = "a library takes and returns values; only a binary reads or writes a file (R10)"
 
 [[ban]]
+pattern = "loom_procgen"
+paths = ["crates/loom-render/src/**", "crates/loom-app/src/**", "crates/loom-core/src/**"]
+reason = "loom-render knows no procgen: only a game, or a test, names both"
+
+[[ban]]
 pattern = "cargo "
 paths = [".github/workflows/ci.yml"]
 reason = "a gate is a file in .gatekeeper/gates/; ci.yml only calls gatekeeper"

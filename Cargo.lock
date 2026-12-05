@@ -1062,6 +1062,8 @@ version = "0.0.0"
 dependencies = [
  "bytemuck",
  "glam",
+ "loom-core",
+ "loom-procgen",
  "wgpu",
 ]
 

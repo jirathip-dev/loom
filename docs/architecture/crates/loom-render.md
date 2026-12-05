@@ -5,7 +5,8 @@ lit pass, the sky, tone mapping with FXAA, each a module a caller can reorder or
 materials, a sun, an eye and a list of draws; it knows no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
 `../crate-rules.md`), and is expected to need none.
 
-May use: `wgpu`, `glam`, `bytemuck`. Never: `winit`, `loom-procgen`, any type of a game.
+May use: `wgpu`, `glam`, `bytemuck`. Never: `winit`, `loom-procgen`, any type of a game. Its tests may name
+`loom-procgen`, as a game does, to bake and draw a field (`../crate-rules.md`).
 
 ## Shapes
 
@@ -56,8 +57,21 @@ pub struct Attach { pub target: Target, pub layer: Option<u32>, pub load: Load }
 pub struct Recorded { pub pass: &'static str, pub colour: Option<&'static str>, pub depth: Option<&'static str>, pub draws: u32 }
 
 pub struct Vertex { pub at: [f32; 3], pub normal: [f32; 3], pub uv: [f32; 2], pub colour: [u8; 4] }
-pub struct Material { pub colour: [f32; 3], pub sheen: [f32; 3], pub roughness: f32, pub fuzz: f32, pub fibre: TextureId }
-pub struct Instance { pub place: Mat4, pub tint: [f32; 4] }
+pub struct Material { pub colour: [f32; 3], pub sheen: [f32; 3], pub roughness: f32, pub fuzz: f32, pub fibre: TextureId, pub stylised: Stylised }
+pub struct Stylised { pub wrap: Option<f32>, pub hemisphere: Option<Hemisphere>, pub rim: Option<Rim>, pub triplanar: Option<Triplanar> }
+pub struct Hemisphere { pub warm: [f32; 3], pub cool: [f32; 3] }
+pub struct Rim { pub colour: [f32; 3], pub strength: f32 }
+pub struct Triplanar { pub tiles: f32 }
+pub struct Instance { pub place: Mat4, pub tint: [f32; 4], pub wobble: f32, pub sway: f32, pub blink: f32, pub pad: f32 }
+impl Instance { pub fn new(place: Mat4, tint: [f32; 4]) -> Self; }
+
+pub const SDF_SIGNATURE: &str = "fn sdf(p: vec3<f32>) -> f32";
+pub struct SdfModule { /* the caller's WGSL, checked */ }
+pub enum SdfError { Parse(String), Invalid(String), Signature(String) }
+impl SdfModule {
+    pub fn new(source: &str) -> Result<Self, SdfError>;
+    pub fn sample(&self, device: &Device, origin: Vec3, cell: f32, size: [u32; 3]) -> Result<Vec<f32>, GpuError>;
+}
 pub struct Eye { pub view: Mat4, pub proj: Mat4 }
 
 pub struct Scene { /* eye, light, sky, ambient, the draws */ }
@@ -70,6 +84,33 @@ pub struct FrameStats { pub cpu_ms: f32, pub gpu_ms: f32, pub draws: u32, pub tr
 ```
 
 One vertex layout and one material model for everything. The ADR is `../render-modules/`.
+
+## Stylised terms, sway and blink
+
+PBR is the base. A material turns on any of four stylised terms, each on its own; all off is the plain PBR
+pass. Their functions are `recipe::STYLE` (`src/shaders/shared/style.wgsl`):
+
+| Term | Function | In the lit pass |
+|---|---|---|
+| wrap diffuse | `clamp((n·l + wrap) / (1 + wrap), 0, 1)` | the diffuse lobe; the shadow fades in only where the light really faces |
+| hemisphere ambient | `0.5 + 0.5 n.y` | the ambient tinted from `cool` (facing down) to `warm` (facing up) |
+| rim | `(1 - max(n·v, 0))^2.5` | a soft Fresnel edge of `strength`, half the base and half `colour`, lit by the ambient |
+| triplanar fuzz | `0.93 + 0.12 fuzz` | the fibre read on the mesh's three planes, `tiles` a metre, its shade brightened by itself |
+
+Cloth sheen and the fibre normal map stay in both. `tests/vectors.rs` holds loom's own vectors for the four
+functions, met to 1e-5.
+
+An instance's `wobble` is a phase and `sway` an amplitude: each vertex moves along x by `sway sin(wobble) y²`,
+y above the mesh's origin. Its `blink`, 0 to 1, moves each vertex in against its normal by `(1 - alpha) blink`
+times 25 cm, alpha the vertex colour's. Every pass that draws the scene calls the same `posed`
+(`recipe::PLACE`), so shadows and depth follow. A hop or a squash is the caller's, in `place`.
+
+## SDF modules
+
+A caller may hand loom a WGSL module that exports `SDF_SIGNATURE`. `SdfModule::new` parses and validates it
+with naga and refuses a module without that exact function, naming the signature. `sample` evaluates it on the
+GPU at each point of a lattice, for `loom-procgen`'s baker (`Samples`). loom ships no such module beyond its
+test shape's.
 
 ## Modules
 
@@ -104,10 +145,10 @@ measured, exposed or tone mapped; bloom and the grade reach them. Exposure adapt
 
 ```rust
 let mesh: MeshId = gpu.mesh(&vertices, &indices);
-let cloth: MaterialId = gpu.material(&Material { colour, sheen, roughness, fuzz, fibre });
+let cloth: MaterialId = gpu.material(&Material { colour, sheen, roughness, fuzz, fibre, stylised: Stylised::default() });
 
 let mut scene = Scene::new(eye, Light { towards, colour: light }, sky, ambient);
-scene.draw(mesh, cloth, &[Instance { place, tint }]);
+scene.draw(mesh, cloth, &[Instance::new(place, tint)]);
 gpu.render(&scene)?;
 ```
 
@@ -143,6 +184,11 @@ bright ground to a similar mean and adapts over frames, an identity table leaves
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,
 the GPU tests report themselves skipped, and every shader still validates there.
+
+`tests/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/stylised.rs`
+draws each term alone and all off against a copy of the plain lit shader (`tests/today/lit.wgsl`).
+`tests/perf.rs`, run by hand with `--ignored`, draws 200 baked test shapes at 1080p and fails a frame p99 over
+16.6 ms.
 
 Target: 60 frames a second at 1920x1080 on an Apple Silicon Mac and on a mid-range desktop GPU
 (`docs/decisions/001-foundation.md`).

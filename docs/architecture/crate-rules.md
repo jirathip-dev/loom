@@ -16,7 +16,8 @@ flowchart TD
 ```
 
 An arrow is "may depend on"; no arrow, no dependency. `loom-render` knows no terrain and `loom-procgen` knows
-no GPU: only a game names both. No arrow points from loom to a game: `deny.toml` allows no git source.
+no GPU: only a game, or a test, names both (`.drover/arch.toml` bans `loom_procgen` in the other crates'
+source). No arrow points from loom to a game: `deny.toml` allows no git source.
 `xtask` links no workspace crate; it starts `cargo` and gatekeeper as processes.
 
 `loom-ui` and `loom-audio` have no folder yet: an in-game UI waits for its own decision, sound for the first

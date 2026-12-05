@@ -1,6 +1,7 @@
 # loom-procgen
 
-Recipes in, plain data out: seeded terrain and chunk meshes, soft-part meshes, a fibre texture, a sky. No GPU,
+Recipes in, plain data out: seeded terrain and chunk meshes, soft-part meshes, meshes baked from a caller's
+signed distance field, a fibre texture, a sky. No GPU,
 no threads, no files, no clock. A game's simulation calls it, so it runs under the determinism lints (D1 to D6,
 `../determinism.md`). Names below are decided; exact bounds and private fields are the implementer's. A world
 unit is one metre; y is up.
@@ -93,6 +94,40 @@ pub fn fibre_map(seed: Seed, size: u32) -> Pixels;
   highest at noon and never below the horizon: at night it is the moon. `Sky::default()` is a plain day of
   four keys, with a dim blue night.
 - `fibre_map` is one tileable texture: fibre density and a normal map. Every material uses it at its own scale.
+
+## SDF meshes
+
+```rust
+pub trait Sdf {
+    fn distance(&self, p: Vec3) -> f32;
+    fn colour(&self, p: Vec3) -> [f32; 4] { [1.0; 4] }
+}
+impl<F: Fn(Vec3) -> f32> Sdf for F {}
+
+pub struct Bake { pub low: Vec3, pub high: Vec3, pub cell: f32, pub crevice: f32 }
+pub struct Lattice { pub origin: Vec3, pub cell: f32, pub size: [u16; 3] }
+pub struct Samples { /* a lattice and a distance a point */ }
+pub enum BakeError { Bad(&'static str), TooFine, Open, Samples { expected: usize, got: usize } }
+
+impl Bake {
+    pub fn lattice(&self) -> Result<Lattice, BakeError>;
+    pub fn mesh(&self, field: &impl Sdf) -> Result<MeshData, BakeError>;
+}
+impl Samples { pub fn new(lattice: Lattice, d: Vec<f32>) -> Result<Self, BakeError>; }
+impl Sdf for Samples {}
+```
+
+- A caller gives any signed distance field, a closure or its own `Sdf` with a colour a point, and the box it
+  lies in. `Bake::mesh` meshes it once at load by Surface Nets on a lattice `cell` apart, the box grown by two
+  cells: a vertex a crossed cell, moved onto the surface, its normal the field's gradient. About 4k triangles
+  at a 5 cm cell for a shape the size of a small character.
+- Crevice AO is baked into the vertex colours: five taps along the normal up to `crevice` metres darken the
+  field's colour to at most one half; `crevice: 0` leaves it as is. The colour's alpha is how still the vertex
+  stays on an instance's blink (`loom-render`), 1 unless the field says otherwise.
+- The same field and bake twice on one machine give the same bytes. Across GPUs and OSes they may differ.
+- A field sampled elsewhere, as `loom-render`'s `SdfModule` does on the GPU, is a `Samples` on `lattice()`'s
+  points, read between them trilinearly, and bakes through the same `mesh`.
+- loom has no rig and no skinning: a caller who wants several poses bakes each as its own field.
 
 ## Usage
 

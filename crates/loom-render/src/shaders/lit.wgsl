@@ -14,7 +14,19 @@ struct Frame {
 struct Surface {
     colour_roughness: vec4<f32>,
     sheen_fuzz: vec4<f32>,
+    warm_wrap: vec4<f32>,
+    cool_tiles: vec4<f32>,
+    rim: vec4<f32>,
+    terms: vec4<u32>,
 }
+
+const WRAP: u32 = 1u;
+const HEMISPHERE: u32 = 2u;
+const RIM: u32 = 4u;
+const TRIPLANAR: u32 = 8u;
+const BEND: f32 = 0.35;
+const FADE_FROM: f32 = 0.15;
+const FADE_TO: f32 = 0.5;
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var<uniform> surface: Surface;
@@ -34,6 +46,7 @@ struct In {
     @location(6) place2: vec4<f32>,
     @location(7) place3: vec4<f32>,
     @location(8) tint: vec4<f32>,
+    @location(9) life: vec4<f32>,
 }
 
 struct Out {
@@ -42,18 +55,23 @@ struct Out {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) colour: vec4<f32>,
+    @location(4) own: vec3<f32>,
+    @location(5) own_normal: vec3<f32>,
 }
 
 @vertex
 fn vs_main(v: In) -> Out {
     let place = mat4x4<f32>(v.place0, v.place1, v.place2, v.place3);
-    let world = place * vec4<f32>(v.at, 1.0);
+    let at = posed(v.at, v.normal, v.colour.a, v.life);
+    let world = place * vec4<f32>(at, 1.0);
     var out: Out;
-    out.clip = frame.view_proj * (place * vec4<f32>(v.at, 1.0));
+    out.clip = frame.view_proj * world;
     out.world = world.xyz;
     out.normal = normalize((place * vec4<f32>(v.normal, 0.0)).xyz);
     out.uv = v.uv;
     out.colour = v.colour * v.tint;
+    out.own = v.at;
+    out.own_normal = v.normal;
     return out;
 }
 
@@ -114,8 +132,36 @@ fn sunlit(world: vec3<f32>, n: vec3<f32>) -> f32 {
     return 1.0;
 }
 
-@fragment
-fn fs_main(o: Out) -> @location(0) vec4<f32> {
+fn on(term: u32) -> bool {
+    return (surface.terms.x & term) != 0u;
+}
+
+struct Fleece {
+    normal: vec3<f32>,
+    shade: f32,
+}
+
+fn fleece(o: Out) -> Fleece {
+    let n = normalize(o.normal);
+    var w = pow(abs(normalize(o.own_normal)), vec3<f32>(4.0));
+    w = w / max(w.x + w.y + w.z, 1e-4);
+    let tiles = surface.cool_tiles.w;
+    let ux = o.own.zy * tiles;
+    let uy = o.own.xz * tiles;
+    let uz = o.own.xy * tiles;
+    let x = textureSample(fibre, fibre_sampler, ux);
+    let y = textureSample(fibre, fibre_sampler, uy);
+    let z = textureSample(fibre, fibre_sampler, uz);
+    let bent = mapped_normal(n, o.world, ux, x.rgb) * w.x
+        + mapped_normal(n, o.world, uy, y.rgb) * w.y
+        + mapped_normal(n, o.world, uz, z.rgb) * w.z;
+    var out: Fleece;
+    out.normal = normalize(mix(n, normalize(bent), BEND));
+    out.shade = x.a * w.x + y.a * w.y + z.a * w.z;
+    return out;
+}
+
+fn plain(o: Out) -> vec4<f32> {
     let texel = textureSample(fibre, fibre_sampler, o.uv);
     let n = mapped_normal(normalize(o.normal), o.world, o.uv, texel.rgb);
     let v = normalize(frame.eye.xyz - o.world);
@@ -135,4 +181,54 @@ fn fs_main(o: Out) -> @location(0) vec4<f32> {
     let direct = (diffuse + vec3<f32>(specular) + sheen) * frame.light.rgb * n_l * shade;
     let ao = textureLoad(occlusion, vec2<i32>(o.clip.xy), 0).r;
     return vec4<f32>(direct + frame.ambient.rgb * base * ao, 1.0);
+}
+
+fn stylised(o: Out) -> vec4<f32> {
+    let texel = textureSample(fibre, fibre_sampler, o.uv);
+    var n = mapped_normal(normalize(o.normal), o.world, o.uv, texel.rgb);
+    var fibre_shade = texel.a;
+    if on(TRIPLANAR) {
+        let fleeced = fleece(o);
+        n = fleeced.normal;
+        fibre_shade = fleeced.shade * fuzzed(fleeced.shade);
+    }
+    let v = normalize(frame.eye.xyz - o.world);
+    let l = normalize(frame.towards.xyz);
+    let h = normalize(v + l);
+    let n_l = max(dot(n, l), 0.0);
+    let n_v = max(dot(n, v), 1e-4);
+    let n_h = max(dot(n, h), 0.0);
+    let v_h = max(dot(v, h), 0.0);
+    let base = surface.colour_roughness.rgb * o.colour.rgb * fibre_shade;
+    let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.002);
+    let fresnel = 0.04 + 0.96 * pow(1.0 - v_h, 5.0);
+    let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
+    let diffuse = base / PI * (1.0 - fresnel);
+    let sheen = surface.sheen_fuzz.rgb * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
+    let shade = sunlit(o.world, normalize(o.normal));
+    var direct = (diffuse + vec3<f32>(specular) + sheen) * frame.light.rgb * n_l * shade;
+    if on(WRAP) {
+        let raw = dot(n, l);
+        let faded = mix(1.0, shade, smoothstep(FADE_FROM, FADE_TO, dot(normalize(o.normal), l)));
+        let lobe = wrap_diffuse(raw, surface.warm_wrap.w);
+        direct = (diffuse * lobe + (vec3<f32>(specular) + sheen) * n_l) * frame.light.rgb * faded;
+    }
+    let ao = textureLoad(occlusion, vec2<i32>(o.clip.xy), 0).r;
+    var ambient = frame.ambient.rgb;
+    if on(HEMISPHERE) {
+        ambient *= mix(surface.cool_tiles.rgb, surface.warm_wrap.rgb, hemisphere(n.y));
+    }
+    var colour = direct + ambient * base * ao;
+    if on(RIM) {
+        colour += mix(base, surface.rim.rgb, 0.5) * rim(dot(n, v)) * surface.rim.w * ambient * ao;
+    }
+    return vec4<f32>(colour, 1.0);
+}
+
+@fragment
+fn fs_main(o: Out) -> @location(0) vec4<f32> {
+    if surface.terms.x == 0u {
+        return plain(o);
+    }
+    return stylised(o);
 }

@@ -1,4 +1,4 @@
-# loom
+# loom, a 3D engine
 
 A generic 3D engine in Rust: perspective cameras, meshes, streamed terrain, lighting, ambient occlusion and bloom.
 
@@ -22,7 +22,7 @@ Status: early.
 | Crate | What |
 |---|---|
 | [`loom-core`](docs/architecture/crates/loom-core.md) | ticks, ids, seeded random streams, the canonical state hash, the state registry, the input log and save header, the single-threaded schedule runner |
-| [`loom-procgen`](docs/architecture/crates/loom-procgen.md) | terrain, chunk meshes, soft-part meshes, a fibre texture and a sky, as plain data from a seed and a recipe |
+| [`loom-procgen`](docs/architecture/crates/loom-procgen.md) | terrain, chunk meshes, soft-part meshes, meshes baked from a signed distance field, a fibre texture and a sky, as plain data from a seed and a recipe |
 | [`loom-render`](docs/architecture/crates/loom-render.md) | the GPU through `wgpu`: meshes, materials, a scene of draws, fixed passes, to a window or an image |
 | [`loom-app`](docs/architecture/crates/loom-app.md) | the window and its event loop through `winit`, the tick pacer, input actions |
 

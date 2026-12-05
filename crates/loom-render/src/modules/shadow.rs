@@ -1,4 +1,4 @@
-use crate::recipe::{DEPTH, Recipe, depth, group, layout, pipeline, uniform};
+use crate::recipe::{DEPTH, PLACE, Recipe, depth, group, layout, pipeline, uniform, wgsl};
 use crate::{Attach, CASCADES, Device, Extent, Frame, Module, Target, TargetSpec};
 use glam::Mat4;
 use wgpu::{BindGroup, Buffer, CompareFunction, RenderPipeline, ShaderStages};
@@ -39,7 +39,7 @@ impl Shadow {
             gpu,
             Recipe {
                 label: "shadow",
-                shader: wgpu::include_wgsl!("../shaders/shadow.wgsl"),
+                shader: wgsl("shadow", &[PLACE, include_str!("../shaders/shadow.wgsl")]),
                 layouts: &[&matrix_layout],
                 mesh: true,
                 cull: None,

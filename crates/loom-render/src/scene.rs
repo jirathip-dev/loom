@@ -1,12 +1,31 @@
 use crate::{MaterialId, MeshId};
 use glam::{Mat4, Vec3};
 
-/// One placed copy of a mesh, with a colour it is multiplied by.
+/// One placed copy of a mesh: a colour it is multiplied by, its sway and its blink.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Instance {
     pub place: Mat4,
     pub tint: [f32; 4],
+    pub wobble: f32,
+    pub sway: f32,
+    pub blink: f32,
+    pub pad: f32,
+}
+
+impl Instance {
+    /// A still copy with its eyes open.
+    #[must_use]
+    pub fn new(place: Mat4, tint: [f32; 4]) -> Self {
+        Self {
+            place,
+            tint,
+            wobble: 0.0,
+            sway: 0.0,
+            blink: 0.0,
+            pad: 0.0,
+        }
+    }
 }
 
 /// Where the scene is seen from and how it is projected.

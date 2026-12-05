@@ -12,9 +12,24 @@ pub const DEPTH: TextureFormat = TextureFormat::Depth32Float;
 const VERTEX_ATTRIBUTES: [VertexAttribute; 4] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm8x4,
 ];
-const INSTANCE_ATTRIBUTES: [VertexAttribute; 5] = wgpu::vertex_attr_array![
-    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
+const INSTANCE_ATTRIBUTES: [VertexAttribute; 6] = wgpu::vertex_attr_array![
+    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4,
 ];
+
+/// The vertex after an instance's blink and sway: `posed`, which every pass that draws the scene calls.
+pub const PLACE: &str = include_str!("shaders/shared/place.wgsl");
+
+/// The four stylised lighting terms as plain functions: wrap diffuse, the hemisphere's blend, the rim and the fuzz.
+pub const STYLE: &str = include_str!("shaders/shared/style.wgsl");
+
+/// A shader module from WGSL parts, joined in order.
+#[must_use]
+pub fn wgsl<'a>(label: &'a str, parts: &[&str]) -> ShaderModuleDescriptor<'a> {
+    ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(parts.join("\n").into()),
+    }
+}
 
 /// A render pipeline over the one vertex layout, or over none for a fullscreen triangle.
 pub struct Recipe<'a> {

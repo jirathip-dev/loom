@@ -30,3 +30,7 @@ print_stdout = "deny"
 print_stderr = "deny"
 allow_attributes_without_reason = "deny"
 let_underscore_must_use = "deny"
+
+[dev-dependencies]
+loom-core = { path = "../loom-core", version = "0.0.0" }
+loom-procgen = { path = "../loom-procgen", version = "0.0.0" }

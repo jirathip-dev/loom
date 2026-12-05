@@ -2,7 +2,7 @@ use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::recipe::{Recipe, pipeline};
 use loom_render::{
     Attach, Device, Eye, Frame, Gpu, GpuError, Instance, Light, Mat4, Material, Module, Scene,
-    Target, Tone, Vec3, Vertex, wgpu,
+    Stylised, Target, Tone, Vec3, Vertex, wgpu,
 };
 
 const SIZE: (u32, u32) = (320, 180);
@@ -25,6 +25,7 @@ fn two_draws(gpu: &mut Gpu) -> Scene {
         roughness: 0.8,
         fuzz: 0.4,
         fibre,
+        stylised: Stylised::default(),
     });
     let eye = Eye {
         view: look_at_mat4(Vec3::new(0.0, 1.0, 6.0), Vec3::ZERO, Vec3::Y),
@@ -35,10 +36,7 @@ fn two_draws(gpu: &mut Gpu) -> Scene {
         colour: [3.0; 3],
     };
     let mut scene = Scene::new(eye, light, [0.4, 0.6, 0.9], [0.1; 3]);
-    let at = |x| Instance {
-        place: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
-        tint: [1.0; 4],
-    };
+    let at = |x| Instance::new(Mat4::from_translation(Vec3::new(x, 0.0, 0.0)), [1.0; 4]);
     scene.draw(triangle, cloth, &[at(-1.0), at(1.0)]);
     scene.draw(triangle, cloth, &[at(0.0)]);
     scene

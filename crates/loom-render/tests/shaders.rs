@@ -1,3 +1,4 @@
+use loom_render::recipe::{PLACE, STYLE};
 use std::path::Path;
 use wgpu::naga;
 
@@ -10,7 +11,7 @@ fn every_shader_validates_without_a_gpu() {
         if path.extension().is_none_or(|ext| ext != "wgsl") {
             continue;
         }
-        let source = std::fs::read_to_string(&path).unwrap();
+        let source = [PLACE, STYLE, &std::fs::read_to_string(&path).unwrap()].join("\n");
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}: {}", path.display(), e.emit_to_string(&source)));
         naga::valid::Validator::new(

@@ -1,5 +1,5 @@
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
-use loom_render::{Eye, Gpu, Instance, Light, Mat4, Material, Scene, Vec3, Vertex};
+use loom_render::{Eye, Gpu, Instance, Light, Mat4, Material, Scene, Stylised, Vec3, Vertex};
 use std::f32::consts::PI;
 
 const SIZE: (u32, u32) = (1920, 1080);
@@ -96,6 +96,7 @@ fn render(gpu: &mut Gpu, sheen: [f32; 3]) -> Vec<u8> {
         roughness: 0.8,
         fuzz: 0.4,
         fibre,
+        stylised: Stylised::default(),
     });
     let floor = gpu.material(&Material {
         colour: [0.4, 0.4, 0.35],
@@ -103,16 +104,14 @@ fn render(gpu: &mut Gpu, sheen: [f32; 3]) -> Vec<u8> {
         roughness: 0.9,
         fuzz: 0.5,
         fibre,
+        stylised: Stylised::default(),
     });
     let light = Light {
         towards: Vec3::new(-1.0, 1.0, 0.3),
         colour: [3.0; 3],
     };
     let mut scene = Scene::new(eye(), light, SKY, [0.1, 0.1, 0.12]);
-    let at = |centre| Instance {
-        place: Mat4::from_translation(centre),
-        tint: [1.0; 4],
-    };
+    let at = |centre| Instance::new(Mat4::from_translation(centre), [1.0; 4]);
     scene.draw(ball, cloth, &[at(LEFT_BALL), at(RIGHT_BALL)]);
     scene.draw(ground, floor, &[at(Vec3::ZERO)]);
     let stats = gpu.render(&scene).unwrap();
@@ -201,6 +200,7 @@ fn lone_ball(gpu: &mut Gpu, towards: Vec3, light: [f32; 3], with_ball: bool) -> 
         roughness: 0.9,
         fuzz: 0.5,
         fibre,
+        stylised: Stylised::default(),
     });
     let (vertices, indices) = plane();
     let ground = gpu.mesh(&vertices, &indices);
@@ -213,10 +213,7 @@ fn lone_ball(gpu: &mut Gpu, towards: Vec3, light: [f32; 3], with_ball: bool) -> 
         SKY,
         [1.0; 3],
     );
-    let at = |centre| Instance {
-        place: Mat4::from_translation(centre),
-        tint: [1.0; 4],
-    };
+    let at = |centre| Instance::new(Mat4::from_translation(centre), [1.0; 4]);
     scene.draw(ground, felt, &[at(Vec3::ZERO)]);
     if with_ball {
         let (vertices, indices) = ball();

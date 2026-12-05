@@ -1,7 +1,7 @@
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{
-    Eye, Gpu, Instance, Light, Mat4, Material, MaterialId, MeshId, Module, Scene, Tone, Vec3,
-    Vertex,
+    Eye, Gpu, Instance, Light, Mat4, Material, MaterialId, MeshId, Module, Scene, Stylised, Tone,
+    Vec3, Vertex,
 };
 use std::f32::consts::PI;
 
@@ -52,14 +52,12 @@ fn matte(gpu: &mut Gpu, colour: [f32; 3]) -> MaterialId {
         roughness: 0.9,
         fuzz: 0.5,
         fibre,
+        stylised: Stylised::default(),
     })
 }
 
 fn once(at: Vec3) -> [Instance; 1] {
-    [Instance {
-        place: Mat4::from_translation(at),
-        tint: [1.0; 4],
-    }]
+    [Instance::new(Mat4::from_translation(at), [1.0; 4])]
 }
 
 fn draw(gpu: &mut Gpu, scene: &Scene, bloom: bool, plain: Option<&mut Tone>) -> Vec<u8> {

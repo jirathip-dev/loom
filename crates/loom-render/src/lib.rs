@@ -6,8 +6,10 @@
 
 mod device;
 mod gpu;
+mod material;
 pub mod recipe;
 mod scene;
+mod sdf;
 
 mod modules {
     pub mod ao;
@@ -27,11 +29,13 @@ pub use device::{
 };
 pub use glam::{Mat4, Vec3};
 pub use gpu::{DefaultModules, Gpu};
+pub use material::{Hemisphere, Material, Rim, Stylised, Triplanar};
 pub use modules::{
     ao::Ao, bloom::Bloom, exposure::Exposure, grade::Grade, lit::Lit, prepass::Prepass,
     shadow::Shadow, sky::Sky, tone::Tone,
 };
 pub use scene::{Eye, Instance, Light, Scene};
+pub use sdf::{SDF_SIGNATURE, SdfError, SdfModule};
 pub use wgpu;
 
 /// One corner of a mesh: the single vertex layout every mesh uses.
@@ -42,16 +46,6 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub colour: [u8; 4],
-}
-
-/// The one material model: a base colour, a cloth sheen and a fibre texture.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Material {
-    pub colour: [f32; 3],
-    pub sheen: [f32; 3],
-    pub roughness: f32,
-    pub fuzz: f32,
-    pub fibre: TextureId,
 }
 
 /// A mesh uploaded to one `Gpu`.

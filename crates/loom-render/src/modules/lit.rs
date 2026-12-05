@@ -1,4 +1,4 @@
-use crate::recipe::{Recipe, depth, entry, group, layout, pipeline, texture};
+use crate::recipe::{PLACE, Recipe, STYLE, depth, entry, group, layout, pipeline, texture, wgsl};
 use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
 use wgpu::{
     BindGroupLayout, BindingResource, BindingType, CompareFunction, Face, RenderPipeline, Sampler,
@@ -51,7 +51,7 @@ impl Lit {
             gpu,
             Recipe {
                 label: "lit",
-                shader: wgpu::include_wgsl!("../shaders/lit.wgsl"),
+                shader: wgsl("lit", &[PLACE, STYLE, include_str!("../shaders/lit.wgsl")]),
                 layouts: &[
                     device.scene_layout(),
                     device.material_layout(),
