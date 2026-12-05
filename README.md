@@ -1,10 +1,21 @@
 # loom
 
-A Rust engine for deterministic, headless-first simulation, built for fast work by people and agents alike.
-A game built on loom runs its whole world without a window, gets the same state hash from the same seed and
-input log on one platform and binary, and is tested by running it.
+A generic 3D engine in Rust: perspective cameras, meshes, streamed terrain, lighting, ambient occlusion and bloom.
 
 Status: early.
+
+## Goals
+
+- A generic, public 3D engine in its own repo, usable by any game.
+- Perspective cameras, meshes, streamed terrain, lighting, ambient occlusion and bloom.
+- Deterministic and headless-first: a game runs its whole world without a window, gets the same state hash
+  from the same seed and input log on one platform and binary, and is tested by running it.
+
+## Non-goals
+
+- It knows nothing about any character format: none appears in its code, history or names.
+- No game or app content.
+- The adapter from a character format to loom lives in a separate repo, not here.
 
 ## Crates
 
