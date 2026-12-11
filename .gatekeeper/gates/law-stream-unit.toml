@@ -1,0 +1,9 @@
+about = "Stream::unit maps every 64-bit RNG output to a finite float in [0, 1)"
+fix = "restore Stream::unit bit conversion so every u64 yields a finite f32 in [0.0, 1.0)"
+budget_secs = 120
+setup = ["rust"]
+paths = ["crates/loom-core/src/streams.rs", "crates/loom-core/src/kani_proofs.rs", "crates/loom-core/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-core --exact --harness kani_proofs::stream_unit_in_half_open_unit_interval"
+
+[law]
+holds = ["crates/loom-core/src/kani_proofs.rs"]

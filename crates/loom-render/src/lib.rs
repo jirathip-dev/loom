@@ -6,6 +6,8 @@
 
 mod device;
 mod gpu;
+#[cfg(kani)]
+mod kani_proofs;
 mod material;
 pub mod recipe;
 mod scene;

@@ -6,6 +6,8 @@
 
 mod canonical;
 mod ids;
+#[cfg(kani)]
+mod kani_proofs;
 mod log;
 mod registry;
 mod schedule;

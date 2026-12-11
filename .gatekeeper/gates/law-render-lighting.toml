@@ -1,0 +1,9 @@
+about = "stylised lighting terms (wrap diffuse, hemisphere blend, rim, fuzz) stay bounded and NaN-free for every f32 input"
+fix = "fix the lighting term clamping in crates/loom-render/src/material.rs so non-finite or out-of-range inputs cannot produce NaN or exceed bounds"
+budget_secs = 120
+setup = ["rust"]
+paths = ["crates/loom-render/src/material.rs", "crates/loom-render/src/kani_proofs.rs", "crates/loom-render/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-render --exact --harness kani_proofs::stylised_lighting_terms_bounded_and_nan_free"
+
+[law]
+holds = ["crates/loom-render/src/kani_proofs.rs"]

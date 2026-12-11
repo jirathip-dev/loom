@@ -1,5 +1,9 @@
+use crate::material::{finite_or_zero, finite_unit};
 use crate::{MaterialId, MeshId};
 use glam::{Mat4, Vec3};
+
+#[cfg(kani)]
+pub(crate) const BLINK_REACH: f32 = 0.25;
 
 /// One placed copy of a mesh: a colour it is multiplied by, its sway and its blink.
 #[repr(C)]
@@ -26,6 +30,35 @@ impl Instance {
             pad: 0.0,
         }
     }
+
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            place: self.place,
+            tint: self.tint.map(finite_or_zero),
+            wobble: finite_or_zero(self.wobble),
+            sway: finite_or_zero(self.sway),
+            blink: finite_unit(self.blink),
+            pad: 0.0,
+        }
+    }
+}
+
+#[cfg(kani)]
+pub(crate) fn posed_vertex(
+    at: Vec3,
+    normal: Vec3,
+    still: f32,
+    sin_wobble: f32,
+    instance: Instance,
+) -> Vec3 {
+    let clean = instance.sanitized();
+    let shut = at - normal * ((1.0 - finite_unit(still)) * BLINK_REACH * clean.blink);
+    let lift = shut.y.max(0.0);
+    shut + Vec3::new(
+        finite_or_zero(sin_wobble).clamp(-1.0, 1.0) * clean.sway * lift * lift,
+        0.0,
+        0.0,
+    )
 }
 
 /// Where the scene is seen from and how it is projected.
@@ -73,7 +106,7 @@ impl Scene {
         self.draws.push(Draw {
             mesh,
             material,
-            instances: at.to_vec(),
+            instances: at.iter().copied().map(Instance::sanitized).collect(),
         });
     }
 }

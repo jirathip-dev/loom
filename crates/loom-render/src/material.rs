@@ -62,25 +62,27 @@ impl Material {
         .iter()
         .filter(|(on, _)| *on)
         .fold(0, |terms, (_, bit)| terms | bit);
-        let [r, g, b] = self.colour;
-        let [sr, sg, sb] = self.sheen;
-        let [wr, wg, wb] = hemisphere.map_or([0.0; 3], |h| h.warm);
-        let [cr, cg, cb] = hemisphere.map_or([0.0; 3], |h| h.cool);
-        let ([rr, rg, rb], strength) = rim.map_or(([0.0; 3], 0.0), |r| (r.colour, r.strength));
-        let tiles = triplanar.map_or(0.0, |t| t.tiles);
+        let [r, g, b] = self.colour.map(finite_or_zero);
+        let [sr, sg, sb] = self.sheen.map(finite_or_zero);
+        let [wr, wg, wb] = hemisphere.map_or([0.0; 3], |h| h.warm).map(finite_or_zero);
+        let [cr, cg, cb] = hemisphere.map_or([0.0; 3], |h| h.cool).map(finite_or_zero);
+        let ([rr, rg, rb], strength) = rim.map_or(([0.0; 3], 0.0), |r| {
+            (r.colour.map(finite_or_zero), finite_non_neg(r.strength))
+        });
+        let tiles = triplanar.map_or(0.0, |t| finite_non_neg(t.tiles));
         let floats = [
             r,
             g,
             b,
-            self.roughness,
+            finite_unit(self.roughness),
             sr,
             sg,
             sb,
-            self.fuzz,
+            finite_unit(self.fuzz),
             wr,
             wg,
             wb,
-            wrap.unwrap_or(0.0),
+            wrap.map_or(0.0, finite_non_neg),
             cr,
             cg,
             cb,
@@ -97,4 +99,46 @@ impl Material {
         }
         words
     }
+}
+
+pub(crate) fn finite_or_zero(value: f32) -> f32 {
+    if value.is_finite() { value } else { 0.0 }
+}
+
+pub(crate) fn finite_non_neg(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
+pub(crate) fn finite_unit(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+#[cfg(kani)]
+pub(crate) fn wrap_diffuse(n_l: f32, wrap: f32) -> f32 {
+    let w = finite_non_neg(wrap);
+    ((finite_or_zero(n_l) + w) / (1.0 + w)).clamp(0.0, 1.0)
+}
+
+#[cfg(kani)]
+pub(crate) fn hemisphere_blend(n_y: f32) -> f32 {
+    0.5 + 0.5 * finite_or_zero(n_y).clamp(-1.0, 1.0)
+}
+
+#[cfg(kani)]
+pub(crate) fn rim_term(n_v: f32) -> f32 {
+    let base = (1.0 - finite_or_zero(n_v).max(0.0)).clamp(0.0, 1.0);
+    base * base * base.sqrt()
+}
+
+#[cfg(kani)]
+pub(crate) fn fuzzed_shade(fuzz: f32) -> f32 {
+    0.93 + 0.12 * finite_unit(fuzz)
 }

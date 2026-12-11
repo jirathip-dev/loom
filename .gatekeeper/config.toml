@@ -1,8 +1,23 @@
 packs = ["core", "rust"]
 integration = "staging"
 
+[cache]
+
+[scope]
+graphs = ["cargo"]
+ignore = ["docs/**", "**/*.md"]
+
+[docs]
+watch = [".cargo/config.toml", ".gatekeeper/config.toml"]
+
 [rust]
 unsafe_crates = ["loom-render"]
+
+[rust.exported]
+"crates/loom-*/src/**" = "public library engine API consumed by external games"
+
+[rust.machete-ignored]
+glam = "pins glam onto the libm feature across the workspace for cross-platform determinism"
 
 [legs.macos]
 platform = "macos"

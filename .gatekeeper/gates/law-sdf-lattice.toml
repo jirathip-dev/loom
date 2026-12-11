@@ -1,0 +1,9 @@
+about = "Bake::lattice contains [low, high], stays within MOST_SAMPLES, and refuses invalid inputs"
+fix = "fix Bake::lattice validation or padding so valid bakes contain [low, high] under MOST_SAMPLES"
+budget_secs = 120
+setup = ["rust"]
+paths = ["crates/loom-procgen/src/sdf.rs", "crates/loom-procgen/src/sdf/kani_proofs.rs", "crates/loom-procgen/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-procgen --exact --harness sdf::kani_proofs::bake_lattice_containment_and_budget"
+
+[law]
+holds = ["crates/loom-procgen/src/sdf/kani_proofs.rs"]

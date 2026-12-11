@@ -88,7 +88,3 @@ max_file_lines = 600
 
 [comments]
 policy = "strict"
-
-[docs]
-paths = ["docs/**/*.md", "README.md"]
-watch = [".cargo/config.toml", ".gatekeeper/config.toml"]

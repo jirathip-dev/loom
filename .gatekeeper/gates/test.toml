@@ -2,5 +2,5 @@ about = "every unit and integration test of the workspace, the render tests on l
 fix = "fix the failing test the log names; a render test fails here as on macOS"
 budget_secs = 240
 setup = ["rust"]
-paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "ci/lock", "ci/lavapipe"]
-run = "ci/lavapipe cargo test --workspace --locked"
+paths = ["crates/**", "xtask/**", "Cargo.toml", "Cargo.lock", "ci/lock", "ci/lavapipe"]
+run = "ci/lavapipe {tool:cargo-nextest} nextest run --workspace --locked"

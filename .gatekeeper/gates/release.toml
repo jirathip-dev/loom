@@ -1,0 +1,7 @@
+about = "release build and full workspace test suite on lavapipe (including SDF mesh-baker and terrain stress)"
+fix = "fix the failing release build or test the log names"
+budget_secs = 600
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/**", "xtask/**", "Cargo.toml", "Cargo.lock", "ci/lock", "ci/lavapipe"]
+run = "ci/lavapipe {tool:cargo-nextest} nextest run --workspace --release --locked"
