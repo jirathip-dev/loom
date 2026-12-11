@@ -1,0 +1,5 @@
+about = "every tracked TOML parses and every relative markdown link resolves (ci/docs)"
+fix = "fix the invalid TOML or broken markdown link ci/docs names"
+budget_secs = 60
+paths = ["**/*.toml", "**/*.md", "ci/docs", ".gatekeeper/gates/docs.toml"]
+run = "bash ci/docs"
