@@ -26,8 +26,8 @@ mod modules {
 }
 
 pub use device::{
-    Attach, CASCADES, Device, Extent, Frame, Load, Module, Pass, Recorded, SceneUniform, Target,
-    TargetSpec,
+    Attach, CASCADES, Device, Extent, Frame, FrameTarget, Load, Module, Pass, Recorded,
+    SceneUniform, Target, TargetSpec,
 };
 pub use glam::{Mat4, Vec3};
 pub use gpu::{DefaultModules, Gpu};

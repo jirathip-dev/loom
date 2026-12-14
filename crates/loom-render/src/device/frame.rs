@@ -83,6 +83,13 @@ pub struct Frame<'d> {
     log: Vec<Recorded>,
 }
 
+/// The frame's encoder and its last image, lent to a module that begins its own passes after tone mapping.
+pub struct FrameTarget<'f> {
+    pub encoder: &'f mut wgpu::CommandEncoder,
+    pub view: &'f wgpu::TextureView,
+    pub format: wgpu::TextureFormat,
+}
+
 /// A render pass that counts its draws into the frame's log; every other call goes to wgpu.
 pub struct Pass<'f> {
     inner: wgpu::RenderPass<'f>,
@@ -259,6 +266,20 @@ impl Frame<'_> {
             draws: &self.draws,
             instances: &self.instances,
             log: &mut self.log,
+        }
+    }
+
+    /// Lends the encoder and the output's view this frame: the window's image on a window.
+    pub fn output(&mut self) -> FrameTarget<'_> {
+        let output = self.device.output;
+        let view = match &self.shown {
+            Some((_, view)) => view,
+            None => self.device.targets.view(output),
+        };
+        FrameTarget {
+            encoder: &mut self.encoder,
+            view,
+            format: self.device.targets.spec(output).format,
         }
     }
 

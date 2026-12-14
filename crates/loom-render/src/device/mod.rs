@@ -3,7 +3,7 @@ mod surface;
 mod targets;
 mod uniform;
 
-pub use frame::{Attach, Frame, Load, Module, Pass, Recorded};
+pub use frame::{Attach, Frame, FrameTarget, Load, Module, Pass, Recorded};
 pub use targets::{Extent, Target, TargetSpec};
 pub use uniform::{CASCADES, SceneUniform};
 

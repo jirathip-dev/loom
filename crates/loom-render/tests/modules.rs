@@ -1,3 +1,5 @@
+mod stage;
+
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::recipe::{Recipe, pipeline};
 use loom_render::{
@@ -234,4 +236,142 @@ fn a_miswired_module_fails_with_no_gpu() {
     let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
     miswired.record(&mut frame);
     frame.submit().unwrap();
+}
+
+const MAGENTA: [u8; 3] = [255, 0, 255];
+
+struct Overlay {
+    pipeline: wgpu::RenderPipeline,
+}
+
+impl Overlay {
+    fn new(device: &Device) -> Self {
+        let pipeline = pipeline(
+            device.wgpu(),
+            Recipe {
+                label: "overlay",
+                shader: wgpu::ShaderModuleDescriptor {
+                    label: Some("overlay"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+                            let corners = array(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
+                            return vec4<f32>(corners[i] * 0.5 - 0.25, 0.0, 1.0);
+                        }
+                        @fragment fn fs_main() -> @location(0) vec4<f32> {
+                            return vec4<f32>(1.0, 0.0, 1.0, 1.0);
+                        }"
+                        .into(),
+                    ),
+                },
+                layouts: &[],
+                mesh: false,
+                cull: None,
+                target: Some(device.format(device.output())),
+                blend: None,
+                depth: None,
+            },
+        );
+        Self { pipeline }
+    }
+}
+
+impl Module for Overlay {
+    fn record(&mut self, frame: &mut Frame<'_>) {
+        let target = frame.output();
+        let mut pass = target
+            .encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("overlay"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target.view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            })
+            .forget_lifetime();
+        pass.set_pipeline(&self.pipeline);
+        pass.draw(0..6, 0..1);
+    }
+}
+
+fn green_ball(gpu: &mut Gpu) -> Scene {
+    let light = Light {
+        towards: Vec3::new(0.3, 1.0, 0.5).normalize(),
+        colour: [3.0; 3],
+    };
+    let eye = stage::eye(Vec3::Z * 4.0, Vec3::ZERO, SIZE);
+    let mut scene = Scene::new(eye, light, [0.2, 0.3, 0.5], [0.3; 3]);
+    let (vertices, indices) = stage::ball(1.0);
+    let mesh = gpu.mesh(&vertices, &indices);
+    let fibre = gpu.texture(&[128, 128, 255, 255], (1, 1));
+    let material = gpu.material(&Material {
+        colour: [0.2, 0.8, 0.2],
+        sheen: [0.0; 3],
+        roughness: 0.6,
+        fuzz: 0.0,
+        fibre,
+        stylised: loom_render::Stylised::default(),
+    });
+    scene.draw(mesh, material, &[Instance::new(Mat4::IDENTITY, [1.0; 4])]);
+    scene
+}
+
+fn shot(gpu: &mut Gpu, scene: &Scene, overlay: Option<&mut Overlay>) -> Vec<u8> {
+    let mut frame = gpu.device.frame(scene).unwrap().unwrap();
+    gpu.modules.record(&mut frame);
+    if let Some(overlay) = overlay {
+        overlay.record(&mut frame);
+    }
+    frame.submit().unwrap();
+    gpu.pixels().unwrap()
+}
+
+fn at(image: &[u8], x: usize, y: usize) -> [u8; 3] {
+    let i = (y * 320 + x) * 4;
+    [image[i], image[i + 1], image[i + 2]]
+}
+
+#[test]
+fn a_module_draws_its_own_pass_over_the_tone_mapped_scene() {
+    let Some(mut gpu) = stage::gpu(SIZE) else {
+        return;
+    };
+    let scene = green_ball(&mut gpu);
+    let mut overlay = Overlay::new(&gpu.device);
+    let plain = shot(&mut gpu, &scene, None);
+    let topped = shot(&mut gpu, &scene, Some(&mut overlay));
+    assert_ne!(at(&plain, 160, 90), MAGENTA, "the ball is under the quad");
+    assert_ne!(at(&plain, 160, 90), at(&plain, 10, 10), "the ball is drawn");
+    for (x, y) in [(160, 90), (125, 70), (195, 110)] {
+        assert_eq!(at(&topped, x, y), MAGENTA, "({x}, {y}) under the quad");
+    }
+    for (x, y) in [(10, 10), (160, 40), (100, 90), (220, 90)] {
+        assert_eq!(
+            at(&topped, x, y),
+            at(&plain, x, y),
+            "({x}, {y}) off the quad"
+        );
+    }
+}
+
+#[test]
+fn a_module_pass_on_the_output_leaves_the_recorded_passes_alone() {
+    let mut gpu = Gpu::recording(SIZE).unwrap();
+    let scene = green_ball(&mut gpu);
+    let mut overlay = Overlay::new(&gpu.device);
+    gpu.render(&scene).unwrap();
+    let before = gpu.device.recorded().to_vec();
+    let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
+    gpu.modules.record(&mut frame);
+    overlay.record(&mut frame);
+    frame.submit().unwrap();
+    assert_eq!(gpu.device.recorded(), before);
 }

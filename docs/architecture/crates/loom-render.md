@@ -164,6 +164,10 @@ gpu.modules.tone.record(&mut frame);
 frame.submit()?;
 ```
 
+A module that begins its own passes, an overlay drawn last into the output after `tone`, takes
+`frame.output()`: the frame's encoder, the output's view (the window's image on a window) and its format. Its
+passes are not in `recorded()`.
+
 `Gpu::offscreen` and `pixels` render to an image with no window, for tests and for a caller's screenshots.
 `Gpu::recording` is the same code on `wgpu`'s noop backend (decision 004): no GPU, every pipeline, bind group
 and pass still validated, and `device.recorded()` the last frame's passes, their targets and draw counts in
