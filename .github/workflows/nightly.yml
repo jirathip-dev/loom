@@ -1,9 +1,11 @@
 name: nightly
 on:
-  schedule:
-    - cron: "0 18 * * *"
   workflow_dispatch:
     inputs:
+      runner:
+        description: "The Linux leg's runner label"
+        type: string
+        default: ubuntu-latest
       red:
         description: "Fail the run on purpose, to check that it opens the issue"
         type: boolean
@@ -12,12 +14,10 @@ permissions:
   contents: read
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'schedule' && 'staging' || github.ref }}
       - shell: bash
         run: |
           rust=$(tr -d '\r' < mise.toml | sed -n 's/^rust = "\(.*\)"$/\1/p')
@@ -38,8 +38,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'schedule' && 'staging' || github.ref }}
       - shell: bash
         run: |
           rust=$(tr -d '\r' < mise.toml | sed -n 's/^rust = "\(.*\)"$/\1/p')

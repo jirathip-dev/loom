@@ -1,4 +1,4 @@
-frozen = [".github/workflows/ci.yml", "docs/DECISIONS.md", "docs/architecture/crates.md"]
+frozen = ["docs/DECISIONS.md", "docs/architecture/crates.md"]
 generated = ["Cargo.lock"]
 generate = "ci/lock"
 
@@ -42,8 +42,8 @@ reason = "loom-render knows no procgen: only a game, or a test, names both"
 
 [[ban]]
 pattern = "cargo "
-paths = [".github/workflows/ci.yml"]
-reason = "a gate is a file in .gatekeeper/gates/; ci.yml only calls gatekeeper"
+paths = [".github/workflows/**"]
+reason = "a gate is a file in .gatekeeper/gates/; a workflow only calls gatekeeper"
 
 [[ban]]
 pattern = "self-hosted"

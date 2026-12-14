@@ -1,0 +1,53 @@
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag to check and release"
+        type: string
+        required: true
+      runner:
+        description: "The check job's runner label"
+        type: string
+        default: ubuntu-latest
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - shell: bash
+        run: |
+          rust=$(tr -d '\r' < mise.toml | sed -n 's/^rust = "\(.*\)"$/\1/p')
+          rustup toolchain install "$rust" --profile minimal --component rustfmt
+          rustup default "$rust"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/gatekeeper
+          key: ${{ runner.os }}-gatekeeper-${{ hashFiles('.gatekeeper/config.toml') }}
+      - run: ./.gatekeeper/run check --ci
+        env:
+          DROVER_PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "release $TAG exists: left as is"
+          else
+            gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes
+          fi

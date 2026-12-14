@@ -9,8 +9,9 @@ the reverse.
 `cargo xtask check` runs `./.gatekeeper/run check`, the same command CI runs; it passes its arguments on
 (`cargo xtask check --gate rust/clippy`). Run it before every push.
 
-- A gate of our own is one file in `.gatekeeper/gates/`. `.github/workflows/ci.yml` only calls gatekeeper.
-- gatekeeper's pin (`.gatekeeper/config.toml`, `.gatekeeper/run`, the `uses:` line) changes only through
+- A gate of our own is one file in `.gatekeeper/gates/`. `.github/workflows/` holds only `nightly.yml` and
+  `release.yml`: dispatched by drover on the GitHub mirror, no push, PR or cron trigger, each calling gatekeeper.
+- gatekeeper's pin (`.gatekeeper/config.toml`, `.gatekeeper/run`) changes only through
   `./.gatekeeper/run pin <version>`.
 - `.drover/arch.toml` holds the frozen files, the one-file-an-entry folders, the bans and the file size limit.
 
