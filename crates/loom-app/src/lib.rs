@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 
 mod actions;
+mod camera;
 mod pacer;
 mod pad;
 mod run;
 
 pub use actions::{Actions, Axis, Bind, Binds, Input, PadAxis, PadButton, Source};
+pub use camera::{CameraRig, RigActions};
 pub use loom_render::Gpu;
 pub use pacer::Pacer;
 pub use run::run;

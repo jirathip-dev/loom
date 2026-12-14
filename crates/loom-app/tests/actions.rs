@@ -1,3 +1,5 @@
+mod camera;
+
 use loom_app::{
     Actions, Axis, Bind, Binds, Input, KeyCode, MouseButton, PadAxis, PadButton, Source,
 };

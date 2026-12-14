@@ -1,0 +1,9 @@
+about = "camera zoom clamps monotonically into [0.0, 1.0] and tilt stays finite within [35 deg, 70 deg] with exact endpoints"
+fix = "fix zoom or tilt clamping in crates/loom-app/src/camera.rs"
+budget_secs = 300
+setup = ["rust"]
+paths = ["crates/loom-app/src/camera.rs", "crates/loom-app/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-app --exact --harness camera::proofs::camera_zoom_and_tilt_bounds"
+
+[law]
+holds = ["crates/loom-app/src/camera.rs"]

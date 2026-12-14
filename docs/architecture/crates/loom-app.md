@@ -3,9 +3,9 @@
 The window and its event loop through `winit`, the pacer that turns real time into simulation ticks, and an
 input layer that turns keys, mouse and gamepad into the caller's own actions. It knows no game type; the tick
 rate is handed in. Gamepads are read through `gilrs` on macOS and Windows; on Linux the layer builds with no
-device behind it, so CI needs no system package.
+device behind it, so CI needs no system package. It carries a strategy camera rig steered by those actions.
 
-May use: `winit`, `gilrs`, `loom-render`. Never: any type of a game; the tick length is handed in.
+May use: `winit`, `gilrs`, `glam`, `loom-render`. Never: any type of a game; the tick length is handed in.
 
 ## Shapes
 
@@ -31,6 +31,18 @@ impl<A: Copy + Ord> Actions<A> {
     pub fn pressed(&self, action: A) -> bool;
 }
 
+pub struct CameraRig { pub focus: Vec2, pub yaw: f32, pub zoom: f32 }
+pub struct RigActions<A> { pub pan_x: A, pub pan_y: A, pub turn: A, pub zoom: A }
+impl CameraRig {
+    pub fn pan(&mut self, by: Vec2, size: Vec2);
+    pub fn turn(&mut self, by: f32);
+    pub fn zoom(&mut self, by: f32);
+    pub fn tilt(&self) -> f32;
+    pub fn distance(&self) -> f32;
+    pub fn eye(&self, height: f32, aspect: f32) -> Eye;
+    pub fn drive<A: Copy + Ord>(&mut self, actions: &Actions<A>, steer: &RigActions<A>, dt: f32, size: Vec2);
+}
+
 impl Pacer {
     pub fn new(ticks_per_second: u32) -> Self;
     pub fn add(&mut self, dt: f32, speed: u32) -> u32;
@@ -46,6 +58,12 @@ impl Pacer {
 - `Pacer::add` returns the whole ticks now due, at most 8 a frame; time beyond that is dropped, so a slow
   frame slows the simulation and never freezes it. `alpha` is how far the clock is into the next tick, 0 to 1,
   for drawing between two ticks.
+- `CameraRig` looks down at `focus` on the ground from `yaw`. `zoom` runs 0 (close up) to 1 (the overview):
+  tilt goes from 35 to 70 degrees and the distance from 6 to 360 m with it. `yaw` is free. `pan` is relative
+  to the screen and keeps `focus` inside a map `size` metres across. The rig names no terrain: the caller hands
+  in the map's size and the ground's height at the focus (`Terrain::size`, `Terrain::height`). `drive` steers
+  it from the caller's own actions, so keys, the mouse and a pad steer it alike; Kani proves the tilt and
+  pan bounds (`law-camera-bounds`, `law-camera-pan`).
 
 ## The loop
 
