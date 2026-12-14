@@ -178,6 +178,29 @@ cover 0 to 8, 8 to 30 and 30 to 120 metres along the eye's frustum; ambient occl
 light, the shadows only the direct light. On a window, `device.frame` is `None` while the surface is lost or
 covered, and `render` skips that frame; `pixels` reads offscreen images only.
 
+## Streaming
+
+```rust
+pub struct Tile<L> { pub x: i16, pub z: i16, pub lod: L }
+pub struct Bands<L> { pub tile: f32, pub tiles: (i16, i16), pub bands: Vec<(f32, L)> }
+impl<L, B, T> Streamer<L, B, T> {
+    pub fn new(bands: Bands<L>, build: impl Fn(Tile<L>) -> B + Send + Sync + 'static) -> Self;
+    pub fn update(&mut self, eye: Vec3, made: impl FnMut(B) -> T, gone: impl FnMut(T));
+    pub fn settle(&mut self, made: impl FnMut(B) -> T);
+    pub fn drawn(&self) -> impl Iterator<Item = (Tile<L>, &T)>;
+    pub fn pending(&self) -> usize;
+}
+```
+
+A game-blind streamer of grid tiles around the eye, render-side only: a game's simulation never sees it. Each
+tile within a band's distance of the eye (tile centre, x and z) gets the first band's level; past the last band
+it is dropped (`gone`, where a game frees its meshes). `build` runs on worker threads, so it must be a pure
+function of the tile: a game passes `Terrain::chunk`, whose bytes are the same on any thread. `update` takes the
+tiles built since the last frame (`made`, where a game uploads them) and never waits; every cell's coarsest level
+is asked for first, and `drawn` gives a cell's own level once built, else its coarsest. `settle` waits for every
+tile asked for, as a loading screen does. `tests/stream/mod.rs` (in the `modules` binary) holds the loading, dropping, byte-identical builds and
+the coarsest fallback.
+
 ## Tests
 
 `tests/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets

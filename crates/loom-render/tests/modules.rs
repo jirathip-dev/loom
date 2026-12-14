@@ -1,4 +1,5 @@
 mod stage;
+mod stream;
 
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::recipe::{Recipe, pipeline};

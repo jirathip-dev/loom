@@ -12,6 +12,7 @@ mod material;
 pub mod recipe;
 mod scene;
 mod sdf;
+mod stream;
 
 mod modules {
     pub mod ao;
@@ -38,6 +39,7 @@ pub use modules::{
 };
 pub use scene::{Eye, Instance, Light, Scene};
 pub use sdf::{SDF_SIGNATURE, SdfError, SdfModule};
+pub use stream::{Bands, Streamer, Tile};
 pub use wgpu;
 
 /// One corner of a mesh: the single vertex layout every mesh uses.
