@@ -74,6 +74,16 @@ impl SdfModule {
 }
 pub struct Eye { pub view: Mat4, pub proj: Mat4 }
 
+pub struct Ray { pub from: Vec3, pub along: Vec3 }
+impl Ray {
+    pub fn from_screen(eye: &Eye, point: Vec2, size: Vec2) -> Option<Self>;
+    pub fn at(self, t: f32) -> Vec3;
+}
+pub struct Bounds { pub min: Vec3, pub max: Vec3 }
+pub struct Pickable { pub id: u64, pub place: Mat4, pub bounds: Bounds, pub pickable: bool }
+pub enum Hit { Ground(Vec3), Instance { id: u64, at: Vec3 } }
+pub fn pick(ray: Ray, reach: f32, height: impl Fn(Vec2) -> Option<f32>, things: &[Pickable]) -> Option<Hit>;
+
 pub struct Scene { /* eye, light, sky, ambient, the draws */ }
 impl Scene {
     pub fn new(eye: Eye, light: Light, sky: [f32; 3], ambient: [f32; 3]) -> Self;
@@ -182,6 +192,15 @@ A fibre texture's rgb is a tangent-space normal and its alpha the fibre's shade.
 cover 0 to 8, 8 to 30 and 30 to 120 metres along the eye's frustum; ambient occlusion darkens only the ambient
 light, the shadows only the direct light. On a window, `device.frame` is `None` while the surface is lost or
 covered, and `render` skips that frame; `pixels` reads offscreen images only.
+
+## Picking
+
+Picking runs on the CPU, with no GPU. `Ray::from_screen` turns a pixel, counted from the top left, into a world
+ray through the eye's near and far planes. `pick` returns the nearest hit within `reach` metres: the ground,
+which the caller gives as a height at a point (`None` off the map; a game passes its terrain's), or the id of
+a `Pickable`, its mesh's bounds box placed by `place`. A thing with `pickable` false lets the ray through. Each
+thing costs one box test. The ground is sampled every 25 cm along the ray, up to the reach or the nearest box,
+then refined 20 times, so a few hundred things stay well under a millisecond a pick.
 
 ## Streaming
 
