@@ -9,13 +9,25 @@ pub use actions::{Actions, Axis, Bind, Binds, Input, PadAxis, PadButton, Source}
 pub use loom_render::Gpu;
 pub use pacer::Pacer;
 pub use run::run;
-pub use winit::event::MouseButton;
+pub use winit::event::{MouseButton, WindowEvent};
 pub use winit::keyboard::KeyCode;
+pub use winit::window::Window;
 
 /// A game's side of the loop: one call a displayed frame.
 pub trait App {
     type Action: Copy + Ord;
     fn frame(&mut self, turn: &Turn<Self::Action>, gpu: &mut Gpu) -> Next;
+
+    fn window_event(&mut self, _window: &Window, _event: &WindowEvent) -> Handled {
+        Handled::No
+    }
+}
+
+/// Whether the app took a window event for itself, keeping it from the actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handled {
+    Yes,
+    No,
 }
 
 /// What one frame hands the app: the actions, the seconds since the last frame and the window's size.

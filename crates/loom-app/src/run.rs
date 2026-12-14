@@ -1,5 +1,5 @@
 use crate::pad::Pads;
-use crate::{Actions, App, Binds, Gpu, Input, Next, Turn, WindowSpec};
+use crate::{Actions, App, Binds, Gpu, Handled, Input, Next, Turn, WindowSpec};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
@@ -88,33 +88,39 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> Runner<G, S> {
     }
 }
 
+fn fold<A: Copy + Ord>(
+    actions: &mut Actions<A>,
+    cursor: &mut Option<PhysicalPosition<f32>>,
+    handled: Handled,
+    event: &WindowEvent,
+) {
+    if handled == Handled::Yes {
+        return;
+    }
+    let input = match event {
+        WindowEvent::KeyboardInput { event, .. } => match event.physical_key {
+            PhysicalKey::Code(key) => Input::Key(key, event.state.is_pressed()),
+            PhysicalKey::Unidentified(_) => return,
+        },
+        WindowEvent::MouseInput { state, button, .. } => Input::Mouse(*button, state.is_pressed()),
+        WindowEvent::MouseWheel { delta, .. } => Input::Wheel(match delta {
+            MouseScrollDelta::LineDelta(_, lines) => *lines,
+            MouseScrollDelta::PixelDelta(at) => at.cast::<f32>().y / PIXELS_A_LINE,
+        }),
+        WindowEvent::CursorMoved { position, .. } => {
+            let at = position.cast::<f32>();
+            let from = cursor.replace(at).unwrap_or(at);
+            Input::Moved(at.x - from.x, at.y - from.y)
+        }
+        _ => return,
+    };
+    actions.feed(input);
+}
+
 impl<G: App> Live<G> {
     fn shown(&self) -> bool {
         let size = self.window.inner_size();
         !self.occluded && size.width > 0 && size.height > 0
-    }
-
-    fn input(&mut self, event: &WindowEvent) {
-        let input = match event {
-            WindowEvent::KeyboardInput { event, .. } => match event.physical_key {
-                PhysicalKey::Code(key) => Input::Key(key, event.state.is_pressed()),
-                PhysicalKey::Unidentified(_) => return,
-            },
-            WindowEvent::MouseInput { state, button, .. } => {
-                Input::Mouse(*button, state.is_pressed())
-            }
-            WindowEvent::MouseWheel { delta, .. } => Input::Wheel(match delta {
-                MouseScrollDelta::LineDelta(_, lines) => *lines,
-                MouseScrollDelta::PixelDelta(at) => at.cast::<f32>().y / PIXELS_A_LINE,
-            }),
-            WindowEvent::CursorMoved { position, .. } => {
-                let at = position.cast::<f32>();
-                let from = self.cursor.replace(at).unwrap_or(at);
-                Input::Moved(at.x - from.x, at.y - from.y)
-            }
-            _ => return,
-        };
-        self.actions.feed(input);
     }
 
     fn frame(&mut self, pads: &mut Pads) -> Next {
@@ -144,6 +150,7 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> ApplicationHandler for Runner<G, S> {
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(live) = &mut self.live else { return };
         let was_shown = live.shown();
+        let handled = live.app.window_event(&live.window, &event);
         match event {
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::Resized(size) => live.gpu.resize((size.width, size.height)),
@@ -153,7 +160,7 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> ApplicationHandler for Runner<G, S> {
                     events.exit();
                 }
             }
-            other => live.input(&other),
+            other => fold(&mut live.actions, &mut live.cursor, handled, &other),
         }
         if !was_shown && live.shown() {
             live.last = Instant::now();
@@ -166,5 +173,36 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> ApplicationHandler for Runner<G, S> {
         {
             live.window.request_redraw();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fold;
+    use crate::{Actions, Bind, Binds, Handled, MouseButton, Source};
+    use winit::event::{DeviceId, ElementState, WindowEvent};
+
+    fn clicked(handled: Handled) -> bool {
+        let mut actions = Actions::new(Binds(vec![(
+            0_u8,
+            Bind {
+                from: Source::Mouse(MouseButton::Left),
+                scale: 1.0,
+            },
+        )]));
+        let click = WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state: ElementState::Pressed,
+            button: MouseButton::Left,
+        };
+        fold(&mut actions, &mut None, handled, &click);
+        actions.step();
+        actions.pressed(0)
+    }
+
+    #[test]
+    fn an_event_the_app_handled_drives_no_action() {
+        assert!(!clicked(Handled::Yes));
+        assert!(clicked(Handled::No));
     }
 }
