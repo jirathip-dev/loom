@@ -1,6 +1,7 @@
 frozen = ["docs/DECISIONS.md", "docs/architecture/crates.md"]
-generated = ["Cargo.lock"]
-generate = "ci/lock"
+generated = ["Cargo.lock", "crates/loom-render/src/modules.rs"]
+generate = "ci/gen"
+shared = [".drover/arch.toml"]
 
 [[collect]]
 dir = ".gatekeeper/gates"
@@ -85,6 +86,10 @@ may_use = ["render-device"]
 [[size]]
 paths = ["crates/*/src/**/*.rs", "xtask/src/**/*.rs"]
 max_file_lines = 600
+
+[[size]]
+paths = [".drover/arch.toml"]
+max_file_lines = 120
 
 [comments]
 policy = "strict"

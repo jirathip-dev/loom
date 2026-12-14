@@ -123,6 +123,11 @@ holds a dead texture. `recipe` holds the pipeline and bind group helpers a modul
 re-exported so a game's own module builds against our version. A module names no other module: they meet only
 through the targets handed to `new` (`.drover/arch.toml`).
 
+`src/modules/<stem>.rs` defines `pub struct <Stem>` (the stem in UpperCamelCase). `src/modules.rs` lists the
+modules and is written by `ci/gen` from that folder, never by hand: a new module is its file plus a run of
+`ci/gen`, and `lib.rs` is not touched. A conflict in `modules.rs` is fixed by running `ci/gen` again
+(`../hotspots-2026-12-14/`).
+
 Built, in the default list's order (`DefaultModules`, the list `render` records):
 
 | Module | Reads | Makes | Records |

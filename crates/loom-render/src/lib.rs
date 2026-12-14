@@ -9,37 +9,20 @@ mod gpu;
 #[cfg(kani)]
 mod kani_proofs;
 mod material;
+mod modules;
 pub mod recipe;
 mod scene;
 mod sdf;
 mod stream;
 
-mod modules {
-    pub mod ao;
-    pub mod bloom;
-    pub mod exposure;
-    pub mod grade;
-    pub mod lit;
-    pub mod prepass;
-    pub mod shadow;
-    pub mod sky;
-    pub mod tone;
-}
-
-pub use device::{
-    Attach, CASCADES, Device, Extent, Frame, FrameTarget, Load, Module, Pass, Recorded,
-    SceneUniform, Target, TargetSpec,
-};
+pub use device::*;
 pub use glam::{Mat4, Vec3};
-pub use gpu::{DefaultModules, Gpu};
-pub use material::{Hemisphere, Material, Rim, Stylised, Triplanar};
-pub use modules::{
-    ao::Ao, bloom::Bloom, exposure::Exposure, grade::Grade, lit::Lit, prepass::Prepass,
-    shadow::Shadow, sky::Sky, tone::Tone,
-};
-pub use scene::{Eye, Instance, Light, Scene};
-pub use sdf::{SDF_SIGNATURE, SdfError, SdfModule};
-pub use stream::{Bands, Streamer, Tile};
+pub use gpu::*;
+pub use material::*;
+pub use modules::*;
+pub use scene::*;
+pub use sdf::*;
+pub use stream::*;
 pub use wgpu;
 
 /// One corner of a mesh: the single vertex layout every mesh uses.
