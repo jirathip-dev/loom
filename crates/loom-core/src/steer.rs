@@ -1,4 +1,9 @@
+mod neighbors;
+#[cfg(test)]
+mod tests;
+
 use glam::Vec2;
+use neighbors::Member;
 use serde::{Deserialize, Serialize};
 
 /// One moving agent in the local crowd steering solver.
@@ -53,23 +58,30 @@ pub fn step_crowd(
 ) -> Vec<(Vec2, Vec2)> {
     let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
     let blend = (params.blend_rate.max(0.0) * dt).clamp(0.0, 1.0);
-    agents
-        .iter()
-        .enumerate()
-        .map(|(idx, agent)| {
-            let desired = desired_velocity(*agent, agents, idx, obstacles, params);
-            let vel = agent.vel.lerp(desired, blend);
-            let speed = vel.length();
-            let max_speed = usable_speed(agent.max_speed);
-            let capped = if speed > max_speed && speed > f32::EPSILON {
-                vel * (max_speed / speed)
-            } else {
-                vel
-            };
-            let next_pos = resolve_overlaps(agent.pos + capped * dt, *agent, obstacles);
-            (next_pos, capped)
-        })
-        .collect()
+    neighbors::solve(agents, params.separation_radius, |member, nearby| {
+        advance(member, nearby, obstacles, params, dt, blend)
+    })
+}
+
+fn advance(
+    (idx, agent): Member<'_>,
+    nearby: &[Member<'_>],
+    obstacles: &[Obstacle],
+    params: SteerParams,
+    dt: f32,
+    blend: f32,
+) -> (Vec2, Vec2) {
+    let desired = desired_velocity(*agent, nearby, idx, obstacles, params);
+    let vel = agent.vel.lerp(desired, blend);
+    let speed = vel.length();
+    let max_speed = usable_speed(agent.max_speed);
+    let capped = if speed > max_speed && speed > f32::EPSILON {
+        vel * (max_speed / speed)
+    } else {
+        vel
+    };
+    let next_pos = resolve_overlaps(agent.pos + capped * dt, *agent, obstacles);
+    (next_pos, capped)
 }
 
 fn usable_speed(max_speed: f32) -> f32 {
@@ -82,7 +94,7 @@ fn usable_speed(max_speed: f32) -> f32 {
 
 fn desired_velocity(
     agent: SteerAgent,
-    others: &[SteerAgent],
+    others: &[Member<'_>],
     self_index: usize,
     obstacles: &[Obstacle],
     params: SteerParams,
@@ -113,13 +125,13 @@ fn desired_velocity(
 
 fn separation_push(
     agent: SteerAgent,
-    others: &[SteerAgent],
+    others: &[Member<'_>],
     self_index: usize,
     params: SteerParams,
     max_speed: f32,
 ) -> Vec2 {
     let mut push = Vec2::ZERO;
-    for (other_idx, other) in others.iter().enumerate() {
+    for &(other_idx, other) in others {
         if other_idx == self_index {
             continue;
         }

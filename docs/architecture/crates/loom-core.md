@@ -44,6 +44,17 @@ other; where obstacles overlap, the push out of one can land in another. Speed i
 `max_speed` that is not positive and finite counts as 0. A `dt` that is not positive and finite moves no
 agent along its velocity, though one inside an obstacle is still pushed out.
 
+For 128 or more agents, the solver bins positions in a square grid each step. Each cell is slightly wider
+than the longest possible separation reach to allow for floating point rounding. A cell and its eight
+neighbors supply candidates in original slice order, preserving the order of additions and overlap
+tie-breaks. Small crowds, non-finite inputs to the grid, tiny or overflowing reach and coordinates outside
+the index range use a full scan. Dense clusters can still require quadratic work. Obstacles are scanned
+separately for each agent.
+
+Run `cargo run --locked -p loom-core --example crowd_timing` for a local
+CPU measurement. It times a single step including grid construction on a 100-column lattice spaced 1.5
+units apart with no obstacles. The timing excludes rendering and all other simulation work.
+
 ## Transport: `transport`
 
 `TransportNetwork` is nodes at points and directed links of a `LinkKind` with a speed factor.
