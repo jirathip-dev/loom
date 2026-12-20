@@ -6,10 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+autotests = false
 
 [dependencies]
 bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"] }
-glam = { version = "0.33.12", default-features = false, features = ["std", "libm"] }
+glam = { version = "0.33.12", default-features = false, features = ["std", "libm", "serde"] }
 rand_pcg = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.149"
@@ -18,8 +19,10 @@ xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 [lints]
 workspace = true
 
+[[test]]
+name = "core"
+path = "tests/core/main.rs"
+
 [dev-dependencies]
 serde_json = "1.0.149"
 
-[package.metadata.cargo-machete]
-ignored = ["glam"]
