@@ -1,0 +1,22 @@
+[package]
+name = "loom-ui"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+dev = ["dep:egui", "dep:egui-wgpu"]
+
+[dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
+glyphon = "0.12.0"
+loom-render = { path = "../loom-render", version = "0.0.0" }
+taffy = { version = "0.17.0", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "content_size"] }
+egui = { version = "0.38.1", default-features = false, optional = true }
+egui-wgpu = { version = "0.38.1", default-features = false, optional = true }
+
+[lints]
+workspace = true

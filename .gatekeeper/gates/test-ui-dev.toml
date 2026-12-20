@@ -1,0 +1,6 @@
+about = "loom-ui's tests with its dev feature on: the egui overlay builds, runs, records and hides"
+fix = "fix the failing test the log names in crates/loom-ui; the dev overlay is src/dev.rs"
+budget_secs = 180
+setup = ["rust"]
+paths = ["crates/loom-ui/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock", "ci/lavapipe"]
+run = "ci/lavapipe {tool:cargo-nextest} nextest run -p loom-ui --features dev --locked"
