@@ -1,10 +1,10 @@
-about = "camera pan keeps focus finite and clamped inside the map extent for any yaw and finite offset"
-fix = "fix pan_with_dir clamping in crates/loom-app/src/camera.rs"
+about = "camera pan keeps focus finite and clamped inside [0, size] and signed [min, max] bounds for any yaw and finite offset"
+fix = "fix pan clamping in crates/loom-app/src/camera.rs or crates/loom-app/src/orbit.rs"
 budget_secs = 600
 when = "nightly"
 setup = ["rust"]
-paths = ["crates/loom-app/src/camera.rs", "crates/loom-app/Cargo.toml", "Cargo.lock"]
-run = "{tool:kani} kani -p loom-app --exact --harness camera::proofs::camera_pan_stays_on_map"
+paths = ["crates/loom-app/src/camera.rs", "crates/loom-app/src/orbit.rs", "crates/loom-app/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-app --exact --harness camera::proofs::camera_pan_stays_on_map && {tool:kani} kani -p loom-app --exact --harness orbit::proofs::orbit_pan_stays_in_signed_bounds"
 
 [law]
-holds = ["crates/loom-app/src/camera.rs"]
+holds = ["crates/loom-app/src/camera.rs", "crates/loom-app/src/orbit.rs"]

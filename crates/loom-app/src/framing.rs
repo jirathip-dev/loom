@@ -26,6 +26,29 @@ impl CameraRig {
         self.zoom = ((distance.max(near) / near).ln() / (far / near).ln()).clamp(0.0, 1.0);
         Some(centre.y)
     }
+
+    /// Ease focus, zoom and the shortest arc of yaw over normalized progress (`0.0..=1.0`).
+    #[must_use]
+    pub fn transition(self, end: Self, progress: f32) -> Self {
+        if progress.is_nan() || progress <= 0.0 {
+            return self;
+        }
+        if progress >= 1.0 {
+            return end;
+        }
+        let weight = progress * progress * (3.0 - 2.0 * progress);
+        let angle = end.yaw - self.yaw;
+        let delta = if angle.is_finite() {
+            angle.sin().atan2(angle.cos())
+        } else {
+            0.0
+        };
+        Self {
+            focus: self.focus.lerp(end.focus, weight),
+            yaw: self.yaw + delta * weight,
+            zoom: self.zoom + (end.zoom - self.zoom) * weight,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -183,5 +206,44 @@ mod tests {
             assert!(rig.frame_sphere(Vec3::Y, 5.0, aspect).is_none());
             assert_eq!(rig, initial);
         }
+    }
+
+    #[test]
+    fn transition_crosses_yaw_seam_and_handles_edges() {
+        let a = CameraRig {
+            focus: Vec2::ZERO,
+            yaw: 3.1,
+            zoom: 0.0,
+        };
+        let b = CameraRig {
+            focus: Vec2::ONE,
+            yaw: -3.1,
+            zoom: 1.0,
+        };
+        for p in [-1.0, 0.0, f32::NAN, f32::NEG_INFINITY] {
+            assert_eq!(a.transition(b, p), a);
+        }
+        for p in [1.0, 2.5, f32::INFINITY] {
+            assert_eq!(a.transition(b, p), b);
+        }
+        let mid = a.transition(b, 0.5);
+        assert!(mid.yaw.cos() < -0.999);
+        assert_eq!(mid.focus, Vec2::splat(0.5));
+        assert_eq!(mid.zoom, 0.5);
+        let reverse_mid = b.transition(a, 0.5);
+        assert!(reverse_mid.yaw.cos() < -0.999);
+        let wrapped = CameraRig {
+            yaw: 3.1 + 4.0 * TAU,
+            ..a
+        }
+        .transition(b, 0.5);
+        assert!(wrapped.yaw.cos() < -0.999);
+        assert!((wrapped.yaw - (3.1 + 4.0 * TAU)).abs() < 0.1);
+        let huge = CameraRig {
+            yaw: -f32::MAX,
+            ..a
+        }
+        .transition(CameraRig { yaw: f32::MAX, ..b }, 0.5);
+        assert!(huge.yaw.is_finite());
     }
 }

@@ -1,3 +1,5 @@
+mod orbit;
+
 use glam::{Vec2, Vec3};
 use loom_app::{
     Actions, Axis, Bind, Binds, CameraRig, Input, KeyCode, MouseButton, PadAxis, PadButton,

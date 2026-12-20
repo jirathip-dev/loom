@@ -35,11 +35,15 @@ pub struct CameraRig { pub focus: Vec2, pub yaw: f32, pub zoom: f32 }
 pub struct RigActions<A> { pub pan_x: A, pub pan_y: A, pub turn: A, pub zoom: A }
 impl CameraRig {
     pub fn pan(&mut self, by: Vec2, size: Vec2);
+    pub fn pan_view(&mut self, drag: Vec2, keys: Vec2, pixels: f32, tilt: f32, bounds: [Vec2; 2]);
     pub fn turn(&mut self, by: f32);
     pub fn zoom(&mut self, by: f32);
     pub fn tilt(&self) -> f32;
     pub fn distance(&self) -> f32;
     pub fn eye(&self, height: f32, aspect: f32) -> Eye;
+    pub fn eye_at_tilt(&self, height: f32, aspect: f32, tilt: f32) -> Eye;
+    pub fn frame_sphere(&mut self, centre: Vec3, radius: f32, aspect: f32) -> Option<f32>;
+    pub fn transition(self, end: Self, progress: f32) -> Self;
     pub fn drive<A: Copy + Ord>(&mut self, actions: &Actions<A>, steer: &RigActions<A>, dt: f32, size: Vec2);
 }
 
@@ -59,11 +63,21 @@ impl Pacer {
   frame slows the simulation and never freezes it. `alpha` is how far the clock is into the next tick, 0 to 1,
   for drawing between two ticks.
 - `CameraRig` looks down at `focus` on the ground from `yaw`. `zoom` runs 0 (close up) to 1 (the overview):
-  tilt goes from 35 to 70 degrees and the distance from 6 to 360 m with it. `yaw` is free. `pan` is relative
-  to the screen and keeps `focus` inside a map `size` metres across. The rig names no terrain: the caller hands
-  in the map's size and the ground's height at the focus (`Terrain::size`, `Terrain::height`). `drive` steers
-  it from the caller's own actions, so keys, the mouse and a pad steer it alike; Kani proves the tilt and
-  pan bounds (`law-camera-bounds`, `law-camera-pan`).
+  distance runs from 6 to 360 m with it, and `yaw` is free.
+  - **Automatic mode** (`tilt`, `eye`, `drive`): tilt stays on the zoom curve from 35 to 70 degrees (exact
+    endpoints at zoom 0 and 1). `pan` is relative to the screen and keeps `focus` inside `[0, size]`.
+  - **Manual orbit mode** (`eye_at_tilt`, `pan_view`): `eye_at_tilt` is an explicit opt-in path that takes a
+    caller-supplied pitch angle in radians and clamps it to 0 to 89.9 degrees (strictly below 90 so overhead
+    views stay finite and non-singular), independently of zoom while preserving `distance` and the projection
+    matrix. `pan_view` pans by screen drag in pixels and directional displacement in view distances, keeping
+    `focus` inside signed world bounds `[min, max]`.
+  - **Framing and yaw seam easing** (`frame_sphere`, `transition`): `frame_sphere` fits a bounding sphere at
+    the current yaw and leaves the rig untouched on invalid or unfit inputs; `transition` eases focus, zoom
+    and the shortest arc of yaw across the `±π` seam.
+  - The rig names no terrain: the caller hands in the map's bounds and the ground's height at the focus
+    (`Terrain::size`, `Terrain::height`). `drive` steers it from the caller's own actions, so keys, the mouse
+    and a pad steer it alike; Kani proves both the automatic 35–70 degree and manual 0–89.9 degree tilt laws
+    and both unsigned and signed pan bounds (`law-camera-bounds`, `law-camera-pan`).
 
 ## The loop
 

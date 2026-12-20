@@ -3,6 +3,7 @@
 mod actions;
 mod camera;
 mod framing;
+mod orbit;
 mod pacer;
 mod pad;
 mod run;
