@@ -13,7 +13,7 @@ mod sdf;
 mod sky;
 mod terrain;
 
-pub use fibre::{Pixels, fibre_map};
+pub use fibre::{Pixels, fibre_map, height_normal_map};
 pub use mesh::{CHUNK_METRES, ChunkData, ChunkKey, Lod, MeshData};
 pub use model::{Model, Moves, Shape, SoftPart};
 pub use noise::Field;

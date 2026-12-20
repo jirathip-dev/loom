@@ -10,6 +10,8 @@ mod gpu;
 mod kani_proofs;
 mod material;
 mod modules;
+#[cfg(kani)]
+mod pbr_proofs;
 mod pick;
 pub mod recipe;
 mod scene;

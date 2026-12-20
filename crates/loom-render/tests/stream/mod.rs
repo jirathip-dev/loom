@@ -156,3 +156,51 @@ fn a_frame_never_waits_and_draws_the_coarsest_level_until_its_own_is_built() {
     assert_eq!(lods.get(&(0, 0)), Some(&Lod::Near));
     assert_eq!(lods.get(&(3, 3)), Some(&Lod::Far));
 }
+
+#[test]
+fn signed_origin_streams_negative_cells_and_drops_out_of_range_tiles() {
+    let mut streamer = Streamer::new_with_origin(
+        (-4, -4),
+        Bands {
+            tile: 16.0,
+            tiles: (8, 8),
+            bands: vec![(16.0, Lod::Near), (32.0, Lod::Far)],
+        },
+        |tile: Tile<Lod>| tile,
+    );
+    let mut dropped = Vec::new();
+
+    streamer.update(Vec3::new(-40.0, 0.0, -40.0), |t| t, |t| dropped.push(t));
+    streamer.settle(|t| t);
+    let neg = drawn(&streamer);
+    assert_eq!(neg.get(&(-3, -3)), Some(&Lod::Near));
+    assert!(
+        neg.keys()
+            .all(|&(x, z)| (-4..4).contains(&x) && (-4..4).contains(&z))
+    );
+    assert!(!neg.contains_key(&(2, 2)));
+    assert_eq!(dropped, []);
+
+    streamer.update(Vec3::new(40.0, 0.0, 40.0), |t| t, |t| dropped.push(t));
+    streamer.settle(|t| t);
+    let pos = drawn(&streamer);
+    assert_eq!(pos.get(&(2, 2)), Some(&Lod::Near));
+    assert!(!pos.contains_key(&(-3, -3)));
+    assert!(dropped.iter().any(|t| (t.x, t.z) == (-3, -3)));
+}
+
+#[test]
+fn invalid_band_dimensions_yield_no_tiles() {
+    let mut streamer = Streamer::new_with_origin(
+        (-2, -2),
+        Bands {
+            tile: 0.0,
+            tiles: (4, 4),
+            bands: vec![(10.0, Lod::Near)],
+        },
+        |tile: Tile<Lod>| tile,
+    );
+    streamer.update(Vec3::ZERO, |t| t, drop);
+    streamer.settle(|t| t);
+    assert_eq!(streamer.drawn().count(), 0);
+}

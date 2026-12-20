@@ -1,3 +1,4 @@
+use loom_render::SceneUniform;
 use loom_render::recipe::{PLACE, STYLE};
 use std::path::Path;
 use wgpu::naga;
@@ -27,4 +28,54 @@ fn every_shader_validates_without_a_gpu() {
         11,
         "ao, bloom's three, exposure, grade, lit, prepass, shadow, sky and tone: {checked:?}"
     );
+}
+
+#[test]
+fn scene_uniform_layout_matches_every_shader_frame_prefix() {
+    assert_eq!(size_of::<SceneUniform>(), 944);
+    let expected = [
+        "view_proj: mat4x4<f32>,",
+        "eye: vec4<f32>,",
+        "towards: vec4<f32>,",
+        "light: vec4<f32>,",
+        "ambient: vec4<f32>,",
+        "sky: vec4<f32>,",
+        "inverse: mat4x4<f32>,",
+        "cascades: array<mat4x4<f32>, 3>,",
+        "horizon: vec4<f32>,",
+        "fog: vec4<f32>,",
+        "point_pos: array<vec4<f32>, 16>,",
+        "point_col: array<vec4<f32>, 16>,",
+    ];
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
+    let mut frame_shaders = 0;
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "wgsl") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let Some(after) = source.split("struct Frame {").nth(1) else {
+            continue;
+        };
+        let body = after.split('}').next().unwrap();
+        let fields: Vec<&str> = body
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert!(
+            !fields.is_empty() && fields.len() <= expected.len(),
+            "{} Frame field count out of bounds: {fields:?}",
+            path.display()
+        );
+        assert_eq!(
+            fields.as_slice(),
+            &expected[..fields.len()],
+            "{} Frame fields drifted from SceneUniform",
+            path.display()
+        );
+        frame_shaders += 1;
+    }
+    assert_eq!(frame_shaders, 4, "lit, sky, ao and prepass declare Frame");
 }

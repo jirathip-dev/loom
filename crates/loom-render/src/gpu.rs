@@ -1,6 +1,6 @@
 use crate::{
     Ao, Bloom, Device, Exposure, Frame, FrameStats, GpuError, Grade, Lit, Material, MaterialId,
-    MeshId, Module, Prepass, Scene, Shadow, Sky, TextureId, Tone, Vertex,
+    MeshId, Module, PbrSurface, Prepass, Scene, Shadow, Sky, TextureId, Tone, Vertex, Water,
 };
 
 const LUT_SIZE: u32 = 16;
@@ -116,6 +116,14 @@ impl Gpu {
 
     pub fn material(&mut self, material: &Material) -> MaterialId {
         self.device.material(material)
+    }
+
+    pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId {
+        self.device.surface(surface)
+    }
+
+    pub fn water(&mut self, water: &Water) -> MaterialId {
+        self.device.water(water)
     }
 
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError> {

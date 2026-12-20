@@ -81,6 +81,7 @@ pub struct SkyNow { pub towards: Vec3, pub light: [f32; 3], pub sky: [f32; 3], p
 impl Model { pub fn meshes(&self) -> Vec<(MeshData, Felt)>; }
 impl Sky { pub fn at(&self, time: f32) -> SkyNow; }
 pub fn fibre_map(seed: Seed, size: u32) -> Pixels;
+pub fn height_normal_map(size: u32, relief: f32, shade_floor: f32, height: impl Fn(f32, f32) -> f32) -> Pixels;
 ```
 
 - A model is a handful of soft parts joined together: balls, rolls and flat patches. No skeleton, no
@@ -94,6 +95,7 @@ pub fn fibre_map(seed: Seed, size: u32) -> Pixels;
   highest at noon and never below the horizon: at night it is the moon. `Sky::default()` is a plain day of
   four keys, with a dim blue night.
 - `fibre_map` is one tileable texture: fibre density and a normal map. Every material uses it at its own scale.
+  `height_normal_map` bakes any caller-supplied tileable `[0, 1]^2` height function into the same RGBA8 normal-and-shade format, clamping `size` to `4..=2048` pixels.
 
 ## SDF meshes
 

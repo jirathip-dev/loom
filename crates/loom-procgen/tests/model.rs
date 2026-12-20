@@ -164,3 +164,33 @@ fn each_part_has_its_own_mesh_that_moves_with_it_alone() {
         }
     }
 }
+
+#[test]
+fn height_normal_map_is_deterministic_bounded_and_sanitizes_inputs() {
+    let wave = |u: f32, v: f32| {
+        0.5 + 0.5 * libm::sinf(u * std::f32::consts::TAU) * libm::cosf(v * std::f32::consts::TAU)
+    };
+    let first = loom_procgen::height_normal_map(16, 0.1, 0.5, wave);
+    let second = loom_procgen::height_normal_map(16, 0.1, 0.5, wave);
+    assert_eq!(first, second);
+    assert_eq!(first.size, (16, 16));
+    assert_eq!(first.rgba.len(), 16 * 16 * 4);
+    for px in first.rgba.as_chunks::<4>().0 {
+        assert!(
+            px[2] >= 128,
+            "tangent-space normal z should face +Z: {px:?}"
+        );
+        assert!(px[3] >= 127, "alpha should respect shade_floor 0.5: {px:?}");
+    }
+
+    let flat = loom_procgen::height_normal_map(2, f32::NAN, f32::INFINITY, |_, _| f32::NAN);
+    assert_eq!(flat.size, (4, 4));
+    assert_eq!(flat.rgba.len(), 4 * 4 * 4);
+    for px in flat.rgba.as_chunks::<4>().0 {
+        assert_eq!(&px[..3], &[128, 128, 255]);
+    }
+
+    let capped = loom_procgen::height_normal_map(u32::MAX, 0.0, 0.5, |_, _| 0.5);
+    assert_eq!(capped.size, (2048, 2048));
+    assert_eq!(capped.rgba.len(), 2048 * 2048 * 4);
+}

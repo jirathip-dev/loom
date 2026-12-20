@@ -4,6 +4,8 @@ const WRAP: u32 = 1;
 const HEMISPHERE: u32 = 2;
 const RIM: u32 = 4;
 const TRIPLANAR: u32 = 8;
+const WATER: u32 = 16;
+const PBR_SURFACE: u32 = 32;
 
 /// The one material model: a base colour, a cloth sheen, a fibre texture and the stylised terms it turns on.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,8 +47,45 @@ pub struct Triplanar {
     pub tiles: f32,
 }
 
+/// Animated water surface parameters; vertex alpha × `tint[3]` encodes shallowness (`0` deep, mid `shallow`, `>= 0.79` including default `255` shoreline `foam`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Water {
+    pub shallow: [f32; 3],
+    pub deep: [f32; 3],
+    pub foam: [f32; 3],
+    pub wave_scale: f32,
+    pub wave_speed: f32,
+    pub clarity: f32,
+}
+
+impl Default for Water {
+    fn default() -> Self {
+        Self {
+            shallow: [0.16, 0.48, 0.50],
+            deep: [0.04, 0.17, 0.24],
+            foam: [0.88, 0.94, 0.95],
+            wave_scale: 0.45,
+            wave_speed: 1.15,
+            clarity: 0.65,
+        }
+    }
+}
+
+/// World-space PBR surface with optional metallic finish, HDR emissive glow and triplanar normal detail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PbrSurface {
+    pub colour: [f32; 3],
+    pub roughness: f32,
+    pub metallic: f32,
+    pub emissive: [f32; 3],
+    pub texture: TextureId,
+    pub world_tiles: f32,
+    pub bump: f32,
+    pub hemisphere: Option<Hemisphere>,
+}
+
 impl Material {
-    pub(crate) fn uniform(&self) -> [u32; 24] {
+    pub(crate) fn uniform(&self) -> [u32; 32] {
         let Stylised {
             wrap,
             hemisphere,
@@ -92,13 +131,112 @@ impl Material {
             rb,
             strength,
         ];
-        let mut words = [0; 24];
-        let values = floats.map(f32::to_bits).into_iter().chain([terms]);
-        for (word, value) in words.iter_mut().zip(values) {
-            *word = value;
-        }
-        words
+        pack_surface(&floats, terms, &[0.0; 8])
     }
+}
+
+impl PbrSurface {
+    pub(crate) fn uniform(&self) -> [u32; 32] {
+        let mut terms = PBR_SURFACE;
+        let (wr, wg, wb, cr, cg, cb) = if let Some(h) = self.hemisphere {
+            terms |= HEMISPHERE;
+            let [wr, wg, wb] = h.warm.map(finite_non_neg);
+            let [cr, cg, cb] = h.cool.map(finite_non_neg);
+            (wr, wg, wb, cr, cg, cb)
+        } else {
+            (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
+        };
+        let [r, g, b] = self.colour.map(finite_non_neg);
+        let [er, eg, eb] = self.emissive.map(finite_non_neg);
+        let head = [
+            r,
+            g,
+            b,
+            finite_unit(self.roughness),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            wr,
+            wg,
+            wb,
+            0.0,
+            cr,
+            cg,
+            cb,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+        ];
+        let tail = [
+            er,
+            eg,
+            eb,
+            finite_unit(self.metallic),
+            finite_non_neg(self.world_tiles),
+            finite_unit(self.bump),
+            0.0,
+            0.0,
+        ];
+        pack_surface(&head, terms, &tail)
+    }
+}
+
+impl Water {
+    pub(crate) fn uniform(&self) -> [u32; 32] {
+        let [sr, sg, sb] = self.shallow.map(finite_non_neg);
+        let [dr, dg, db] = self.deep.map(finite_non_neg);
+        let [fr, fg, fb] = self.foam.map(finite_non_neg);
+        let head = [
+            sr,
+            sg,
+            sb,
+            0.08,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            finite_unit(self.clarity),
+        ];
+        let tail = [
+            dr,
+            dg,
+            db,
+            finite_non_neg(self.wave_scale),
+            fr,
+            fg,
+            fb,
+            finite_non_neg(self.wave_speed),
+        ];
+        pack_surface(&head, WATER, &tail)
+    }
+}
+
+fn pack_surface(head: &[f32; 20], terms: u32, tail: &[f32; 8]) -> [u32; 32] {
+    let mut words = [0; 32];
+    for (word, value) in words.iter_mut().zip(head.map(f32::to_bits)) {
+        *word = value;
+    }
+    if let Some(slot) = words.get_mut(20) {
+        *slot = terms;
+    }
+    for (word, value) in words.iter_mut().skip(24).zip(tail.map(f32::to_bits)) {
+        *word = value;
+    }
+    words
 }
 
 pub(crate) fn finite_or_zero(value: f32) -> f32 {

@@ -26,6 +26,7 @@ type Build<L, B> = Arc<dyn Fn(Tile<L>) -> B + Send + Sync>;
 
 /// Tiles around the eye, built on worker threads off the frame and dropped once out of reach.
 pub struct Streamer<L, B, T> {
+    origin: (i16, i16),
     bands: Bands<L>,
     coarsest: Option<L>,
     jobs: Sender<Tile<L>>,
@@ -41,7 +42,16 @@ where
     B: Send + 'static,
 {
     /// A streamer that builds each tile with `build` on its own worker threads.
-    pub fn new(mut bands: Bands<L>, build: impl Fn(Tile<L>) -> B + Send + Sync + 'static) -> Self {
+    pub fn new(bands: Bands<L>, build: impl Fn(Tile<L>) -> B + Send + Sync + 'static) -> Self {
+        Self::new_with_origin((0, 0), bands, build)
+    }
+
+    /// A streamer whose tile grid begins at signed cell coordinates `origin`.
+    pub fn new_with_origin(
+        origin: (i16, i16),
+        mut bands: Bands<L>,
+        build: impl Fn(Tile<L>) -> B + Send + Sync + 'static,
+    ) -> Self {
         bands.bands.sort_by(|a, b| a.0.total_cmp(&b.0));
         let coarsest = bands.bands.last().map(|band| band.1);
         let build: Build<L, B> = Arc::new(build);
@@ -60,6 +70,7 @@ where
             });
         }
         Self {
+            origin,
             bands,
             coarsest,
             jobs,
@@ -154,11 +165,18 @@ where
             return Vec::new();
         };
         let size = self.bands.tile;
+        if !size.is_finite() || size <= 0.0 || !reach.is_finite() || reach < 0.0 {
+            return Vec::new();
+        }
         let lo = cell((eye - reach) / size);
         let hi = cell((eye + reach) / size);
         let mut near = Vec::new();
-        for z in lo.1.max(0)..=hi.1.min(i32::from(self.bands.tiles.1) - 1) {
-            for x in lo.0.max(0)..=hi.0.min(i32::from(self.bands.tiles.0) - 1) {
+        let min_x = i32::from(self.origin.0);
+        let min_z = i32::from(self.origin.1);
+        let max_x = min_x + i32::from(self.bands.tiles.0) - 1;
+        let max_z = min_z + i32::from(self.bands.tiles.1) - 1;
+        for z in lo.1.max(min_z)..=hi.1.min(max_z) {
+            for x in lo.0.max(min_x)..=hi.0.min(max_x) {
                 let (Ok(x), Ok(z)) = (i16::try_from(x), i16::try_from(z)) else {
                     continue;
                 };

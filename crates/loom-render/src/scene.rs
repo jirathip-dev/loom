@@ -1,4 +1,4 @@
-use crate::material::{finite_or_zero, finite_unit};
+use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
 use crate::{MaterialId, MeshId};
 use glam::{Mat4, Vec3};
 
@@ -75,19 +75,123 @@ pub struct Light {
     pub colour: [f32; 3],
 }
 
+const TIME_WRAP_SECS: f32 = 4096.0;
+const TIME_EXACT_MULTIPLES: f32 = TIME_WRAP_SECS * 16_777_216.0;
+pub(crate) const DEFAULT_SHADOW_RANGE: f32 = 120.0;
+const MIN_SHADOW_RANGE: f32 = 12.0;
+const MAX_SHADOW_RANGE: f32 = 2_000.0;
+
+pub(crate) fn sanitize_time(time: f32) -> f32 {
+    let clean = finite_or_zero(time);
+    if clean.abs() >= TIME_EXACT_MULTIPLES {
+        return 0.0;
+    }
+    let wrapped = clean - (clean / TIME_WRAP_SECS).floor() * TIME_WRAP_SECS;
+    if wrapped >= TIME_WRAP_SECS || wrapped < 0.0 {
+        0.0
+    } else {
+        wrapped
+    }
+}
+
+pub(crate) fn sanitize_shadow_range(reach: f32) -> f32 {
+    if reach.is_finite() && reach > 0.0 {
+        reach.clamp(MIN_SHADOW_RANGE, MAX_SHADOW_RANGE)
+    } else {
+        DEFAULT_SHADOW_RANGE
+    }
+}
+
+/// One local omnidirectional light source casting warm or cool pools on nearby surfaces.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PointLight {
+    pub position: Vec3,
+    pub colour: [f32; 3],
+    pub radius: f32,
+}
+
+impl PointLight {
+    pub(crate) fn sanitized(self) -> Option<Self> {
+        if !self.position.is_finite() {
+            return None;
+        }
+        let colour = self.colour.map(finite_non_neg);
+        let radius = finite_non_neg(self.radius);
+        (radius > 0.0 && colour.iter().any(|&c| c > 0.0)).then_some(Self {
+            position: self.position,
+            colour,
+            radius,
+        })
+    }
+}
+
+/// Atmospheric sky scattering, aerial-perspective distance fog and high-altitude clouds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Atmosphere {
+    pub horizon: [f32; 3],
+    pub fog_density: f32,
+    pub fog_start: f32,
+    pub fog_height_falloff: f32,
+    pub sun_glow: f32,
+    pub cloud_cover: f32,
+}
+
+impl Atmosphere {
+    /// Disabled atmosphere: flat sky colour and zero distance fog.
+    #[must_use]
+    pub const fn none() -> Self {
+        Self {
+            horizon: [0.0; 3],
+            fog_density: 0.0,
+            fog_start: 0.0,
+            fog_height_falloff: 0.0,
+            sun_glow: 0.0,
+            cloud_cover: 0.0,
+        }
+    }
+
+    /// Crisp mountain daylight with warm horizon haze, solar halo and gentle drifting clouds.
+    #[must_use]
+    pub const fn clear_day() -> Self {
+        Self {
+            horizon: [0.76, 0.85, 0.90],
+            fog_density: 0.0022,
+            fog_start: 42.0,
+            fog_height_falloff: 0.028,
+            sun_glow: 0.85,
+            cloud_cover: 0.36,
+        }
+    }
+
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            horizon: self.horizon.map(finite_non_neg),
+            fog_density: finite_non_neg(self.fog_density),
+            fog_start: finite_non_neg(self.fog_start),
+            fog_height_falloff: finite_non_neg(self.fog_height_falloff),
+            sun_glow: finite_non_neg(self.sun_glow),
+            cloud_cover: finite_unit(self.cloud_cover),
+        }
+    }
+}
+
 pub(crate) struct Draw {
     pub mesh: MeshId,
     pub material: MaterialId,
     pub instances: Vec<Instance>,
 }
 
-/// One frame's eye, light, sky, ambient and draws.
+/// One frame's eye, light, sky, ambient, atmosphere, shadow reach, animation time and draws.
 pub struct Scene {
     pub(crate) eye: Eye,
     pub(crate) light: Light,
     pub(crate) sky: [f32; 3],
     pub(crate) ambient: [f32; 3],
+    pub(crate) atmosphere: Atmosphere,
+    pub(crate) shadow_range: f32,
+    pub(crate) time: f32,
     pub(crate) draws: Vec<Draw>,
+    pub(crate) point_lights: Vec<PointLight>,
 }
 
 impl Scene {
@@ -98,7 +202,39 @@ impl Scene {
             light,
             sky,
             ambient,
+            atmosphere: Atmosphere::none(),
+            shadow_range: DEFAULT_SHADOW_RANGE,
+            time: 0.0,
             draws: Vec::new(),
+            point_lights: Vec::new(),
+        }
+    }
+
+    /// Enables atmospheric scattering, aerial-perspective fog and clouds for this frame.
+    #[must_use]
+    pub fn with_atmosphere(mut self, atmosphere: Atmosphere) -> Self {
+        self.atmosphere = atmosphere.sanitized();
+        self
+    }
+
+    /// Sets the shader animation clock in seconds, wrapped to preserve `f32` precision (drives water ripples and clouds).
+    #[must_use]
+    pub fn with_time(mut self, time: f32) -> Self {
+        self.time = sanitize_time(time);
+        self
+    }
+
+    /// Sets how far along the view frustum the three sun shadow cascades reach, in metres (default 120).
+    #[must_use]
+    pub fn with_shadow_range(mut self, reach: f32) -> Self {
+        self.shadow_range = sanitize_shadow_range(reach);
+        self
+    }
+
+    /// Registers a local point light for this frame (closest 16 active finite-position lights illuminate each frame).
+    pub fn point_light(&mut self, light: PointLight) {
+        if let Some(clean) = light.sanitized() {
+            self.point_lights.push(clean);
         }
     }
 

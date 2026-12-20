@@ -36,6 +36,8 @@ impl Device {
     pub fn free(&mut self, mesh: MeshId);
     pub fn texture(&mut self, pixels: &[u8], size: (u32, u32)) -> TextureId;
     pub fn material(&mut self, material: &Material) -> MaterialId;
+    pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId;
+    pub fn water(&mut self, water: &Water) -> MaterialId;
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError>;
     pub fn recorded(&self) -> &[Recorded];
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError>;
@@ -62,6 +64,8 @@ pub struct Stylised { pub wrap: Option<f32>, pub hemisphere: Option<Hemisphere>,
 pub struct Hemisphere { pub warm: [f32; 3], pub cool: [f32; 3] }
 pub struct Rim { pub colour: [f32; 3], pub strength: f32 }
 pub struct Triplanar { pub tiles: f32 }
+pub struct PbrSurface { pub colour: [f32; 3], pub roughness: f32, pub metallic: f32, pub emissive: [f32; 3], pub texture: TextureId, pub world_tiles: f32, pub bump: f32, pub hemisphere: Option<Hemisphere> }
+pub struct Water { pub shallow: [f32; 3], pub deep: [f32; 3], pub foam: [f32; 3], pub wave_scale: f32, pub wave_speed: f32, pub clarity: f32 }
 pub struct Instance { pub place: Mat4, pub tint: [f32; 4], pub wobble: f32, pub sway: f32, pub blink: f32, pub pad: f32 }
 impl Instance { pub fn new(place: Mat4, tint: [f32; 4]) -> Self; }
 
@@ -84,12 +88,18 @@ pub struct Pickable { pub id: u64, pub place: Mat4, pub bounds: Bounds, pub pick
 pub enum Hit { Ground(Vec3), Instance { id: u64, at: Vec3 } }
 pub fn pick(ray: Ray, reach: f32, height: impl Fn(Vec2) -> Option<f32>, things: &[Pickable]) -> Option<Hit>;
 
-pub struct Scene { /* eye, light, sky, ambient, the draws */ }
+pub struct Scene { /* eye, light, sky, ambient, atmosphere, shadow_range, time, point lights, draws */ }
 impl Scene {
     pub fn new(eye: Eye, light: Light, sky: [f32; 3], ambient: [f32; 3]) -> Self;
+    pub fn with_atmosphere(self, atmosphere: Atmosphere) -> Self;
+    pub fn with_time(self, time: f32) -> Self;
+    pub fn with_shadow_range(self, reach: f32) -> Self;
+    pub fn point_light(&mut self, light: PointLight);
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);
 }
 pub struct Light { pub towards: Vec3, pub colour: [f32; 3] }
+pub struct PointLight { pub position: Vec3, pub colour: [f32; 3], pub radius: f32 }
+pub struct Atmosphere { pub horizon: [f32; 3], pub fog_density: f32, pub fog_start: f32, pub fog_height_falloff: f32, pub sun_glow: f32, pub cloud_cover: f32 }
 pub struct FrameStats { pub cpu_ms: f32, pub gpu_ms: f32, pub draws: u32, pub triangles: u32 }
 ```
 
@@ -188,10 +198,22 @@ passes are not in `recorded()`.
 and pass still validated, and `device.recorded()` the last frame's passes, their targets and draw counts in
 order; its `pixels` is an error.
 
-A fibre texture's rgb is a tangent-space normal and its alpha the fibre's shade. The three shadow cascades
-cover 0 to 8, 8 to 30 and 30 to 120 metres along the eye's frustum; ambient occlusion darkens only the ambient
-light, the shadows only the direct light. On a window, `device.frame` is `None` while the surface is lost or
-covered, and `render` skips that frame; `pixels` reads offscreen images only.
+A fibre texture's rgb is a tangent-space normal and its alpha the fibre's shade. `Device::surface` registers
+a `PbrSurface` (metallic/roughness PBR with optional HDR emissive glow and UV or world-space triplanar normal
+detail). `Device::water` registers an animated `Water` material whose shader reads `vertex.colour[3] *
+instance.tint[3]` (normalised to `0..=1`) as shallowness: `0` renders `deep` open water, mid values blend
+toward `shallow` with bed caustics, and values above `0.79` (including the usual `255` vertex alpha with
+`tint[3] = 1.0`) enter the shoreline `foam` band; open-water meshes set vertex alpha (or `tint[3]`) below
+that band. The three shadow cascades cover 0 to 8, 8 to 30 and 30 to 120 metres along the eye's frustum at
+the default 120-metre reach, and both cascade bounds and their normal-offset bias scale proportionally with
+`Scene::with_shadow_range` (clamped to `12..=2000` metres, independent of world altitude); ambient occlusion
+darkens only the ambient light, the shadows only the direct light. Up to `MAX_POINT_LIGHTS` (16) nearest
+active `PointLight`s with finite positions illuminate surfaces each frame, `Scene::with_time` wraps the
+animation clock modulo 4096 seconds on the CPU with matching periodic water-wave and cloud-drift phases so
+wrapping is seamless while preserving `f32` precision, and `Atmosphere` adds horizon scattering, distance
+haze, solar glow and time-drifting clouds when enabled (`Atmosphere::none()` leaves flat sky and surfaces
+untouched). On a window, `device.frame` is `None` while the surface is lost or covered, and `render` skips
+that frame; `pixels` reads offscreen images only.
 
 ## Picking
 
@@ -209,6 +231,7 @@ pub struct Tile<L> { pub x: i16, pub z: i16, pub lod: L }
 pub struct Bands<L> { pub tile: f32, pub tiles: (i16, i16), pub bands: Vec<(f32, L)> }
 impl<L, B, T> Streamer<L, B, T> {
     pub fn new(bands: Bands<L>, build: impl Fn(Tile<L>) -> B + Send + Sync + 'static) -> Self;
+    pub fn new_with_origin(origin: (i16, i16), bands: Bands<L>, build: impl Fn(Tile<L>) -> B + Send + Sync + 'static) -> Self;
     pub fn update(&mut self, eye: Vec3, made: impl FnMut(B) -> T, gone: impl FnMut(T));
     pub fn settle(&mut self, made: impl FnMut(B) -> T);
     pub fn drawn(&self) -> impl Iterator<Item = (Tile<L>, &T)>;
