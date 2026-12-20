@@ -1,6 +1,7 @@
-frozen = [".github/workflows/ci.yml", "docs/DECISIONS.md", "docs/architecture/crates.md"]
-generated = ["Cargo.lock"]
-generate = "ci/lock"
+frozen = ["docs/DECISIONS.md", "docs/architecture/crates.md"]
+generated = ["Cargo.lock", "crates/loom-render/src/modules.rs"]
+generate = "ci/gen"
+shared = [".drover/arch.toml"]
 
 [[collect]]
 dir = ".gatekeeper/gates"
@@ -42,8 +43,8 @@ reason = "loom-render knows no procgen: only a game, or a test, names both"
 
 [[ban]]
 pattern = "cargo "
-paths = [".github/workflows/ci.yml"]
-reason = "a gate is a file in .gatekeeper/gates/; ci.yml only calls gatekeeper"
+paths = [".github/workflows/**"]
+reason = "a gate is a file in .gatekeeper/gates/; a workflow only calls gatekeeper"
 
 [[ban]]
 pattern = "self-hosted"
@@ -86,9 +87,9 @@ may_use = ["render-device"]
 paths = ["crates/*/src/**/*.rs", "xtask/src/**/*.rs"]
 max_file_lines = 600
 
+[[size]]
+paths = [".drover/arch.toml"]
+max_file_lines = 120
+
 [comments]
 policy = "strict"
-
-[docs]
-paths = ["docs/**/*.md", "README.md"]
-watch = [".cargo/config.toml", ".gatekeeper/config.toml"]

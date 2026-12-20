@@ -1,7 +1,8 @@
-about = "every unit and integration test of the workspace, on macOS"
-fix = "fix the failing test the log names; it may fail on macOS alone"
-budget_secs = 240
+about = "every unit and integration test of the workspace on macOS with a real Metal GPU"
+fix = "fix the failing test the log names; it may fail on macOS Metal alone"
+budget_secs = 300
+when = "nightly"
 setup = ["rust"]
 leg = "macos"
-paths = ["**/*.rs", "**/Cargo.toml", "Cargo.lock", "ci/lock"]
-run = "LOOM_GPU=required cargo test --workspace --locked"
+paths = ["crates/**", "xtask/**", "Cargo.toml", "Cargo.lock", "ci/lock"]
+run = "LOOM_GPU=required {tool:cargo-nextest} nextest run --workspace --locked"

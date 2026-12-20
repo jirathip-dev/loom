@@ -61,7 +61,7 @@ impl Streams {
 }
 
 impl Stream {
-    fn new(seed: Seed, name: StreamName) -> Self {
+    pub(crate) fn new(seed: Seed, name: StreamName) -> Self {
         let selector = xxhash_rust::xxh3::xxh3_128(name.0.as_bytes());
         Self(Pcg64::new(u128::from(seed.0), selector))
     }
@@ -87,12 +87,16 @@ impl Stream {
 
     /// A uniform number in `[0, 1)` with 23 bits of precision.
     pub fn unit(&mut self) -> f32 {
-        let mantissa = u32::try_from(self.bits() >> 41).unwrap_or(0);
-        f32::from_bits(0x3F80_0000 | mantissa) - 1.0
+        bits_to_unit(self.bits())
     }
 
     /// True with probability `p`.
     pub fn chance(&mut self, p: f32) -> bool {
         self.unit() < p
     }
+}
+
+pub(crate) fn bits_to_unit(bits: u64) -> f32 {
+    let mantissa = u32::try_from(bits >> 41).unwrap_or(0);
+    f32::from_bits(0x3F80_0000 | mantissa) - 1.0
 }

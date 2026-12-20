@@ -1,5 +1,66 @@
 # loom-core
 
 The engine's deterministic core: ticks and ids, seeded random streams, the canonical state hash, the state
-registry, the input log and save header, and the single-threaded schedule runner. It knows no game and depends
-on no other loom crate (R4). Its rules are in `../determinism.md`.
+registry, the input log and save header, and the single-threaded schedule runner. Beside them, four sets of
+neutral simulation primitives: a cost grid and its paths, local crowd steering, a transport graph with a
+queue of haul orders, and inventories with reservations and a workstation. It knows no game and depends on no
+other loom crate (R4). Its rules are in `../determinism.md`.
+
+## Who owns what
+
+loom-core holds pieces; the caller holds the simulation. None of the primitives runs on its own: no system,
+no timer, no thread, no world loop. Each is a value the caller keeps in its own state (every one is
+`Serialize`, so it saves and hashes through `Registry` like any resource) and calls from its own systems.
+
+| The caller owns | What loom-core gives it |
+|---|---|
+| The loop: when a step runs and in what order (D5) | `Runner`, which steps the systems the caller lists |
+| The clock: how much time or work a step is worth | `step_crowd` takes `dt`; `Workstation::step` takes the work units granted |
+| The rules: who claims what, when a trip starts, what happens on arrival or failure | `DispatchQueue`, `ReservationLedger`: claims and states, moved only by the caller's calls |
+| The data: what a cell costs, which modes exist, what a resource is, what a recipe makes | `TileCost(u16)`, `LinkKind(u16)`, `ResourceId(u16)`, `SiteId(u32)`, `Recipe`: numbers and lists with no names |
+
+A minimal caller is `crates/loom-core/tests/core/caller.rs`: a `Runner` of four caller systems that route,
+steer, haul and produce, checked for unit conservation every tick and for the same hash straight through
+and after a save and resume.
+
+## Navigation: `nav`
+
+`NavGrid` is a rectangle of `TileCost` cells; `TileCost::IMPASSABLE` (0) is a wall and any other value is
+the price of a cardinal step onto the cell; a diagonal step costs 1.4 times it, rounded down, and every
+step at least 1. No diagonal squeezes between two walls. `find_path` is 8-way A*; its estimate prices each step at the grid's
+cheapest walkable cell, so the first route found is a cheapest one, and the open set is ordered by estimate total,
+then estimate, then `CellPos`, so the same grid gives the same route. An unreachable goal, a wall or a cell off the grid is `None`.
+`find_world_path` snaps blocked ends to the nearest walkable cell within three cells, string-pulls the
+cells into straight legs, and keeps an end cell's centre as a waypoint when the exact endpoint leg would
+clip a wall or costlier cell.
+
+## Steering: `steer`
+
+`step_crowd` takes the agents, circular obstacles, `SteerParams` and `dt`, and returns each agent's next
+position and velocity, in the order given; the caller writes them back. Each agent seeks its `goal`, slows
+inside `arrival_radius`, is pushed off agents within `separation_radius` (two on one spot split by `id`, or
+slice order on equal ids) and slides around obstacles. A step never ends inside an obstacle that overlaps no
+other; where obstacles overlap, the push out of one can land in another. Speed is capped at `max_speed`, and a
+`max_speed` that is not positive and finite counts as 0. A `dt` that is not positive and finite moves no
+agent along its velocity, though one inside an obstacle is still pushed out.
+
+## Transport: `transport`
+
+`TransportNetwork` is nodes at points and directed links of a `LinkKind` with a speed factor.
+A link's cost is its length over its speed, in hundredths, at least 1; a speed below 0.05 counts as
+0.05 and one not positive and finite as 1. `route(start, goal, allowed)` is Dijkstra by that cost over the links whose kind `allowed` accepts; no
+route is `None`. `DispatchQueue` holds `HaulOrder`s with monotonic `u64` ids (saturating at `u64::MAX`):
+`claim_next` hands a carrier the highest-priority open order, first in among equals; `release_carrier`
+reopens what a carrier claimed or is carrying; `complete` and `cancel` end a live order and keep it as
+history until the caller calls `prune_ended`. An order names reservations; releasing them is the caller's.
+
+## Production: `economy`
+
+`Inventory` holds counts of `ResourceId` under an optional total capacity (`u32::MAX` when unbounded);
+`add` and `take` move only what fits or what is there and say how much. `ReservationLedger` claims stock to take or room to fill at a
+`SiteId` under monotonic `u64` ids (saturating at `u64::MAX`): a claim is refused if unclaimed stock or room
+cannot cover it, `commit` moves the units, `release` and `release_holder` cancel without touching stock.
+`Workstation::step(recipe, work)` starts a batch when the inputs are there (a resource listed twice needs
+both amounts) and the outputs will fit, taking the inputs then, and finishes it once the work granted
+reaches `recipe.work_ticks.max(1)` (0 counts as 1). The station does not keep the recipe: the caller passes
+the same one until the batch finishes.

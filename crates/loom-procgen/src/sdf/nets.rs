@@ -68,9 +68,19 @@ impl Grid {
         self.origin + Vec3::new(f32::from(i), f32::from(j), f32::from(k)) * self.cell
     }
 
-    fn slot(&self, i: u16, j: u16, k: u16) -> usize {
-        let [nx, ny, _] = self.size.map(usize::from);
-        (usize::from(k) * ny + usize::from(j)) * nx + usize::from(i)
+    #[cfg(kani)]
+    pub(super) fn from_samples(origin: Vec3, cell: f32, size: [u16; 3], d: Vec<f32>) -> Self {
+        Self {
+            origin,
+            cell,
+            size,
+            d,
+        }
+    }
+
+    pub(super) fn slot(&self, i: u16, j: u16, k: u16) -> usize {
+        let [nx, ny, _] = self.size;
+        (usize::from(k) * usize::from(ny) + usize::from(j)) * usize::from(nx) + usize::from(i)
     }
 
     fn get(&self, i: u16, j: u16, k: u16) -> f32 {
@@ -108,20 +118,43 @@ impl Grid {
                 }
             }
         }
+        let index = self.emit_quads(&slots);
+        Net { at, index }
+    }
+
+    pub(super) fn quad_triangles(cells: [Option<u32>; 4], outward: bool) -> Option<[[u32; 3]; 2]> {
+        let [Some(a), Some(b), Some(c), Some(d)] = cells else {
+            return None;
+        };
+        Some(if outward {
+            [[a, b, c], [a, c, d]]
+        } else {
+            [[a, c, b], [a, d, c]]
+        })
+    }
+
+    pub(super) fn emit_quads(&self, slots: &[u32]) -> Vec<[u32; 3]> {
+        let [nx, ny, nz] = self.size;
         let vertex = |i: u16, j: u16, k: u16| {
             slots
                 .get(self.slot(i, j, k))
                 .copied()
                 .filter(|v| *v != NONE)
         };
-        let mut index = Vec::new();
+        let mut index = Vec::with_capacity(6);
         let mut quad = |cells: [(u16, u16, u16); 4], outward: bool| {
-            if let [Some(a), Some(b), Some(c), Some(d)] = cells.map(|(i, j, k)| vertex(i, j, k)) {
-                if outward {
-                    index.extend([[a, b, c], [a, c, d]]);
-                } else {
-                    index.extend([[a, c, b], [a, d, c]]);
-                }
+            let [c0, c1, c2, c3] = cells;
+            if let Some([t0, t1]) = Self::quad_triangles(
+                [
+                    vertex(c0.0, c0.1, c0.2),
+                    vertex(c1.0, c1.1, c1.2),
+                    vertex(c2.0, c2.1, c2.2),
+                    vertex(c3.0, c3.1, c3.2),
+                ],
+                outward,
+            ) {
+                index.push(t0);
+                index.push(t1);
             }
         };
         for k in 1..nz.saturating_sub(1) {
@@ -149,10 +182,10 @@ impl Grid {
                 }
             }
         }
-        Net { at, index }
+        index
     }
 
-    fn crossing(&self, i: u16, j: u16, k: u16) -> Option<Vec3> {
+    pub(super) fn crossing(&self, i: u16, j: u16, k: u16) -> Option<Vec3> {
         let corner = |c: u16| (i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
         let mut sum = Vec3::ZERO;
         let mut count = 0.0;
@@ -172,8 +205,8 @@ impl Grid {
         ] {
             let ((ai, aj, ak), (bi, bj, bk)) = (corner(a), corner(b));
             let (da, db) = (self.get(ai, aj, ak), self.get(bi, bj, bk));
-            if (da < 0.0) != (db < 0.0) {
-                let t = da / (da - db);
+            if da.is_finite() && db.is_finite() && (da < 0.0) != (db < 0.0) {
+                let t = (da / (da - db)).clamp(0.0, 1.0);
                 sum += self.at(ai, aj, ak).lerp(self.at(bi, bj, bk), t);
                 count += 1.0;
             }

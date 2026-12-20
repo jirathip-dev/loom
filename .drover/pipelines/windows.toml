@@ -1,8 +1,0 @@
-on = ["head"]
-
-[[step]]
-name = "test"
-needs = ["os:windows"]
-optional = true
-timeout = "30m"
-run = "LOOM_GPU=required cargo test --workspace --locked"

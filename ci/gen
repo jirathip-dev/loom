@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+export LC_ALL=C
+cd "$(dirname "$0")/.."
+ci/lock
+src=crates/loom-render/src
+out=$src/modules.rs
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+stems=
+for f in "$src"/modules/*.rs; do
+    stem=$(basename "$f" .rs)
+    case $stem in
+    [a-z]*) ;;
+    *) echo "ci/gen: $f: a module's file name must match [a-z][a-z0-9_]*" >&2 && exit 1 ;;
+    esac
+    case $stem in
+    *[!a-z0-9_]*) echo "ci/gen: $f: a module's file name must match [a-z][a-z0-9_]*" >&2 && exit 1 ;;
+    esac
+    stems="$stems $stem"
+done
+{
+    for stem in $stems; do echo "mod $stem;"; done
+    echo
+    for stem in $stems; do
+        type=$(echo "$stem" | awk -F_ '{ for (i = 1; i <= NF; i++) printf "%s%s", toupper(substr($i, 1, 1)), substr($i, 2) }')
+        echo "pub use $stem::$type;"
+    done
+} | rustfmt --edition 2024 >"$tmp"
+cmp -s "$tmp" "$out" || cp "$tmp" "$out"

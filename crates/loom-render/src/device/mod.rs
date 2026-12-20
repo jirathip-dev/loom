@@ -3,12 +3,12 @@ mod surface;
 mod targets;
 mod uniform;
 
-pub use frame::{Attach, Frame, Load, Module, Pass, Recorded};
+pub use frame::{Attach, Frame, FrameTarget, Load, Module, Pass, Recorded};
 pub use targets::{Extent, Target, TargetSpec};
-pub use uniform::{CASCADES, SceneUniform};
+pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SceneUniform};
 
 use crate::recipe::{entry, group, layout, texture, uniform};
-use crate::{GpuError, Material, MaterialId, MeshId, TextureId, Vertex};
+use crate::{GpuError, Material, MaterialId, MeshId, PbrSurface, TextureId, Vertex, Water};
 use surface::Window;
 use targets::{Table, extent};
 use wgpu::util::DeviceExt;
@@ -314,20 +314,43 @@ impl Device {
 
     pub fn material(&mut self, material: &Material) -> MaterialId {
         let values = material.uniform();
+        self.bind_material("material", &values, Some(material.fibre))
+    }
+
+    /// Registers a metallic, emissive and world-triplanar PBR surface material on this device.
+    pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId {
+        let values = surface.uniform();
+        self.bind_material("surface", &values, Some(surface.texture))
+    }
+
+    /// Uploads an animated water surface material (mesh vertex alpha × `tint[3]` encodes shallowness: `0` deep, `1` shoreline foam).
+    pub fn water(&mut self, water: &Water) -> MaterialId {
+        let values = water.uniform();
+        self.bind_material("water", &values, None)
+    }
+
+    fn bind_material(
+        &mut self,
+        label: &'static str,
+        values: &[u32; 32],
+        texture: Option<TextureId>,
+    ) -> MaterialId {
         let uniform = self
             .wgpu
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("material"),
-                contents: bytemuck::cast_slice(&values),
+                label: Some(label),
+                contents: bytemuck::cast_slice(values),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
-        let fibre = self.textures.get(material.fibre.0).unwrap_or(&self.flat);
+        let view = texture
+            .and_then(|id| self.textures.get(id.0))
+            .unwrap_or(&self.flat);
         let bound = group(
             &self.wgpu,
             &self.material_layout,
             &[
                 uniform.as_entire_binding(),
-                wgpu::BindingResource::TextureView(fibre),
+                wgpu::BindingResource::TextureView(view),
                 wgpu::BindingResource::Sampler(&self.sampler),
             ],
         );

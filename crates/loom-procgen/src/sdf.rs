@@ -1,9 +1,16 @@
+#[cfg(kani)]
+mod kani_proofs;
 mod nets;
+mod ops;
 
 use glam::{Vec2, Vec3};
 
 use crate::mesh::{MeshData, byte};
 use nets::Grid;
+
+pub use ops::{
+    sdf_box, sdf_capsule, sdf_intersect, sdf_smooth_min, sdf_sphere, sdf_subtract, sdf_union,
+};
 
 const PAD: f32 = 2.0;
 const MOST_SAMPLES: usize = 1 << 23;
@@ -153,8 +160,9 @@ impl Samples {
     }
 
     fn get(&self, [i, j, k]: [u16; 3]) -> f32 {
-        let [nx, ny, _] = self.lattice.size.map(usize::from);
-        let slot = (usize::from(k) * ny + usize::from(j)) * nx + usize::from(i);
+        let [nx, ny, _] = self.lattice.size;
+        let slot =
+            (usize::from(k) * usize::from(ny) + usize::from(j)) * usize::from(nx) + usize::from(i);
         self.d.get(slot).copied().unwrap_or(f32::MAX)
     }
 }
@@ -164,7 +172,7 @@ impl Sdf for Samples {
         let Lattice { origin, cell, size } = self.lattice;
         let top = Vec3::from(size.map(f32::from)) - Vec3::ONE;
         let inside = ((at - origin) / cell).clamp(Vec3::ZERO, top);
-        let outside = at.distance(origin + inside * cell);
+        let outside = (at - (origin + inside * cell)).length_squared().sqrt();
         let base = inside.floor().min(top - Vec3::ONE).max(Vec3::ZERO);
         let along = inside - base;
         let first = base.to_array().map(|n| count(n + 1.0).map_or(0, |n| n - 1));

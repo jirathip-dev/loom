@@ -60,3 +60,66 @@ pub fn fibre_map(seed: Seed, size: u32) -> Pixels {
         rgba,
     }
 }
+
+const MIN_HEIGHT_MAP_SIZE: u32 = 4;
+const MAX_HEIGHT_MAP_SIZE: u32 = 2048;
+
+/// Bakes a tileable tangent-space normal and crevice-shade RGBA8 map (clamped to `4..=2048` px) from a `[0, 1]^2` height function.
+#[must_use]
+pub fn height_normal_map(
+    size: u32,
+    relief: f32,
+    shade_floor: f32,
+    height: impl Fn(f32, f32) -> f32,
+) -> Pixels {
+    let size = size.clamp(MIN_HEIGHT_MAP_SIZE, MAX_HEIGHT_MAP_SIZE);
+    let relief = if relief.is_finite() {
+        relief.max(0.0)
+    } else {
+        0.0
+    };
+    let shade_floor = if shade_floor.is_finite() {
+        shade_floor.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let span = metres(size);
+    let mut grid =
+        Vec::with_capacity(usize::try_from(u64::from(size) * u64::from(size)).unwrap_or(0));
+    for y in 0..size {
+        for x in 0..size {
+            let sample = height(metres(x) / span, metres(y) / span);
+            let clamped = if sample.is_finite() {
+                sample.clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            grid.push(clamped);
+        }
+    }
+    let at = |x: u32, y: u32| {
+        let idx = usize::try_from(u64::from(y % size) * u64::from(size) + u64::from(x % size));
+        idx.ok().and_then(|i| grid.get(i)).copied().unwrap_or(0.5)
+    };
+    let prev = |v: u32| v.checked_sub(1).unwrap_or(size - 1);
+    let mut rgba = Vec::with_capacity(grid.len() * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let sx = (at(x + 1, y) - at(prev(x), y)) * span * 0.5;
+            let sy = (at(x, y + 1) - at(x, prev(y))) * span * 0.5;
+            let normal = Vec3::new(-sx * relief, -sy * relief, 1.0).normalize_or(Vec3::Z);
+            let rgb = normal * 0.5 + 0.5;
+            let h = at(x, y);
+            rgba.extend([
+                byte(rgb.x),
+                byte(rgb.y),
+                byte(rgb.z),
+                byte(shade_floor + (1.0 - shade_floor) * h),
+            ]);
+        }
+    }
+    Pixels {
+        size: (size, size),
+        rgba,
+    }
+}

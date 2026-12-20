@@ -1,0 +1,16 @@
+about = "exhaustive Kani formal proofs across loom-core, loom-procgen, loom-render and loom-app (SDF ops, lattice containment, Surface Nets index bounds, lighting/sway/blink clamping, camera zoom, tilt and pan bounds)"
+fix = "fix the violated invariant or proof harness reported by Kani; rerun with -Z concrete-playback --concrete-playback=print for counterexamples"
+budget_secs = 900
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/loom-core/**", "crates/loom-procgen/**", "crates/loom-render/**", "crates/loom-app/**", "Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-core && {tool:kani} kani -p loom-procgen && {tool:kani} kani -p loom-render && {tool:kani} kani -p loom-app"
+
+[law]
+holds = [
+  "crates/loom-core/src/kani_proofs.rs",
+  "crates/loom-procgen/src/sdf/kani_proofs.rs",
+  "crates/loom-render/src/kani_proofs.rs",
+  "crates/loom-app/src/camera.rs",
+  "crates/loom-app/src/orbit.rs",
+]

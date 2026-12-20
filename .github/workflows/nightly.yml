@@ -1,0 +1,72 @@
+name: nightly
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "The Linux leg's runner label"
+        type: string
+        default: ubuntu-latest
+      red:
+        description: "Fail the run on purpose, to check that it opens the issue"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          rust=$(tr -d '\r' < mise.toml | sed -n 's/^rust = "\(.*\)"$/\1/p')
+          rustup toolchain install "$rust" --profile minimal --component rustfmt
+          rustup default "$rust"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/gatekeeper
+          key: ${{ runner.os }}-gatekeeper-${{ hashFiles('.gatekeeper/config.toml') }}
+      - run: ./.gatekeeper/run check --ci --nightly --leg local
+      - if: ${{ inputs.red }}
+        run: exit 1
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          rust=$(tr -d '\r' < mise.toml | sed -n 's/^rust = "\(.*\)"$/\1/p')
+          rustup toolchain install "$rust" --profile minimal --component rustfmt
+          rustup default "$rust"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/gatekeeper
+          key: ${{ runner.os }}-gatekeeper-${{ hashFiles('.gatekeeper/config.toml') }}
+      - run: ./.gatekeeper/run check --ci --nightly --leg macos
+      - if: ${{ inputs.red }}
+        run: exit 1
+  issue:
+    needs: [linux, macos]
+    if: ${{ failure() || cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: "nightly: staging red"
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json title --jq "map(select(.title == \"$TITLE\")) | length")
+          if [ "$open" = 0 ]; then
+            gh issue create --title "$TITLE" --body "The nightly CI run failed: $RUN"
+          fi

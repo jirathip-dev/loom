@@ -146,18 +146,24 @@ impl SdfModule {
             &pipeline.get_bind_group_layout(0),
             &[uniform.as_entire_binding(), distance.as_entire_binding()],
         );
-        let groups = count.div_ceil(GROUP);
+        let (groups_x, groups_y) = dispatch_groups(count);
         let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &bound, &[]);
-            pass.dispatch_workgroups(groups.min(ROW), groups.div_ceil(ROW), 1);
+            pass.dispatch_workgroups(groups_x, groups_y, 1);
         }
         encoder.copy_buffer_to_buffer(&distance, 0, &readback, 0, bytes);
         device.queue().submit([encoder.finish()]);
         read(gpu, &readback)
     }
+}
+
+pub(crate) const fn dispatch_groups(count: u32) -> (u32, u32) {
+    let groups = count.div_ceil(GROUP);
+    let x = if groups < ROW { groups } else { ROW };
+    (x, groups.div_ceil(ROW))
 }
 
 fn lattice(origin: Vec3, cell: f32, size: [u32; 3]) -> [u32; 8] {

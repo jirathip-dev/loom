@@ -3,7 +3,8 @@
 The promise: on one platform and one binary, the same setup and the same input log give the same
 `StateHash` at every tick, whether the run goes straight through, is replayed from its log, or is saved and
 resumed. loom holds the parts; a game built on it checks the whole promise with its own runs, since loom has
-no simulation of its own. Identical results across platforms are not promised.
+no simulation of its own: no world loop, and no primitive that runs unless the caller steps it. Identical
+results across platforms are not promised.
 
 "Simulation code" below is `loom-core`, `loom-procgen`, and the caller's own simulation crate.
 
@@ -12,7 +13,7 @@ no simulation of its own. Identical results across platforms are not promised.
 | # | Rule | Enforcer |
 |---|---|---|
 | D1 | All randomness comes from `Streams`: no ambient generator and no `RandomState` | sim-lints (`disallowed_types`: `std::hash::RandomState`), fixture `ambient-rng`; `loom-core` depends on no generator but `rand_pcg` (`.gatekeeper/deps.toml`, gatekeeper's `core/deps`) |
-| D2 | Systems visit entities in `SimId` order, through `in_order` | test `a_step_runs_each_system_once_in_order_then_advances_the_tick` (`crates/loom-core/tests/schedule.rs`) spawns ids out of order and asserts the visit order. A raw query iterator is not linted: `in_order` itself calls one |
+| D2 | Systems visit entities in `SimId` order, through `in_order` | test `a_step_runs_each_system_once_in_order_then_advances_the_tick` (`crates/loom-core/tests/core/schedule.rs`) spawns ids out of order and asserts the visit order. A raw query iterator is not linted: `in_order` itself calls one |
 | D3 | No `HashMap`, `HashSet` or other unordered collection | sim-lints (`disallowed_types`), fixtures `hash-map`, `hash-set` |
 | D4 | Transcendental maths goes through `libm`; `glam` is built on `libm` | sim-lints (`disallowed_methods`: `sin`, `cos`, `tan`, `exp`, `ln`, `powf`, `atan2` and the rest of that family, for `f32` and `f64`), fixture `std-trig`; R6 for `glam` |
 | D5 | One schedule, one thread, one total order: the order the caller lists | `Runner::new` chains the systems and sets `bevy_ecs`'s single-threaded executor, held by the same schedule test; R6 keeps the parallel executor out of the build; sim-lints (`std::thread::spawn`, `scope`, `Builder`), fixture `thread-spawn` |
@@ -42,3 +43,4 @@ one list and it lives here. A new banned call is a new list entry and a fixture 
 | `canonical` | the canonical bytes of any `Serialize` value: fixed-width little-endian numbers, floats by their bits, lengths before contents |
 | `Registry`, `State`, `HashReport` | the world's state captured by name, entities in `SimId` order; restored into a new world; hashed per section and in total |
 | `InputLog`, `Stamped`, `LogHeader`, `SaveHeader` | commands stamped `(tick, seq)`; a log out of order, a wrong `format` or a wrong `sim` version is `Refused` |
+| `NavGrid`, `step_crowd`, `TransportNetwork`, `DispatchQueue`, `ReservationLedger`, `Workstation` | plain values in the caller's state: ordered collections only, ties broken by id, no clock or randomness of their own; the same inputs and calls give the same bits |

@@ -28,6 +28,11 @@ skip = [
     { crate = "jni-sys@0.3.1", reason = "Android only: winit 0.30's ndk 0.9 is on jni-sys 0.3 (decision 003)" },
     { crate = "redox_syscall@0.4.1", reason = "Redox only: winit 0.30 is on redox_syscall 0.4 (decision 003)" },
     { crate = "redox_syscall@0.5.18", reason = "Redox only: parking_lot_core is on 0.5 while winit 0.30's orbclient reaches 0.9 (decision 003)" },
+    { crate = "font-types@0.11.3", reason = "cosmic-text 0.19 under glyphon reads fonts with read-fonts 0.37; egui 0.38 is on 0.46 (decision 005)" },
+    { crate = "read-fonts@0.37.0", reason = "cosmic-text 0.19 under glyphon is on read-fonts 0.37; egui 0.38 is on 0.46 (decision 005)" },
+    { crate = "skrifa@0.40.0", reason = "cosmic-text 0.19 under glyphon is on skrifa 0.40, and swash is held to it; egui 0.38 is on 0.49 (decision 005)" },
+    { crate = "harfrust@0.5.2", reason = "cosmic-text 0.19 under glyphon shapes with harfrust 0.5; egui 0.38 is on 0.15 (decision 005)" },
+    { crate = "smol_str@0.2.2", reason = "winit 0.30 is on smol_str 0.2; cosmic-text 0.19 is on 0.3 (decision 005)" },
 ]
 
 [sources]
