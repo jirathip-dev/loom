@@ -32,7 +32,7 @@ Status: early.
 - [The determinism promise, rule by rule](docs/architecture/determinism.md)
 - [Each crate's doc, one file a crate](docs/architecture/crates/)
 - [Decisions](docs/DECISIONS.md), starting with [001, the foundation](docs/decisions/001-foundation.md)
-- [Working in this repo](AGENTS.md)
+- [Working in this repo](.agents/instructions.md)
 
 ## Build and check
 
