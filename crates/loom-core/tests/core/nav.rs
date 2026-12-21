@@ -226,3 +226,17 @@ fn world_paths_across_random_walled_grids_never_clip_a_wall() {
     }
     assert!(checked > 100, "expected plenty of reachable random routes");
 }
+
+#[test]
+fn bug_164_a_path_whose_cost_reaches_u32_max_is_still_found() {
+    let dearest = TileCost(u16::MAX);
+    let grid = NavGrid::new(cell(0, 0), 65_539, 1, 1.0, dearest);
+    for goal_x in [65_537, 65_538] {
+        let path = grid.find_path(cell(0, 0), cell(goal_x, 0));
+        assert_eq!(
+            path.as_ref().map(Vec::len),
+            Some(usize::try_from(goal_x + 1).unwrap_or(0))
+        );
+        assert_eq!(path.and_then(|p| p.last().copied()), Some(cell(goal_x, 0)));
+    }
+}

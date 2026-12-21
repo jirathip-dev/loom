@@ -121,7 +121,7 @@ impl TransportNetwork {
                 };
                 let step = edge_cost(a.distance(b), link.speed_factor);
                 let next_cost = cost.saturating_add(step);
-                if next_cost < best.get(&link.to).copied().unwrap_or(u32::MAX) {
+                if best.get(&link.to).is_none_or(|&seen| next_cost < seen) {
                     best.insert(link.to, next_cost);
                     prev.insert(link.to, current);
                     queue.insert((next_cost, link.to));

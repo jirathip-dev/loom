@@ -177,7 +177,7 @@ impl NavGrid {
                 let tile_cost = u32::from(self.cost(next).0);
                 let step = tile_cost.saturating_mul(step_scale) / 10;
                 let tentative = base_g.saturating_add(step.max(1));
-                if tentative < g_score.get(&next).copied().unwrap_or(u32::MAX) {
+                if g_score.get(&next).is_none_or(|&seen| tentative < seen) {
                     came_from.insert(next, current);
                     g_score.insert(next, tentative);
                     let h = octile(next, goal, floor);

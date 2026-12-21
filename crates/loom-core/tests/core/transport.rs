@@ -160,3 +160,19 @@ fn a_very_slow_link_stays_slow() {
         .map(|r| r.total_cost);
     assert_eq!(direct, Some(20_000), "0.01 counts as the floor 0.05");
 }
+
+#[test]
+fn bug_164_a_route_whose_cost_saturates_is_still_found() {
+    let mut net = TransportNetwork::default();
+    net.add_node(NodeId(1), Vec2::new(0.0, 0.0));
+    net.add_node(NodeId(2), Vec2::new(1e7, 0.0));
+    net.add_node(NodeId(3), Vec2::new(2e7, 0.0));
+    net.connect_both(NodeId(1), NodeId(2), SLOW, 0.05);
+    net.connect_both(NodeId(2), NodeId(3), SLOW, 0.05);
+    let route = net.route(NodeId(1), NodeId(3), |_| true);
+    assert_eq!(
+        route.as_ref().map(|r| r.nodes.clone()),
+        Some(vec![NodeId(1), NodeId(2), NodeId(3)])
+    );
+    assert_eq!(route.map(|r| r.total_cost), Some(u32::MAX));
+}
