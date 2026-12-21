@@ -20,7 +20,10 @@ impl Pacer {
 
     /// The whole ticks due after `dt` seconds at `speed` times real time, at most 8; time beyond that is dropped.
     pub fn add(&mut self, dt: f32, speed: u32) -> u32 {
-        self.owed += Duration::try_from_secs_f32(dt).unwrap_or_default() * speed;
+        let gained = Duration::try_from_secs_f32(dt)
+            .unwrap_or_default()
+            .saturating_mul(speed);
+        self.owed = self.owed.saturating_add(gained);
         let mut ticks = 0;
         while ticks < MOST_A_FRAME && self.owed >= self.tick {
             self.owed -= self.tick;

@@ -40,3 +40,36 @@ fn alpha_is_how_far_into_the_next_tick() {
     assert_eq!(pacer.add(0.025, 1), 0);
     assert!((pacer.alpha() - 0.5).abs() < 1e-3);
 }
+
+#[test]
+fn bug_166_extreme_dt_and_speed_neither_panic_nor_overflow() {
+    let dts = [
+        0.0,
+        FRAME,
+        1e10,
+        1e18,
+        f32::MAX,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        -1.0,
+    ];
+    for dt in dts {
+        for speed in [0, 1, 20, u32::MAX] {
+            let mut pacer = Pacer::new(20);
+            let ticks = pacer.add(dt, speed);
+            assert!(ticks <= 8, "dt {dt} speed {speed}: {ticks} ticks");
+            assert!(
+                (0.0..=1.0).contains(&pacer.alpha()),
+                "dt {dt} speed {speed}"
+            );
+            assert!(
+                pacer.add(dt, speed) <= 8,
+                "dt {dt} speed {speed}: second add"
+            );
+        }
+    }
+    let mut pacer = Pacer::new(20);
+    assert_eq!(pacer.add(1e18, 20), 8);
+    assert_eq!(pacer.add(1e10, u32::MAX), 8);
+}
