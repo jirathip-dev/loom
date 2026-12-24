@@ -41,6 +41,37 @@ may differ from the one returned by A*. A blocked start yields an empty result.
 `visible(from, to)` traces cell centres through positive-cost cells. Prices do not obscure the line.
 Supply a separate grid when sight blockers differ from movement blockers.
 
+`area(shape, seen_from)` lists the grid's cells in an `AreaShape` (circle, ring, cone or line, lengths in
+cells) in cell order, walls included; with `seen_from`, only those `visible` from that cell. A cell counts by
+its centre, edges included. A cone includes its apex and opens to its full `angle` in radians; a line is never
+thinner than one cell. A shape with a negative or non-finite length is empty.
+
+`Explored` remembers a grid a bit a cell: `look(sight, viewers)` replaces what is `Seen::Now`, and what was
+seen earlier stays `Seen::Before`. A viewer sees the cells visible within its radius and the walls touching
+them, corners included. A viewer on a cell that blocks sight sees nothing. Equal knowledge has equal canonical
+bytes.
+
+`LayeredNav` stacks grids of one cell size at world heights and joins them by `NavLink`s: a step between two
+cells at its own price (0 counts as 1), one-way or two-way, open or closed. A link with an end on a wall carries
+nobody. `find_path` and `reachable` run the flat grid's search with its step prices and corner rules, so one
+layer without links gives the grid's own routes. When an open link is cheaper than the ground it skips, the path
+search drops its estimate and visits more cells. `set_cost` and `fill_rect` change a layer's cells; its size and
+cell size are fixed once added. `sphere` lists cells of every layer within a radius in space, edges included:
+between heights, a distance within `f32` rounding of the radius counts as on the edge, whatever the cell size.
+`visible` on one layer is that grid's own sight, whatever other layers share its height. Between layers, both
+cells must be walkable and the flat line must meet no wall of a layer from one height to the other, both ends'
+heights included. Cells a layer does not cover hide nothing, so a balcony or a separate wing blocks only by its own
+walls. Floors themselves do not block, so a caller with solid floors filters by layer.
+
+`Arc::first_hit` follows a ballistic flight cell by cell and returns the first `Blocker` or `Ground` it dips
+under: `ground` gives the height at a world XZ point, `blocker` the top of what stands in a cell, if anything
+does. Blockers are met exactly, both sides of a corner crossing included; ground is sampled at least every half
+cell of travel, or every 4,096th of the flight so far once that is longer, so the time limit never changes what
+is hit before it. A `Ground` hit names the cell that `NavGrid::world_to_cell` gives for its point, and is a
+`Blocker` hit if one stands there. A flight ends after 65,536 cells and samples. `Arc::landing` gives the launch
+that reaches a point in a given time. Negative gravity counts as 0 in all three of `landing`, `at` and
+`first_hit`.
+
 ## Steering: `steer`
 
 `step_crowd` takes the agents, circular obstacles, `SteerParams` and `dt`, and returns each agent's next

@@ -1,6 +1,10 @@
+mod arc;
+mod area;
 mod caller;
 mod economy;
+mod explored;
 mod hash;
+mod layers;
 mod log;
 mod nav;
 mod schedule;

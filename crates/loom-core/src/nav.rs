@@ -1,8 +1,15 @@
+mod arc;
+mod area;
+mod explored;
+mod layers;
 mod reach;
+mod search;
 
+pub use arc::{Arc, ArcHit, Struck};
+pub use area::AreaShape;
+pub use explored::{Explored, Seen, Viewer};
+pub use layers::{LayerCell, LayerId, LayeredNav, LinkId, NavLink};
 pub use reach::Reach;
-
-use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
@@ -88,12 +95,7 @@ impl NavGrid {
     }
 
     pub(crate) fn index(&self, cell: CellPos) -> Option<usize> {
-        let dx = u32::try_from(cell.x.checked_sub(self.origin.x)?).ok()?;
-        let dz = u32::try_from(cell.z.checked_sub(self.origin.z)?).ok()?;
-        if dx >= self.width || dz >= self.height {
-            return None;
-        }
-        usize::try_from(u64::from(dz) * u64::from(self.width) + u64::from(dx)).ok()
+        index_in(self.origin, self.width, self.height, cell)
     }
 
     /// Reads the movement cost of `cell`, or [`TileCost::IMPASSABLE`] outside the grid.
@@ -124,21 +126,13 @@ impl NavGrid {
         }
     }
 
-    #[expect(
-        clippy::as_conversions,
-        clippy::cast_possible_truncation,
-        reason = "flooring finite world coordinates to grid indices saturates safely"
-    )]
     #[must_use]
     /// Converts a world XZ point to its enclosing grid cell.
     pub fn world_to_cell(&self, pos: Vec2) -> CellPos {
         if !pos.is_finite() {
             return self.origin;
         }
-        CellPos::new(
-            (pos.x / self.cell_size).floor() as i32,
-            (pos.y / self.cell_size).floor() as i32,
-        )
+        cell_holding(pos, self.cell_size)
     }
 
     #[expect(
@@ -161,33 +155,13 @@ impl NavGrid {
         if !self.cost(start).walkable() || !self.cost(goal).walkable() {
             return None;
         }
-        if start == goal {
-            return Some(vec![start]);
-        }
-        let mut open = BTreeSet::new();
-        let mut g_score = BTreeMap::new();
-        let mut came_from = BTreeMap::new();
         let floor = self.cheapest_walkable();
-        let h0 = octile(start, goal, floor);
-        g_score.insert(start, 0_u32);
-        open.insert((h0, h0, start));
-
-        while let Some((_, _, current)) = open.pop_first() {
-            if current == goal {
-                return Some(reconstruct(&came_from, goal));
-            }
-            let base_g = g_score.get(&current).copied().unwrap_or(u32::MAX);
-            for (next, step) in self.steps(current) {
-                let tentative = base_g.saturating_add(step);
-                if g_score.get(&next).is_none_or(|&seen| tentative < seen) {
-                    came_from.insert(next, current);
-                    g_score.insert(next, tentative);
-                    let h = octile(next, goal, floor);
-                    open.insert((tentative.saturating_add(h), h, next));
-                }
-            }
-        }
-        None
+        search::cheapest(
+            start,
+            goal,
+            |cell| octile(cell, goal, floor),
+            |cell| self.steps(cell),
+        )
     }
 
     /// Finds a string-pulled world XZ route between `from` and `to`.
@@ -507,6 +481,18 @@ const fn step_dir(start: i32, end: i32) -> i32 {
 #[expect(
     clippy::as_conversions,
     clippy::cast_possible_truncation,
+    reason = "flooring finite world coordinates to grid indices saturates safely"
+)]
+fn cell_holding(pos: Vec2, cell_size: f32) -> CellPos {
+    CellPos::new(
+        (pos.x / cell_size).floor() as i32,
+        (pos.y / cell_size).floor() as i32,
+    )
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
     reason = "bounds-checked finite grid coordinate fits in i32"
 )]
 fn floor_cell_axis(v: f64) -> Option<i32> {
@@ -516,6 +502,15 @@ fn floor_cell_axis(v: f64) -> Option<i32> {
     } else {
         None
     }
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "rounding to f32 is the point; an overflow becomes infinite"
+)]
+const fn narrow(v: f64) -> f32 {
+    v as f32
 }
 
 fn axis_hit_t(origin: f64, delta: f64, cell: i32, step: i32) -> f64 {
@@ -539,12 +534,11 @@ pub(crate) fn octile(a: CellPos, b: CellPos, cheapest: u16) -> u32 {
         .saturating_add(straight.saturating_mul(straight_step))
 }
 
-fn reconstruct(came_from: &BTreeMap<CellPos, CellPos>, mut current: CellPos) -> Vec<CellPos> {
-    let mut path = vec![current];
-    while let Some(&prev) = came_from.get(&current) {
-        current = prev;
-        path.push(current);
+fn index_in(origin: CellPos, width: u32, height: u32, cell: CellPos) -> Option<usize> {
+    let dx = u32::try_from(i64::from(cell.x) - i64::from(origin.x)).ok()?;
+    let dz = u32::try_from(i64::from(cell.z) - i64::from(origin.z)).ok()?;
+    if dx >= width || dz >= height {
+        return None;
     }
-    path.reverse();
-    path
+    usize::try_from(u64::from(dz) * u64::from(width) + u64::from(dx)).ok()
 }

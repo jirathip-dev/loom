@@ -43,4 +43,4 @@ one list and it lives here. A new banned call is a new list entry and a fixture 
 | `canonical` | the canonical bytes of any `Serialize` value: fixed-width little-endian numbers, floats by their bits, lengths before contents |
 | `Registry`, `State`, `HashReport` | the world's state captured by name, entities in `SimId` order; restored into a new world; hashed per section and in total |
 | `InputLog`, `Stamped`, `LogHeader`, `SaveHeader` | commands stamped `(tick, seq)`; a log out of order, a wrong `format` or a wrong `sim` version is `Refused` |
-| `NavGrid`, `step_crowd`, `TransportNetwork`, `DispatchQueue`, `ReservationLedger`, `Workstation` | plain values in the caller's state: ordered collections only, ties broken by id, no clock or randomness of their own; the same inputs and calls give the same bits |
+| `NavGrid`, `LayeredNav`, `Explored`, `step_crowd`, `TransportNetwork`, `DispatchQueue`, `ReservationLedger`, `Workstation` | plain values in the caller's state: ordered collections only, ties broken by id, no clock or randomness of their own; the same inputs and calls give the same bits |
