@@ -22,6 +22,9 @@ glam = "pins glam onto the libm feature across the workspace for cross-platform 
 [budgets]
 "rust/mutants" = 7800
 
+[rust.proptest]
+paths = ["crates/loom-core/**", "Cargo.toml", "Cargo.lock"]
+
 [rust.mutants]
 cap_secs = 7200
 paths = [

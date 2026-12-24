@@ -6,6 +6,7 @@ bevy_ecs = "loom-core: the ECS world, queries for in_order and the single-thread
 rand_pcg = "loom-core: one PCG stream per system (decision 001)"
 serde = "loom-procgen: the recipe types; loom-core: the canonical writer is a serde Serializer; state, logs and headers derive it (decision 001)"
 xxhash-rust = "loom-core: the XXH3-128 state hash and the stream selector (decision 001)"
+proptest = "loom-core tests: properties over generated cases that shrink to the smallest failure (rust/proptest)"
 glam = "loom-render: matrices and vectors of the eye, the light and instances; loom-app: the camera rig's focus and eye; loom-procgen: points and meshes; loom-core: points and velocities of nav, steer and transport, saved through serde; pins glam onto libm (R6)"
 wgpu = "loom-render: the GPU on Metal, DX12 and Vulkan, a window surface, naga to validate the WGSL passes (decision 002), and its noop backend for the recording test device (decision 004)"
 bytemuck = "loom-render: vertices, instances and uniforms as bytes for wgpu (decision 002); loom-ui: the HUD's quads (decision 005)"

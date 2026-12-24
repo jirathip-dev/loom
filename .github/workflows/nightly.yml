@@ -79,7 +79,7 @@ jobs:
         run: exit 1
   mutants:
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    timeout-minutes: 160
+    timeout-minutes: 190
     steps:
       - uses: actions/checkout@v4
       - shell: bash

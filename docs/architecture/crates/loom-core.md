@@ -135,6 +135,12 @@ whole grid, `Explored` to the cells in sight of each viewer, `Arc::first_hit` to
 in reach. The cases come from the tests' own generator, `cases.rs`, so a broken `Stream`
 cannot hide itself.
 
+`props.rs` beside them holds the properties `proptest` generates cases for and shrinks: `step_crowd` to finite, capped
+results under any `SteerParams`, a log of any text, a stream saved between any draws, and `canonical` to different bytes
+for different values. `rust/proptest` runs every test with `prop` in its name on a fixed seed when loom-core changes, and
+`rust/proptest-nightly` runs more cases. A failure is saved in `crates/loom-core/tests/proptest-regressions/`: commit it
+with the fix, and every run replays it.
+
 The files under `[rust.mutants]` in `.gatekeeper/config.toml` have no surviving mutant, and
 `.gatekeeper/baseline/rust-mutants.txt` is empty to keep it so: `rust/mutants` fails on the first one. No pull request
 runs it. The `mutants` job of `.github/workflows/nightly.yml` does, when that workflow is dispatched on a Sunday (UTC)

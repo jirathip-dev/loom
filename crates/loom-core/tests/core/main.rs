@@ -12,6 +12,7 @@ mod log;
 mod log_laws;
 mod nav;
 mod nav_laws;
+mod props;
 mod registry_laws;
 mod schedule;
 mod steer;
