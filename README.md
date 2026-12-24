@@ -2,7 +2,8 @@
 
 A generic 3D engine in Rust: perspective cameras, meshes, streamed terrain, lighting, ambient occlusion and bloom.
 
-Status: early.
+> **Experimental.** loom has no release yet, and comes with no promise of support. Issues are welcome; pull
+> requests are by invitation. See [Contributing](#contributing).
 
 ## Goals
 
@@ -48,8 +49,8 @@ $ cargo xtask check          # every gate CI runs, the same command
 
 ## Contributing
 
-Issues are welcome: bug reports, questions and ideas. Pull requests from outside the project are not taken
-yet; open an issue instead.
+Issues are welcome: bug reports, questions and ideas. Pull requests are by invitation; open an issue
+first.
 
 ## Licence
 
