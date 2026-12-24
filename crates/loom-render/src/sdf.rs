@@ -1,4 +1,4 @@
-use crate::recipe::{buffer, filled, group, readback, wgsl};
+use crate::recipe::{buffer, compute, filled, group, readback, wgsl};
 use crate::{Device, GpuError};
 use glam::Vec3;
 use wgpu::{BufferUsages, naga};
@@ -119,15 +119,7 @@ impl SdfModule {
         if bytes > gpu.limits().max_storage_buffer_binding_size {
             return Err(GpuError::Readback("the lattice is too large".into()));
         }
-        let module = gpu.create_shader_module(wgsl("sdf", &[&self.source]));
-        let pipeline = gpu.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("sdf"),
-            layout: None,
-            module: &module,
-            entry_point: Some("loom_sample"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        });
+        let pipeline = compute(gpu, wgsl("sdf", &[&self.source]), "loom_sample");
         let points = lattice(origin, cell, size);
         let points = bytemuck::bytes_of(&points);
         let points = filled(gpu, "sdf lattice", points, BufferUsages::UNIFORM);

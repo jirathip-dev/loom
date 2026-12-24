@@ -2,7 +2,7 @@
 mod proofs;
 
 use crate::Vertex;
-use crate::material::{finite_non_neg, finite_unit};
+use crate::material::{finite_non_neg, finite_unit, settings};
 use glam::Vec3;
 
 /// How many fibres one coat may hold.
@@ -15,32 +15,20 @@ const LONGEST: f32 = 10.0;
 const FULL_PIXELS: f32 = 14.0;
 const GONE_PIXELS: f32 = 1.5;
 
-/// Short curved fibres over a mesh: how each one is shaped and how many there are.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Coat {
-    /// Metres from root to tip.
-    pub length: f32,
-    /// Metres across at the root.
-    pub width: f32,
-    /// How much a fibre bends and strays from its neighbours, 0 to 1.
-    pub curl: f32,
-    /// 0 stands straight up from the skin, 1 lies along it.
-    pub lean: f32,
-    /// Fibres a square metre of skin at rest.
-    pub density: f32,
-    pub seed: u32,
-}
-
-impl Default for Coat {
-    fn default() -> Self {
-        Self {
-            length: 0.022,
-            width: 0.0024,
-            curl: 0.7,
-            lean: 0.6,
-            density: 45_000.0,
-            seed: 0,
-        }
+settings! {
+    /// Short curved fibres over a mesh: how each one is shaped and how many there are.
+    pub struct Coat {
+        /// Metres from root to tip.
+        pub length: f32 = 0.022 => |length| finite_non_neg(length).min(LONGEST),
+        /// Metres across at the root.
+        pub width: f32 = 0.0024 => |width| finite_non_neg(width).min(LONGEST),
+        /// How much a fibre bends and strays from its neighbours, 0 to 1.
+        pub curl: f32 = 0.7 => finite_unit,
+        /// 0 stands straight up from the skin, 1 lies along it.
+        pub lean: f32 = 0.6 => finite_unit,
+        /// Fibres a square metre of skin at rest.
+        pub density: f32 = 45_000.0 => finite_non_neg,
+        pub seed: u32 = 0 => std::convert::identity,
     }
 }
 
@@ -141,17 +129,6 @@ impl Patch {
 }
 
 impl Coat {
-    pub(crate) fn sanitized(self) -> Self {
-        Self {
-            length: finite_non_neg(self.length).min(LONGEST),
-            width: finite_non_neg(self.width).min(LONGEST),
-            curl: finite_unit(self.curl),
-            lean: finite_unit(self.lean),
-            density: finite_non_neg(self.density),
-            seed: self.seed,
-        }
-    }
-
     /// Scatters the coat's roots evenly over a mesh, the same ones for the same input. `mask` holds a length a vertex, 0 bare to 1 full; a vertex past its end is full. Any first part of the list covers the mesh evenly too.
     #[must_use]
     pub fn roots(&self, vertices: &[Vertex], indices: &[u32], mask: &[f32]) -> Vec<Root> {

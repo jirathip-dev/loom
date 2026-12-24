@@ -1,5 +1,33 @@
 use crate::TextureId;
 
+macro_rules! settings {
+    ($(
+        $(#[$about:meta])*
+        pub struct $name:ident {
+            $($(#[$note:meta])* pub $field:ident: $kind:ty = $default:expr => $kept:expr,)*
+        }
+    )*) => {$(
+        $(#[$about])*
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        pub struct $name {
+            $($(#[$note])* pub $field: $kind,)*
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self { $($field: $default,)* }
+            }
+        }
+
+        impl $name {
+            pub(crate) fn sanitized(self) -> Self {
+                Self { $($field: $kept(self.$field),)* }
+            }
+        }
+    )*};
+}
+pub(crate) use settings;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct SurfaceUniform {
@@ -192,19 +220,11 @@ pub(crate) fn finite_or_zero(value: f32) -> f32 {
 }
 
 pub(crate) fn finite_non_neg(value: f32) -> f32 {
-    if value.is_finite() {
-        value.max(0.0)
-    } else {
-        0.0
-    }
+    finite_or_zero(value).max(0.0)
 }
 
 pub(crate) fn finite_unit(value: f32) -> f32 {
-    if value.is_finite() {
-        value.clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
+    finite_or_zero(value).clamp(0.0, 1.0)
 }
 
 #[cfg(kani)]

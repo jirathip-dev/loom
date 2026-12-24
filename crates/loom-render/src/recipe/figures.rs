@@ -1,4 +1,4 @@
-use super::{Recipe, Shape, placed, shaped};
+use super::{Recipe, Shape, placed, rows, shaped};
 use crate::Vertex;
 use wgpu::{Device, PrimitiveTopology, RenderPipeline, VertexAttribute, VertexStepMode};
 
@@ -19,11 +19,11 @@ const STRAND_ATTRIBUTES: [VertexAttribute; 9] = wgpu::vertex_attr_array![
 #[must_use]
 pub fn skinned(device: &Device, recipe: Recipe) -> RenderPipeline {
     let [mesh, instance] = placed();
-    let rest = wgpu::VertexBufferLayout {
-        array_stride: size_of::<Vertex>().try_into().unwrap_or(0),
-        step_mode: VertexStepMode::Vertex,
-        attributes: &REST_ATTRIBUTES,
-    };
+    let rest = rows(
+        size_of::<Vertex>(),
+        VertexStepMode::Vertex,
+        &REST_ATTRIBUTES,
+    );
     let shape = Shape {
         entry: "vs_skinned",
         topology: PrimitiveTopology::TriangleList,
@@ -36,11 +36,7 @@ pub fn skinned(device: &Device, recipe: Recipe) -> RenderPipeline {
 /// A pipeline from `recipe` for `Pass::draw_coats`: its entry point `vs_coat` reads a `Strand` and the vertex index.
 #[must_use]
 pub fn coated(device: &Device, recipe: Recipe) -> RenderPipeline {
-    let strands = wgpu::VertexBufferLayout {
-        array_stride: STRAND_BYTES.try_into().unwrap_or(0),
-        step_mode: VertexStepMode::Instance,
-        attributes: &STRAND_ATTRIBUTES,
-    };
+    let strands = rows(STRAND_BYTES, VertexStepMode::Instance, &STRAND_ATTRIBUTES);
     let shape = Shape {
         entry: "vs_coat",
         topology: PrimitiveTopology::TriangleStrip,

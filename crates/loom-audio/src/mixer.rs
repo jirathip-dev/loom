@@ -251,17 +251,14 @@ impl Mixer {
     /// Fades a voice out and ends it, a second time only sooner; false if it has ended or was given up.
     pub fn stop(&mut self, voice: VoiceId, fade: f32) -> bool {
         let frames = frames(fade, self.rate).max(self.smooth());
-        self.voices
-            .iter_mut()
-            .find(|v| v.id == voice)
-            .map(|v| v.stop(frames))
-            .is_some()
+        self.held(voice).map(|v| v.stop(frames)).is_some()
     }
 
     /// Moves a voice to a volume of 0 to 8 over `fade` seconds; false once it is stopping or has ended.
     pub fn set_volume(&mut self, voice: VoiceId, level: f32, fade: f32) -> bool {
         let frames = frames(fade, self.rate).max(self.smooth());
-        self.voice(voice)
+        self.held(voice)
+            .filter(|v| !v.stopping)
             .map(|v| {
                 v.volume = volume(level);
                 v.level.aim(v.volume, frames);
@@ -274,9 +271,7 @@ impl Mixer {
         let (listener, smooth) = (self.listener, self.smooth());
         place.valid()
             && self
-                .voices
-                .iter_mut()
-                .find(|v| v.id == voice)
+                .held(voice)
                 .map(|v| {
                     v.place = Some(place);
                     v.hear(listener.hears(Some(&place)), smooth);
@@ -329,8 +324,8 @@ impl Mixer {
         self.evicted.retain(|v| !v.done());
     }
 
-    fn voice(&mut self, id: VoiceId) -> Option<&mut Voice> {
-        self.voices.iter_mut().find(|v| v.id == id && !v.stopping)
+    fn held(&mut self, id: VoiceId) -> Option<&mut Voice> {
+        self.voices.iter_mut().find(|v| v.id == id)
     }
 
     fn smooth(&self) -> u32 {

@@ -1,5 +1,5 @@
 use crate::Vertex;
-use crate::recipe::{PLACE, STRAND_BYTES, buffer, filled, group, wgsl};
+use crate::recipe::{PLACE, STRAND_BYTES, buffer, compute, filled, group, wgsl};
 use glam::Mat4;
 use wgpu::{BufferUsages, ComputePipeline};
 
@@ -27,38 +27,18 @@ pub struct Job<'a> {
     pub to: &'a wgpu::Buffer,
 }
 
-struct Made {
-    skin: ComputePipeline,
-    comb: ComputePipeline,
-}
-
 /// The compute pass that bends skinned meshes and combs coats, and the buffers it fills, each made on its first use and kept.
 #[derive(Default)]
 pub struct Skinning {
-    made: Option<Made>,
+    made: Option<[ComputePipeline; 2]>,
     pub posed: Option<wgpu::Buffer>,
     pub strands: Option<wgpu::Buffer>,
 }
 
-impl Made {
-    fn new(gpu: &wgpu::Device) -> Self {
-        let pipeline = |label, parts: &[&str]| {
-            gpu.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some(label),
-                layout: None,
-                module: &gpu.create_shader_module(wgsl(label, parts)),
-                entry_point: Some("cs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                cache: None,
-            })
-        };
-        let skin = include_str!("../shaders/figures/skin.wgsl");
-        let comb = include_str!("../shaders/figures/comb.wgsl");
-        Self {
-            skin: pipeline("skin", &[FIGURE, skin]),
-            comb: pipeline("comb", &[FIGURE, PLACE, comb]),
-        }
-    }
+fn made(gpu: &wgpu::Device) -> [ComputePipeline; 2] {
+    let skin = [FIGURE, include_str!("../shaders/figures/skin.wgsl")];
+    let comb = [FIGURE, PLACE, include_str!("../shaders/figures/comb.wgsl")];
+    [wgsl("skin", &skin), wgsl("comb", &comb)].map(|shader| compute(gpu, shader, "cs_main"))
 }
 
 pub fn bytes(size: usize) -> u64 {
@@ -104,7 +84,7 @@ impl Skinning {
         if rows.is_empty() {
             return 0;
         }
-        let made = self.made.get_or_insert_with(|| Made::new(gpu));
+        let [skin, comb] = self.made.get_or_insert_with(|| made(gpu));
         let uniforms = filled(
             gpu,
             "figures",
@@ -116,8 +96,8 @@ impl Skinning {
             timestamp_writes: None,
         });
         let row = bytes(size_of::<Uniform>());
-        let kinds = std::iter::repeat_n(&made.skin, skins.len());
-        let kinds = kinds.chain(std::iter::repeat(&made.comb));
+        let kinds = std::iter::repeat_n(&*skin, skins.len());
+        let kinds = kinds.chain(std::iter::repeat(&*comb));
         let mut ran = 0;
         for (job, pipeline) in jobs().zip(kinds) {
             let own = wgpu::BindingResource::Buffer(wgpu::BufferBinding {

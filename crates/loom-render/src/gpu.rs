@@ -6,96 +6,61 @@ use std::ops::{Deref, DerefMut};
 
 const LUT_SIZE: u32 = 16;
 
-/// The default list in its order, each module fed the targets of the ones before; one whose effect the scene leaves off records nothing.
-pub struct DefaultModules {
-    pub shadow: Shadow,
-    pub lamps: Lamps,
-    pub prepass: Prepass,
-    pub contact: Contact,
-    pub decals: Decals,
-    pub ao: Ao,
-    pub lit: Lit,
-    pub bounce: Bounce,
-    pub sky: Sky,
-    pub shafts: Shafts,
-    pub transparent: Transparent,
-    pub settle: Settle,
-    pub focus: Focus,
-    pub bloom: Bloom,
-    pub exposure: Exposure,
-    pub grade: Grade,
-    pub tone: Tone,
+macro_rules! default_modules {
+    (($device:ident, $output:ident) $(
+        $name:ident = $module:ident($($given:expr),*)$(.with_effects($($more:expr),*))?;
+    )*) => {
+        /// The default list in its order, each module fed the targets of the ones before; one whose effect the scene leaves off records nothing.
+        pub struct DefaultModules {
+            $(pub $name: $module,)*
+        }
+
+        impl DefaultModules {
+            fn chained($device: &mut Device) -> Self {
+                let $output = $device.output();
+                $(let $name = $module::new($($given),*)$(.with_effects($($more),*))?;)*
+                Self { $($name),* }
+            }
+        }
+
+        impl Module for DefaultModules {
+            fn record(&mut self, frame: &mut Frame<'_>) {
+                $(self.$name.record(frame);)*
+            }
+        }
+    };
+}
+
+default_modules! {
+    (device, output)
+    shadow = Shadow(device);
+    lamps = Lamps(device);
+    prepass = Prepass(device).with_effects();
+    contact = Contact(device, prepass.depth, prepass.normal);
+    decals = Decals(device, prepass.depth, prepass.normal);
+    ao = Ao(device, prepass.depth, prepass.normal);
+    lit = Lit(device, prepass.depth, shadow.map, ao.occlusion)
+        .with_effects(decals.paint, lamps.map, contact.shade);
+    bounce = Bounce(device, lit.hdr, prepass.depth, prepass.normal);
+    sky = Sky(device, lit.hdr, prepass.depth);
+    shafts = Shafts(device, lit.hdr, prepass.depth, shadow.map);
+    transparent = Transparent(device, lit.hdr, prepass.depth, shadow.map);
+    settle = Settle(device, lit.hdr, prepass.depth, sky.share)
+        .with_effects(device, transparent.light);
+    focus = Focus(device, lit.hdr, prepass.depth, sky.share)
+        .with_effects(device, transparent.light);
+    bloom = Bloom(device, lit.hdr).with_effects(sky.share);
+    exposure = Exposure(device, lit.hdr).with_effects(prepass.depth);
+    grade = Grade(device, LUT_SIZE, |colour| colour);
+    tone = Tone(device, lit.hdr, output, Some(exposure.ev), Some(grade.lut))
+        .with_effects(transparent.light, sky.share);
 }
 
 impl DefaultModules {
     pub fn new(device: &mut Device) -> Self {
-        let shadow = Shadow::new(device);
-        let lamps = Lamps::new(device);
-        let prepass = Prepass::new(device).with_effects();
-        let contact = Contact::new(device, prepass.depth, prepass.normal);
-        let decals = Decals::new(device, prepass.depth, prepass.normal);
-        let ao = Ao::new(device, prepass.depth, prepass.normal);
-        let lit = Lit::new(device, prepass.depth, shadow.map, ao.occlusion).with_effects(
-            decals.paint,
-            lamps.map,
-            contact.shade,
-        );
-        let sky = Sky::new(device, lit.hdr, prepass.depth);
-        let bounce = Bounce::new(device, lit.hdr, prepass.depth, prepass.normal);
-        let transparent = Transparent::new(device, lit.hdr, prepass.depth, shadow.map);
-        let shafts =
-            Shafts::new(device, lit.hdr, prepass.depth, shadow.map).with_effects(transparent.light);
-        let settle = Settle::new(device, lit.hdr, prepass.depth, sky.share)
-            .with_effects(device, transparent.light);
-        let focus = Focus::new(device, lit.hdr, prepass.depth, sky.share)
-            .with_effects(device, transparent.light);
-        let bloom = Bloom::new(device, lit.hdr).with_effects(sky.share);
-        let exposure = Exposure::new(device, lit.hdr).with_effects(prepass.depth);
-        let grade = Grade::new(device, LUT_SIZE, |colour| colour);
-        let output = device.output();
-        let tone = Tone::new(device, lit.hdr, output, Some(exposure.ev), Some(grade.lut))
-            .with_effects(transparent.light, sky.share);
-        Self {
-            shadow,
-            lamps,
-            prepass,
-            contact,
-            decals,
-            ao,
-            lit,
-            bounce,
-            sky,
-            shafts,
-            transparent,
-            settle,
-            focus,
-            bloom,
-            exposure,
-            grade,
-            tone,
-        }
-    }
-}
-
-impl Module for DefaultModules {
-    fn record(&mut self, frame: &mut Frame<'_>) {
-        self.shadow.record(frame);
-        self.lamps.record(frame);
-        self.prepass.record(frame);
-        self.contact.record(frame);
-        self.decals.record(frame);
-        self.ao.record(frame);
-        self.lit.record(frame);
-        self.bounce.record(frame);
-        self.sky.record(frame);
-        self.shafts.record(frame);
-        self.transparent.record(frame);
-        self.settle.record(frame);
-        self.focus.record(frame);
-        self.bloom.record(frame);
-        self.exposure.record(frame);
-        self.grade.record(frame);
-        self.tone.record(frame);
+        let made = Self::chained(device);
+        let shafts = made.shafts.with_effects(made.transparent.light);
+        Self { shafts, ..made }
     }
 }
 

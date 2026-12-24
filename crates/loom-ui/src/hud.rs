@@ -2,7 +2,10 @@ use crate::{Fonts, Laid, Look, Rect, Rgba, UiError, float};
 use glyphon::{
     Cache, Color, ColorMode, Resolution, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
-use loom_render::recipe::{buffer, group, sampler, uniform, upload_2d, wgsl};
+use loom_render::recipe::{
+    Binding, OVER, Recipe, Shape, buffer, group, layout, rows, sampler, shaped, uniform, upload_2d,
+    wgsl,
+};
 use loom_render::wgpu::{self, BindingResource, BufferUsages};
 use loom_render::{Attach, Device, Frame, Module, Target};
 
@@ -86,39 +89,19 @@ pub struct Hud {
 }
 
 fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgsl("hud", &[QUAD_WGSL]));
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("hud"),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout {
-                array_stride: wgpu::BufferAddress::try_from(size_of::<Quad>()).unwrap_or(0),
-                step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &QUAD,
-            })],
-        },
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleStrip,
-            ..wgpu::PrimitiveState::default()
-        },
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        multiview_mask: None,
-        cache: None,
-    })
+    let reads = [Binding::Uniform, Binding::Filtered, Binding::Sampler];
+    let recipe = Recipe {
+        layouts: &[&layout(device, "hud", &reads)],
+        blend: Some(OVER),
+        ..Recipe::fullscreen("hud", wgsl("hud", &[QUAD_WGSL]), format)
+    };
+    let quads = rows(size_of::<Quad>(), wgpu::VertexStepMode::Instance, &QUAD);
+    let shape = Shape {
+        entry: "vs",
+        topology: wgpu::PrimitiveTopology::TriangleStrip,
+        buffers: &[Some(quads)],
+    };
+    shaped(device, recipe, &[format], &shape)
 }
 
 fn skin_group(

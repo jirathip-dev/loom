@@ -9,10 +9,11 @@ use std::fmt::Display;
 use wgpu::util::DeviceExt;
 use wgpu::{
     AddressMode, BindGroup, BindGroupLayout, BindGroupLayoutEntry, BindingResource, BindingType,
-    BlendState, Buffer, BufferBindingType, BufferUsages, CompareFunction, DepthStencilState,
-    Device, FilterMode, Queue, RenderPipeline, Sampler, SamplerBindingType, SamplerDescriptor,
-    ShaderModuleDescriptor, ShaderStages, Texture, TextureFormat, TextureSampleType, TextureUsages,
-    TextureView, TextureViewDimension, VertexAttribute,
+    BlendState, Buffer, BufferBindingType, BufferUsages, CompareFunction, ComputePipeline,
+    DepthStencilState, Device, FilterMode, Queue, RenderPipeline, Sampler, SamplerBindingType,
+    SamplerDescriptor, ShaderModuleDescriptor, ShaderStages, Texture, TextureFormat,
+    TextureSampleType, TextureUsages, TextureView, TextureViewDimension, VertexAttribute,
+    VertexBufferLayout, VertexStepMode,
 };
 
 /// The one depth format: the prepass's depth, the shadow map and every pass that tests against them.
@@ -416,28 +417,59 @@ pub fn pipeline_into(device: &Device, recipe: Recipe, formats: &[TextureFormat])
     shaped(device, recipe, formats, &shape)
 }
 
-struct Shape<'a> {
-    entry: &'a str,
-    topology: wgpu::PrimitiveTopology,
-    buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+/// What a pipeline of `shaped` starts from: its vertex shader's entry point, how vertices join and the buffers they come from.
+pub struct Shape<'a> {
+    pub entry: &'a str,
+    pub topology: wgpu::PrimitiveTopology,
+    pub buffers: &'a [Option<VertexBufferLayout<'a>>],
 }
 
-fn placed() -> [wgpu::VertexBufferLayout<'static>; 2] {
+/// A vertex buffer of rows of `size` bytes, one a vertex or one an instance.
+#[must_use]
+pub fn rows(
+    size: usize,
+    step_mode: VertexStepMode,
+    attributes: &[VertexAttribute],
+) -> VertexBufferLayout<'_> {
+    VertexBufferLayout {
+        array_stride: size.try_into().unwrap_or(0),
+        step_mode,
+        attributes,
+    }
+}
+
+fn placed() -> [VertexBufferLayout<'static>; 2] {
     [
-        wgpu::VertexBufferLayout {
-            array_stride: size_of::<Vertex>().try_into().unwrap_or(0),
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &VERTEX_ATTRIBUTES,
-        },
-        wgpu::VertexBufferLayout {
-            array_stride: size_of::<Instance>().try_into().unwrap_or(0),
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &INSTANCE_ATTRIBUTES,
-        },
+        rows(
+            size_of::<Vertex>(),
+            VertexStepMode::Vertex,
+            &VERTEX_ATTRIBUTES,
+        ),
+        rows(
+            size_of::<Instance>(),
+            VertexStepMode::Instance,
+            &INSTANCE_ATTRIBUTES,
+        ),
     ]
 }
 
-fn shaped(
+/// A compute pipeline from `entry` of a shader, its layout read from the shader.
+#[must_use]
+pub fn compute(device: &Device, shader: ShaderModuleDescriptor, entry: &str) -> ComputePipeline {
+    let label = shader.label;
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label,
+        layout: None,
+        module: &device.create_shader_module(shader),
+        entry_point: Some(entry),
+        compilation_options: wgpu::PipelineCompilationOptions::default(),
+        cache: None,
+    })
+}
+
+/// `pipeline_into` for vertices of another `shape` than the scene's; `recipe.mesh` is not read.
+#[must_use]
+pub fn shaped(
     device: &Device,
     recipe: Recipe,
     formats: &[TextureFormat],

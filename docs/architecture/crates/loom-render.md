@@ -235,6 +235,12 @@ and a `Sampler` binding a linear sampler, both its own. `record_into` draws into
 once. `FullscreenPass::on_use` makes the pass of an effect a scene may leave off, with no pipeline before its first
 record, and `Recipe::screen` its recipe from a fragment shader over `EFFECTS` and `SCREEN`, the triangle and the
 helpers such shaders share. `Casters` is the depth-only passes of a shadow map.
+`shaped` is the one builder under every render pipeline, the HUD's in `loom-ui` too: a `Shape` names the vertex entry
+point, the topology and the vertex buffers, each made by `rows`. `compute` is the one builder of a compute pipeline.
+
+A group of settings a caller gives (`Look`'s effects, `Coat`, `LampShadows`) is a `settings!` table in the source, one
+row a field: its doc, its type, its default, and after `=>` what a scene keeps of a given value. The default modules
+are one `default_modules!` list in `gpu.rs`, in the order they record.
 `uniform`, `filled`, `sampler`, `upload_2d` and `read_texture` make and read the buffers and textures.
 
 ```rust

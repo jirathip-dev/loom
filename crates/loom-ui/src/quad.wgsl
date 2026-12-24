@@ -86,7 +86,7 @@ fn encode(c: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment
-fn fs(in: Out) -> @location(0) vec4<f32> {
+fn fs_main(in: Out) -> @location(0) vec4<f32> {
     let half = in.rect.zw * 0.5;
     let r = min(in.shape.x, min(half.x, half.y));
     let p = in.local - half;

@@ -1,7 +1,7 @@
 #[cfg(kani)]
 mod proofs;
 
-use glam::{Vec2, Vec3};
+use glam::{DVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 
 use super::{CellPos, cell_holding, floor_cell_axis, narrow};
@@ -53,7 +53,7 @@ impl Arc {
     /// Where the arc is after `time` seconds.
     #[must_use]
     pub fn at(&self, time: f32) -> Vec3 {
-        rounded(self.exact(f64::from(time)))
+        self.exact(f64::from(time)).as_vec3()
     }
 
     /// First hit within `time` seconds and 65,536 cells and samples, or `None` for a clear flight or bad input.
@@ -83,13 +83,10 @@ impl Arc {
             .then_some(self)
     }
 
-    fn exact(&self, t: f64) -> (f64, f64, f64) {
-        let along = |from: f32, velocity: f32| f64::from(from) + f64::from(velocity) * t;
-        (
-            along(self.from.x, self.velocity.x),
-            along(self.from.y, self.velocity.y) - f64::from(pull(self.gravity)) * 0.5 * t * t,
-            along(self.from.z, self.velocity.z),
-        )
+    fn exact(&self, t: f64) -> DVec3 {
+        let mut at = self.from.as_dvec3() + self.velocity.as_dvec3() * t;
+        at.y -= f64::from(pull(self.gravity)) * 0.5 * t * t;
+        at
     }
 }
 
@@ -103,24 +100,18 @@ struct Flight<G, B> {
 
 impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
     fn first_hit(&self) -> Option<ArcHit> {
-        let [from_x, from_z, vx, vz] = [
-            self.arc.from.x,
-            self.arc.from.z,
-            self.arc.velocity.x,
-            self.arc.velocity.z,
-        ]
-        .map(f64::from);
+        let (from, velocity) = (self.arc.from.as_dvec3(), self.arc.velocity.as_dvec3());
         let mut cell = CellPos::new(
-            floor_cell_axis(from_x / self.size)?,
-            floor_cell_axis(from_z / self.size)?,
+            floor_cell_axis(from.x / self.size)?,
+            floor_cell_axis(from.z / self.size)?,
         );
         if let Some(struck) = self.struck(0.0, cell) {
             return self.hit(0.0, cell, struck);
         }
         let mut t = 0.0_f64;
         for _ in 0..MAX_SEGMENTS {
-            let cross_x = self.crossing(from_x, vx, cell.x);
-            let cross_z = self.crossing(from_z, vz, cell.z);
+            let cross_x = self.crossing(from.x, velocity.x, cell.x);
+            let cross_z = self.crossing(from.z, velocity.z, cell.z);
             let crossing = cross_x.min(cross_z).max(t);
             let next = crossing.min(t + self.until_next_sample(t)).min(self.end);
             if let Some(struck) = self.struck(next, cell) {
@@ -139,8 +130,8 @@ impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
                 (true, true) => 1,
                 (true, false) => -1,
             };
-            let step_x = step(corner || cross_x < cross_z, vx);
-            let step_z = step(corner || cross_z < cross_x, vz);
+            let step_x = step(corner || cross_x < cross_z, velocity.x);
+            let step_z = step(corner || cross_z < cross_x, velocity.z);
             let side_x = CellPos::new(cell.x.checked_add(step_x)?, cell.z);
             let side_z = CellPos::new(cell.x, cell.z.checked_add(step_z)?);
             cell = CellPos::new(side_x.x, side_z.z);
@@ -154,15 +145,12 @@ impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
     }
 
     fn until_next_sample(&self, t: f64) -> f64 {
-        let [vx, vy, vz, gravity] = [
-            self.arc.velocity.x,
-            self.arc.velocity.y,
-            self.arc.velocity.z,
-            pull(self.arc.gravity),
-        ]
-        .map(f64::from);
-        let falling = vy - gravity * t;
-        let speed2 = vx * vx + falling * falling + vz * vz;
+        let (mut velocity, gravity) = (
+            self.arc.velocity.as_dvec3(),
+            f64::from(pull(self.arc.gravity)),
+        );
+        velocity.y -= gravity * t;
+        let speed2 = velocity.length_squared();
         let half_cell = self.size / (speed2.sqrt() + (speed2 + gravity * self.size).sqrt());
         half_cell.max(t / FINE_SAMPLES)
     }
@@ -176,10 +164,10 @@ impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
     }
 
     fn struck(&self, t: f64, cell: CellPos) -> Option<Struck> {
-        let (x, y, z) = self.arc.exact(t);
-        if (self.blocker)(cell).is_some_and(|top| y < f64::from(top)) {
+        let at = self.arc.exact(t);
+        if (self.blocker)(cell).is_some_and(|top| at.y < f64::from(top)) {
             Some(Struck::Blocker)
-        } else if y < f64::from((self.ground)(Vec2::new(narrow(x), narrow(z)))) {
+        } else if at.y < f64::from((self.ground)(at.xz().as_vec2())) {
             Some(Struck::Ground)
         } else {
             None
@@ -200,9 +188,9 @@ impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
     }
 
     fn hit(&self, t: f64, cell: CellPos, struck: Struck) -> Option<ArcHit> {
-        let at = rounded(self.arc.exact(t));
+        let at = self.arc.exact(t).as_vec3();
         let cell = match struck {
-            Struck::Ground => cell_holding(Vec2::new(at.x, at.z), narrow(self.size)),
+            Struck::Ground => cell_holding(at.xz(), narrow(self.size)),
             Struck::Blocker => cell,
         };
         let struck = self.struck(t, cell).unwrap_or(struck);
@@ -217,8 +205,4 @@ impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
 
 const fn pull(gravity: f32) -> f32 {
     gravity.clamp(0.0, f32::INFINITY)
-}
-
-const fn rounded((x, y, z): (f64, f64, f64)) -> Vec3 {
-    Vec3::new(narrow(x), narrow(y), narrow(z))
 }

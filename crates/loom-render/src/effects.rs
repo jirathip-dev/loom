@@ -2,7 +2,7 @@
 mod proofs;
 
 use crate::emitter::Emitter;
-use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
+use crate::material::{finite_non_neg, finite_or_zero, finite_unit, settings};
 use crate::scene::Draw;
 use crate::{Instance, MaterialId, MeshId, Scene, TextureId};
 use glam::{Mat4, Vec2, Vec3};
@@ -172,21 +172,13 @@ impl Visibility {
     }
 }
 
-/// Shadows for the point lights nearest the eye: six passes a light, over the draws its radius reaches.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LampShadows {
-    /// How many lights cast, at most `MAX_LAMP_SHADOWS`.
-    pub count: u32,
-    /// Geometry nearer the light than this many metres casts nothing, so a lamp's own mesh can hold it.
-    pub near: f32,
-}
-
-impl Default for LampShadows {
-    fn default() -> Self {
-        Self {
-            count: 4,
-            near: 0.1,
-        }
+settings! {
+    /// Shadows for the point lights nearest the eye: six passes a light, over the draws its radius reaches.
+    pub struct LampShadows {
+        /// How many lights cast, at most `MAX_LAMP_SHADOWS`.
+        pub count: u32 = 4 => std::convert::identity,
+        /// Geometry nearer the light than this many metres casts nothing, so a lamp's own mesh can hold it.
+        pub near: f32 = 0.1 => |near| finite_or_zero(near).max(0.01),
     }
 }
 
@@ -220,10 +212,7 @@ impl Scene {
 
     /// Lets the nearest point lights cast shadows this frame.
     pub fn lamp_shadows(&mut self, shadows: LampShadows) {
-        self.effects.lamp_shadows = (shadows.count > 0).then_some(LampShadows {
-            count: shadows.count,
-            near: finite_or_zero(shadows.near).max(0.01),
-        });
+        self.effects.lamp_shadows = (shadows.count > 0).then(|| shadows.sanitized());
     }
 
     /// Draws an emitter's particles this frame, at its own `time`.

@@ -3,7 +3,7 @@ mod proofs;
 
 use std::f32::consts::TAU;
 
-use glam::Vec2;
+use glam::{DVec2, Vec2};
 use serde::{Deserialize, Serialize};
 
 use super::{CellPos, NavGrid, floor_cell_axis};
@@ -63,16 +63,15 @@ impl AreaShape {
                 range,
             } => {
                 size(angle)?;
-                let (x, z) = (f64::from(toward.x), f64::from(toward.y));
-                let length = (x * x + z * z).sqrt();
+                let toward = toward.as_dvec2();
+                let length = toward.length_squared().sqrt();
                 if !length.is_finite() || length <= 0.0 {
                     return None;
                 }
-                let half = Vec2::from_angle(angle.min(TAU) * 0.5);
                 Prepared::Cone {
                     apex: point(apex),
-                    toward: Point(x / length, z / length),
-                    half: Point(f64::from(half.x), f64::from(half.y)),
+                    toward: toward / length,
+                    half: Vec2::from_angle(angle.min(TAU) * 0.5).as_dvec2(),
                     range: size(range)?,
                 }
             }
@@ -87,19 +86,19 @@ impl AreaShape {
 
 enum Prepared {
     Ring {
-        centre: Point,
+        centre: DVec2,
         inner2: f64,
         outer2: f64,
     },
     Cone {
-        apex: Point,
-        toward: Point,
-        half: Point,
+        apex: DVec2,
+        toward: DVec2,
+        half: DVec2,
         range: f64,
     },
     Line {
-        from: Point,
-        to: Point,
+        from: DVec2,
+        to: DVec2,
         half: f64,
     },
 }
@@ -120,28 +119,29 @@ impl Prepared {
                 centre,
                 inner2,
                 outer2,
-            } => (inner2..=outer2).contains(&at.minus(centre).square()),
+            } => (inner2..=outer2).contains(&at.distance_squared(centre)),
             Self::Cone {
                 apex,
                 toward,
-                half: Point(cos, sin),
+                half,
                 range,
             } => {
-                let away = at.minus(apex);
-                let edge = EDGE * away.square().sqrt();
-                let (ahead, aside) = (away.dot(toward), away.cross(toward).abs());
-                away.square() <= range * range
-                    && ahead >= cos * away.square().sqrt() - edge
-                    && ahead * sin - aside * cos >= -edge
+                let away = at - apex;
+                let length = away.length_squared().sqrt();
+                let edge = EDGE * length;
+                let (ahead, aside) = (away.dot(toward), away.perp_dot(toward).abs());
+                away.length_squared() <= range * range
+                    && ahead >= half.x * length - edge
+                    && ahead * half.y - aside * half.x >= -edge
             }
             Self::Line { from, to, half } => {
-                let (along, away) = (to.minus(from), at.minus(from));
-                let length2 = along.square();
+                let (along, away) = (to - from, at - from);
+                let length2 = along.length_squared();
                 if length2 == 0.0 {
-                    return away.square() <= half * half;
+                    return away.length_squared() <= half * half;
                 }
                 let run = away.dot(along);
-                let off = away.cross(along);
+                let off = away.perp_dot(along);
                 run >= 0.0 && run <= length2 && off * off <= half * half * length2
             }
         }
@@ -153,35 +153,13 @@ impl Prepared {
             Self::Cone { apex, range, .. } => (apex, apex, range),
             Self::Line { from, to, half } => (from, to, half),
         };
-        let low = CellPos::new(axis(a.0.min(b.0) - reach), axis(a.1.min(b.1) - reach));
-        let high = CellPos::new(axis(a.0.max(b.0) + reach), axis(a.1.max(b.1) + reach));
-        (low, high)
+        let cell = |at: DVec2| CellPos::new(axis(at.x), axis(at.y));
+        (cell(a.min(b) - reach), cell(a.max(b) + reach))
     }
 }
 
-#[derive(Clone, Copy)]
-struct Point(f64, f64);
-
-impl Point {
-    fn minus(self, other: Self) -> Self {
-        Self(self.0 - other.0, self.1 - other.1)
-    }
-
-    fn dot(self, other: Self) -> f64 {
-        self.0 * other.0 + self.1 * other.1
-    }
-
-    fn cross(self, other: Self) -> f64 {
-        self.0 * other.1 - self.1 * other.0
-    }
-
-    fn square(self) -> f64 {
-        self.dot(self)
-    }
-}
-
-fn point(cell: CellPos) -> Point {
-    Point(f64::from(cell.x), f64::from(cell.z))
+fn point(cell: CellPos) -> DVec2 {
+    DVec2::new(f64::from(cell.x), f64::from(cell.z))
 }
 
 fn axis(v: f64) -> i32 {

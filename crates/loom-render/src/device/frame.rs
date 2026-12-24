@@ -309,6 +309,17 @@ impl Frame<'_> {
         (view, attach.load)
     }
 
+    fn log(&mut self, pass: &'static str, colour: Option<Attach>, depth: Option<Attach>) {
+        let [colour, depth] =
+            [colour, depth].map(|to| to.map(|to| self.targets.spec(to.target).label));
+        self.log.push(Recorded {
+            pass,
+            colour,
+            depth,
+            draws: 0,
+        });
+    }
+
     /// Begins a render pass into `colour` and `depth`, and adds its line to the log.
     pub fn pass(
         &mut self,
@@ -326,13 +337,7 @@ impl Frame<'_> {
         colours: &[Attach],
         depth: Option<Attach>,
     ) -> Pass<'_> {
-        let label_of = |attach: &Attach| self.targets.spec(attach.target).label;
-        let line = Recorded {
-            pass: label,
-            colour: colours.first().map(label_of),
-            depth: depth.as_ref().map(label_of),
-            draws: 0,
-        };
+        self.log(label, colours.first().copied(), depth);
         self.wrote.extend(colours.iter().map(|to| to.target));
         let colours: Vec<_> = colours.iter().map(|&to| self.attached(to)).collect();
         let depth = depth.map(|to| self.attached(to));
@@ -355,7 +360,6 @@ impl Frame<'_> {
                 stencil_ops: None,
             }
         });
-        self.log.push(line);
         Pass {
             inner: self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
@@ -373,14 +377,9 @@ impl Frame<'_> {
 
     /// Copies the whole of `from` over `to`, a target of its size and format, and adds a line with no draws to the log.
     pub fn copy(&mut self, label: &'static str, from: Target, to: Target) {
-        let targets = &self.device.targets;
-        self.log.push(Recorded {
-            pass: label,
-            colour: Some(targets.spec(to).label),
-            depth: None,
-            draws: 0,
-        });
+        self.log(label, Some(Attach::keep(to)), None);
         self.wrote.push(to);
+        let targets = &self.device.targets;
         let [from, to] = [from, to].map(|target| targets.texture(target));
         self.encoder
             .copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), from.size());
@@ -460,14 +459,18 @@ impl Pass<'_> {
             .set_bind_group(slot, &self.device.effects.group, &[]);
     }
 
+    fn bind_material(&mut self, material: MaterialId, slot: Option<u32>) {
+        if let Some(slot) = slot {
+            let material = self.device.materials.get(material.0);
+            self.inner.set_bind_group(slot, material, &[]);
+        }
+    }
+
     fn put(&mut self, span: &Span, instances: Range<u32>, material_slot: Option<u32>) {
         let Some(mesh) = self.device.uploaded(span.mesh) else {
             return;
         };
-        if let Some(slot) = material_slot {
-            let material = self.device.materials.get(span.material.0);
-            self.inner.set_bind_group(slot, material, &[]);
-        }
+        self.bind_material(span.material, material_slot);
         let posed = self.device.skinning.posed.as_ref();
         if let Some((bent, posed)) = span.bent.zip(posed) {
             self.inner.set_vertex_buffer(0, posed.slice(bent.start..));
@@ -559,10 +562,7 @@ impl Pass<'_> {
         };
         self.inner.set_vertex_buffer(0, strands.slice(..));
         for coat in &self.content.coats {
-            if let Some(slot) = material_slot {
-                let material = self.device.materials.get(coat.material.0);
-                self.inner.set_bind_group(slot, material, &[]);
-            }
+            self.bind_material(coat.material, material_slot);
             self.draw(0..coat.corners, coat.fibres.clone());
         }
     }
