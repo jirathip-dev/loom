@@ -70,8 +70,7 @@ struct Out {
     @location(5) own_normal: vec3<f32>,
 }
 
-@vertex
-fn vs_main(v: In) -> Out {
+fn laid(v: In) -> Out {
     let place = mat4x4<f32>(v.place0, v.place1, v.place2, v.place3);
     let at = posed(v.at, v.normal, v.colour.a, v.life);
     let world = place * vec4<f32>(at, 1.0);
@@ -84,6 +83,11 @@ fn vs_main(v: In) -> Out {
     out.own = v.at;
     out.own_normal = v.normal;
     return out;
+}
+
+@vertex
+fn vs_main(v: In) -> Out {
+    return laid(v);
 }
 
 fn mapped_normal(n: vec3<f32>, world: vec3<f32>, uv: vec2<f32>, texel: vec3<f32>) -> vec3<f32> {

@@ -1,4 +1,5 @@
 mod effects;
+mod figures;
 mod stage;
 mod stream;
 

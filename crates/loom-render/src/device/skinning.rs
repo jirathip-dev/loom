@@ -1,0 +1,154 @@
+use crate::Vertex;
+use crate::recipe::{PLACE, STRAND_BYTES, buffer, filled, group, wgsl};
+use glam::Mat4;
+use wgpu::{BufferUsages, ComputePipeline};
+
+const FIGURE: &str = include_str!("../shaders/figures/figure.wgsl");
+const GROUP: u32 = 64;
+const GRAIN: u64 = 1 << 20;
+
+/// One dispatch's settings, as long as the offset of a uniform must be a multiple of.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Uniform {
+    pub place: Mat4,
+    pub tint: [f32; 4],
+    pub life: [f32; 4],
+    pub shape: [f32; 4],
+    pub level: [f32; 4],
+    pub counts: [u32; 4],
+    pub spare: [u32; 28],
+}
+
+/// One dispatch over `uniform.counts[0]` vertices or fibres.
+pub struct Job<'a> {
+    pub uniform: Uniform,
+    pub reads: [&'a wgpu::Buffer; 3],
+    pub to: &'a wgpu::Buffer,
+}
+
+struct Made {
+    skin: ComputePipeline,
+    comb: ComputePipeline,
+}
+
+/// The compute pass that bends skinned meshes and combs coats, and the buffers it fills, each made on its first use and kept.
+#[derive(Default)]
+pub struct Skinning {
+    made: Option<Made>,
+    pub posed: Option<wgpu::Buffer>,
+    pub strands: Option<wgpu::Buffer>,
+}
+
+impl Made {
+    fn new(gpu: &wgpu::Device) -> Self {
+        let pipeline = |label, parts: &[&str]| {
+            gpu.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module: &gpu.create_shader_module(wgsl(label, parts)),
+                entry_point: Some("cs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        };
+        let skin = include_str!("../shaders/figures/skin.wgsl");
+        let comb = include_str!("../shaders/figures/comb.wgsl");
+        Self {
+            skin: pipeline("skin", &[FIGURE, skin]),
+            comb: pipeline("comb", &[FIGURE, PLACE, comb]),
+        }
+    }
+}
+
+pub fn bytes(size: usize) -> u64 {
+    size.try_into().unwrap_or(0)
+}
+
+fn roomy(
+    gpu: &wgpu::Device,
+    slot: &mut Option<wgpu::Buffer>,
+    count: u32,
+    row: usize,
+) -> wgpu::Buffer {
+    let needed = u64::from(count.max(1)) * bytes(row);
+    let kept = slot.take().filter(|made| made.size() >= needed);
+    let made = kept.unwrap_or_else(|| {
+        let usage = BufferUsages::STORAGE | BufferUsages::VERTEX;
+        buffer(gpu, "figures", needed.div_ceil(GRAIN) * GRAIN, usage)
+    });
+    slot.insert(made).clone()
+}
+
+impl Skinning {
+    /// Room for `count` bent vertices.
+    pub fn posed(&mut self, gpu: &wgpu::Device, count: u32) -> wgpu::Buffer {
+        roomy(gpu, &mut self.posed, count, size_of::<Vertex>())
+    }
+
+    /// Room for `count` combed fibres.
+    pub fn strands(&mut self, gpu: &wgpu::Device, count: u32) -> wgpu::Buffer {
+        roomy(gpu, &mut self.strands, count, STRAND_BYTES)
+    }
+
+    /// Records every skin, then every comb, which reads what the skins wrote; gives how many ran.
+    pub fn run(
+        &mut self,
+        gpu: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        skins: &[Job],
+        combs: &[Job],
+    ) -> u32 {
+        let jobs = || skins.iter().chain(combs);
+        let rows: Vec<Uniform> = jobs().map(|job| job.uniform).collect();
+        if rows.is_empty() {
+            return 0;
+        }
+        let made = self.made.get_or_insert_with(|| Made::new(gpu));
+        let uniforms = filled(
+            gpu,
+            "figures",
+            bytemuck::cast_slice(&rows),
+            BufferUsages::UNIFORM,
+        );
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("figures"),
+            timestamp_writes: None,
+        });
+        let row = bytes(size_of::<Uniform>());
+        let kinds = std::iter::repeat_n(&made.skin, skins.len());
+        let kinds = kinds.chain(std::iter::repeat(&made.comb));
+        let mut ran = 0;
+        for (job, pipeline) in jobs().zip(kinds) {
+            let own = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                buffer: &uniforms,
+                offset: u64::from(ran) * row,
+                size: wgpu::BufferSize::new(row),
+            });
+            let [a, b, c] = job.reads.map(wgpu::Buffer::as_entire_binding);
+            let bound = [own, a, b, c, job.to.as_entire_binding()];
+            let [count, ..] = job.uniform.counts;
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(
+                0,
+                &group(gpu, &pipeline.get_bind_group_layout(0), &bound),
+                &[],
+            );
+            pass.dispatch_workgroups(count.div_ceil(GROUP), 1, 1);
+            ran += 1;
+        }
+        ran
+    }
+}
+
+/// The frame's bone matrices, one after another.
+pub fn bones(gpu: &wgpu::Device, rows: &[Mat4]) -> wgpu::Buffer {
+    let rest = [Mat4::IDENTITY];
+    let rows = if rows.is_empty() { &rest } else { rows };
+    filled(
+        gpu,
+        "bones",
+        bytemuck::cast_slice(rows),
+        BufferUsages::STORAGE,
+    )
+}

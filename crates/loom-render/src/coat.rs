@@ -1,0 +1,188 @@
+use crate::Vertex;
+use crate::material::{finite_non_neg, finite_unit};
+use glam::Vec3;
+
+/// How many fibres one coat may hold.
+pub const MAX_ROOTS: u32 = 262_144;
+/// How many fibres one frame draws; past it every coat in the frame is thinned alike.
+pub const MAX_FIBRES: u32 = 524_288;
+
+const LEAST_GROWTH: f32 = 0.05;
+const LONGEST: f32 = 10.0;
+const FULL_PIXELS: f32 = 14.0;
+const GONE_PIXELS: f32 = 1.5;
+
+/// Short curved fibres over a mesh: how each one is shaped and how many there are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Coat {
+    /// Metres from root to tip.
+    pub length: f32,
+    /// Metres across at the root.
+    pub width: f32,
+    /// How much a fibre bends and strays from its neighbours, 0 to 1.
+    pub curl: f32,
+    /// 0 stands straight up from the skin, 1 lies along it.
+    pub lean: f32,
+    /// Fibres a square metre of skin at rest.
+    pub density: f32,
+    pub seed: u32,
+}
+
+impl Default for Coat {
+    fn default() -> Self {
+        Self {
+            length: 0.022,
+            width: 0.0024,
+            curl: 0.7,
+            lean: 0.6,
+            density: 45_000.0,
+            seed: 0,
+        }
+    }
+}
+
+/// Where one fibre grows: a triangle of the mesh and the place on it, so the fibre goes wherever the skin does.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Root {
+    /// The triangle's vertices.
+    pub corners: [u32; 3],
+    /// How much the second and the third corner count; the first has the rest.
+    pub share: [f32; 2],
+    /// The mesh's paint at the root; alpha is not read.
+    pub colour: [u8; 4],
+    /// The fibre's length, a share of the coat's.
+    pub length: f32,
+}
+
+impl Root {
+    pub(crate) fn sanitized(self) -> Option<Self> {
+        let [u, v] = self.share.map(finite_unit);
+        let length = finite_unit(self.length);
+        (length > 0.0).then_some(Self {
+            share: [u, v.min(1.0 - u)],
+            length,
+            ..self
+        })
+    }
+}
+
+fn part(at: u32) -> f32 {
+    let [a, b, c, _] = at.to_be_bytes();
+    (f32::from(a) * 65_536.0 + f32::from(b) * 256.0 + f32::from(c)) / 16_777_216.0
+}
+
+pub(crate) fn float(count: u32) -> f32 {
+    let half = |n: u32| f32::from(u16::try_from(n).unwrap_or(u16::MAX));
+    half(count >> 16) * 65_536.0 + half(count & 0xFFFF)
+}
+
+fn mixed(seed: u32, index: u32) -> u32 {
+    let mut x = seed.rotate_left(16) ^ index.wrapping_mul(0x9E37_79B1);
+    x = (x ^ (x >> 16)).wrapping_mul(0x85EB_CA6B);
+    x = (x ^ (x >> 13)).wrapping_mul(0xC2B2_AE35);
+    x ^ (x >> 16)
+}
+
+#[expect(
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a float to int cast saturates and turns a NaN into 0"
+)]
+fn whole(value: f32) -> u32 {
+    value as u32
+}
+
+struct Patch {
+    corners: [u32; 3],
+    colours: [[u8; 4]; 3],
+    growth: [f32; 3],
+    area: f32,
+}
+
+fn patch(vertices: &[Vertex], mask: &[f32], corners: [u32; 3]) -> Option<Patch> {
+    let slots = corners.map(|i| usize::try_from(i).unwrap_or(usize::MAX));
+    let [first, second, third] = slots.map(|i| vertices.get(i));
+    let growth = slots.map(|i| mask.get(i).map_or(1.0, |&grows| finite_unit(grows)));
+    let own = [first?, second?, third?];
+    let [a, b, c] = own.map(|vertex| Vec3::from_array(vertex.at));
+    let area = (b - a).cross(c - a).length() * 0.5;
+    let bare = growth.iter().all(|&grows| grows < LEAST_GROWTH);
+    (area.is_finite() && area > 0.0 && !bare).then_some(Patch {
+        corners,
+        colours: own.map(|vertex| vertex.colour),
+        growth,
+        area,
+    })
+}
+
+impl Patch {
+    fn root(&self, share: [f32; 2]) -> Option<Root> {
+        let over = |corners: [f32; 3]| {
+            let first = 1.0 - share.iter().sum::<f32>();
+            Vec3::from_array(corners).dot(Vec3::new(first, share[0], share[1]))
+        };
+        let length = over(self.growth);
+        let paint = |i: usize| {
+            let of = |colour: [u8; 4]| colour.get(i).copied().map_or(0.0, f32::from);
+            u8::try_from(whole(over(self.colours.map(of)) + 0.5)).unwrap_or(u8::MAX)
+        };
+        (length >= LEAST_GROWTH).then(|| Root {
+            corners: self.corners,
+            share,
+            colour: std::array::from_fn(paint),
+            length: length.min(1.0),
+        })
+    }
+}
+
+impl Coat {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            length: finite_non_neg(self.length).min(LONGEST),
+            width: finite_non_neg(self.width).min(LONGEST),
+            curl: finite_unit(self.curl),
+            lean: finite_unit(self.lean),
+            density: finite_non_neg(self.density),
+            seed: self.seed,
+        }
+    }
+
+    /// Scatters the coat's roots evenly over a mesh, the same ones for the same input. `mask` holds a length a vertex, 0 bare to 1 full; a vertex past its end is full. Any first part of the list covers the mesh evenly too.
+    #[must_use]
+    pub fn roots(&self, vertices: &[Vertex], indices: &[u32], mask: &[f32]) -> Vec<Root> {
+        let (triangles, _) = indices.as_chunks::<3>();
+        let mut end = 0.0_f32;
+        let patches: Vec<(f32, Patch)> = triangles
+            .iter()
+            .filter_map(|&corners| patch(vertices, mask, corners))
+            .map(|patch| {
+                end += patch.area;
+                (end, patch)
+            })
+            .collect();
+        let count = whole(end * finite_non_neg(self.density)).min(MAX_ROOTS);
+        let first = mixed(self.seed, 0);
+        (0..count)
+            .filter_map(|i| {
+                let place = part(first.wrapping_add(i.wrapping_mul(0x9E37_79B9))) * end;
+                let at = patches.partition_point(|(end, _)| *end <= place);
+                let (_, patch) = patches.get(at).or(patches.last())?;
+                let across = part(mixed(self.seed ^ 0xA5A5, i)).sqrt();
+                let along = part(mixed(self.seed ^ 0x5A5A, i)) * across;
+                patch.root([across - along, along])
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn thinned(total: u32, pixels: f32) -> u32 {
+    let near = (pixels / FULL_PIXELS).clamp(0.0, 1.0);
+    let fade = ((pixels - GONE_PIXELS) / GONE_PIXELS).clamp(0.0, 1.0);
+    let share = near * near * fade;
+    if share >= 1.0 {
+        return total;
+    }
+    whole(float(total) * share)
+}

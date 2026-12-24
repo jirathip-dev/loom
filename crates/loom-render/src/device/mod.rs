@@ -1,7 +1,9 @@
 mod effects;
 mod face;
+mod figures;
 mod frame;
 mod sheer;
+mod skinning;
 mod uniform;
 
 pub use effects::{EffectsUniform, Features, LAMP_AXES};
@@ -9,11 +11,12 @@ pub use face::Face;
 pub use frame::{Attach, Frame, FrameTarget, Load, Module, Pass, Recorded};
 pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SceneUniform};
 
+use crate::figure::Hull;
 use crate::recipe::{
     Binding, HDR, extent, filled, group, layout, read_texture, sampler, uniform, upload_2d,
 };
 use crate::{
-    GpuError, Material, MaterialId, MeshId, PbrSurface, TextureId, Translucent, Vertex, Water,
+    GpuError, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent, Vertex, Water,
 };
 use glam::{Mat4, Vec3};
 use std::sync::OnceLock;
@@ -26,6 +29,9 @@ struct Mesh {
     indices: wgpu::Buffer,
     count: u32,
     reach: f32,
+    corners: u32,
+    skins: Option<wgpu::Buffer>,
+    hull: Hull,
 }
 
 /// The caller's GPU: the wgpu device and queue, the uploaded meshes, textures and materials, and every target.
@@ -44,6 +50,8 @@ pub struct Device {
     targets: Table,
     output: Target,
     meshes: Vec<Option<Mesh>>,
+    coats: Vec<Option<figures::Fur>>,
+    skinning: skinning::Skinning,
     textures: Vec<wgpu::TextureView>,
     materials: Vec<wgpu::BindGroup>,
     window: Option<Window>,
@@ -202,6 +210,8 @@ impl Device {
             targets,
             output,
             meshes: Vec::new(),
+            coats: Vec::new(),
+            skinning: skinning::Skinning::default(),
             textures: Vec::new(),
             materials: Vec::new(),
             window,
@@ -268,18 +278,33 @@ impl Device {
     }
 
     pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId {
+        self.upload_mesh(vertices, indices, None, Hull::rigid(vertices))
+    }
+
+    fn upload_mesh(
+        &mut self,
+        vertices: &[Vertex],
+        indices: &[u32],
+        skins: Option<&[Skin]>,
+        hull: Hull,
+    ) -> MeshId {
+        let read = BufferUsages::STORAGE;
         let (corners, order) = (
             bytemuck::cast_slice(vertices),
             bytemuck::cast_slice(indices),
         );
         let mesh = Mesh {
-            vertices: filled(&self.wgpu, "vertices", corners, BufferUsages::VERTEX),
+            vertices: filled(&self.wgpu, "vertices", corners, BufferUsages::VERTEX | read),
             indices: filled(&self.wgpu, "indices", order, BufferUsages::INDEX),
             count: indices.len().try_into().unwrap_or(u32::MAX),
             reach: vertices
                 .iter()
                 .map(|corner| Vec3::from_array(corner.at).length())
                 .fold(0.0, f32::max),
+            corners: vertices.len().try_into().unwrap_or(u32::MAX),
+            skins: skins
+                .map(|skins| filled(&self.wgpu, "skins", bytemuck::cast_slice(skins), read)),
+            hull,
         };
         self.meshes.push(Some(mesh));
         MeshId(self.meshes.len() - 1)

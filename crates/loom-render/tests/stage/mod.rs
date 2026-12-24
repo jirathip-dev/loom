@@ -1,5 +1,7 @@
 #![allow(dead_code, reason = "each test file uses its own share of the stage")]
 
+pub mod plush;
+
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{Device, Eye, Gpu, GpuError, Vec3, Vertex};
 use std::f32::consts::PI;

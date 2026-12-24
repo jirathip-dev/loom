@@ -1,11 +1,14 @@
 use crate::recipe::{
-    Binding, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, PLACE, Recipe, STYLE, depth, group, layout,
-    pipeline, shadow_sampler, wgsl,
+    Binding, COAT, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, PLACE, Recipe, STYLE, coated, depth,
+    group, layout, pipeline, shadow_sampler, skinned, wgsl,
 };
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::{BindGroupLayout, BindingResource, CompareFunction, RenderPipeline, Sampler};
 
 const SHADER: &str = include_str!("../shaders/lit.wgsl");
+const FIGURES: &str = include_str!("../shaders/figures/lit_figures.wgsl");
+const PLAIN: &[&str] = &[PLACE, STYLE, LIT_PLAIN, SHADER];
+const EFFECTED: &[&str] = &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, SHADER];
 const LIGHT: [Binding; 3] = [Binding::DepthLayers, Binding::Compare, Binding::Texels];
 const RELIT: [Binding; 6] = [
     Binding::DepthLayers,
@@ -16,7 +19,14 @@ const RELIT: [Binding; 6] = [
     Binding::Texels,
 ];
 
-type Made = (BindGroupLayout, RenderPipeline);
+struct Made {
+    parts: &'static [&'static str],
+    effects: bool,
+    light: BindGroupLayout,
+    solid: RenderPipeline,
+    bent: Option<RenderPipeline>,
+    coat: Option<RenderPipeline>,
+}
 
 /// The lit scene in HDR: the material model under the sun, its shadows and the ambient occlusion.
 pub struct Lit {
@@ -30,30 +40,72 @@ pub struct Lit {
     relit: Option<Made>,
 }
 
-fn made(device: &Device, parts: &[&str], light: &[Binding], effects: bool) -> Made {
-    let gpu = device.wgpu();
-    let light = layout(gpu, "light", light);
-    let mut layouts = vec![device.scene_layout(), device.material_layout(), &light];
+fn made(
+    device: &Device,
+    parts: &[&str],
+    light: &BindGroupLayout,
+    effects: bool,
+    make: impl FnOnce(&wgpu::Device, Recipe) -> RenderPipeline,
+) -> RenderPipeline {
+    let mut layouts = vec![device.scene_layout(), device.material_layout(), light];
     layouts.extend(effects.then(|| device.effects_layout()));
     let depth = depth(false, CompareFunction::Equal);
     let recipe = Recipe {
         layouts: &layouts,
         ..Recipe::mesh("lit", wgsl("lit", parts), HDR, depth)
     };
-    let pipeline = pipeline(gpu, recipe);
-    (light, pipeline)
+    make(device.wgpu(), recipe)
+}
+
+impl Made {
+    fn new(
+        device: &Device,
+        parts: &'static [&'static str],
+        light: &[Binding],
+        effects: bool,
+    ) -> Self {
+        let light = layout(device.wgpu(), "light", light);
+        Self {
+            solid: made(device, parts, &light, effects, pipeline),
+            parts,
+            effects,
+            light,
+            bent: None,
+            coat: None,
+        }
+    }
+
+    fn grow(&mut self, device: &Device, (bent, fibres): (bool, bool)) {
+        let parts = [self.parts, &[COAT, FIGURES]].concat();
+        if bent && self.bent.is_none() {
+            let bent = made(device, &parts, &self.light, self.effects, skinned);
+            self.bent = Some(bent);
+        }
+        if fibres && self.coat.is_none() {
+            let both_sides = |gpu: &wgpu::Device, recipe: Recipe| {
+                coated(
+                    gpu,
+                    Recipe {
+                        cull: None,
+                        ..recipe
+                    },
+                )
+            };
+            let coat = made(device, &parts, &self.light, self.effects, both_sides);
+            self.coat = Some(coat);
+        }
+    }
 }
 
 impl Lit {
     pub fn new(device: &mut Device, depth_target: Target, map: Target, occlusion: Target) -> Self {
-        let parts = [PLACE, STYLE, LIT_PLAIN, SHADER];
         Self {
             hdr: device.target(TargetSpec::screen("hdr", HDR)),
             depth: depth_target,
             map,
             occlusion,
             sampler: shadow_sampler(device.wgpu()),
-            plain: made(device, &parts, &LIGHT, false),
+            plain: Made::new(device, PLAIN, &LIGHT, false),
             effects: None,
             relit: None,
         }
@@ -78,29 +130,36 @@ impl Module for Lit {
             BindingResource::Sampler(&self.sampler),
             frame.read(self.occlusion),
         ];
-        let (layout, pipeline) = if let Some([paint, lamps, contact]) = effects {
+        let made = if let Some([paint, lamps, contact]) = effects {
             let paint = (features.decals > 0).then_some(paint);
             let lamps = (features.lamps > 0).then_some(lamps);
             let contact = features.look.contact.map(|_| contact);
             reads.push(frame.read(paint.unwrap_or(self.occlusion)));
             reads.push(frame.read(lamps.unwrap_or(self.map)));
             reads.push(frame.read(contact.unwrap_or(self.occlusion)));
-            self.relit.get_or_insert_with(|| {
-                let parts = [PLACE, STYLE, EFFECTS, LIT_EFFECTS, SHADER];
-                made(frame, &parts, &RELIT, true)
-            })
+            self.relit
+                .get_or_insert_with(|| Made::new(frame, EFFECTED, &RELIT, true))
         } else {
-            &self.plain
+            &mut self.plain
         };
-        let light = group(frame.wgpu(), layout, &reads);
+        made.grow(frame, frame.figures());
+        let light = group(frame.wgpu(), &made.light, &reads);
         let depth = Some(Attach::keep(self.depth));
         let mut pass = frame.pass("lit", Some(Attach::clear(self.hdr)), depth);
-        pass.set_pipeline(pipeline);
+        pass.set_pipeline(&made.solid);
         pass.bind_scene(0);
         pass.set_bind_group(2, &light, &[]);
         if effects.is_some() {
             pass.bind_effects(3);
         }
-        pass.draw_scene(Some(1));
+        pass.draw_rigid(Some(1));
+        if let Some(bent) = &made.bent {
+            pass.set_pipeline(bent);
+            pass.draw_skinned(Some(1));
+        }
+        if let Some(coat) = &made.coat {
+            pass.set_pipeline(coat);
+            pass.draw_coats(Some(1));
+        }
     }
 }

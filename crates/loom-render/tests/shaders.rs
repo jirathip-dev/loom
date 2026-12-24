@@ -1,5 +1,7 @@
 use loom_render::SceneUniform;
-use loom_render::recipe::{EFFECTS, LIT_PLAIN, MEASURE, PLACE, SCREEN, SHEER, STYLE};
+use loom_render::recipe::{
+    COAT, EFFECTS, LIT_EFFECTS, LIT_PLAIN, MEASURE, PLACE, SCREEN, SHEER, STYLE,
+};
 use std::path::Path;
 use wgpu::naga;
 
@@ -94,4 +96,38 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
         frame_shaders, 9,
         "lit, sky, ao, prepass's two, exposure_seen, decals, particles and translucent declare Frame"
     );
+}
+
+#[test]
+fn every_figure_shader_validates_with_the_parts_it_runs_with() {
+    let read = |name: &str| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
+        std::fs::read_to_string(dir.join(name)).unwrap()
+    };
+    let own = |name: &str| read(&format!("figures/{name}.wgsl"));
+    let lit = [read("lit.wgsl"), own("lit_figures")].join("\n");
+    let effects = [EFFECTS, LIT_EFFECTS].join("\n");
+    let sources = [
+        vec![own("figure"), own("skin")],
+        vec![own("figure"), PLACE.into(), own("comb")],
+        vec![own("depth_whole"), COAT.into(), own("depth")],
+        vec![EFFECTS.into(), own("depth_cut"), COAT.into(), own("depth")],
+        vec![
+            PLACE.into(),
+            STYLE.into(),
+            LIT_PLAIN.into(),
+            COAT.into(),
+            lit.clone(),
+        ],
+        vec![PLACE.into(), STYLE.into(), effects, COAT.into(), lit],
+    ];
+    for source in sources.map(|parts| parts.join("\n")) {
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        let flags = naga::valid::ValidationFlags::all();
+        let packs = naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;
+        naga::valid::Validator::new(flags, naga::valid::Capabilities::default() | packs)
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+    }
 }

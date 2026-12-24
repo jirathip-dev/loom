@@ -4,9 +4,11 @@
     reason = "one doc line a public item; each error type names its failures"
 )]
 
+mod coat;
 mod device;
 mod effects;
 mod emitter;
+mod figure;
 mod gpu;
 #[cfg(kani)]
 mod invariant_proofs;
@@ -23,9 +25,11 @@ mod scene;
 mod sdf;
 mod stream;
 
+pub use coat::*;
 pub use device::*;
 pub use effects::*;
 pub use emitter::*;
+pub use figure::*;
 pub use glam::{Mat4, Vec2, Vec3};
 pub use gpu::*;
 pub use look::*;
@@ -59,6 +63,10 @@ pub struct TextureId(usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MaterialId(usize);
 
+/// A coat of fibres uploaded to one `Gpu`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CoatId(usize);
+
 /// What one frame cost.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
@@ -76,6 +84,7 @@ pub enum GpuError {
     NoSurface(String),
     FreedMesh(MeshId),
     UnknownMaterial(MaterialId),
+    UnknownCoat(CoatId),
     Readback(String),
 }
 
@@ -87,6 +96,7 @@ impl std::fmt::Display for GpuError {
             Self::NoSurface(why) => write!(f, "no window surface: {why}"),
             Self::FreedMesh(mesh) => write!(f, "{mesh:?} was freed"),
             Self::UnknownMaterial(material) => write!(f, "{material:?} is not on this GPU"),
+            Self::UnknownCoat(coat) => write!(f, "{coat:?} is not on this GPU, or was freed"),
             Self::Readback(why) => write!(f, "reading the frame back failed: {why}"),
         }
     }

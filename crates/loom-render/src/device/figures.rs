@@ -1,0 +1,391 @@
+use super::face::{longest_stretch, roam};
+use super::frame::Span;
+use super::skinning::{Job, Skinning, Uniform, bytes};
+use super::{Device, Mesh, Recorded};
+use crate::coat::{float, thinned};
+use crate::figure::{Clean, Hull};
+use crate::recipe::filled;
+use crate::{
+    Bounds, Coat, CoatId, Figure, GpuError, Instance, MAX_FIBRES, MAX_SKINNED_VERTICES, MaterialId,
+    MeshId, Root, Scene, Skin, Vertex,
+};
+use glam::{Mat4, Vec3, Vec4, Vec4Swizzles};
+use std::ops::Range;
+
+const FINE_PIXELS: f32 = 10.0;
+const WIDEST: f32 = 2.5;
+const LEAST_HALF_PIXELS: f32 = 0.45;
+
+/// A coat on this device: its shape and the roots of it that can be used.
+pub struct Fur {
+    shape: Coat,
+    roots: wgpu::Buffer,
+    count: u32,
+    corners: u32,
+}
+
+/// Where a skinned figure's bent vertices start in the frame's, in bytes, and how far from its origin they reach.
+#[derive(Clone, Copy)]
+pub struct Bent {
+    pub start: u64,
+    pub reach: f32,
+}
+
+/// One figure's share of the frame's fibres: ribbons of `corners` vertices each.
+pub struct Coated {
+    pub corners: u32,
+    pub fibres: Range<u32>,
+    pub material: MaterialId,
+}
+
+impl Coated {
+    pub fn triangles(&self) -> u32 {
+        (self.corners - 2).saturating_mul(self.fibres.end - self.fibres.start)
+    }
+}
+
+/// What the scene's figures add to a frame's draws, and the log line of the pass that made it.
+#[derive(Default)]
+pub struct Cast {
+    pub draws: Vec<Span>,
+    pub coats: Vec<Coated>,
+    pub log: Option<Recorded>,
+}
+
+struct Plan<'a> {
+    mesh: &'a Mesh,
+    figure: &'a Figure,
+    reach: f32,
+    skin: Option<Bend<'a>>,
+    growth: Option<Growth<'a>>,
+}
+
+#[derive(Clone, Copy)]
+struct Bend<'a> {
+    skins: &'a wgpu::Buffer,
+    first: u32,
+    bones: u32,
+}
+
+struct Growth<'a> {
+    fur: &'a Fur,
+    count: u32,
+    long: f32,
+    pixel: f32,
+}
+
+struct View {
+    eye: Mat4,
+    pixel: f32,
+}
+
+fn of(count: usize) -> u32 {
+    u32::try_from(count).unwrap_or(u32::MAX)
+}
+
+fn scale(place: &Mat4) -> f32 {
+    place.determinant().abs().cbrt()
+}
+
+fn pose(hull: &Hull, palette: &[Mat4]) -> f32 {
+    let bones = hull.bones(palette).filter(|(own, _)| own.is_some());
+    let (sum, count) = bones.fold((0.0, 0.0_f32), |(sum, count), (_, bone)| {
+        (sum + scale(bone), count + 1.0)
+    });
+    sum / count.max(1.0)
+}
+
+struct Ball {
+    centre: Vec3,
+    radius: f32,
+    roam: f32,
+}
+
+impl View {
+    fn new(scene: &Scene, rows: u32) -> Self {
+        let rows = float(rows.max(1));
+        Self {
+            eye: scene.eye.proj * scene.eye.view,
+            pixel: 2.0 / (rows * scene.eye.proj.y_axis.y.abs()),
+        }
+    }
+
+    fn pixel_at(&self, ball: &Ball, long: f32) -> Option<f32> {
+        let (centre, radius) = (ball.centre, ball.radius + long);
+        let past = radius + ball.roam;
+        let last = self.eye.row(3);
+        let [x, y] = [self.eye.row(0), self.eye.row(1)];
+        let outside = |plane: Vec4| plane.dot(centre.extend(1.0)) < -past * plane.xyz().length();
+        let hidden = [last + x, last - x, last + y, last - y, last]
+            .into_iter()
+            .any(outside);
+        let ahead = last.dot(centre.extend(1.0));
+        let near = (radius * 0.25 * last.xyz().length()).max(1e-4);
+        let pixel = self.pixel * ahead.max(near);
+        (!hidden && pixel.is_finite() && pixel > 0.0).then_some(pixel)
+    }
+}
+
+impl Fur {
+    pub fn new(gpu: &wgpu::Device, shape: &Coat, roots: &[Root]) -> Self {
+        let most = usize::try_from(crate::MAX_ROOTS).unwrap_or(0);
+        let shape = shape.sanitized();
+        let kept: Vec<Root> = roots
+            .iter()
+            .filter_map(|root| root.sanitized())
+            .take(if shape.length > 0.0 { most } else { 0 })
+            .collect();
+        let last = kept.iter().flat_map(|root| root.corners).max();
+        Self {
+            shape,
+            roots: filled(
+                gpu,
+                "roots",
+                bytemuck::cast_slice(&kept),
+                wgpu::BufferUsages::STORAGE,
+            ),
+            count: of(kept.len()),
+            corners: last.map_or(0, |last| last.saturating_add(1)),
+        }
+    }
+
+    fn growth(&self, plan: &Plan, ball: &Ball, view: &View) -> Option<Growth<'_>> {
+        if self.count == 0 || self.corners > plan.mesh.corners {
+            return None;
+        }
+        let pose = pose(&plan.mesh.hull, &plan.figure.palette);
+        let long = self.shape.length * scale(&plan.figure.at.place) * pose;
+        let pixel = view.pixel_at(ball, long)?;
+        let count = thinned(self.count, long / pixel);
+        (count > 0).then_some(Growth {
+            fur: self,
+            count,
+            long,
+            pixel,
+        })
+    }
+}
+
+impl Growth<'_> {
+    fn segments(&self) -> u8 {
+        if self.long / self.pixel > FINE_PIXELS {
+            4
+        } else {
+            2
+        }
+    }
+
+    fn uniform(&self, figure: &Figure, first: u32, bent: u32) -> Uniform {
+        let Coat {
+            length,
+            width,
+            curl,
+            lean,
+            ..
+        } = self.fur.shape;
+        let wider = (float(self.fur.count) / float(self.count.max(1))).sqrt();
+        let at = figure.at;
+        Uniform {
+            place: at.place,
+            tint: at.tint,
+            life: [at.wobble, at.sway, at.blink, 0.0],
+            shape: [length, width * 0.5, curl, lean],
+            level: [
+                wider.min(WIDEST),
+                self.pixel * LEAST_HALF_PIXELS,
+                self.segments().into(),
+                0.0,
+            ],
+            counts: [self.count, first, 0, bent],
+            ..bytemuck::Zeroable::zeroed()
+        }
+    }
+}
+
+impl Plan<'_> {
+    fn span(&self, at: u32) -> Span {
+        Span {
+            mesh: self.figure.mesh,
+            material: self.figure.material,
+            instances: at..at + 1,
+            bent: self.skin.map(|bend| Bent {
+                start: u64::from(bend.first) * bytes(size_of::<Vertex>()),
+                reach: self.reach,
+            }),
+        }
+    }
+}
+
+fn share_out(plans: &mut [Plan]) {
+    let growths = || plans.iter().filter_map(|plan| plan.growth.as_ref());
+    let wanted: u64 = growths().map(|growth| u64::from(growth.count)).sum();
+    let most = u64::from(MAX_FIBRES);
+    if wanted <= most {
+        return;
+    }
+    for growth in plans.iter_mut().filter_map(|plan| plan.growth.as_mut()) {
+        let fair = u64::from(growth.count) * most / wanted;
+        growth.count = u32::try_from(fair).unwrap_or(0);
+    }
+}
+
+impl Device {
+    /// A mesh that bends with a `Figure`'s palette, one `Skin` a vertex: a missing one follows joint 0, weights are shared out to 1, and a triangle with an index past the vertices is left out. Given to `Scene::draw` it stays at rest.
+    pub fn skinned_mesh(&mut self, vertices: &[Vertex], skins: &[Skin], indices: &[u32]) -> MeshId {
+        let clean = Clean::new(vertices, skins, indices);
+        let hull = Hull::skinned(&clean);
+        self.upload_mesh(&clean.vertices, &clean.indices, Some(&clean.skins), hull)
+    }
+
+    /// The box around `mesh` as `palette` bends it, for a `Pickable`; a rigid mesh ignores the palette, and a bone whose matrix is not finite stays at rest, as when drawn. `None` for a freed mesh, one with no finite vertex, or a box past what a float holds.
+    pub fn bounds(&self, mesh: MeshId, palette: &[Mat4]) -> Option<Bounds> {
+        let mesh = self.meshes.get(mesh.0)?.as_ref()?;
+        mesh.hull.posed(palette)
+    }
+
+    /// Uploads `coat` grown from `roots`, for the mesh they were scattered on; figures may share it. On a mesh whose vertices pass the device's `max_storage_buffer_binding_size` it draws nothing.
+    pub fn coat(&mut self, coat: &Coat, roots: &[Root]) -> CoatId {
+        self.coats.push(Some(Fur::new(&self.wgpu, coat, roots)));
+        CoatId(self.coats.len() - 1)
+    }
+
+    pub fn free_coat(&mut self, coat: CoatId) {
+        if let Some(slot) = self.coats.get_mut(coat.0) {
+            *slot = None;
+        }
+    }
+
+    pub(super) fn figures(
+        &mut self,
+        scene: &Scene,
+        placed: &mut Vec<Instance>,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<Cast, GpuError> {
+        if scene.figures.is_empty() {
+            return Ok(Cast::default());
+        }
+        let mut skinning = std::mem::take(&mut self.skinning);
+        let cast = self.cast(&mut skinning, scene, placed, encoder);
+        self.skinning = skinning;
+        cast
+    }
+
+    pub(super) fn known(&self, mesh: MeshId, material: MaterialId) -> Result<&Mesh, GpuError> {
+        let found = self.meshes.get(mesh.0).and_then(Option::as_ref);
+        let found = found.ok_or(GpuError::FreedMesh(mesh))?;
+        let bound = self.materials.get(material.0);
+        bound.ok_or(GpuError::UnknownMaterial(material))?;
+        Ok(found)
+    }
+
+    fn plan<'a>(
+        &'a self,
+        figure: &'a Figure,
+        view: &View,
+        bent: &mut u32,
+        bones: &mut Vec<Mat4>,
+    ) -> Result<Option<Plan<'a>>, GpuError> {
+        let mesh = self.known(figure.mesh, figure.material)?;
+        let coat = figure.coat.map(|id| {
+            let found = self.coats.get(id.0).and_then(Option::as_ref);
+            found.ok_or(GpuError::UnknownCoat(id))
+        });
+        let coat = coat.transpose()?;
+        let Some(bounds) = mesh.hull.posed(&figure.palette).filter(|_| mesh.count > 0) else {
+            return Ok(None);
+        };
+        if mesh.skins.is_some() && mesh.corners > MAX_SKINNED_VERTICES.saturating_sub(*bent) {
+            return Ok(None);
+        }
+        let skin = mesh.skins.as_ref().map(|skins| {
+            let own = Bend {
+                skins,
+                first: *bent,
+                bones: of(bones.len()),
+            };
+            bones.extend(mesh.hull.bones(&figure.palette).map(|(_, bone)| bone));
+            *bent += mesh.corners;
+            own
+        });
+        let mut plan = Plan {
+            mesh,
+            figure,
+            reach: bounds.min.abs().max(bounds.max.abs()).length(),
+            skin,
+            growth: None,
+        };
+        let centre = (bounds.min + bounds.max) * 0.5;
+        let stretch = longest_stretch(figure.at.place);
+        let ball = Ball {
+            centre: figure.at.place.transform_point3(centre),
+            radius: bounds.min.distance(centre) * stretch,
+            roam: roam(plan.reach, &figure.at) * stretch,
+        };
+        let most = self.wgpu.limits().max_storage_buffer_binding_size;
+        plan.growth = coat
+            .filter(|_| mesh.vertices.size() <= most)
+            .and_then(|coat| coat.growth(&plan, &ball, view));
+        Ok(Some(plan))
+    }
+
+    fn cast(
+        &self,
+        skinning: &mut Skinning,
+        scene: &Scene,
+        placed: &mut Vec<Instance>,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<Cast, GpuError> {
+        let view = View::new(scene, self.targets.size.1);
+        let (mut bent, mut bones, mut plans) = (0, Vec::new(), Vec::new());
+        for figure in &scene.figures {
+            plans.extend(self.plan(figure, &view, &mut bent, &mut bones)?);
+        }
+        share_out(&mut plans);
+        let growths = plans.iter().filter_map(|plan| plan.growth.as_ref());
+        let fibres = growths.map(|growth| growth.count).sum::<u32>();
+        let mut cast = Cast::default();
+        let posed = skinning.posed(&self.wgpu, bent);
+        let strands = skinning.strands(&self.wgpu, fibres);
+        let bones = super::skinning::bones(&self.wgpu, &bones);
+        let (mut skins, mut combs) = (Vec::new(), Vec::new());
+        let mut next = 0;
+        for plan in &plans {
+            let rest = &plan.mesh.vertices;
+            let vertices = if plan.skin.is_some() { &posed } else { rest };
+            let base = plan.skin.map_or(0, |bend| bend.first);
+            if let Some(bend) = plan.skin {
+                skins.push(Job {
+                    uniform: Uniform {
+                        counts: [plan.mesh.corners, bend.first, bend.bones, 0],
+                        ..bytemuck::Zeroable::zeroed()
+                    },
+                    reads: [rest, bend.skins, &bones],
+                    to: &posed,
+                });
+            }
+            if let Some(growth) = &plan.growth {
+                combs.push(Job {
+                    uniform: growth.uniform(plan.figure, next, base),
+                    reads: [rest, &growth.fur.roots, vertices],
+                    to: &strands,
+                });
+                cast.coats.push(Coated {
+                    corners: u32::from(growth.segments()) * 2 + 2,
+                    fibres: next..next + growth.count,
+                    material: plan.figure.material,
+                });
+                next += growth.count;
+            }
+            cast.draws.push(plan.span(of(placed.len())));
+            placed.push(plan.figure.at);
+        }
+        let jobs = skinning.run(&self.wgpu, encoder, &skins, &combs);
+        cast.log = (jobs > 0).then_some(Recorded {
+            pass: "figures",
+            colour: None,
+            depth: None,
+            draws: jobs,
+        });
+        Ok(cast)
+    }
+}

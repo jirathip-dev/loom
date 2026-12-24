@@ -2,7 +2,7 @@
 
 The GPU through `wgpu`, game-blind, offscreen or on a window: shadow cascades, point light shadows, a prepass,
 contact shadows, decals, ambient occlusion, the lit pass, light bounce, the sky, sun shafts, transparent effects,
-smoothed edges, depth of field, tone mapping with FXAA, each a module a caller can reorder or add to. It knows meshes,
+skinned figures with a coat of fibres, smoothed edges, depth of field, tone mapping with FXAA, each a module a caller can reorder or add to. It knows meshes,
 materials, a sun, an eye and a list of draws; it knows no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
 `../crate-rules.md`), and is expected to need none.
 
@@ -34,6 +34,10 @@ impl Device {
     pub fn format(&self, target: Target) -> wgpu::TextureFormat;
     pub fn resize(&mut self, size: (u32, u32));
     pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId;
+    pub fn skinned_mesh(&mut self, vertices: &[Vertex], skins: &[Skin], indices: &[u32]) -> MeshId;
+    pub fn bounds(&self, mesh: MeshId, palette: &[Mat4]) -> Option<Bounds>;
+    pub fn coat(&mut self, coat: &Coat, roots: &[Root]) -> CoatId;
+    pub fn free_coat(&mut self, coat: CoatId);
     pub fn free(&mut self, mesh: MeshId);
     pub fn texture(&mut self, pixels: &[u8], size: (u32, u32)) -> TextureId;
     pub fn material(&mut self, material: &Material) -> MaterialId;
@@ -110,6 +114,7 @@ impl Scene {
     pub fn with_shadow_range(self, reach: f32) -> Self;
     pub fn point_light(&mut self, light: PointLight);
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);
+    pub fn figure(&mut self, figure: Figure);
     // and the effects below: emitter, translucent, decal, cutaway, visibility, lamp_shadows, look
 }
 pub struct Light { pub towards: Vec3, pub colour: [f32; 3] }
@@ -139,6 +144,65 @@ An instance's `wobble` is a phase and `sway` an amplitude: each vertex moves alo
 y above the mesh's origin. Its `blink`, 0 to 1, moves each vertex in against its normal by `(1 - alpha) blink`
 times 25 cm, alpha the vertex colour's. Every pass that draws the scene calls the same `posed`
 (`recipe::PLACE`), so shadows and depth follow. A hop or a squash is the caller's, in `place`.
+
+## Figures and coats
+
+A figure is one placed body: a mesh, the palette that bends it and, when it has one, a coat of short curved fibres.
+Many figures share one mesh and one coat, each with its own palette, place and tint. A scene without a figure makes
+no buffer, pass or pipeline for them.
+
+```rust
+pub struct Skin { pub joints: [u8; 4], pub weights: [f32; 4] }
+pub struct Figure { pub mesh: MeshId, pub material: MaterialId, pub at: Instance, pub palette: Vec<Mat4>, pub coat: Option<CoatId> }
+pub struct Coat { pub length: f32, pub width: f32, pub curl: f32, pub lean: f32, pub density: f32, pub seed: u32 }
+impl Coat { pub fn roots(&self, vertices: &[Vertex], indices: &[u32], mask: &[f32]) -> Vec<Root>; }
+pub struct Root { pub corners: [u32; 3], pub share: [f32; 2], pub colour: [u8; 4], pub length: f32 }
+```
+
+```rust
+// once a species
+let body = gpu.skinned_mesh(&vertices, &skins, &indices);
+let plush = Coat { length: 0.022, ..Coat::default() };
+let coat = gpu.coat(&plush, &plush.roots(&vertices, &indices, &fur_mask));
+// each frame, each figure
+scene.figure(Figure { mesh: body, material: cloth, at: Instance::new(place, tint), palette, coat: Some(coat) });
+```
+
+- **Skinning** is one compute pass, `figures`, that `Device::frame` records before any module's. It writes each
+  figure's bent vertices, in the layout every mesh has, into a buffer the device keeps. So every pass, a caller's own
+  too, draws a figure as it draws any mesh, and bends it once a frame, not once a pass. Only the lit pass has a
+  pipeline of its own for it (`recipe::skinned`), which also reads the unbent place, or a triplanar texture would
+  slide over a moving limb. Vertex colour is paint, and its alpha the blink, as on any mesh.
+- **A palette** holds one matrix a joint, from the rest pose to the bent one in the mesh's space. A joint without one,
+  or with one that is not finite, stays at rest; matrices past the mesh's joints, and any on a rigid mesh, do
+  nothing. `Device::bounds` gives the box of a bent mesh for a `Pickable`; it is the union of each bone's box, so it
+  may be a little large. `Scene::draw` draws a skinned mesh at rest.
+- **Roots** are scattered on the CPU, by area, the same for the same input, and in an order whose every first part is
+  spread evenly too. A root sits on a triangle, so a fibre needs no weights and goes where the skin goes, sway and
+  blink included. `mask` is a length a vertex, 0 bare. A caller may change a root's `colour` or `length`
+  before the upload. A rigid mesh may wear a coat as well.
+- **Fibres are opaque ribbons**, drawn in the prepass and again in the lit pass where the depth is equal. Blended
+  ones would need sorting among themselves, and would miss the depth that contact shadows, occlusion, decals, focus and
+  smooth edges read. Opaque ones cost one shaded layer a pixel, and each stays about a pixel wide or more, so the edges
+  hold without smoothing and grow soft with `look.edges`. They run the lit shader's own fragment entry with their body's material.
+  They take shadows but cast none: the body under them does.
+- **Levels** follow a fibre's length on the screen: all of them from 14 pixels, fewer and wider below, none under
+  1.5 or off the screen.
+
+Bounds: 256 joints a mesh, 1024 figures and 2,000,000 bent vertices a frame, later figures left out; 262,144 roots a
+coat; 524,288 fibres a frame, past which every coat is thinned alike. Weights are cleaned and shared out to 1, a
+missing `Skin` follows joint 0, a triangle with an index past the vertices is left out, and a figure whose place is not
+finite is not drawn. A coat whose roots lie past its figure's mesh draws nothing, nor does one on a mesh whose vertices
+pass the device's `max_storage_buffer_binding_size`: 128 MiB, or 3,728,270 vertices, on loom's own devices. The body
+still draws.
+
+GPU time on an Apple M4 at 1440x900, the median of 300 frames from submit to idle in `tests/perf.rs`, over an empty
+scene at 3.3 ms, for a two-bone body of 4,160 vertices:
+
+| Figures | Bent bodies | Coats | Fibre triangles |
+|---|---|---|---|
+| one close, about 680 pixels tall | +0.3 ms | +1.9 ms | 548,000 |
+| 12 at mid distance, about 160 pixels tall | +0.7 ms | +1.2 ms | 249,000 |
 
 ## SDF modules
 
@@ -187,11 +251,11 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 |---|---|---|---|
 | `Shadow` | | `map`: depth, 2048 x 2048, 3 layers | `shadow` three times, one a cascade, the scene's draws |
 | `Lamps` | | `map`: depth, 512 x 512, 6 layers a light | `lamps` six times a shadowed point light, the instances that face of its cube may see; nothing without `lamp_shadows` |
-| `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws; with a cutaway and `with_effects`, through a shader that dithers |
+| `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws, then its fibres; with a cutaway and `with_effects`, through a shader that dithers |
 | `Contact` | depth, normal | `shade` | `contact`, one draw; nothing without `look.contact` |
 | `Decals` | depth, normal | `paint` | `decals`, one draw a run of decals that share a texture; nothing without a decal |
 | `Ao` | depth, normal | `occlusion` | `ao`, one draw; with `look.soft_occlusion`, one more that blurs it and a copy back |
-| `Lit` | depth, the shadow map, occlusion | `hdr` | `lit`, the scene's draws: the material model with sheen, fibre and normal map |
+| `Lit` | depth, the shadow map, occlusion | `hdr` | `lit`, the scene's draws, then its fibres: the material model with sheen, fibre and normal map |
 | `Bounce` | hdr, depth, normal | its own two targets, one the screen quartered | `bounce` three times: gather, spread, add into hdr; nothing without `look.bounce` |
 | `Sky` | hdr, depth | `share`: the sky's part of the hdr, written only by a pass that blends pixels | `sky`, one draw where the depth is clear |
 | `Shafts` | hdr, depth, the shadow map, the `light` before the sky when given | its own, the screen halved | `shafts` twice: march, add into hdr and, before the sky, into `light`; nothing without `look.shafts` |
@@ -401,7 +465,7 @@ the coarsest fallback.
 `tests/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
 and draw counts in order, a test's own module between sky and tone, a list without bloom, exposure and grade, a resize then a second frame, and a
 miswired module failing with `wgpu`'s message. `tests/effects/mod.rs` (in the same binary) holds each effect's passes,
-bounds and pixels, `tests/effects/look.rs` those of each `Look` field, `tests/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same bytes before and after one with them. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
+bounds and pixels, `tests/effects/look.rs` those of each `Look` field, `tests/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same bytes before and after one with them. `tests/figures/` holds skinning, coats and the picking box. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
 byte-identical; `tests/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
 bright ground to a similar mean and adapts over frames, an identity table leaves the frame and a swapping one
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no

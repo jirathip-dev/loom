@@ -216,3 +216,49 @@ fn each_effect_costs_this_much_at_1080p() {
         assert!(p50 <= 2.0 * BUDGET_MS, "{name}: {p50} ms");
     }
 }
+
+const DESK: (u32, u32) = (1440, 900);
+
+#[test]
+#[ignore = "a timing for the Mini: cargo test -p loom-render --test perf -- --ignored --nocapture"]
+fn a_coat_costs_this_much_at_1440_by_900() {
+    let Some(mut gpu) = stage::gpu(DESK) else {
+        return;
+    };
+    let plush = stage::plush::plush(&mut gpu);
+    let from = Vec3::new(0.0, 0.8, 0.0);
+    let crowd = |count: u8, far: f32, coat: bool| {
+        let mut scene = plush.scene(from, from - Vec3::Z, DESK);
+        for i in 0..count {
+            let aside = f32::from(i % 6) - f32::from(count.min(6) - 1) * 0.5;
+            let back = far + f32::from(i / 6) * 1.2;
+            let mut figure = plush.tube(Vec3::ZERO, stage::plush::BEND, coat);
+            figure.at.place = Mat4::from_translation(Vec3::new(aside, 0.4, -back))
+                * Mat4::from_scale(Vec3::splat(0.55));
+            scene.figure(figure);
+        }
+        scene
+    };
+    for (name, count, far) in [("one close", 1, 1.4), ("12 at mid distance", 12, 6.0)] {
+        let kinds = [(0, false), (count, false), (count, true)];
+        let costs = kinds.map(|(count, coat)| {
+            let scene = crowd(count, far, coat);
+            let mut runs: Vec<_> = (0..WARM + 300)
+                .map(|_| gpu.render(&scene).unwrap())
+                .skip(WARM)
+                .collect();
+            runs.sort_by(|a, b| a.gpu_ms.total_cmp(&b.gpu_ms));
+            runs[runs.len() / 2]
+        });
+        let [empty, bare, coated] = costs;
+        eprintln!(
+            "{name}: nothing {:.2} ms, bent {:+.2} ms, coat {:+.2} ms of GPU for {} triangles; CPU {:.2} ms",
+            empty.gpu_ms,
+            bare.gpu_ms - empty.gpu_ms,
+            coated.gpu_ms - bare.gpu_ms,
+            coated.triangles - bare.triangles,
+            coated.cpu_ms,
+        );
+        assert!(coated.gpu_ms <= BUDGET_MS, "{name}: {coated:?}");
+    }
+}

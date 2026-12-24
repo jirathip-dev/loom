@@ -1,9 +1,8 @@
 use crate::effects::Effects;
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
-use crate::{Look, MaterialId, MeshId};
+use crate::{Figure, Look, MaterialId, MeshId};
 use glam::{Mat4, Vec3};
 
-#[cfg(kani)]
 pub(crate) const BLINK_REACH: f32 = 0.25;
 
 /// One placed copy of a mesh: a colour it is multiplied by, its sway and its blink.
@@ -192,6 +191,7 @@ pub struct Scene {
     pub(crate) shadow_range: f32,
     pub(crate) time: f32,
     pub(crate) draws: Vec<Draw>,
+    pub(crate) figures: Vec<Figure>,
     pub(crate) point_lights: Vec<PointLight>,
     pub(crate) effects: Effects,
     pub(crate) look: Look,
@@ -209,6 +209,7 @@ impl Scene {
             shadow_range: DEFAULT_SHADOW_RANGE,
             time: 0.0,
             draws: Vec::new(),
+            figures: Vec::new(),
             point_lights: Vec::new(),
             effects: Effects::default(),
             look: Look::default(),

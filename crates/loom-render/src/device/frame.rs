@@ -1,5 +1,6 @@
 use super::effects::{EffectsUniform, Features, JITTERS, jitter};
 use super::face::Face;
+use super::figures::{Bent, Coated};
 use super::sheer::{Run, Sheer};
 use super::uniform::SceneUniform;
 use super::{Device, Mesh, Target, acquire};
@@ -75,16 +76,18 @@ impl Attach {
     }
 }
 
-/// A draw's mesh and material, both on the device, and its share of the frame's instances.
+/// A draw's mesh and material, both on the device, its share of the frame's instances and, for a skinned figure, where its bent vertices are.
 pub struct Span {
     pub mesh: MeshId,
     pub material: MaterialId,
     pub instances: Range<u32>,
+    pub bent: Option<Bent>,
 }
 
 struct Content {
     scene: SceneUniform,
     draws: Vec<Span>,
+    coats: Vec<Coated>,
     instances: wgpu::Buffer,
     placed: Vec<Instance>,
     features: Features,
@@ -142,8 +145,13 @@ impl Device {
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
         let start = Instant::now();
         let mut placed: Vec<Instance> = Vec::new();
-        let draws = self.spans(&scene.draws, &mut placed)?;
+        let mut draws = self.spans(&scene.draws, &mut placed)?;
         let clear = self.spans(&scene.effects.translucent, &mut placed)?;
+        let mut encoder = self
+            .wgpu
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let cast = self.figures(scene, &mut placed, &mut encoder)?;
+        draws.extend(cast.draws);
         let edges = scene.look.edges.is_some();
         let uniform = SceneUniform::new(scene, self.step_aside(edges));
         let steady = scene.eye.proj * scene.eye.view;
@@ -159,6 +167,7 @@ impl Device {
         let content = Content {
             scene: uniform,
             draws,
+            coats: cast.coats,
             instances: filled(&self.wgpu, "instances", rows, wgpu::BufferUsages::VERTEX),
             features: effects.features(!sheer.runs.is_empty(), scene.look),
             placed,
@@ -170,9 +179,6 @@ impl Device {
         if self.window.is_some() && shown.is_none() {
             return Ok(None);
         }
-        let encoder = self
-            .wgpu
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         Ok(Some(Frame {
             device: self,
             start,
@@ -180,7 +186,7 @@ impl Device {
             steady: edges.then_some(steady),
             shown,
             encoder,
-            log: Vec::new(),
+            log: cast.log.into_iter().collect(),
             wrote: Vec::new(),
         }))
     }
@@ -195,15 +201,14 @@ impl Device {
         let end = |placed: &[Instance]| u32::try_from(placed.len()).unwrap_or(u32::MAX);
         let span = |draw: &Draw| {
             let &Draw { mesh, material, .. } = draw;
-            self.uploaded(mesh).ok_or(GpuError::FreedMesh(mesh))?;
-            let known = self.materials.get(material.0);
-            known.ok_or(GpuError::UnknownMaterial(material))?;
+            self.known(mesh, material)?;
             let first = end(placed);
             placed.extend_from_slice(&draw.instances);
             Ok(Span {
                 mesh,
                 material,
                 instances: first..end(placed),
+                bent: None,
             })
         };
         draws.iter().map(span).collect()
@@ -230,6 +235,13 @@ impl Frame<'_> {
     #[must_use]
     pub fn features(&self) -> Features {
         self.content.features
+    }
+
+    /// Whether the frame draws a skinned mesh, and whether it draws fibres.
+    #[must_use]
+    pub fn figures(&self) -> (bool, bool) {
+        let bent = self.content.draws.iter().any(|span| span.bent.is_some());
+        (bent, !self.content.coats.is_empty())
     }
 
     /// Whether a pass or a copy of this frame has written `target` yet: if not, it holds an older frame's image.
@@ -402,7 +414,7 @@ impl Frame<'_> {
         self.device.recorded = self.log;
         self.device.past = self.steady;
         self.device.wrote = self.wrote;
-        let draws = &self.content.draws;
+        let Content { draws, coats, .. } = &self.content;
         let triangles = |span: &Span| {
             let mesh = self.device.uploaded(span.mesh)?;
             Some((mesh.count / 3).saturating_mul(span.instances.end - span.instances.start))
@@ -410,10 +422,11 @@ impl Frame<'_> {
         Ok(FrameStats {
             cpu_ms: ms(self.start..submitted),
             gpu_ms: ms(submitted..Instant::now()),
-            draws: u32::try_from(draws.len()).unwrap_or(u32::MAX),
+            draws: u32::try_from(draws.len() + coats.len()).unwrap_or(u32::MAX),
             triangles: draws
                 .iter()
                 .filter_map(triangles)
+                .chain(coats.iter().map(Coated::triangles))
                 .fold(0, u32::saturating_add),
         })
     }
@@ -455,7 +468,13 @@ impl Pass<'_> {
             let material = self.device.materials.get(span.material.0);
             self.inner.set_bind_group(slot, material, &[]);
         }
-        self.inner.set_vertex_buffer(0, mesh.vertices.slice(..));
+        let posed = self.device.skinning.posed.as_ref();
+        if let Some((bent, posed)) = span.bent.zip(posed) {
+            self.inner.set_vertex_buffer(0, posed.slice(bent.start..));
+            self.inner.set_vertex_buffer(2, mesh.vertices.slice(..));
+        } else {
+            self.inner.set_vertex_buffer(0, mesh.vertices.slice(..));
+        }
         self.inner
             .set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         self.inner.draw_indexed(0..mesh.count, 0, instances);
@@ -478,10 +497,8 @@ impl Pass<'_> {
         }
         let content = self.content;
         for span in &content.draws {
-            let still = self
-                .device
-                .uploaded(span.mesh)
-                .map_or(0.0, |mesh| mesh.reach);
+            let whole = self.device.uploaded(span.mesh).map(|mesh| mesh.reach);
+            let still = span.bent.map(|bent| bent.reach).or(whole).unwrap_or(0.0);
             for run in face.seen(&content.placed, span.instances.clone(), still) {
                 self.put(span, run, None);
             }
@@ -513,11 +530,40 @@ impl Pass<'_> {
 
     /// Draws every draw of the scene, binding each one's material at `material_slot` when given.
     pub fn draw_scene(&mut self, material_slot: Option<u32>) {
+        self.draw_where(material_slot, |_| true);
+    }
+
+    /// The part of `draw_scene` that no palette bends.
+    pub fn draw_rigid(&mut self, material_slot: Option<u32>) {
+        self.draw_where(material_slot, |span| span.bent.is_none());
+    }
+
+    /// The part of `draw_scene` that a palette bends, for a pipeline of `recipe::skinned`, which also reads the unbent mesh.
+    pub fn draw_skinned(&mut self, material_slot: Option<u32>) {
+        self.draw_where(material_slot, |span| span.bent.is_some());
+    }
+
+    fn draw_where(&mut self, material_slot: Option<u32>, wanted: impl Fn(&Span) -> bool) {
         if !self.bind_instances() {
             return;
         }
-        for span in &self.content.draws {
+        for span in self.content.draws.iter().filter(|span| wanted(span)) {
             self.put(span, span.instances.clone(), material_slot);
+        }
+    }
+
+    /// Draws the frame's fibres through a pipeline of `recipe::coated`.
+    pub fn draw_coats(&mut self, material_slot: Option<u32>) {
+        let Some(strands) = &self.device.skinning.strands else {
+            return;
+        };
+        self.inner.set_vertex_buffer(0, strands.slice(..));
+        for coat in &self.content.coats {
+            if let Some(slot) = material_slot {
+                let material = self.device.materials.get(coat.material.0);
+                self.inner.set_bind_group(slot, material, &[]);
+            }
+            self.draw(0..coat.corners, coat.fibres.clone());
         }
     }
 

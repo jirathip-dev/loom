@@ -1,5 +1,7 @@
+mod figures;
 mod passes;
 
+pub use figures::{COAT, STRAND_BYTES, coated, skinned};
 pub use passes::*;
 
 use crate::{GpuError, Instance, Vertex};
@@ -399,6 +401,46 @@ pub fn pipeline(device: &Device, recipe: Recipe) -> RenderPipeline {
 /// `pipeline` into `formats` in place of the recipe's one target, each blended the same way.
 #[must_use]
 pub fn pipeline_into(device: &Device, recipe: Recipe, formats: &[TextureFormat]) -> RenderPipeline {
+    let buffers = if recipe.mesh {
+        placed().map(Some).to_vec()
+    } else {
+        Vec::new()
+    };
+    let shape = Shape {
+        entry: "vs_main",
+        topology: wgpu::PrimitiveTopology::TriangleList,
+        buffers: &buffers,
+    };
+    shaped(device, recipe, formats, &shape)
+}
+
+struct Shape<'a> {
+    entry: &'a str,
+    topology: wgpu::PrimitiveTopology,
+    buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+}
+
+fn placed() -> [wgpu::VertexBufferLayout<'static>; 2] {
+    [
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<Vertex>().try_into().unwrap_or(0),
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &VERTEX_ATTRIBUTES,
+        },
+        wgpu::VertexBufferLayout {
+            array_stride: size_of::<Instance>().try_into().unwrap_or(0),
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &INSTANCE_ATTRIBUTES,
+        },
+    ]
+}
+
+fn shaped(
+    device: &Device,
+    recipe: Recipe,
+    formats: &[TextureFormat],
+    shape: &Shape,
+) -> RenderPipeline {
     let shader = device.create_shader_module(recipe.shader);
     let layouts: Vec<Option<&BindGroupLayout>> = recipe.layouts.iter().copied().map(Some).collect();
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -406,18 +448,6 @@ pub fn pipeline_into(device: &Device, recipe: Recipe, formats: &[TextureFormat])
         bind_group_layouts: &layouts,
         immediate_size: 0,
     });
-    let buffers = [
-        Some(wgpu::VertexBufferLayout {
-            array_stride: size_of::<Vertex>().try_into().unwrap_or(0),
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &VERTEX_ATTRIBUTES,
-        }),
-        Some(wgpu::VertexBufferLayout {
-            array_stride: size_of::<Instance>().try_into().unwrap_or(0),
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &INSTANCE_ATTRIBUTES,
-        }),
-    ];
     let targets: Vec<_> = formats
         .iter()
         .map(|&format| {
@@ -433,11 +463,12 @@ pub fn pipeline_into(device: &Device, recipe: Recipe, formats: &[TextureFormat])
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
-            entry_point: Some("vs_main"),
+            entry_point: Some(shape.entry),
             compilation_options: wgpu::PipelineCompilationOptions::default(),
-            buffers: if recipe.mesh { &buffers } else { &[] },
+            buffers: shape.buffers,
         },
         primitive: wgpu::PrimitiveState {
+            topology: shape.topology,
             cull_mode: recipe.cull,
             ..wgpu::PrimitiveState::default()
         },
