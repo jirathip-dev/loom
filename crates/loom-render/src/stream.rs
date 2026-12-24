@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZero;
+use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -161,34 +162,55 @@ where
     }
 
     fn near(&self, eye: Vec2) -> Vec<(f32, Tile<L>)> {
-        let Some(reach) = self.bands.bands.last().map(|band| band.0) else {
-            return Vec::new();
-        };
-        let size = self.bands.tile;
-        if !size.is_finite() || size <= 0.0 || !reach.is_finite() || reach < 0.0 {
-            return Vec::new();
-        }
-        let lo = cell((eye - reach) / size);
-        let hi = cell((eye + reach) / size);
-        let mut near = Vec::new();
-        let min_x = i32::from(self.origin.0);
-        let min_z = i32::from(self.origin.1);
-        let max_x = min_x + i32::from(self.bands.tiles.0) - 1;
-        let max_z = min_z + i32::from(self.bands.tiles.1) - 1;
-        for z in lo.1.max(min_z)..=hi.1.min(max_z) {
-            for x in lo.0.max(min_x)..=hi.0.min(max_x) {
-                let (Ok(x), Ok(z)) = (i16::try_from(x), i16::try_from(z)) else {
-                    continue;
-                };
-                let centre = (Vec2::new(f32::from(x), f32::from(z)) + 0.5) * size;
-                let distance = centre.distance(eye);
-                if let Some(&(_, lod)) = self.bands.bands.iter().find(|band| distance <= band.0) {
-                    near.push((distance, Tile { x, z, lod }));
-                }
+        near(self.origin, &self.bands, eye)
+    }
+}
+
+pub(crate) fn near<L: Copy>(
+    origin: (i16, i16),
+    bands: &Bands<L>,
+    eye: Vec2,
+) -> Vec<(f32, Tile<L>)> {
+    let Some((xs, zs)) = cells(origin, bands, eye) else {
+        return Vec::new();
+    };
+    let size = bands.tile;
+    let mut near = Vec::new();
+    for z in zs {
+        for x in xs.clone() {
+            let (Ok(x), Ok(z)) = (i16::try_from(x), i16::try_from(z)) else {
+                continue;
+            };
+            let centre = (Vec2::new(f32::from(x), f32::from(z)) + 0.5) * size;
+            let distance = centre.distance(eye);
+            if let Some(&(_, lod)) = bands.bands.iter().find(|band| distance <= band.0) {
+                near.push((distance, Tile { x, z, lod }));
             }
         }
-        near
     }
+    near
+}
+
+pub(crate) fn cells<L>(
+    origin: (i16, i16),
+    bands: &Bands<L>,
+    eye: Vec2,
+) -> Option<(RangeInclusive<i32>, RangeInclusive<i32>)> {
+    let reach = bands.bands.last().map(|band| band.0)?;
+    let size = bands.tile;
+    if !size.is_finite() || size <= 0.0 || !reach.is_finite() || reach < 0.0 {
+        return None;
+    }
+    let lo = cell((eye - reach) / size);
+    let hi = cell((eye + reach) / size);
+    let min_x = i32::from(origin.0);
+    let min_z = i32::from(origin.1);
+    let max_x = min_x + i32::from(bands.tiles.0) - 1;
+    let max_z = min_z + i32::from(bands.tiles.1) - 1;
+    Some((
+        lo.0.max(min_x)..=hi.0.min(max_x),
+        lo.1.max(min_z)..=hi.1.min(max_z),
+    ))
 }
 
 #[expect(

@@ -9,6 +9,8 @@ mod effects;
 mod emitter;
 mod gpu;
 #[cfg(kani)]
+mod invariant_proofs;
+#[cfg(kani)]
 mod kani_proofs;
 mod material;
 mod modules;

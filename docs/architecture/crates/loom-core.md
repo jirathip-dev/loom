@@ -85,3 +85,6 @@ cannot cover it, `commit` moves the units, `release` and `release_holder` cancel
 both amounts) and the outputs will fit, taking the inputs then, and finishes it once the work granted
 reaches `recipe.work_ticks.max(1)` (0 counts as 1). The station does not keep the recipe: the caller passes
 the same one until the batch finishes.
+
+Kani proves the stock, claim and batch laws (`src/invariant_proofs.rs`). Under `cfg(kani)` `economy` keeps its stocks in
+`small_map`, a two-entry stand-in for `BTreeMap`, so the proofs cover this crate's logic and take the standard map as given.

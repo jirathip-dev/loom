@@ -19,10 +19,10 @@ impl Noise {
         self.lattice(0.0, 0.0)
     }
 
-    fn lattice(self, x: f32, z: f32) -> f32 {
+    pub(crate) fn lattice(self, x: f32, z: f32) -> f32 {
         let mut h = mix(self.seed ^ mix(self.layer));
-        h = mix(h ^ u64::from((x + 0.0).to_bits()));
-        h = mix(h ^ u64::from((z + 0.0).to_bits()).rotate_left(32));
+        h = mix(h ^ u64::from(canonical_bits(x)));
+        h = mix(h ^ u64::from(canonical_bits(z)).rotate_left(32));
         f32::from(u16::try_from(h >> 48).unwrap_or(0)) / 65_536.0
     }
 
@@ -62,6 +62,10 @@ impl Noise {
     }
 }
 
+pub(crate) fn canonical_bits(v: f32) -> u32 {
+    (v + 0.0).to_bits()
+}
+
 const fn mix(mut z: u64) -> u64 {
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -69,7 +73,7 @@ const fn mix(mut z: u64) -> u64 {
     z ^ (z >> 31)
 }
 
-fn fade(t: f32) -> f32 {
+pub(crate) fn fade(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 

@@ -42,7 +42,7 @@ impl Rgba {
     clippy::cast_sign_loss,
     reason = "the value is clamped to 0 to 255 first, so the cast only drops the fraction"
 )]
-fn srgb_byte(linear: f32) -> u8 {
+pub(crate) fn srgb_byte(linear: f32) -> u8 {
     let c = linear.clamp(0.0, 1.0);
     let encoded = if c <= 0.003_130_8 {
         c * 12.92

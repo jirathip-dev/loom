@@ -9,6 +9,8 @@ mod dev;
 mod fonts;
 mod hit;
 mod hud;
+#[cfg(kani)]
+mod invariant_proofs;
 mod layout;
 mod look;
 mod ui;

@@ -1,3 +1,6 @@
+#[cfg(kani)]
+use crate::small_map::SmallMap as BTreeMap;
+#[cfg(not(kani))]
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -17,8 +20,8 @@ pub struct ReservationId(pub u64);
 /// Deterministic resource inventory with optional total-unit capacity.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inventory {
-    stocks: BTreeMap<ResourceId, u32>,
-    capacity: Option<u32>,
+    pub(crate) stocks: BTreeMap<ResourceId, u32>,
+    pub(crate) capacity: Option<u32>,
 }
 
 impl Inventory {
@@ -111,29 +114,37 @@ pub struct ReservationLedger {
     active: BTreeMap<ReservationId, Reservation>,
 }
 
+pub(crate) fn reserved<'a>(
+    active: impl Iterator<Item = &'a Reservation>,
+    counts: impl Fn(&Reservation) -> bool,
+) -> u32 {
+    active
+        .filter(|r| counts(r))
+        .map(|r| r.amount)
+        .fold(0, u32::saturating_add)
+}
+
+pub(crate) const fn fits(amount: u32, free: u32) -> bool {
+    amount > 0 && amount <= free
+}
+
 impl ReservationLedger {
     /// Units of `resource` at `site` not already claimed for pickup.
     #[must_use]
     pub fn available_to_take(&self, site: SiteId, inv: &Inventory, resource: ResourceId) -> u32 {
-        let reserved = self
-            .active
-            .values()
-            .filter(|r| r.site == site && r.resource == resource && r.kind == ReservationKind::Take)
-            .map(|r| r.amount)
-            .fold(0, u32::saturating_add);
-        inv.count(resource).saturating_sub(reserved)
+        let taking = |r: &Reservation| {
+            r.site == site && r.resource == resource && r.kind == ReservationKind::Take
+        };
+        inv.count(resource)
+            .saturating_sub(reserved(self.active.values(), taking))
     }
 
     /// Free slots at `site` not already claimed for incoming deliveries.
     #[must_use]
     pub fn free_to_put(&self, site: SiteId, inv: &Inventory) -> u32 {
-        let incoming = self
-            .active
-            .values()
-            .filter(|r| r.site == site && r.kind == ReservationKind::Put)
-            .map(|r| r.amount)
-            .fold(0, u32::saturating_add);
-        inv.free_space().saturating_sub(incoming)
+        let putting = |r: &Reservation| r.site == site && r.kind == ReservationKind::Put;
+        inv.free_space()
+            .saturating_sub(reserved(self.active.values(), putting))
     }
 
     /// Reserves `amount` units for pickup if unreserved stock covers it.
@@ -145,7 +156,7 @@ impl ReservationLedger {
         resource: ResourceId,
         amount: u32,
     ) -> Option<ReservationId> {
-        if amount == 0 || self.available_to_take(site, inv, resource) < amount {
+        if !fits(amount, self.available_to_take(site, inv, resource)) {
             return None;
         }
         Some(self.insert(holder, site, resource, amount, ReservationKind::Take))
@@ -160,7 +171,7 @@ impl ReservationLedger {
         resource: ResourceId,
         amount: u32,
     ) -> Option<ReservationId> {
-        if amount == 0 || self.free_to_put(site, inv) < amount {
+        if !fits(amount, self.free_to_put(site, inv)) {
             return None;
         }
         Some(self.insert(holder, site, resource, amount, ReservationKind::Put))

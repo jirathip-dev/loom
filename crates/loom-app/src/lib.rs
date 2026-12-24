@@ -3,6 +3,8 @@
 mod actions;
 mod camera;
 mod framing;
+#[cfg(kani)]
+mod invariant_proofs;
 mod orbit;
 mod pacer;
 mod pad;

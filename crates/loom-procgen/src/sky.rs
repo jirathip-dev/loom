@@ -60,14 +60,16 @@ impl Sky {
     #[must_use]
     pub fn at(&self, time: f32) -> SkyNow {
         let hour = time.rem_euclid(DAY);
-        let turn = hour / DAY * TAU;
-        let height = LOWEST_HEIGHT + (NOON_HEIGHT - LOWEST_HEIGHT) * (1.0 - libm::cosf(turn)) / 2.0;
-        let flat = libm::cosf(height);
-        let towards = Vec3::new(
-            libm::sinf(turn) * flat,
-            libm::sinf(height),
-            libm::cosf(turn) * flat,
-        );
+        let [light, sky, ambient] = self.colours(hour);
+        SkyNow {
+            towards: towards(hour),
+            light,
+            sky,
+            ambient,
+        }
+    }
+
+    pub(crate) fn colours(&self, hour: f32) -> [[f32; 3]; 3] {
         let mut before: Option<(f32, &SkyKey)> = None;
         let mut after: Option<(f32, &SkyKey)> = None;
         for key in &self.keys {
@@ -81,12 +83,7 @@ impl Sky {
             }
         }
         let (Some((back, from)), Some((ahead, to))) = (before, after) else {
-            return SkyNow {
-                towards,
-                light: [0.0; 3],
-                sky: [0.0; 3],
-                ambient: [0.0; 3],
-            };
+            return [[0.0; 3]; 3];
         };
         let t = if back + ahead > 0.0 {
             back / (back + ahead)
@@ -94,11 +91,21 @@ impl Sky {
             0.0
         };
         let mix = |a: [f32; 3], b: [f32; 3]| Vec3::from(a).lerp(Vec3::from(b), t).to_array();
-        SkyNow {
-            towards,
-            light: mix(from.light, to.light),
-            sky: mix(from.sky, to.sky),
-            ambient: mix(from.ambient, to.ambient),
-        }
+        [
+            mix(from.light, to.light),
+            mix(from.sky, to.sky),
+            mix(from.ambient, to.ambient),
+        ]
     }
+}
+
+pub(crate) fn towards(hour: f32) -> Vec3 {
+    let turn = hour / DAY * TAU;
+    let height = LOWEST_HEIGHT + (NOON_HEIGHT - LOWEST_HEIGHT) * (1.0 - libm::cosf(turn)) / 2.0;
+    let flat = libm::cosf(height);
+    Vec3::new(
+        libm::sinf(turn) * flat,
+        libm::sinf(height),
+        libm::cosf(turn) * flat,
+    )
 }

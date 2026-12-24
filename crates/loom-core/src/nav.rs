@@ -87,7 +87,7 @@ impl NavGrid {
         self.cell_size
     }
 
-    fn index(&self, cell: CellPos) -> Option<usize> {
+    pub(crate) fn index(&self, cell: CellPos) -> Option<usize> {
         let dx = u32::try_from(cell.x.checked_sub(self.origin.x)?).ok()?;
         let dz = u32::try_from(cell.z.checked_sub(self.origin.z)?).ok()?;
         if dx >= self.width || dz >= self.height {
@@ -527,7 +527,7 @@ fn axis_hit_t(origin: f64, delta: f64, cell: i32, step: i32) -> f64 {
     (boundary - origin) / delta
 }
 
-fn octile(a: CellPos, b: CellPos, cheapest: u16) -> u32 {
+pub(crate) fn octile(a: CellPos, b: CellPos, cheapest: u16) -> u32 {
     let dx = a.x.abs_diff(b.x);
     let dz = a.z.abs_diff(b.z);
     let diag = dx.min(dz);

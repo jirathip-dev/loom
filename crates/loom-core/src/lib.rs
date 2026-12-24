@@ -8,11 +8,15 @@ mod canonical;
 pub mod economy;
 mod ids;
 #[cfg(kani)]
+mod invariant_proofs;
+#[cfg(kani)]
 mod kani_proofs;
 mod log;
 pub mod nav;
 mod registry;
 mod schedule;
+#[cfg(kani)]
+mod small_map;
 pub mod steer;
 mod streams;
 pub mod transport;

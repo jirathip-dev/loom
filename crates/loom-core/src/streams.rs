@@ -92,8 +92,12 @@ impl Stream {
 
     /// True with probability `p`.
     pub fn chance(&mut self, p: f32) -> bool {
-        self.unit() < p
+        unit_below(self.bits(), p)
     }
+}
+
+pub(crate) fn unit_below(bits: u64, p: f32) -> bool {
+    bits_to_unit(bits) < p
 }
 
 pub(crate) fn bits_to_unit(bits: u64) -> f32 {

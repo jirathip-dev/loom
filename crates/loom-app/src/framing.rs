@@ -5,14 +5,16 @@ use std::f32::consts::FRAC_PI_4;
 impl CameraRig {
     /// Frame a sphere at the current yaw, returning the focus height or None if it cannot fit.
     pub fn frame_sphere(&mut self, centre: Vec3, radius: f32, aspect: f32) -> Option<f32> {
-        let tan_half_y = (FRAC_PI_4 * 0.5).tan();
         if !centre.is_finite()
             || !radius.is_finite()
             || radius <= 0.0
             || !aspect.is_finite()
             || aspect <= 0.0
-            || !(tan_half_y * aspect).recip().is_finite()
         {
+            return None;
+        }
+        let tan_half_y = (FRAC_PI_4 * 0.5).tan();
+        if !(tan_half_y * aspect).recip().is_finite() {
             return None;
         }
         let near = Self { zoom: 0.0, ..*self }.distance();

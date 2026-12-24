@@ -5,6 +5,8 @@
 )]
 
 mod fibre;
+#[cfg(kani)]
+mod invariant_proofs;
 mod mesh;
 mod model;
 mod noise;

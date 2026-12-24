@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::economy::{ReservationId, ResourceId, SiteId};
 
-const MIN_SPEED: f32 = 0.05;
-const MAX_EDGE_COST: f32 = 4_294_967_040.0;
+pub(crate) const MIN_SPEED: f32 = 0.05;
+pub(crate) const MAX_EDGE_COST: f32 = 4_294_967_040.0;
 
 /// Identifier for a junction or depot in a transport network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -36,7 +36,7 @@ pub struct Route {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TransportNetwork {
     nodes: BTreeMap<NodeId, Vec2>,
-    links: Vec<TransportLink>,
+    pub(crate) links: Vec<TransportLink>,
 }
 
 impl TransportNetwork {
@@ -148,7 +148,7 @@ impl TransportNetwork {
     clippy::cast_sign_loss,
     reason = "a non-negative travel cost in hundredths of distance over speed, clamped into u32"
 )]
-fn edge_cost(distance: f32, speed_factor: f32) -> u32 {
+pub(crate) fn edge_cost(distance: f32, speed_factor: f32) -> u32 {
     let raw = (distance.max(0.0) / speed_factor.max(MIN_SPEED) * 100.0).round();
     raw.clamp(1.0, MAX_EDGE_COST) as u32
 }
@@ -188,6 +188,34 @@ pub struct DispatchQueue {
     orders: BTreeMap<HaulOrderId, HaulOrder>,
 }
 
+impl HaulOrder {
+    pub(crate) fn finish(&mut self, end: HaulState) -> bool {
+        let live = !matches!(self.state, HaulState::Delivered | HaulState::Cancelled);
+        if live {
+            self.state = end;
+        }
+        live
+    }
+
+    pub(crate) fn release(&mut self, carrier: u64) -> bool {
+        let held = matches!(
+            self.state,
+            HaulState::Claimed { carrier: c } | HaulState::Carrying { carrier: c } if c == carrier
+        );
+        if held {
+            self.state = HaulState::Open;
+        }
+        held
+    }
+}
+
+pub(crate) fn first_due<'a>(orders: impl Iterator<Item = &'a HaulOrder>) -> Option<HaulOrderId> {
+    orders
+        .filter(|o| o.state == HaulState::Open)
+        .max_by(|a, b| a.priority.cmp(&b.priority).then_with(|| b.id.cmp(&a.id)))
+        .map(|o| o.id)
+}
+
 impl DispatchQueue {
     pub fn enqueue(
         &mut self,
@@ -218,12 +246,7 @@ impl DispatchQueue {
 
     /// Claims the highest-priority open order for `carrier`.
     pub fn claim_next(&mut self, carrier: u64) -> Option<HaulOrderId> {
-        let best = self
-            .orders
-            .values()
-            .filter(|o| o.state == HaulState::Open)
-            .max_by(|a, b| a.priority.cmp(&b.priority).then_with(|| b.id.cmp(&a.id)))
-            .map(|o| o.id)?;
+        let best = first_due(self.orders.values())?;
         if let Some(order) = self.orders.get_mut(&best) {
             order.state = HaulState::Claimed { carrier };
         }
@@ -250,26 +273,16 @@ impl DispatchQueue {
     }
 
     fn finish(&mut self, id: HaulOrderId, end: HaulState) -> bool {
-        match self.orders.get_mut(&id) {
-            Some(order) if !matches!(order.state, HaulState::Delivered | HaulState::Cancelled) => {
-                order.state = end;
-                true
-            }
-            _ => false,
-        }
+        self.orders
+            .get_mut(&id)
+            .is_some_and(|order| order.finish(end))
     }
 
     /// Re-opens any claimed or carrying order held by `carrier` (for example if interrupted).
     pub fn release_carrier(&mut self, carrier: u64) -> usize {
         let mut released = 0;
         for order in self.orders.values_mut() {
-            if matches!(
-                order.state,
-                HaulState::Claimed { carrier: c } | HaulState::Carrying { carrier: c } if c == carrier
-            ) {
-                order.state = HaulState::Open;
-                released += 1;
-            }
+            released += usize::from(order.release(carrier));
         }
         released
     }

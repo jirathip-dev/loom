@@ -64,12 +64,11 @@ pub fn pick(
     height: impl Fn(Vec2) -> Option<f32>,
     things: &[Pickable],
 ) -> Option<Hit> {
-    let thing = things
+    let met = things
         .iter()
         .filter(|thing| thing.pickable)
-        .filter_map(|thing| entry(ray, thing).map(|t| (t, thing.id)))
-        .filter(|(t, _)| *t <= reach)
-        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        .filter_map(|thing| entry(ray, thing).map(|t| (t, thing.id)));
+    let thing = nearest(reach, met);
     let limit = thing.map_or(reach, |(t, _)| t);
     if let Some(t) = ground(ray, limit, &height) {
         return Some(Hit::Ground(ray.at(t)));
@@ -77,7 +76,12 @@ pub fn pick(
     thing.map(|(t, id)| Hit::Instance { id, at: ray.at(t) })
 }
 
-fn entry(ray: Ray, thing: &Pickable) -> Option<f32> {
+pub(crate) fn nearest(reach: f32, met: impl Iterator<Item = (f32, u64)>) -> Option<(f32, u64)> {
+    met.filter(|(t, _)| *t <= reach)
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+}
+
+pub(crate) fn entry(ray: Ray, thing: &Pickable) -> Option<f32> {
     let local = thing.place.inverse();
     if !local.is_finite() {
         return None;
@@ -91,7 +95,7 @@ fn entry(ray: Ray, thing: &Pickable) -> Option<f32> {
     (enter <= leave).then_some(enter)
 }
 
-fn ground(ray: Ray, limit: f32, height: &impl Fn(Vec2) -> Option<f32>) -> Option<f32> {
+pub(crate) fn ground(ray: Ray, limit: f32, height: &impl Fn(Vec2) -> Option<f32>) -> Option<f32> {
     let above = |t: f32| {
         let at = ray.at(t);
         height(Vec2::new(at.x, at.z)).map(|ground| at.y - ground)

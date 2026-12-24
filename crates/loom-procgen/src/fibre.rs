@@ -78,11 +78,6 @@ pub fn height_normal_map(
     } else {
         0.0
     };
-    let shade_floor = if shade_floor.is_finite() {
-        shade_floor.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
     let span = metres(size);
     let mut grid =
         Vec::with_capacity(usize::try_from(u64::from(size) * u64::from(size)).unwrap_or(0));
@@ -110,16 +105,20 @@ pub fn height_normal_map(
             let normal = Vec3::new(-sx * relief, -sy * relief, 1.0).normalize_or(Vec3::Z);
             let rgb = normal * 0.5 + 0.5;
             let h = at(x, y);
-            rgba.extend([
-                byte(rgb.x),
-                byte(rgb.y),
-                byte(rgb.z),
-                byte(shade_floor + (1.0 - shade_floor) * h),
-            ]);
+            rgba.extend([byte(rgb.x), byte(rgb.y), byte(rgb.z), shade(shade_floor, h)]);
         }
     }
     Pixels {
         size: (size, size),
         rgba,
     }
+}
+
+pub(crate) fn shade(floor: f32, height: f32) -> u8 {
+    let floor = if floor.is_finite() {
+        floor.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    byte(floor + (1.0 - floor) * height)
 }
