@@ -92,7 +92,7 @@ fn lit_by(device: &mut Device, scene: &Scene, cuts: bool) -> [u8; 3] {
     let mut shadow = Shadow::new(device);
     let mut prepass = Prepass::new(device);
     if cuts {
-        prepass = prepass.with_effects(device);
+        prepass = prepass.with_effects();
     }
     let mut ao = Ao::new(device, prepass.depth, prepass.normal);
     let mut lit = Lit::new(device, prepass.depth, shadow.map, ao.occlusion);

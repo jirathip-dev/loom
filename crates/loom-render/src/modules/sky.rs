@@ -1,5 +1,5 @@
 use crate::recipe::{Recipe, depth, pipeline};
-use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
+use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::{CompareFunction, RenderPipeline};
 
 /// The sky's colour wherever the lit scene left the depth clear.
@@ -13,26 +13,15 @@ pub struct Sky {
 
 impl Sky {
     pub fn new(device: &mut Device, hdr: Target, depth_target: Target) -> Self {
-        let pipeline = pipeline(
-            device.wgpu(),
-            Recipe {
-                label: "sky",
-                shader: wgpu::include_wgsl!("../shaders/sky.wgsl"),
-                layouts: &[device.scene_layout()],
-                mesh: false,
-                cull: None,
-                target: Some(device.format(hdr)),
-                blend: None,
-                depth: Some(depth(false, CompareFunction::LessEqual)),
-            },
-        );
-        let share = device.target(TargetSpec {
-            label: "sky share",
-            format: device.format(hdr),
-            extent: Extent::Screen,
-        });
+        let shader = wgpu::include_wgsl!("../shaders/sky.wgsl");
+        let recipe = Recipe {
+            layouts: &[device.scene_layout()],
+            depth: Some(depth(false, CompareFunction::LessEqual)),
+            ..Recipe::fullscreen("sky", shader, device.format(hdr))
+        };
+        let pipeline = pipeline(device.wgpu(), recipe);
         Self {
-            share,
+            share: device.target(TargetSpec::screen("sky share", device.format(hdr))),
             hdr,
             depth: depth_target,
             pipeline,
@@ -42,11 +31,8 @@ impl Sky {
 
 impl Module for Sky {
     fn record(&mut self, frame: &mut Frame<'_>) {
-        let mut pass = frame.pass(
-            "sky",
-            Some(Attach::keep(self.hdr)),
-            Some(Attach::keep(self.depth)),
-        );
+        let depth = Some(Attach::keep(self.depth));
+        let mut pass = frame.pass("sky", Some(Attach::keep(self.hdr)), depth);
         pass.set_pipeline(&self.pipeline);
         pass.bind_scene(0);
         pass.fullscreen();

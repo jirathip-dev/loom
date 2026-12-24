@@ -9,10 +9,10 @@ struct Frame {
     cascades: array<mat4x4<f32>, 3>,
 }
 
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(1) @binding(0) var<uniform> effects: Effects;
-@group(1) @binding(1) var sight: texture_2d<f32>;
-@group(1) @binding(2) var sight_sampler: sampler;
+@group(1) @binding(0) var<uniform> frame: Frame;
+@group(2) @binding(0) var<uniform> effects: Effects;
+@group(2) @binding(1) var sight: texture_2d<f32>;
+@group(2) @binding(2) var sight_sampler: sampler;
 
 const PI: f32 = 3.14159265;
 const GOLDEN: f32 = 2.39996323;

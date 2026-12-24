@@ -1,29 +1,25 @@
-mod drawn;
 mod effects;
+mod face;
 mod frame;
 mod sheer;
-mod surface;
-mod targets;
 mod uniform;
 
-pub use drawn::Face;
 pub use effects::{EffectsUniform, Features, LAMP_AXES};
+pub use face::Face;
 pub use frame::{Attach, Frame, FrameTarget, Load, Module, Pass, Recorded};
-pub use targets::{Extent, Target, TargetSpec};
 pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SceneUniform};
 
-use crate::recipe::{entry, group, layout, texture, uniform};
+use crate::recipe::{
+    Binding, HDR, extent, filled, group, layout, read_texture, sampler, uniform, upload_2d,
+};
 use crate::{
     GpuError, Material, MaterialId, MeshId, PbrSurface, TextureId, Translucent, Vertex, Water,
 };
 use glam::{Mat4, Vec3};
-use surface::Window;
-use targets::{Table, extent};
-use wgpu::util::DeviceExt;
-use wgpu::{BindingType, ShaderStages, TextureSampleType, TextureViewDimension};
+use std::sync::OnceLock;
+use wgpu::{BufferUsages, TextureFormat};
 
-const ROW_ALIGN: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-const OUTPUT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+type Window = (wgpu::Surface<'static>, wgpu::SurfaceConfiguration);
 
 struct Mesh {
     vertices: wgpu::Buffer,
@@ -36,7 +32,6 @@ struct Mesh {
 pub struct Device {
     wgpu: wgpu::Device,
     queue: wgpu::Queue,
-    size: (u32, u32),
     recording: bool,
     scene_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
@@ -75,111 +70,85 @@ fn upload(
     pixels: &[u8],
     size: (u32, u32),
 ) -> wgpu::TextureView {
-    let size = extent(size);
-    let len = usize::try_from(u64::from(size.width) * u64::from(size.height) * 4).unwrap_or(0);
-    let data: Vec<u8> = pixels
+    let whole = extent(size);
+    let len = u64::from(whole.width) * u64::from(whole.height) * 4;
+    let mut data = pixels.to_vec();
+    data.resize(usize::try_from(len).unwrap_or(0), 0);
+    let format = TextureFormat::Rgba8Unorm;
+    upload_2d(device, queue, "texture", format, (&data, size))
+}
+
+fn configure(
+    surface: wgpu::Surface<'static>,
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+    size: (u32, u32),
+) -> Result<Window, GpuError> {
+    let formats = surface.get_capabilities(adapter).formats;
+    let format = formats
         .iter()
         .copied()
-        .chain(std::iter::repeat(0))
-        .take(len)
-        .collect();
-    let texture = device.create_texture_with_data(
-        queue,
-        &wgpu::TextureDescriptor {
-            label: None,
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        &data,
-    );
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
+        .find(wgpu::TextureFormat::is_srgb)
+        .or(formats.first().copied())
+        .ok_or_else(|| GpuError::NoSurface("the adapter cannot present to it".into()))?;
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        color_space: wgpu::SurfaceColorSpace::Auto,
+        width: size.0.max(1),
+        height: size.1.max(1),
+        desired_maximum_frame_latency: 2,
+        present_mode: wgpu::PresentMode::Fifo,
+        alpha_mode: wgpu::CompositeAlphaMode::Auto,
+        view_formats: vec![],
+    };
+    surface.configure(device, &config);
+    Ok((surface, config))
 }
 
-fn adapter(
-    instance: &wgpu::Instance,
-    surface: Option<&wgpu::Surface<'_>>,
-) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), GpuError> {
-    let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        compatible_surface: surface,
-        ..wgpu::RequestAdapterOptions::default()
-    }))
-    .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
-    let (device, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-        .map_err(|e| GpuError::NoDevice(e.to_string()))?;
-    Ok((adapter, device, queue))
-}
-
-fn layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
-    let scene_layout = layout(
-        device,
-        "scene",
-        &[uniform(0, ShaderStages::VERTEX_FRAGMENT)],
-    );
-    let material_layout = layout(
-        device,
-        "material",
-        &[
-            uniform(0, ShaderStages::FRAGMENT),
-            texture(
-                1,
-                TextureSampleType::Float { filterable: true },
-                TextureViewDimension::D2,
-            ),
-            entry(
-                2,
-                ShaderStages::FRAGMENT,
-                BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            ),
-        ],
-    );
-    (scene_layout, material_layout)
-}
-
-fn output_spec(window: Option<&Window>) -> TargetSpec {
-    match window {
-        Some((_, config)) => TargetSpec {
-            label: "output",
-            format: config.format,
-            extent: Extent::Fixed {
-                width: 1,
-                height: 1,
-                layers: 1,
-            },
-        },
-        None => TargetSpec {
-            label: "output",
-            format: OUTPUT,
-            extent: Extent::Screen,
-        },
+fn acquire(
+    window: Option<&Window>,
+    device: &wgpu::Device,
+) -> Result<Option<(wgpu::SurfaceTexture, wgpu::TextureView)>, GpuError> {
+    let Some((surface, config)) = window else {
+        return Ok(None);
+    };
+    match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(frame) => {
+            let view = wgpu::TextureViewDescriptor::default();
+            let view = frame.texture.create_view(&view);
+            Ok(Some((frame, view)))
+        }
+        wgpu::CurrentSurfaceTexture::Suboptimal(_)
+        | wgpu::CurrentSurfaceTexture::Outdated
+        | wgpu::CurrentSurfaceTexture::Lost => {
+            surface.configure(device, config);
+            Ok(None)
+        }
+        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => Ok(None),
+        wgpu::CurrentSurfaceTexture::Validation => {
+            Err(GpuError::NoSurface("acquiring a frame failed".into()))
+        }
     }
 }
 
 impl Device {
     /// A device that renders into an image of `size` pixels, with no window.
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let (_, device, queue) = adapter(&instance, None)?;
-        Ok(Self::new(device, queue, size, None, false))
+        let instance = wgpu::InstanceDescriptor::new_without_display_handle();
+        Self::open(instance, None, size)
     }
 
     /// A device on wgpu's noop backend: no GPU, every call still validated, every pass logged.
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::NOOP,
-            backend_options: wgpu::BackendOptions {
-                noop: wgpu::NoopBackendOptions::enabled(),
-                ..wgpu::BackendOptions::default()
-            },
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let (_, device, queue) = adapter(&instance, None)?;
-        Ok(Self::new(device, queue, size, None, true))
+        let mut instance = wgpu::InstanceDescriptor::new_without_display_handle();
+        instance.backends = wgpu::Backends::NOOP;
+        instance.backend_options.noop = wgpu::NoopBackendOptions::enabled();
+        let device = Self::open(instance, None, size)?;
+        Ok(Self {
+            recording: true,
+            ..device
+        })
     }
 
     /// A device that presents each rendered frame to `window`, `size` pixels large.
@@ -187,59 +156,49 @@ impl Device {
         window: impl Into<wgpu::SurfaceTarget<'static>>,
         size: (u32, u32),
     ) -> Result<Self, GpuError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let surface = instance
-            .create_surface(window)
-            .map_err(|e| GpuError::NoSurface(e.to_string()))?;
-        let (adapter, device, queue) = adapter(&instance, Some(&surface))?;
-        let config = surface::configure(&surface, &adapter, &device, size)?;
-        Ok(Self::new(
-            device,
-            queue,
-            size,
-            Some((surface, config)),
-            false,
-        ))
+        let instance = wgpu::InstanceDescriptor::new_without_display_handle();
+        Self::open(instance, Some(window.into()), size)
     }
 
-    fn new(
-        device: wgpu::Device,
-        queue: wgpu::Queue,
+    fn open(
+        instance: wgpu::InstanceDescriptor,
+        window: Option<wgpu::SurfaceTarget<'static>>,
         size: (u32, u32),
-        window: Option<Window>,
-        recording: bool,
-    ) -> Self {
-        let (scene_layout, material_layout) = layouts(&device);
-        let scene = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("scene"),
-            size: size_of::<SceneUniform>().try_into().unwrap_or(0),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+    ) -> Result<Self, GpuError> {
+        let instance = wgpu::Instance::new(instance);
+        let surface = window
+            .map(|window| instance.create_surface(window))
+            .transpose()
+            .map_err(|e| GpuError::NoSurface(e.to_string()))?;
+        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: surface.as_ref(),
+            ..wgpu::RequestAdapterOptions::default()
+        }))
+        .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
+        let (gpu, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+            .map_err(|e| GpuError::NoDevice(e.to_string()))?;
+        let window = surface
+            .map(|surface| configure(surface, &adapter, &gpu, size))
+            .transpose()?;
+        let scene_layout = layout(&gpu, "scene", &[Binding::Uniform]);
+        let material = [Binding::Uniform, Binding::Filtered, Binding::Sampler];
+        let scene = uniform::<SceneUniform>(&gpu, "scene");
+        let mut targets = Table::new(gpu.clone(), size);
+        let output = targets.add(match &window {
+            Some((_, config)) => TargetSpec::fixed("output", config.format, (1, 1), 1),
+            None => TargetSpec::screen("output", TextureFormat::Rgba8UnormSrgb),
         });
-        let scene_group = group(&device, &scene_layout, &[scene.as_entire_binding()]);
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..wgpu::SamplerDescriptor::default()
-        });
-        let mut targets = Table::new(device.clone(), size);
-        let output = targets.add(output_spec(window.as_ref()));
-        let white = upload(&device, &queue, &[255; 4], (1, 1));
-        Self {
-            effects: effects::Shared::new(&device, &white),
+        let white = upload(&gpu, &queue, &[255; 4], (1, 1));
+        Ok(Self {
+            effects: effects::Shared::new(&gpu, &white),
             white,
-            flat: upload(&device, &queue, &[128, 128, 255, 255], (1, 1)),
-            wgpu: device,
-            queue,
-            size,
-            recording,
+            flat: upload(&gpu, &queue, &[128, 128, 255, 255], (1, 1)),
+            recording: false,
+            scene_group: group(&gpu, &scene_layout, &[scene.as_entire_binding()]),
             scene_layout,
-            material_layout,
+            material_layout: layout(&gpu, "material", &material),
             scene,
-            scene_group,
-            sampler,
+            sampler: sampler(&gpu, wgpu::AddressMode::Repeat),
             targets,
             output,
             meshes: Vec::new(),
@@ -250,7 +209,9 @@ impl Device {
             past: None,
             wrote: Vec::new(),
             phase: 0,
-        }
+            wgpu: gpu,
+            queue,
+        })
     }
 
     pub fn wgpu(&self) -> &wgpu::Device {
@@ -297,7 +258,6 @@ impl Device {
 
     /// Resizes every screen-sized target, and the window's surface on a window.
     pub fn resize(&mut self, size: (u32, u32)) {
-        self.size = size;
         self.past = None;
         self.targets.resize(size);
         if let Some((surface, config)) = &mut self.window {
@@ -308,17 +268,13 @@ impl Device {
     }
 
     pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId {
-        let buffer = |contents: &[u8], usage| {
-            self.wgpu
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: None,
-                    contents,
-                    usage,
-                })
-        };
+        let (corners, order) = (
+            bytemuck::cast_slice(vertices),
+            bytemuck::cast_slice(indices),
+        );
         let mesh = Mesh {
-            vertices: buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX),
-            indices: buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
+            vertices: filled(&self.wgpu, "vertices", corners, BufferUsages::VERTEX),
+            indices: filled(&self.wgpu, "indices", order, BufferUsages::INDEX),
             count: indices.len().try_into().unwrap_or(u32::MAX),
             reach: vertices
                 .iter()
@@ -343,53 +299,41 @@ impl Device {
     }
 
     pub fn material(&mut self, material: &Material) -> MaterialId {
-        let values = material.uniform();
-        self.bind_material("material", &values, Some(material.fibre))
+        self.bind_material("material", &material.uniform(), Some(material.fibre))
     }
 
     /// Registers a metallic, emissive and world-triplanar PBR surface material on this device.
     pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId {
-        let values = surface.uniform();
-        self.bind_material("surface", &values, Some(surface.texture))
+        self.bind_material("surface", &surface.uniform(), Some(surface.texture))
     }
 
     /// Uploads an animated water surface material (mesh vertex alpha × `tint[3]` encodes shallowness: `0` deep, `1` shoreline foam).
     pub fn water(&mut self, water: &Water) -> MaterialId {
-        let values = water.uniform();
-        self.bind_material("water", &values, None)
+        self.bind_material("water", &water.uniform(), None)
     }
 
     /// Registers a blended surface for `Scene::translucent`.
     pub fn translucent(&mut self, surface: &Translucent) -> MaterialId {
-        let values = surface.uniform();
-        self.bind_material("translucent", &values, None)
+        self.bind_material("translucent", &surface.uniform(), None)
     }
 
     fn bind_material(
         &mut self,
-        label: &'static str,
+        label: &str,
         values: &[u32; 32],
         texture: Option<TextureId>,
     ) -> MaterialId {
-        let uniform = self
-            .wgpu
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(values),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let values = bytemuck::bytes_of(values);
+        let uniform = filled(&self.wgpu, label, values, BufferUsages::UNIFORM);
         let view = texture
             .and_then(|id| self.textures.get(id.0))
             .unwrap_or(&self.flat);
-        let bound = group(
-            &self.wgpu,
-            &self.material_layout,
-            &[
-                uniform.as_entire_binding(),
-                wgpu::BindingResource::TextureView(view),
-                wgpu::BindingResource::Sampler(&self.sampler),
-            ],
-        );
+        let reads = [
+            uniform.as_entire_binding(),
+            wgpu::BindingResource::TextureView(view),
+            wgpu::BindingResource::Sampler(&self.sampler),
+        ];
+        let bound = group(&self.wgpu, &self.material_layout, &reads);
         self.materials.push(bound);
         MaterialId(self.materials.len() - 1)
     }
@@ -404,55 +348,190 @@ impl Device {
                 "a recording device draws nothing".into(),
             ));
         }
-        let size = extent(self.size);
-        let row = size.width * 4;
-        let padded = row.div_ceil(ROW_ALIGN) * ROW_ALIGN;
-        let buffer = self.wgpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("pixels"),
-            size: u64::from(padded) * u64::from(size.height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self
-            .wgpu
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_texture_to_buffer(
-            self.targets.texture(self.output).as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: None,
-                },
-            },
-            size,
-        );
-        self.queue.submit([encoder.finish()]);
-        let (sent, mapped) = std::sync::mpsc::channel();
-        buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-            sent.send(result).ok();
-        });
-        self.wait()?;
-        mapped
-            .recv()
-            .map_err(|e| GpuError::Readback(e.to_string()))?
-            .map_err(|e| GpuError::Readback(e.to_string()))?;
-        let view = buffer
-            .get_mapped_range(..)
-            .map_err(|e| GpuError::Readback(e.to_string()))?;
-        let row = usize::try_from(row).unwrap_or(0);
-        let padded = usize::try_from(padded).unwrap_or(0);
-        Ok(view
-            .chunks(padded)
-            .flat_map(|line| line.iter().take(row).copied())
-            .collect())
+        read_texture(&self.wgpu, &self.queue, self.targets.texture(self.output))
+    }
+}
+
+/// A texture in one device's table, drawn into by one module and read by others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Target(usize);
+
+/// What a target is: its label in the pass log, its format and its size.
+#[derive(Clone, Copy, Debug)]
+pub struct TargetSpec {
+    pub label: &'static str,
+    pub format: TextureFormat,
+    pub extent: Extent,
+}
+
+impl TargetSpec {
+    /// A target of the screen's size.
+    #[must_use]
+    pub fn screen(label: &'static str, format: TextureFormat) -> Self {
+        Self {
+            label,
+            format,
+            extent: Extent::Screen,
+        }
     }
 
-    fn wait(&self) -> Result<(), GpuError> {
-        self.wgpu
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map(|_| ())
-            .map_err(|e| GpuError::Readback(e.to_string()))
+    /// The screen's size, each side halved `times` times.
+    #[must_use]
+    pub fn halved(label: &'static str, format: TextureFormat, times: u32) -> Self {
+        Self {
+            extent: Extent::Halved(times),
+            ..Self::screen(label, format)
+        }
+    }
+
+    /// A size of its own, that a resize leaves alone.
+    #[must_use]
+    pub fn fixed(
+        label: &'static str,
+        format: TextureFormat,
+        (width, height): (u32, u32),
+        layers: u32,
+    ) -> Self {
+        Self {
+            extent: Extent::Fixed {
+                width,
+                height,
+                layers,
+            },
+            ..Self::screen(label, format)
+        }
+    }
+
+    /// One texel of zeros, for a pass to read in place of a target it was given none of.
+    #[must_use]
+    pub fn blank() -> Self {
+        Self::fixed("blank", HDR, (1, 1), 1)
+    }
+}
+
+/// A target's size: the screen's or a part of it, made again on a resize, or its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Extent {
+    Screen,
+    Halved(u32),
+    Fixed {
+        width: u32,
+        height: u32,
+        layers: u32,
+    },
+}
+
+struct Entry {
+    spec: TargetSpec,
+    made: OnceLock<(wgpu::Texture, wgpu::TextureView)>,
+}
+
+struct Table {
+    device: wgpu::Device,
+    size: (u32, u32),
+    entries: Vec<Entry>,
+}
+
+fn make(
+    device: &wgpu::Device,
+    size: (u32, u32),
+    spec: TargetSpec,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let size = match spec.extent {
+        Extent::Screen => extent(size),
+        Extent::Halved(times) => extent((
+            size.0.checked_shr(times).unwrap_or(0),
+            size.1.checked_shr(times).unwrap_or(0),
+        )),
+        Extent::Fixed {
+            width,
+            height,
+            layers,
+        } => wgpu::Extent3d {
+            depth_or_array_layers: layers.max(1),
+            ..extent((width, height))
+        },
+    };
+    let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+        | wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::COPY_SRC;
+    if !spec.format.is_depth_stencil_format() {
+        usage |= wgpu::TextureUsages::COPY_DST;
+    }
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(spec.label),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: spec.format,
+        usage,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
+}
+
+impl Table {
+    fn new(device: wgpu::Device, size: (u32, u32)) -> Self {
+        Self {
+            device,
+            size,
+            entries: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, spec: TargetSpec) -> Target {
+        self.entries.push(Entry {
+            spec,
+            made: OnceLock::new(),
+        });
+        Target(self.entries.len() - 1)
+    }
+
+    fn resize(&mut self, size: (u32, u32)) {
+        self.size = size;
+        for entry in &mut self.entries {
+            if !matches!(entry.spec.extent, Extent::Fixed { .. }) {
+                entry.made = OnceLock::new();
+            }
+        }
+    }
+
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "a Target is made only by this table, which never shrinks"
+    )]
+    fn entry(&self, target: Target) -> &Entry {
+        &self.entries[target.0]
+    }
+
+    fn made(&self, target: Target) -> &(wgpu::Texture, wgpu::TextureView) {
+        let entry = self.entry(target);
+        entry
+            .made
+            .get_or_init(|| make(&self.device, self.size, entry.spec))
+    }
+
+    fn spec(&self, target: Target) -> TargetSpec {
+        self.entry(target).spec
+    }
+
+    fn texture(&self, target: Target) -> &wgpu::Texture {
+        &self.made(target).0
+    }
+
+    fn view(&self, target: Target) -> &wgpu::TextureView {
+        &self.made(target).1
+    }
+
+    fn layer(&self, target: Target, layer: u32) -> wgpu::TextureView {
+        self.texture(target)
+            .create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..wgpu::TextureViewDescriptor::default()
+            })
     }
 }

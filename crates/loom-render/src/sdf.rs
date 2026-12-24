@@ -1,8 +1,7 @@
-use crate::recipe::group;
+use crate::recipe::{buffer, filled, group, readback, wgsl};
 use crate::{Device, GpuError};
 use glam::Vec3;
-use wgpu::naga;
-use wgpu::util::DeviceExt;
+use wgpu::{BufferUsages, naga};
 
 /// The one function a caller's SDF module exports: the signed distance at `p`, in metres, negative inside.
 pub const SDF_SIGNATURE: &str = "fn sdf(p: vec3<f32>) -> f32";
@@ -120,10 +119,7 @@ impl SdfModule {
         if bytes > gpu.limits().max_storage_buffer_binding_size {
             return Err(GpuError::Readback("the lattice is too large".into()));
         }
-        let module = gpu.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("sdf"),
-            source: wgpu::ShaderSource::Wgsl(self.source.as_str().into()),
-        });
+        let module = gpu.create_shader_module(wgsl("sdf", &[&self.source]));
         let pipeline = gpu.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("sdf"),
             layout: None,
@@ -132,19 +128,17 @@ impl SdfModule {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
-        let uniform = gpu.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("sdf lattice"),
-            contents: bytemuck::cast_slice(&lattice(origin, cell, size)),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
+        let points = lattice(origin, cell, size);
+        let points = bytemuck::bytes_of(&points);
+        let points = filled(gpu, "sdf lattice", points, BufferUsages::UNIFORM);
+        let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
         let distance = buffer(gpu, "sdf distance", bytes, usage);
-        let usage = wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ;
-        let readback = buffer(gpu, "sdf readback", bytes, usage);
+        let usage = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
+        let copy = buffer(gpu, "sdf readback", bytes, usage);
         let bound = group(
             gpu,
             &pipeline.get_bind_group_layout(0),
-            &[uniform.as_entire_binding(), distance.as_entire_binding()],
+            &[points.as_entire_binding(), distance.as_entire_binding()],
         );
         let (groups_x, groups_y) = dispatch_groups(count);
         let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -154,9 +148,9 @@ impl SdfModule {
             pass.set_bind_group(0, &bound, &[]);
             pass.dispatch_workgroups(groups_x, groups_y, 1);
         }
-        encoder.copy_buffer_to_buffer(&distance, 0, &readback, 0, bytes);
+        encoder.copy_buffer_to_buffer(&distance, 0, &copy, 0, bytes);
         device.queue().submit([encoder.finish()]);
-        read(gpu, &readback)
+        readback(gpu, &copy)
     }
 }
 
@@ -166,42 +160,7 @@ pub(crate) const fn dispatch_groups(count: u32) -> (u32, u32) {
     (x, groups.div_ceil(ROW))
 }
 
-fn lattice(origin: Vec3, cell: f32, size: [u32; 3]) -> [u32; 8] {
-    let mut words = [0u32; 8];
-    let values = origin
-        .extend(cell)
-        .to_array()
-        .map(f32::to_bits)
-        .into_iter()
-        .chain(size);
-    for (word, value) in words.iter_mut().zip(values) {
-        *word = value;
-    }
-    words
-}
-
-fn buffer(gpu: &wgpu::Device, label: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
-    gpu.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size,
-        usage,
-        mapped_at_creation: false,
-    })
-}
-
-fn read(gpu: &wgpu::Device, readback: &wgpu::Buffer) -> Result<Vec<f32>, GpuError> {
-    let (sent, mapped) = std::sync::mpsc::channel();
-    readback.map_async(wgpu::MapMode::Read, .., move |result| {
-        sent.send(result).ok();
-    });
-    gpu.poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|e| GpuError::Readback(e.to_string()))?;
-    mapped
-        .recv()
-        .map_err(|e| GpuError::Readback(e.to_string()))?
-        .map_err(|e| GpuError::Readback(e.to_string()))?;
-    let view = readback
-        .get_mapped_range(..)
-        .map_err(|e| GpuError::Readback(e.to_string()))?;
-    Ok(bytemuck::cast_slice::<u8, f32>(&view).to_vec())
+fn lattice(origin: Vec3, cell: f32, [x, y, z]: [u32; 3]) -> [u32; 8] {
+    let [ox, oy, oz, step] = origin.extend(cell).to_array().map(f32::to_bits);
+    [ox, oy, oz, step, x, y, z, 0]
 }

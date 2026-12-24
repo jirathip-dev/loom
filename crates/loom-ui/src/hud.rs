@@ -2,7 +2,8 @@ use crate::{Fonts, Laid, Look, Rect, Rgba, UiError, float};
 use glyphon::{
     Cache, Color, ColorMode, Resolution, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
-use loom_render::wgpu::{self, util::DeviceExt};
+use loom_render::recipe::{buffer, group, sampler, uniform, upload_2d, wgsl};
+use loom_render::wgpu::{self, BindingResource, BufferUsages};
 use loom_render::{Attach, Device, Frame, Module, Target};
 
 #[repr(C)]
@@ -73,7 +74,6 @@ struct Layer {
 pub struct Hud {
     output: Target,
     pipeline: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
     group: wgpu::BindGroup,
     screen: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -85,57 +85,11 @@ pub struct Hud {
     render_error: Option<UiError>,
 }
 
-fn bind_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-        ty,
-        count: None,
-    };
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("hud"),
-        entries: &[
-            entry(
-                0,
-                wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-            ),
-            entry(
-                1,
-                wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-            ),
-            entry(
-                2,
-                wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            ),
-        ],
-    })
-}
-
-fn pipeline(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    format: wgpu::TextureFormat,
-) -> wgpu::RenderPipeline {
-    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("hud"),
-        source: wgpu::ShaderSource::Wgsl(QUAD_WGSL.into()),
-    });
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("hud"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
+fn pipeline(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgsl("hud", &[QUAD_WGSL]));
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("hud"),
-        layout: Some(&layout),
+        layout: None,
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs"),
@@ -168,49 +122,19 @@ fn pipeline(
 }
 
 fn skin_group(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    (layout, screen, sampler): (&wgpu::BindGroupLayout, &wgpu::Buffer, &wgpu::Sampler),
-    (pixels, size): (&[u8], (u32, u32)),
+    device: &Device,
+    pipeline: &wgpu::RenderPipeline,
+    (screen, sampler): (&wgpu::Buffer, &wgpu::Sampler),
+    skin: (&[u8], (u32, u32)),
 ) -> wgpu::BindGroup {
-    let texture = device.create_texture_with_data(
-        queue,
-        &wgpu::TextureDescriptor {
-            label: Some("hud skin"),
-            size: wgpu::Extent3d {
-                width: size.0.max(1),
-                height: size.1.max(1),
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        pixels,
-    );
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("hud"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: screen.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::TextureView(&view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
-    })
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let view = upload_2d(device.wgpu(), device.queue(), "hud skin", format, skin);
+    let reads = [
+        screen.as_entire_binding(),
+        BindingResource::TextureView(&view),
+        BindingResource::Sampler(sampler),
+    ];
+    group(device.wgpu(), &pipeline.get_bind_group_layout(0), &reads)
 }
 
 fn text_color_mode(format: wgpu::TextureFormat) -> ColorMode {
@@ -231,32 +155,16 @@ impl Hud {
     pub(crate) fn for_target(device: &Device, output: Target) -> Self {
         let (gpu, queue) = (device.wgpu(), device.queue());
         let format = device.format(output);
-        let layout = bind_layout(gpu);
-        let screen = gpu.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("hud screen"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let sampler = gpu.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("hud skin"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..wgpu::SamplerDescriptor::default()
-        });
-        let group = skin_group(
-            gpu,
-            queue,
-            (&layout, &screen, &sampler),
-            (&[255; 4], (1, 1)),
-        );
+        let pipeline = pipeline(gpu, format);
+        let screen = uniform::<[f32; 4]>(gpu, "hud screen");
+        let sampler = sampler(gpu, wgpu::AddressMode::ClampToEdge);
+        let white: (&[u8], _) = (&[255; 4], (1, 1));
         let cache = Cache::new(gpu);
         let mode = text_color_mode(format);
         Self {
             output,
-            pipeline: pipeline(gpu, &layout, format),
-            group,
-            layout,
+            group: skin_group(device, &pipeline, (&screen, &sampler), white),
+            pipeline,
             screen,
             sampler,
             quads: None,
@@ -291,14 +199,10 @@ impl Hud {
                 "skin size {w}x{h} exceeds max texture size {max}"
             )));
         }
-        let expected = usize::try_from(w)
-            .ok()
-            .and_then(|w| usize::try_from(h).ok().and_then(|h| w.checked_mul(h)))
-            .and_then(|n| n.checked_mul(4));
-        if expected != Some(pixels.len()) {
+        let expected = u64::from(w) * u64::from(h) * 4;
+        if usize::try_from(expected) != Ok(pixels.len()) {
             return Err(UiError::Skin(format!(
-                "skin size {w}x{h} needs {} bytes, got {}",
-                expected.map_or_else(|| "overflow".to_owned(), |n| n.to_string()),
+                "skin size {w}x{h} needs {expected} bytes, got {}",
                 pixels.len()
             )));
         }
@@ -308,8 +212,8 @@ impl Hud {
             .iter()
             .flat_map(|&rgba| Rgba(rgba).premultiplied_srgb())
             .collect();
-        let parts = (&self.layout, &self.screen, &self.sampler);
-        self.group = skin_group(device.wgpu(), device.queue(), parts, (&premultiplied, size));
+        let parts = (&self.screen, &self.sampler);
+        self.group = skin_group(device, &self.pipeline, parts, (&premultiplied, size));
         Ok(())
     }
 
@@ -320,39 +224,56 @@ impl Hud {
         fonts: &mut Fonts,
         laid: &Laid,
     ) -> Result<(), UiError> {
-        self.prepare_with(device, fonts, laid, |at, text, atlas, viewport, fonts| {
-            let areas = laid
-                .texts
-                .iter()
-                .filter(|t| t.layer == at)
-                .map(|t| text_area(t, laid));
-            text.prepare(
-                device.wgpu(),
-                device.queue(),
-                &mut fonts.system,
-                atlas,
-                viewport,
-                areas,
-                &mut fonts.glyphs,
-            )
-            .map_err(|e| UiError::Text(e.to_string()))
-        })
-    }
-
-    fn reset_layers(&mut self, gpu: &wgpu::Device, count: usize) {
         self.drawn = 0;
-        for layer in &mut self.layers {
-            layer.quads = 0..0;
+        let (gpu, queue) = (device.wgpu(), device.queue());
+        let (width, height) = laid.screen.size;
+        let srgb = device.format(self.output).is_srgb();
+        let srgb = if srgb { 1.0 } else { 0.0 };
+        let screen = [float(width), float(height), srgb, 0.0];
+        queue.write_buffer(&self.screen, 0, bytemuck::bytes_of(&screen));
+        self.viewport.update(queue, Resolution { width, height });
+        if !has_content(laid) {
+            self.atlas.trim();
+            return Ok(());
         }
-        while self.layers.len() < count {
-            let text = TextRenderer::new(
-                &mut self.atlas,
-                gpu,
-                wgpu::MultisampleState::default(),
-                None,
-            );
-            self.layers.push(Layer { quads: 0..0, text });
+        let scale = laid.screen.scale();
+        let mut quads = Vec::new();
+        let mut texts = laid.texts.as_slice();
+        let mut drawn = 0;
+        for boxes in laid.boxes.chunk_by(|a, b| a.layer == b.layer) {
+            let at = boxes.first().map_or(0, |placed| placed.layer);
+            let (own, above) = texts.split_at(texts.partition_point(|text| text.layer <= at));
+            texts = above;
+            if self.layers.len() == drawn {
+                let samples = wgpu::MultisampleState::default();
+                let text = TextRenderer::new(&mut self.atlas, gpu, samples, None);
+                self.layers.push(Layer { quads: 0..0, text });
+            }
+            let Some(layer) = self.layers.get_mut(drawn) else {
+                break;
+            };
+            let looks = boxes.iter().filter_map(|b| Some((b.rect, b.look?)));
+            let first = count(&quads);
+            quads.extend(looks.map(|(rect, look)| Quad::new(rect, &look, scale)));
+            layer.quads = first..count(&quads);
+            layer
+                .text
+                .prepare(
+                    gpu,
+                    queue,
+                    &mut fonts.system,
+                    &mut self.atlas,
+                    &self.viewport,
+                    own.iter().map(|text| text_area(text, laid)),
+                    &mut fonts.glyphs,
+                )
+                .map_err(|e| UiError::Text(e.to_string()))?;
+            drawn += 1;
         }
+        self.upload_quads(gpu, queue, &quads);
+        self.drawn = drawn;
+        self.atlas.trim();
+        Ok(())
     }
 
     fn upload_quads(&mut self, gpu: &wgpu::Device, queue: &wgpu::Queue, quads: &[Quad]) {
@@ -361,82 +282,20 @@ impl Hud {
         }
         let bytes: &[u8] = bytemuck::cast_slice(quads);
         let needed = wgpu::BufferAddress::try_from(bytes.len()).unwrap_or(u64::MAX);
-        if self.quads.as_ref().is_none_or(|buf| buf.size() < needed) {
-            let max = gpu.limits().max_buffer_size;
-            let prev = self.quads.as_ref().map_or(0, wgpu::Buffer::size);
-            let size = needed.max(prev.saturating_mul(2).min(max));
-            self.quads = Some(gpu.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("hud quads"),
-                size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-        }
-        if let Some(buf) = &self.quads {
-            queue.write_buffer(buf, 0, bytes);
-        }
+        let had = self.quads.as_ref().map_or(0, wgpu::Buffer::size);
+        let kept = self.quads.take().filter(|_| had >= needed);
+        let quads = kept.unwrap_or_else(|| {
+            let doubled = had.saturating_mul(2).min(gpu.limits().max_buffer_size);
+            let usage = BufferUsages::VERTEX | BufferUsages::COPY_DST;
+            buffer(gpu, "hud quads", needed.max(doubled), usage)
+        });
+        queue.write_buffer(&quads, 0, bytes);
+        self.quads = Some(quads);
     }
+}
 
-    fn prepare_with(
-        &mut self,
-        device: &Device,
-        fonts: &mut Fonts,
-        laid: &Laid,
-        mut text_step: impl FnMut(
-            u32,
-            &mut TextRenderer,
-            &mut TextAtlas,
-            &Viewport,
-            &mut Fonts,
-        ) -> Result<(), UiError>,
-    ) -> Result<(), UiError> {
-        let (gpu, queue) = (device.wgpu(), device.queue());
-        let (w, h) = laid.screen.size;
-        let srgb = if device.format(self.output).is_srgb() {
-            1.0
-        } else {
-            0.0
-        };
-        queue.write_buffer(
-            &self.screen,
-            0,
-            bytemuck::cast_slice(&[float(w), float(h), srgb, 0.0]),
-        );
-        self.viewport.update(
-            queue,
-            Resolution {
-                width: w,
-                height: h,
-            },
-        );
-        if !has_content(laid) {
-            self.reset_layers(gpu, 0);
-            self.atlas.trim();
-            return Ok(());
-        }
-        let count = laid.layers();
-        let count_usize = usize::try_from(count).unwrap_or(0);
-        self.reset_layers(gpu, count_usize);
-        let mut quads = Vec::new();
-        let mut ranges = Vec::with_capacity(count_usize);
-        for at in 0..count {
-            let range = layer_quads(laid, at, &mut quads);
-            if let Some(layer) = self
-                .layers
-                .get_mut(usize::try_from(at).unwrap_or(usize::MAX))
-            {
-                text_step(at, &mut layer.text, &mut self.atlas, &self.viewport, fonts)?;
-            }
-            ranges.push(range);
-        }
-        self.upload_quads(gpu, queue, &quads);
-        for (layer, range) in self.layers.iter_mut().zip(ranges) {
-            layer.quads = range;
-        }
-        self.drawn = count_usize;
-        self.atlas.trim();
-        Ok(())
-    }
+fn count(quads: &[Quad]) -> u32 {
+    u32::try_from(quads.len()).unwrap_or(u32::MAX)
 }
 
 fn has_content(laid: &Laid) -> bool {
@@ -445,18 +304,6 @@ fn has_content(laid: &Laid) -> bool {
             .texts
             .iter()
             .any(|t| t.buffer.layout_runs().any(|run| !run.glyphs.is_empty()))
-}
-
-fn layer_quads(laid: &Laid, at: u32, quads: &mut Vec<Quad>) -> std::ops::Range<u32> {
-    let scale = laid.screen.scale();
-    let first = u32::try_from(quads.len()).unwrap_or(u32::MAX);
-    quads.extend(
-        laid.boxes
-            .iter()
-            .filter(|b| b.layer == at)
-            .filter_map(|b| b.look.map(|look| Quad::new(b.rect, &look, scale))),
-    );
-    first..u32::try_from(quads.len()).unwrap_or(u32::MAX)
 }
 
 fn text_area<'a>(text: &'a crate::layout::Shaped, laid: &Laid) -> TextArea<'a> {

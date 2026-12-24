@@ -1,3 +1,4 @@
+use crate::taffy::TraversePartialTree;
 use crate::taffy::prelude::{AlignItems, FlexDirection, Size, Style, length};
 use crate::{Fonts, Laid, Node, Pointer, Rect, Screen, Theme, Ui, WidgetId, layout, pad};
 
@@ -38,12 +39,10 @@ fn hotbar(screen: Screen) -> Laid {
     let mut ui = Ui::new(Theme::cozy(), row());
     let root = ui.root();
     for id in [1, 2] {
-        let card = ui.card(root, sized(100.0, 50.0));
-        if let Some(node) = ui.nodes.get_mut(card.index) {
-            node.id = Some(WidgetId(id));
-        }
+        let card = Node::new(sized(100.0, 50.0)).look(Theme::cozy().card);
+        ui.add(root, card.id(WidgetId(id)));
     }
-    layout(&ui, &mut Fonts::new([]), screen).unwrap()
+    layout(ui, &mut Fonts::new([]), screen).unwrap()
 }
 
 #[test]
@@ -118,7 +117,7 @@ fn a_tooltip_is_on_a_layer_above_and_blocks_clicks_under_it() {
     let root = ui.root();
     let under = ui.button(root, WidgetId(1), "Plant");
     let tip = ui.tooltip([20.0, 22.0], "Seeds");
-    let laid = layout(&ui, &mut Fonts::new([]), SCREEN).unwrap();
+    let laid = layout(ui, &mut Fonts::new([]), SCREEN).unwrap();
     let layer = |node| laid.boxes.iter().find(|b| b.node == node).map(|b| b.layer);
     assert_eq!((layer(under), layer(tip)), (Some(0), Some(1)));
     assert_eq!(laid.layers(), 2);
@@ -155,7 +154,7 @@ fn a_drawn_card_without_an_id_covers_the_hud_while_groups_and_text_pass_through(
         },
     );
     let button = ui.button(card, WidgetId(7), "Sow");
-    let laid = layout(&ui, &mut Fonts::new([]), SCREEN).unwrap();
+    let laid = layout(ui, &mut Fonts::new([]), SCREEN).unwrap();
     let card_rect = laid.rect(card).unwrap();
     let btn_rect = laid.rect(button).unwrap();
 
@@ -273,7 +272,7 @@ fn text_sizes_its_box_and_wraps_to_a_narrow_one() {
     let mut ui = Ui::new(Theme::cozy(), start);
     let root = ui.root();
     let button = ui.button(root, WidgetId(1), "A cosy little hotbar");
-    let laid = layout(&ui, &mut fonts, SCREEN).unwrap();
+    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
     let rect = laid.rect(button).unwrap();
     assert!(
         (rect.w - (wide + 36.0)).abs() < 1.0 && (rect.h - (high + 20.0)).abs() < 1.0,
@@ -291,7 +290,7 @@ fn no_font_lays_text_out_as_nothing() {
     let mut ui = Ui::new(Theme::cozy(), start);
     let root = ui.root();
     let badge = ui.badge(root, "3");
-    let laid = layout(&ui, &mut Fonts::new([]), SCREEN).unwrap();
+    let laid = layout(ui, &mut Fonts::new([]), SCREEN).unwrap();
     assert_eq!(
         laid.rect(badge).map(|r| (r.w, r.h)),
         Some((16.0, 6.0)),
@@ -320,7 +319,7 @@ fn a_non_positive_or_non_finite_text_style_lays_out_as_nothing() {
             );
             let root = ui.root();
             let node = ui.styled_text(root, "hi", *style);
-            let laid = layout(&ui, &mut fonts, SCREEN).unwrap();
+            let laid = layout(ui, &mut fonts, SCREEN).unwrap();
             assert_eq!(laid.rect(node).map(|r| (r.w, r.h)), Some((0.0, 0.0)));
             assert!(laid.texts.is_empty());
         }
@@ -336,18 +335,18 @@ fn a_node_id_from_another_ui_falls_back_to_root_and_does_not_alias() {
     let mut second = Ui::new(Theme::cozy(), row());
     let second_root = second.root();
     let card = second.card(second_root, sized(100.0, 50.0));
-    assert_eq!(foreign.index, card.index);
+    assert_eq!(foreign.at, card.at);
     assert!(second.node(foreign).is_none());
 
     let added = second.add(foreign, Node::new(sized(30.0, 20.0)));
     assert_eq!(
-        second.node(second_root).map(|n| n.children.as_slice()),
-        Some(&[card.index, added.index][..]),
+        second.nodes.children(second_root.at).unwrap(),
+        [card.at, added.at],
         "foreign parent attaches under root, not the unrelated node at the same index"
     );
-    assert_eq!(second.node(card).map(|n| n.children.len()), Some(0));
+    assert_eq!(second.nodes.child_count(card.at), 0);
 
-    let laid = layout(&second, &mut Fonts::new([]), SCREEN).unwrap();
+    let laid = layout(second, &mut Fonts::new([]), SCREEN).unwrap();
     assert!(laid.rect(foreign).is_none());
     assert!(laid.rect(added).is_some());
 }
@@ -368,7 +367,7 @@ fn a_node_with_children_ignores_its_own_text() {
         Node::new(Style::default()).text("ignored", Theme::cozy().text),
     );
     let child = ui.card(parent, sized(40.0, 20.0));
-    let laid = layout(&ui, &mut fonts, SCREEN).unwrap();
+    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
     assert!(laid.texts.is_empty());
     assert_eq!(laid.rect(child).map(|r| (r.w, r.h)), Some((40.0, 20.0)));
     assert_eq!(laid.rect(parent).map(|r| (r.w, r.h)), Some((40.0, 20.0)));

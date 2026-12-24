@@ -1,8 +1,8 @@
-use crate::recipe::{ADD, Read, Screen};
-use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
-use wgpu::TextureFormat;
+use crate::recipe::{ADD, Binding, FullscreenPass, HDR, Recipe, Shared};
+use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 
-const HDR: TextureFormat = TextureFormat::Rgba16Float;
+const GATHER: [Binding; 3] = [Binding::Texels, Binding::Depth, Binding::Texels];
+const SPREAD: [Binding; 3] = [Binding::Texels, Binding::Texels, Binding::Depth];
 
 /// Colour the lit image throws onto its neighbours: gathered at a quarter size, blurred along surfaces, added to the hdr.
 pub struct Bounce {
@@ -11,46 +11,34 @@ pub struct Bounce {
     normal: Target,
     gathered: Target,
     spread: Target,
-    gather: Screen,
-    blur: Screen,
-    add: Screen,
+    gather: FullscreenPass,
+    blur: FullscreenPass,
+    add: FullscreenPass,
 }
 
 impl Bounce {
     pub fn new(device: &mut Device, hdr: Target, depth: Target, normal: Target) -> Self {
-        let mut target = |label, extent| {
-            device.target(TargetSpec {
-                label,
-                format: HDR,
-                extent,
-            })
+        let gathered = device.target(TargetSpec::halved("gathered bounce", HDR, 2));
+        let spread = device.target(TargetSpec::screen("bounce", HDR));
+        let made = |shader, bindings: &[Binding], blend| {
+            let recipe = Recipe {
+                blend,
+                ..Recipe::screen("bounce", shader, HDR)
+            };
+            FullscreenPass::on_use(device, bindings, Shared::Effects, recipe)
         };
-        let gathered = target("gathered bounce", Extent::Halved(2));
-        let spread = target("bounce", Extent::Screen);
-        let made = |shader, reads: &[Read], blend| {
-            Screen::new(device, "bounce", shader, reads, HDR, blend)
-        };
+        let gather = include_str!("../shaders/bounce.wgsl");
+        let blur = include_str!("../shaders/bounce_spread.wgsl");
+        let add = include_str!("../shaders/add.wgsl");
         Self {
             hdr,
             depth,
             normal,
             gathered,
             spread,
-            gather: made(
-                include_str!("../shaders/bounce.wgsl"),
-                &[Read::Colour, Read::Depth, Read::Colour],
-                None,
-            ),
-            blur: made(
-                include_str!("../shaders/bounce_spread.wgsl"),
-                &[Read::Colour, Read::Colour, Read::Depth],
-                None,
-            ),
-            add: made(
-                include_str!("../shaders/add.wgsl"),
-                &[Read::Colour],
-                Some(ADD),
-            ),
+            gather: made(gather, &GATHER, None),
+            blur: made(blur, &SPREAD, None),
+            add: made(add, &[Binding::Texels], Some(ADD)),
         }
     }
 }
@@ -61,9 +49,12 @@ impl Module for Bounce {
             return;
         }
         let lit = [self.hdr, self.depth, self.normal];
-        self.gather.draw(frame, &lit, Attach::clear(self.gathered));
+        let to = Attach::clear(self.gathered);
+        self.gather.record(frame, to, &lit);
         let gathered = [self.gathered, self.hdr, self.depth];
-        self.blur.draw(frame, &gathered, Attach::clear(self.spread));
-        self.add.draw(frame, &[self.spread], Attach::keep(self.hdr));
+        let to = Attach::clear(self.spread);
+        self.blur.record(frame, to, &gathered);
+        let to = Attach::keep(self.hdr);
+        self.add.record(frame, to, &[self.spread]);
     }
 }

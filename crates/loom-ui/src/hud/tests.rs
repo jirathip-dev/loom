@@ -1,11 +1,16 @@
 use super::{Hud, text_color_mode};
 use crate::{Fonts, Rgba, Screen, TextStyle, Theme, Ui, UiError, layout, pad};
 use glyphon::ColorMode;
+use loom_render::recipe::{extent, read_texture};
 use loom_render::wgpu;
-use loom_render::{Device, Extent, Eye, GpuError, Light, Mat4, Module, Scene, TargetSpec, Vec3};
+use loom_render::{Device, Eye, GpuError, Light, Mat4, Module, Scene, TargetSpec, Vec3};
 use taffy::prelude::{AlignItems, Size, Style, length};
 
 const TEST_FONT: &[u8] = include_bytes!("../../tests/fixtures/block.ttf");
+
+fn test_fonts() -> Fonts {
+    Fonts::new([TEST_FONT.to_vec()])
+}
 
 fn scene() -> Scene {
     Scene::new(
@@ -58,7 +63,7 @@ fn a_failed_prepare_midway_leaves_record_safe() {
     let mut hud = Hud::new(&device);
     let mut fonts = Fonts::new([]);
 
-    let small = layout(&two_layer_ui(1), &mut fonts, screen).unwrap();
+    let small = layout(two_layer_ui(1), &mut fonts, screen).unwrap();
     hud.prepare(&device, &mut fonts, &small).unwrap();
     let small_buf = hud.quads.clone();
     assert!(small_buf.is_some());
@@ -70,25 +75,25 @@ fn a_failed_prepare_midway_leaves_record_safe() {
     assert_eq!(device.recorded().len(), 1);
     assert!(hud.render_error().is_none());
 
-    let bigger = layout(&two_layer_ui(6), &mut fonts, screen).unwrap();
-    let err = hud
-        .prepare_with(&device, &mut fonts, &bigger, |at, _, _, _, _| {
-            if at == 1 {
-                Err(UiError::Text("atlas full".to_owned()))
-            } else {
-                Ok(())
-            }
-        })
-        .unwrap_err();
-    assert_eq!(err, UiError::Text("atlas full".to_owned()));
+    let huge = TextStyle {
+        size: 20_000.0,
+        line: 20_000.0,
+        colour: Rgba::rgb(0, 0, 0),
+    };
+    let mut full = two_layer_ui(1);
+    let tip = full.tooltip([0.0, 0.0], "tip");
+    full.styled_text(tip, "M", huge);
+    let full = layout(full, &mut test_fonts(), screen).unwrap();
+    let err = hud.prepare(&device, &mut test_fonts(), &full).unwrap_err();
+    assert!(matches!(err, UiError::Text(_)), "{err:?}");
     assert_eq!(hud.drawn, 0);
-    assert!(hud.layers.iter().all(|l| l.quads.is_empty()));
 
     let mut frame = device.frame(&scene()).unwrap().unwrap();
     hud.record(&mut frame);
     frame.submit().unwrap();
     assert_eq!(device.recorded(), &[]);
 
+    let bigger = layout(two_layer_ui(6), &mut fonts, screen).unwrap();
     hud.prepare(&device, &mut fonts, &bigger).unwrap();
     let big_buf = hud.quads.clone();
     assert_ne!(big_buf, small_buf, "grows quad buffer when needed");
@@ -124,54 +129,6 @@ fn text_color_mode_matches_the_target_format() {
     );
 }
 
-fn read_texture(
-    gpu: &wgpu::Device,
-    queue: &wgpu::Queue,
-    tex: &wgpu::Texture,
-    size: (u32, u32),
-) -> Vec<u8> {
-    let row = size.0 * 4;
-    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-    let padded = row.div_ceil(align) * align;
-    let buffer = gpu.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("text readback"),
-        size: u64::from(padded) * u64::from(size.1),
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    encoder.copy_texture_to_buffer(
-        tex.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(padded),
-                rows_per_image: None,
-            },
-        },
-        wgpu::Extent3d {
-            width: size.0,
-            height: size.1,
-            depth_or_array_layers: 1,
-        },
-    );
-    queue.submit([encoder.finish()]);
-    let (tx, rx) = std::sync::mpsc::channel();
-    buffer.map_async(wgpu::MapMode::Read, .., move |res| {
-        tx.send(res).ok();
-    });
-    gpu.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    rx.recv().unwrap().unwrap();
-    let mapped = buffer.get_mapped_range(..).unwrap();
-    let row_usize = usize::try_from(row).unwrap();
-    let padded_usize = usize::try_from(padded).unwrap();
-    mapped
-        .chunks(padded_usize)
-        .flat_map(|line| line.iter().take(row_usize).copied())
-        .collect()
-}
-
 fn render_text_to_target(
     device: &Device,
     hud: &Hud,
@@ -181,11 +138,7 @@ fn render_text_to_target(
     let (gpu, queue) = (device.wgpu(), device.queue());
     let tex = gpu.create_texture(&wgpu::TextureDescriptor {
         label: Some("non-srgb target"),
-        size: wgpu::Extent3d {
-            width: size.0,
-            height: size.1,
-            depth_or_array_layers: 1,
-        },
+        size: extent(size),
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -218,7 +171,7 @@ fn render_text_to_target(
             .unwrap();
     }
     queue.submit([encoder.finish()]);
-    read_texture(gpu, queue, &tex, size)
+    read_texture(gpu, queue, &tex).unwrap()
 }
 
 #[test]
@@ -228,13 +181,10 @@ fn non_srgb_target_renders_text_in_web_color_mode() {
         Ok(device) => device,
         Err(e) => return required(&e),
     };
-    let target = device.target(TargetSpec {
-        label: "non-srgb",
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        extent: Extent::Screen,
-    });
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let target = device.target(TargetSpec::screen("non-srgb", format));
     let mut hud = Hud::for_target(&device, target);
-    let mut fonts = Fonts::new([TEST_FONT.to_vec()]);
+    let mut fonts = test_fonts();
     let colour = Rgba::rgb(128, 200, 60);
     let mut ui = Ui::new(
         Theme::cozy(),
@@ -254,9 +204,9 @@ fn non_srgb_target_renders_text_in_web_color_mode() {
             colour,
         },
     );
-    let laid = layout(&ui, &mut fonts, Screen { size, scale: 1.0 }).unwrap();
+    let laid = layout(ui, &mut fonts, Screen { size, scale: 1.0 }).unwrap();
     hud.prepare(&device, &mut fonts, &laid).unwrap();
-    let image = render_text_to_target(&device, &hud, size, wgpu::TextureFormat::Rgba8Unorm);
+    let image = render_text_to_target(&device, &hud, size, format);
     let solid = image
         .as_chunks::<4>()
         .0

@@ -1,8 +1,8 @@
 use crate::{Look, Pointer, TextStyle, Theme};
 use std::sync::atomic::{AtomicU64, Ordering};
 use taffy::prelude::{
-    AlignItems, Dimension, FlexDirection, JustifyContent, LengthPercentage, LengthPercentageAuto,
-    Position, Rect, Size, Style, length,
+    AlignItems, FlexDirection, JustifyContent, LengthPercentage, Position, Rect, Size, Style,
+    TaffyTree, auto, length, percent,
 };
 
 static NEXT_UI: AtomicU64 = AtomicU64::new(1);
@@ -14,59 +14,56 @@ pub struct WidgetId(pub u64);
 /// A node of one `Ui`, the handle its children are added under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId {
-    pub(crate) tree: u64,
-    pub(crate) index: usize,
+    pub(crate) ui: u64,
+    pub(crate) at: taffy::NodeId,
 }
 
-/// One box of the tree: its layout style, how it is drawn, its text (leaf nodes only), and its id if a pointer may hit it.
+/// One box to add: its layout style, how it is drawn, its text (leaf nodes only), and its id if a pointer may hit it.
 #[derive(Clone, Debug, Default)]
 pub struct Node {
     pub style: Style,
+    pub data: NodeData,
+}
+
+/// What a box of the tree is besides its layout: how it is drawn, its text and its id.
+#[derive(Clone, Debug, Default)]
+pub struct NodeData {
     pub look: Option<Look>,
     pub text: Option<(String, TextStyle)>,
     pub id: Option<WidgetId>,
-    pub(crate) children: Vec<usize>,
 }
 
 impl Node {
     #[must_use]
     pub fn new(style: Style) -> Self {
-        Self {
-            style,
-            ..Self::default()
-        }
+        let data = NodeData::default();
+        Self { style, data }
     }
 
     #[must_use]
-    pub fn look(self, look: Look) -> Self {
-        Self {
-            look: Some(look),
-            ..self
-        }
+    pub fn look(mut self, look: Look) -> Self {
+        self.data.look = Some(look);
+        self
     }
 
     /// Sets text on a leaf node; nodes with children ignore their own text, so place text in a child node.
     #[must_use]
-    pub fn text(self, text: impl Into<String>, style: TextStyle) -> Self {
-        Self {
-            text: Some((text.into(), style)),
-            ..self
-        }
+    pub fn text(mut self, text: impl Into<String>, style: TextStyle) -> Self {
+        self.data.text = Some((text.into(), style));
+        self
     }
 
     #[must_use]
-    pub fn id(self, id: WidgetId) -> Self {
-        Self {
-            id: Some(id),
-            ..self
-        }
+    pub fn id(mut self, id: WidgetId) -> Self {
+        self.data.id = Some(id);
+        self
     }
 }
 
 /// One frame's HUD, built anew each frame: a tree of boxes under a root that fills the screen.
 pub struct Ui {
-    pub(crate) tree: u64,
-    pub(crate) nodes: Vec<Node>,
+    pub(crate) nodes: TaffyTree<NodeData>,
+    pub(crate) root: NodeId,
     pub theme: Theme,
     hot: Option<WidgetId>,
     held: Option<WidgetId>,
@@ -96,16 +93,19 @@ impl Ui {
     /// A tree whose root fills the screen and lays out its children by `root`'s rules.
     #[must_use]
     pub fn new(theme: Theme, root: Style) -> Self {
-        let root = Style {
-            size: Size {
-                width: Dimension::percent(1.0),
-                height: Dimension::percent(1.0),
-            },
-            ..root
+        let size = Size {
+            width: percent(1.0),
+            height: percent(1.0),
+        };
+        let mut nodes = TaffyTree::new();
+        let made = nodes.new_leaf_with_context(Style { size, ..root }, NodeData::default());
+        let root = NodeId {
+            ui: NEXT_UI.fetch_add(1, Ordering::Relaxed),
+            at: made.unwrap_or(taffy::NodeId::new(0)),
         };
         Self {
-            tree: NEXT_UI.fetch_add(1, Ordering::Relaxed),
-            nodes: vec![Node::new(root)],
+            nodes,
+            root,
             theme,
             hot: None,
             held: None,
@@ -124,37 +124,22 @@ impl Ui {
 
     #[must_use]
     pub fn root(&self) -> NodeId {
-        NodeId {
-            tree: self.tree,
-            index: 0,
-        }
+        self.root
     }
 
     #[must_use]
-    pub fn node(&self, node: NodeId) -> Option<&Node> {
-        if node.tree == self.tree {
-            self.nodes.get(node.index)
-        } else {
-            None
-        }
+    pub fn node(&self, node: NodeId) -> Option<&NodeData> {
+        let own = node.ui == self.root.ui;
+        own.then(|| self.nodes.get_node_context(node.at))?
     }
 
     /// Adds `node` as the last child of `parent`; a parent from another `Ui` adds it under the root.
     pub fn add(&mut self, parent: NodeId, node: Node) -> NodeId {
-        let at = self.nodes.len();
-        self.nodes.push(node);
-        let parent = if parent.tree == self.tree && parent.index < at {
-            parent.index
-        } else {
-            0
-        };
-        if let Some(parent) = self.nodes.get_mut(parent) {
-            parent.children.push(at);
-        }
-        NodeId {
-            tree: self.tree,
-            index: at,
-        }
+        let own = parent.ui == self.root.ui;
+        let parent = if own { parent } else { self.root };
+        let made = self.nodes.new_leaf_with_context(node.style, node.data);
+        let added = made.and_then(|at| self.nodes.add_child(parent.at, at).map(|()| at));
+        added.map_or(parent, |at| NodeId { at, ..parent })
     }
 
     /// A box that lays out its children and is not drawn.
@@ -164,14 +149,12 @@ impl Ui {
 
     /// A card: the theme's felt box around its children.
     pub fn card(&mut self, parent: NodeId, style: Style) -> NodeId {
-        let look = self.theme.card;
-        self.add(parent, Node::new(style).look(look))
+        self.add(parent, Node::new(style).look(self.theme.card))
     }
 
     /// A line of text in the theme's style, wrapped to its box.
     pub fn text(&mut self, parent: NodeId, text: impl Into<String>) -> NodeId {
-        let style = self.theme.text;
-        self.styled_text(parent, text, style)
+        self.styled_text(parent, text, self.theme.text)
     }
 
     /// A line of text in `style`.
@@ -193,42 +176,46 @@ impl Ui {
         } else {
             self.theme.button
         };
-        let button = self.add(
-            parent,
-            Node::new(centred(pad(18.0, 10.0))).look(look).id(id),
-        );
-        self.text(button, label);
-        button
+        let node = Node::new(centred(pad(18.0, 10.0))).look(look).id(id);
+        self.labelled(parent, node, label, self.theme.text)
     }
 
     /// A badge: a small pill with a count or a word on it.
     pub fn badge(&mut self, parent: NodeId, text: impl Into<String>) -> NodeId {
-        let (look, style) = (self.theme.badge, self.theme.badge_text);
         let pill = Style {
             align_self: Some(AlignItems::CENTER),
             ..centred(pad(8.0, 3.0))
         };
-        let badge = self.add(parent, Node::new(pill).look(look));
-        self.styled_text(badge, text, style);
-        badge
+        let node = Node::new(pill).look(self.theme.badge);
+        self.labelled(parent, node, text, self.theme.badge_text)
     }
 
     /// A tooltip or popup over everything at `at` (logical pixels from the screen's top left), with `text`.
     pub fn tooltip(&mut self, at: [f32; 2], text: impl Into<String>) -> NodeId {
-        let (look, style) = (self.theme.tooltip, self.theme.tooltip_text);
-        let style_box = Style {
+        let over = Style {
             position: Position::Absolute,
             inset: Rect {
-                left: LengthPercentageAuto::length(at[0]),
-                top: LengthPercentageAuto::length(at[1]),
-                right: LengthPercentageAuto::auto(),
-                bottom: LengthPercentageAuto::auto(),
+                left: length(at[0]),
+                top: length(at[1]),
+                right: auto(),
+                bottom: auto(),
             },
             flex_direction: FlexDirection::Column,
             ..centred(pad(10.0, 6.0))
         };
-        let tip = self.add(self.root(), Node::new(style_box).look(look));
-        self.styled_text(tip, text, style);
-        tip
+        let node = Node::new(over).look(self.theme.tooltip);
+        self.labelled(self.root, node, text, self.theme.tooltip_text)
+    }
+
+    fn labelled(
+        &mut self,
+        parent: NodeId,
+        node: Node,
+        text: impl Into<String>,
+        style: TextStyle,
+    ) -> NodeId {
+        let made = self.add(parent, node);
+        self.styled_text(made, text, style);
+        made
     }
 }

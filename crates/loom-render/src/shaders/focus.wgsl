@@ -1,9 +1,9 @@
 const TAPS: u32 = 24u;
 
-@group(2) @binding(0) var hdr: texture_2d<f32>;
-@group(2) @binding(1) var sky: texture_2d<f32>;
-@group(2) @binding(2) var front: texture_2d<f32>;
-@group(2) @binding(3) var depth: texture_depth_2d;
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@group(0) @binding(1) var sky: texture_2d<f32>;
+@group(0) @binding(2) var front: texture_2d<f32>;
+@group(0) @binding(3) var depth: texture_depth_2d;
 
 fn blur_of(far: f32) -> f32 {
     let off = abs(far - effects.focus.x) - effects.focus.y;

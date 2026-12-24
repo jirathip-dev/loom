@@ -1,10 +1,11 @@
 use super::uniform::SceneUniform;
-use crate::recipe::{entry, group, layout, linear, texture, uniform};
+use crate::material::four;
+use crate::recipe::{Binding, extent, group, image, layout, sampler, uniform, write};
 use crate::{Look, MAX_CUTAWAY_POINTS, MAX_LAMP_SHADOWS, Scene, Visibility};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::FRAC_PI_2;
-use wgpu::{BindGroupLayout, BindingType, ShaderStages, TextureSampleType, TextureViewDimension};
+use wgpu::{AddressMode, BindGroupLayout, BindingResource, TextureFormat};
 
 /// The faces of a point light's shadow cube in the order of its layers: the axis each looks along and its up.
 pub const LAMP_AXES: [(Vec3, Vec3); 6] = [
@@ -106,8 +107,7 @@ impl EffectsUniform {
 
     fn finish(&mut self, look: &Look) {
         if let Some(light) = look.environment {
-            let [r, g, b] = light.ground;
-            self.ground = [r, g, b, light.diffuse];
+            self.ground = four(light.ground, light.diffuse);
             self.near_light[0] = light.specular;
         }
         if let Some(shadows) = look.contact {
@@ -183,30 +183,10 @@ pub struct Shared {
 
 impl Shared {
     pub fn new(device: &wgpu::Device, seen: &wgpu::TextureView) -> Self {
-        let layout = layout(
-            device,
-            "effects",
-            &[
-                uniform(0, ShaderStages::VERTEX_FRAGMENT),
-                texture(
-                    1,
-                    TextureSampleType::Float { filterable: true },
-                    TextureViewDimension::D2,
-                ),
-                entry(
-                    2,
-                    ShaderStages::FRAGMENT,
-                    BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-            ],
-        );
-        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("effects"),
-            size: size_of::<EffectsUniform>().try_into().unwrap_or(0),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let sampler = linear(device);
+        let effects = [Binding::Uniform, Binding::Filtered, Binding::Sampler];
+        let layout = layout(device, "effects", &effects);
+        let uniform = uniform::<EffectsUniform>(device, "effects");
+        let sampler = sampler(device, AddressMode::ClampToEdge);
         let group = bound(device, &layout, &uniform, seen, &sampler);
         Self {
             layout,
@@ -225,36 +205,17 @@ impl Shared {
         mask: Option<&Visibility>,
     ) {
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(values));
-        let Some((texels, (width, height))) = mask.map(Visibility::texels) else {
+        let Some((texels, size)) = mask.map(Visibility::texels) else {
             return;
         };
-        let size = super::targets::extent((width, height));
-        let kept = self.mask.take().filter(|made| made.size() == size);
+        let kept = self.mask.take().filter(|made| made.size() == extent(size));
         let made = kept.unwrap_or_else(|| {
-            let made = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("visibility"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::R8Unorm,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                view_formats: &[],
-            });
+            let made = image(device, "visibility", TextureFormat::R8Unorm, size);
             let view = made.create_view(&wgpu::TextureViewDescriptor::default());
             self.group = bound(device, &self.layout, &self.uniform, &view, &self.sampler);
             made
         });
-        queue.write_texture(
-            made.as_image_copy(),
-            texels,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width),
-                rows_per_image: None,
-            },
-            size,
-        );
+        write(queue, &made, texels);
         self.mask = Some(made);
     }
 }
@@ -266,13 +227,10 @@ fn bound(
     mask: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
 ) -> wgpu::BindGroup {
-    group(
-        device,
-        layout,
-        &[
-            uniform.as_entire_binding(),
-            wgpu::BindingResource::TextureView(mask),
-            wgpu::BindingResource::Sampler(sampler),
-        ],
-    )
+    let reads = [
+        uniform.as_entire_binding(),
+        BindingResource::TextureView(mask),
+        BindingResource::Sampler(sampler),
+    ];
+    group(device, layout, &reads)
 }

@@ -1,7 +1,7 @@
 const STEPS: u32 = 24u;
 
-@group(2) @binding(0) var depth: texture_depth_2d;
-@group(2) @binding(1) var shadow_map: texture_depth_2d_array;
+@group(0) @binding(0) var depth: texture_depth_2d;
+@group(0) @binding(1) var shadow_map: texture_depth_2d_array;
 
 fn sunny(world: vec3<f32>) -> f32 {
     let size = vec2<f32>(textureDimensions(shadow_map));

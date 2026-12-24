@@ -1,9 +1,9 @@
 const SAMPLES: u32 = 16u;
 const BRIGHTEST: f32 = 4.0;
 
-@group(2) @binding(0) var hdr: texture_2d<f32>;
-@group(2) @binding(1) var depth: texture_depth_2d;
-@group(2) @binding(2) var normals: texture_2d<f32>;
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@group(0) @binding(1) var depth: texture_depth_2d;
+@group(0) @binding(2) var normals: texture_2d<f32>;
 
 @fragment
 fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {

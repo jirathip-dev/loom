@@ -2,13 +2,12 @@ mod stage;
 
 use loom_core::Seed;
 use loom_procgen::fibre_map;
-use loom_render::recipe::{Recipe, depth, entry, group, layout, pipeline, texture};
+use loom_render::recipe::{Binding, Recipe, depth, group, layout, pipeline, shadow_sampler};
 use loom_render::{
     Ao, Attach, Device, Eye, Hemisphere, Instance, Light, Lit, Mat4, Material, Module, Prepass,
     Rim, Scene, Shadow, Sky, Stylised, Target, TextureId, Tone, Triplanar, Vec3, wgpu,
 };
-use wgpu::{BindingResource, BindingType, CompareFunction, Face, ShaderStages};
-use wgpu::{TextureFormat, TextureSampleType, TextureViewDimension};
+use wgpu::{BindingResource, CompareFunction, TextureFormat};
 
 const SIZE: (u32, u32) = (640, 360);
 const CENTRE: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -26,52 +25,23 @@ struct TodaysLit {
 
 impl TodaysLit {
     fn new(device: &mut Device, depth_target: Target, map: Target, occlusion: Target) -> Self {
-        let hdr = device.target(loom_render::TargetSpec {
-            label: "hdr",
-            format: TextureFormat::Rgba16Float,
-            extent: loom_render::Extent::Screen,
-        });
+        let format = TextureFormat::Rgba16Float;
+        let hdr = device.target(loom_render::TargetSpec::screen("hdr", format));
         let gpu = device.wgpu();
-        let light_layout = layout(
-            gpu,
-            "light",
-            &[
-                texture(0, TextureSampleType::Depth, TextureViewDimension::D2Array),
-                entry(
-                    1,
-                    ShaderStages::FRAGMENT,
-                    BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                ),
-                texture(
-                    2,
-                    TextureSampleType::Float { filterable: false },
-                    TextureViewDimension::D2,
-                ),
+        let light = [Binding::DepthLayers, Binding::Compare, Binding::Texels];
+        let light_layout = layout(gpu, "light", &light);
+        let sampler = shadow_sampler(gpu);
+        let shader = wgpu::include_wgsl!("today/lit.wgsl");
+        let depth = depth(false, CompareFunction::LessEqual);
+        let recipe = Recipe {
+            layouts: &[
+                device.scene_layout(),
+                device.material_layout(),
+                &light_layout,
             ],
-        );
-        let sampler = gpu.create_sampler(&wgpu::SamplerDescriptor {
-            compare: Some(CompareFunction::LessEqual),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..wgpu::SamplerDescriptor::default()
-        });
-        let pipeline = pipeline(
-            gpu,
-            Recipe {
-                label: "today's lit",
-                shader: wgpu::include_wgsl!("today/lit.wgsl"),
-                layouts: &[
-                    device.scene_layout(),
-                    device.material_layout(),
-                    &light_layout,
-                ],
-                mesh: true,
-                cull: Some(Face::Back),
-                target: Some(device.format(hdr)),
-                depth: Some(depth(false, CompareFunction::LessEqual)),
-                blend: None,
-            },
-        );
+            ..Recipe::mesh("today's lit", shader, format, depth)
+        };
+        let pipeline = pipeline(gpu, recipe);
         Self {
             hdr,
             depth: depth_target,
@@ -90,9 +60,9 @@ impl Module for TodaysLit {
             frame.wgpu(),
             &self.light_layout,
             &[
-                BindingResource::TextureView(frame.view(self.map)),
+                frame.read(self.map),
                 BindingResource::Sampler(&self.sampler),
-                BindingResource::TextureView(frame.view(self.occlusion)),
+                frame.read(self.occlusion),
             ],
         );
         let mut pass = frame.pass(

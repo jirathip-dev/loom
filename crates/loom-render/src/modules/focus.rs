@@ -1,6 +1,12 @@
-use crate::recipe::{Read, Screen, blank, image};
-use crate::{Attach, Device, Frame, Module, Target};
-use wgpu::TextureFormat;
+use crate::recipe::{Binding, FullscreenPass, HDR, Recipe, Shared};
+use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
+
+const READS: [Binding; 4] = [
+    Binding::Texels,
+    Binding::Texels,
+    Binding::Texels,
+    Binding::Depth,
+];
 
 /// Depth of field: what lies out of the focus range is blurred in hdr, before bloom.
 pub struct Focus {
@@ -9,22 +15,20 @@ pub struct Focus {
     share: [Target; 2],
     light: Option<[Target; 2]>,
     none: Target,
-    pass: Screen,
+    pass: FullscreenPass,
 }
 
 impl Focus {
     /// Blurs `hdr`, and with it the sky's `share` of each pixel, found here when no pass has blended pixels before.
     pub fn new(device: &mut Device, hdr: Target, depth: Target, share: Target) -> Self {
-        let shader = include_str!("../shaders/focus.wgsl");
-        let kinds = [Read::Colour, Read::Colour, Read::Colour, Read::Depth];
-        let format = TextureFormat::Rgba16Float;
+        let recipe = Recipe::screen("focus", include_str!("../shaders/focus.wgsl"), HDR);
         Self {
             depth,
-            hdr: [hdr, image(device, "blurred")],
-            share: [share, image(device, "blurred sky")],
+            hdr: [hdr, device.target(TargetSpec::screen("blurred", HDR))],
+            share: [share, device.target(TargetSpec::screen("blurred sky", HDR))],
             light: None,
-            none: blank(device),
-            pass: Screen::new(device, "focus", shader, &kinds, format, None),
+            none: device.target(TargetSpec::blank()),
+            pass: FullscreenPass::on_use(device, &READS, Shared::Effects, recipe),
         }
     }
 
@@ -32,7 +36,10 @@ impl Focus {
     #[must_use]
     pub fn with_effects(self, device: &mut Device, light: Target) -> Self {
         Self {
-            light: Some([light, image(device, "blurred sheer")]),
+            light: Some([
+                light,
+                device.target(TargetSpec::screen("blurred sheer", HDR)),
+            ]),
             ..self
         }
     }
@@ -49,7 +56,7 @@ impl Module for Focus {
         let reads = [self.hdr[0], or_none(share), or_none(light), self.depth];
         let parts: Vec<_> = [self.hdr, self.share].into_iter().chain(light).collect();
         let to: Vec<Attach> = parts.iter().map(|part| Attach::clear(part[1])).collect();
-        self.pass.draw_into(frame, &reads, &to);
+        self.pass.record_into(frame, &to, &reads);
         for [image, blurred] in parts {
             frame.copy("focus", blurred, image);
         }

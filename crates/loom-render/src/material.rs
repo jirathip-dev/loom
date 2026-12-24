@@ -1,5 +1,18 @@
 use crate::TextureId;
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct SurfaceUniform {
+    pub colour_roughness: [f32; 4],
+    pub sheen_fuzz: [f32; 4],
+    pub warm_wrap: [f32; 4],
+    pub cool_tiles: [f32; 4],
+    pub rim: [f32; 4],
+    pub terms: [u32; 4],
+    pub deep: [f32; 4],
+    pub foam: [f32; 4],
+}
+
 const WRAP: u32 = 1;
 const HEMISPHERE: u32 = 2;
 const RIM: u32 = 4;
@@ -95,18 +108,17 @@ pub struct Translucent {
     pub edge: f32,
 }
 
+pub(crate) fn four([x, y, z]: [f32; 3], w: f32) -> [f32; 4] {
+    [x, y, z, w]
+}
+
 impl Translucent {
     pub(crate) fn uniform(&self) -> [u32; 32] {
-        let [r, g, b, a] = self.colour.map(finite_unit);
-        let [gr, gg, gb] = self.glow.map(finite_non_neg);
-        let mut head = [0.0; 20];
-        for (slot, value) in head
-            .iter_mut()
-            .zip([r, g, b, a, gr, gg, gb, finite_unit(self.edge)])
-        {
-            *slot = value;
-        }
-        pack_surface(&head, 0, &[0.0; 8])
+        bytemuck::cast(SurfaceUniform {
+            colour_roughness: self.colour.map(finite_unit),
+            sheen_fuzz: four(self.glow.map(finite_non_neg), finite_unit(self.edge)),
+            ..SurfaceUniform::default()
+        })
     }
 }
 
@@ -118,151 +130,61 @@ impl Material {
             rim,
             triplanar,
         } = self.stylised;
-        let terms = [
+        let on = [
             (wrap.is_some(), WRAP),
             (hemisphere.is_some(), HEMISPHERE),
             (rim.is_some(), RIM),
             (triplanar.is_some(), TRIPLANAR),
-        ]
-        .iter()
-        .filter(|(on, _)| *on)
-        .fold(0, |terms, (_, bit)| terms | bit);
-        let [r, g, b] = self.colour.map(finite_or_zero);
-        let [sr, sg, sb] = self.sheen.map(finite_or_zero);
-        let [wr, wg, wb] = hemisphere.map_or([0.0; 3], |h| h.warm).map(finite_or_zero);
-        let [cr, cg, cb] = hemisphere.map_or([0.0; 3], |h| h.cool).map(finite_or_zero);
-        let ([rr, rg, rb], strength) = rim.map_or(([0.0; 3], 0.0), |r| {
-            (r.colour.map(finite_or_zero), finite_non_neg(r.strength))
-        });
-        let tiles = triplanar.map_or(0.0, |t| finite_non_neg(t.tiles));
-        let floats = [
-            r,
-            g,
-            b,
-            finite_unit(self.roughness),
-            sr,
-            sg,
-            sb,
-            finite_unit(self.fuzz),
-            wr,
-            wg,
-            wb,
-            wrap.map_or(0.0, finite_non_neg),
-            cr,
-            cg,
-            cb,
-            tiles,
-            rr,
-            rg,
-            rb,
-            strength,
         ];
-        pack_surface(&floats, terms, &[0.0; 8])
+        let terms = on.iter().map(|&(on, bit)| u32::from(on) * bit).sum();
+        let (warm, cool) = hemisphere.map_or(([0.0; 3], [0.0; 3]), |h| (h.warm, h.cool));
+        let (rim, strength) = rim.map_or(([0.0; 3], 0.0), |rim| (rim.colour, rim.strength));
+        let tiles = triplanar.map_or(0.0, |t| finite_non_neg(t.tiles));
+        let finite = |colour: [f32; 3], w| four(colour.map(finite_or_zero), w);
+        bytemuck::cast(SurfaceUniform {
+            colour_roughness: finite(self.colour, finite_unit(self.roughness)),
+            sheen_fuzz: finite(self.sheen, finite_unit(self.fuzz)),
+            warm_wrap: finite(warm, wrap.map_or(0.0, finite_non_neg)),
+            cool_tiles: finite(cool, tiles),
+            rim: finite(rim, finite_non_neg(strength)),
+            terms: [terms, 0, 0, 0],
+            ..SurfaceUniform::default()
+        })
     }
 }
 
 impl PbrSurface {
     pub(crate) fn uniform(&self) -> [u32; 32] {
-        let mut terms = PBR_SURFACE;
-        let (wr, wg, wb, cr, cg, cb) = if let Some(h) = self.hemisphere {
-            terms |= HEMISPHERE;
-            let [wr, wg, wb] = h.warm.map(finite_non_neg);
-            let [cr, cg, cb] = h.cool.map(finite_non_neg);
-            (wr, wg, wb, cr, cg, cb)
-        } else {
-            (1.0, 1.0, 1.0, 1.0, 1.0, 1.0)
-        };
-        let [r, g, b] = self.colour.map(finite_non_neg);
-        let [er, eg, eb] = self.emissive.map(finite_non_neg);
-        let head = [
-            r,
-            g,
-            b,
-            finite_unit(self.roughness),
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            wr,
-            wg,
-            wb,
-            0.0,
-            cr,
-            cg,
-            cb,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-        ];
-        let tail = [
-            er,
-            eg,
-            eb,
-            finite_unit(self.metallic),
-            finite_non_neg(self.world_tiles),
-            finite_unit(self.bump),
-            0.0,
-            0.0,
-        ];
-        pack_surface(&head, terms, &tail)
+        let tinted = u32::from(self.hemisphere.is_some()) * HEMISPHERE;
+        let (warm, cool) = self
+            .hemisphere
+            .map_or(([1.0; 3], [1.0; 3]), |h| (h.warm, h.cool));
+        let lit = |colour: [f32; 3], w| four(colour.map(finite_non_neg), w);
+        let tiles = finite_non_neg(self.world_tiles);
+        bytemuck::cast(SurfaceUniform {
+            colour_roughness: lit(self.colour, finite_unit(self.roughness)),
+            warm_wrap: lit(warm, 0.0),
+            cool_tiles: lit(cool, 0.0),
+            terms: [PBR_SURFACE | tinted, 0, 0, 0],
+            deep: lit(self.emissive, finite_unit(self.metallic)),
+            foam: [tiles, finite_unit(self.bump), 0.0, 0.0],
+            ..SurfaceUniform::default()
+        })
     }
 }
 
 impl Water {
     pub(crate) fn uniform(&self) -> [u32; 32] {
-        let [sr, sg, sb] = self.shallow.map(finite_non_neg);
-        let [dr, dg, db] = self.deep.map(finite_non_neg);
-        let [fr, fg, fb] = self.foam.map(finite_non_neg);
-        let head = [
-            sr,
-            sg,
-            sb,
-            0.08,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            finite_unit(self.clarity),
-        ];
-        let tail = [
-            dr,
-            dg,
-            db,
-            finite_non_neg(self.wave_scale),
-            fr,
-            fg,
-            fb,
-            finite_non_neg(self.wave_speed),
-        ];
-        pack_surface(&head, WATER, &tail)
+        let lit = |colour: [f32; 3], w| four(colour.map(finite_non_neg), w);
+        bytemuck::cast(SurfaceUniform {
+            colour_roughness: lit(self.shallow, 0.08),
+            rim: [0.0, 0.0, 0.0, finite_unit(self.clarity)],
+            terms: [WATER, 0, 0, 0],
+            deep: lit(self.deep, finite_non_neg(self.wave_scale)),
+            foam: lit(self.foam, finite_non_neg(self.wave_speed)),
+            ..SurfaceUniform::default()
+        })
     }
-}
-
-fn pack_surface(head: &[f32; 20], terms: u32, tail: &[f32; 8]) -> [u32; 32] {
-    let mut words = [0; 32];
-    for (word, value) in words.iter_mut().zip(head.map(f32::to_bits)) {
-        *word = value;
-    }
-    if let Some(slot) = words.get_mut(20) {
-        *slot = terms;
-    }
-    for (word, value) in words.iter_mut().skip(24).zip(tail.map(f32::to_bits)) {
-        *word = value;
-    }
-    words
 }
 
 pub(crate) fn finite_or_zero(value: f32) -> f32 {

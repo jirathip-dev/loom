@@ -1,12 +1,31 @@
-use crate::recipe::{Read, Screen, blank, image};
-use crate::{Attach, Device, Frame, Module, Target};
-use wgpu::TextureFormat;
+use crate::recipe::{Binding, FullscreenPass, HDR, Recipe, Shared};
+use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
+
+const READS: [Binding; 7] = [
+    Binding::Texels,
+    Binding::Texels,
+    Binding::Filtered,
+    Binding::Filtered,
+    Binding::Filtered,
+    Binding::Depth,
+    Binding::Sampler,
+];
 
 #[derive(Clone, Copy)]
 struct Part {
     image: Target,
     history: Target,
     settled: Target,
+}
+
+impl Part {
+    fn new(device: &mut Device, image: Target, [history, settled]: [&'static str; 2]) -> Self {
+        Self {
+            image,
+            history: device.target(TargetSpec::screen(history, HDR)),
+            settled: device.target(TargetSpec::screen(settled, HDR)),
+        }
+    }
 }
 
 /// Blends each jittered frame into the last ones where the eye saw the same place, held within the colours around it now.
@@ -16,49 +35,29 @@ pub struct Settle {
     sky: Part,
     light: Option<Part>,
     none: Target,
-    pass: Screen,
+    pass: FullscreenPass,
 }
 
 impl Settle {
     /// Settles `hdr`, whose pixels are still all sky or all surface, and leaves in `share` how much of each is sky.
     pub fn new(device: &mut Device, hdr: Target, depth: Target, share: Target) -> Self {
-        let shader = include_str!("../shaders/settle.wgsl");
-        let mut kinds = [Read::Colour; 6];
-        kinds[5] = Read::Depth;
+        let recipe = Recipe::screen("settle", include_str!("../shaders/settle.wgsl"), HDR);
         Self {
             depth,
-            hdr: Part {
-                image: hdr,
-                history: image(device, "history"),
-                settled: image(device, "settled"),
-            },
-            sky: Part {
-                image: share,
-                history: image(device, "sky history"),
-                settled: image(device, "settled sky"),
-            },
+            hdr: Part::new(device, hdr, ["history", "settled"]),
+            sky: Part::new(device, share, ["sky history", "settled sky"]),
             light: None,
-            none: blank(device),
-            pass: Screen::new(
-                device,
-                "settle",
-                shader,
-                &kinds,
-                TextureFormat::Rgba16Float,
-                None,
-            ),
+            none: device.target(TargetSpec::blank()),
+            pass: FullscreenPass::on_use(device, &READS, Shared::Effects, recipe),
         }
     }
 
     /// Settles the `light` that stands before the sky as the hdr that holds it, so `Tone` can still tell them apart.
     #[must_use]
     pub fn with_effects(self, device: &mut Device, light: Target) -> Self {
+        let labels = ["sheer history", "settled sheer"];
         Self {
-            light: Some(Part {
-                image: light,
-                history: image(device, "sheer history"),
-                settled: image(device, "settled sheer"),
-            }),
+            light: Some(Part::new(device, light, labels)),
             ..self
         }
     }
@@ -84,7 +83,7 @@ impl Module for Settle {
             .iter()
             .map(|part| Attach::clear(part.settled))
             .collect();
-        self.pass.draw_into(frame, &reads, &to);
+        self.pass.record_into(frame, &to, &reads);
         for part in parts {
             frame.copy("settle", part.settled, part.history);
             frame.copy("settle", part.settled, part.image);

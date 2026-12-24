@@ -6,8 +6,6 @@
 
 #[cfg(feature = "dev")]
 mod dev;
-mod fonts;
-mod hit;
 mod hud;
 #[cfg(kani)]
 mod invariant_proofs;
@@ -17,8 +15,6 @@ mod ui;
 
 #[cfg(feature = "dev")]
 pub use dev::*;
-pub use fonts::*;
-pub use hit::*;
 pub use hud::*;
 pub use layout::*;
 pub use look::*;

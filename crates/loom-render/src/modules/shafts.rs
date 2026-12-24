@@ -1,8 +1,8 @@
-use crate::recipe::{ADD, Read, Screen};
-use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
-use wgpu::TextureFormat;
+use crate::recipe::{ADD, Binding, FullscreenPass, HDR, Recipe, Shared};
+use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 
-const HDR: TextureFormat = TextureFormat::Rgba16Float;
+const AIR: [Binding; 2] = [Binding::Depth, Binding::DepthLayers];
+const SEEN: [Binding; 2] = [Binding::Texels, Binding::Depth];
 
 /// Sunlight in the air: each eye ray is marched through the shadow cascades at half size, then added to the hdr.
 pub struct Shafts {
@@ -11,28 +11,26 @@ pub struct Shafts {
     map: Target,
     gathered: Target,
     light: Option<Target>,
-    march: Screen,
-    add: Screen,
+    march: FullscreenPass,
+    add: FullscreenPass,
 }
 
 impl Shafts {
     pub fn new(device: &mut Device, hdr: Target, depth: Target, map: Target) -> Self {
-        let gathered = device.target(TargetSpec {
-            label: "shafts",
-            format: HDR,
-            extent: Extent::Halved(1),
-        });
-        let march = include_str!("../shaders/shafts.wgsl");
-        let add = include_str!("../shaders/shafts_add.wgsl");
-        let (air, seen) = ([Read::Depth, Read::Layers], [Read::Colour, Read::Depth]);
+        let gathered = device.target(TargetSpec::halved("shafts", HDR, 1));
+        let march = Recipe::screen("shafts", include_str!("../shaders/shafts.wgsl"), HDR);
+        let add = Recipe {
+            blend: Some(ADD),
+            ..Recipe::screen("shafts", include_str!("../shaders/shafts_add.wgsl"), HDR)
+        };
         Self {
             hdr,
             depth,
             map,
             gathered,
             light: None,
-            march: Screen::new(device, "shafts", march, &air, HDR, None),
-            add: Screen::new(device, "shafts", add, &seen, HDR, Some(ADD)),
+            march: FullscreenPass::on_use(device, &AIR, Shared::Effects, march),
+            add: FullscreenPass::on_use(device, &SEEN, Shared::Effects, add),
         }
     }
 
@@ -51,11 +49,11 @@ impl Module for Shafts {
         if frame.features().look.shafts.is_none() {
             return;
         }
-        let air = [self.depth, self.map];
-        self.march.draw(frame, &air, Attach::clear(self.gathered));
-        let seen = [self.gathered, self.depth];
+        let to = Attach::clear(self.gathered);
+        self.march.record(frame, to, &[self.depth, self.map]);
         let to = [Some(Attach::keep(self.hdr)), self.light.map(Attach::clear)];
         let to: Vec<Attach> = to.into_iter().flatten().collect();
-        self.add.draw_into(frame, &seen, &to);
+        let seen = [self.gathered, self.depth];
+        self.add.record_into(frame, &to, &seen);
     }
 }

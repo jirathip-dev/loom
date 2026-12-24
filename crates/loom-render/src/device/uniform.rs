@@ -1,3 +1,4 @@
+use crate::material::four;
 use crate::scene::DEFAULT_SHADOW_RANGE;
 use crate::{PointLight, Scene};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
@@ -32,29 +33,31 @@ pub struct SceneUniform {
 impl SceneUniform {
     pub(super) fn new(scene: &Scene, aside: Option<Vec2>) -> Self {
         let eye = scene.eye.view.inverse().w_axis;
-        let eye3 = Vec3::new(eye.x, eye.y, eye.z);
         let steady = scene.eye.proj * scene.eye.view;
         let view_proj = aside.map_or(steady, |by| Mat4::from_translation(by.extend(0.0)) * steady);
-        let light = scene.light.towards;
-        let [lr, lg, lb] = scene.light.colour;
-        let [ar, ag, ab] = scene.ambient;
-        let [sr, sg, sb] = scene.sky;
+        let towards = scene.light.towards;
         let atmo = scene.atmosphere;
-        let [hr, hg, hb] = atmo.horizon;
-        let (count, point_pos, point_col) = pack_point_lights(&scene.point_lights, eye3);
+        let lights = nearest(&scene.point_lights, eye.truncate());
+        let count = f32::from(u16::try_from(lights.len()).unwrap_or(0));
+        let mut point_pos = [[0.0; 4]; MAX_POINT_LIGHTS];
+        let mut point_col = point_pos;
+        for ((pos, col), light) in point_pos.iter_mut().zip(&mut point_col).zip(lights) {
+            *pos = four(light.position.to_array(), light.radius);
+            *col = four(light.colour, 0.0);
+        }
         let scale = scene.shadow_range / DEFAULT_SHADOW_RANGE;
         let slices = BASE_SLICES.map(|(from, to)| (from * scale, to * scale));
         let backoff = BASE_BACKOFF.max(scene.shadow_range * 0.25);
         Self {
             view_proj,
             eye: eye.to_array(),
-            towards: [light.x, light.y, light.z, scene.time],
-            light: [lr, lg, lb, f32::from(u16::try_from(count).unwrap_or(0))],
-            ambient: [ar, ag, ab, scale],
-            sky: [sr, sg, sb, 0.0],
+            towards: four(towards.to_array(), scene.time),
+            light: four(scene.light.colour, count),
+            ambient: four(scene.ambient, scale),
+            sky: four(scene.sky, 0.0),
             inverse: view_proj.inverse(),
-            cascades: cascades(steady, light, slices, backoff),
-            horizon: [hr, hg, hb, atmo.fog_height_falloff],
+            cascades: cascades(steady, towards, slices, backoff),
+            horizon: four(atmo.horizon, atmo.fog_height_falloff),
             fog: [
                 atmo.fog_density,
                 atmo.fog_start,
@@ -67,31 +70,12 @@ impl SceneUniform {
     }
 }
 
-fn pack_point_lights(
-    lights: &[PointLight],
-    eye: Vec3,
-) -> (
-    usize,
-    [[f32; 4]; MAX_POINT_LIGHTS],
-    [[f32; 4]; MAX_POINT_LIGHTS],
-) {
-    let mut ranked: Vec<(f32, &PointLight)> = lights
-        .iter()
-        .map(|l| (l.position.distance_squared(eye), l))
-        .collect();
-    ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut pos = [[0.0; 4]; MAX_POINT_LIGHTS];
-    let mut col = [[0.0; 4]; MAX_POINT_LIGHTS];
-    let count = ranked.len().min(MAX_POINT_LIGHTS);
-    for ((p_slot, c_slot), (_, l)) in pos
-        .iter_mut()
-        .zip(col.iter_mut())
-        .zip(ranked.into_iter().take(count))
-    {
-        *p_slot = [l.position.x, l.position.y, l.position.z, l.radius];
-        *c_slot = [l.colour[0], l.colour[1], l.colour[2], 0.0];
-    }
-    (count, pos, col)
+fn nearest(lights: &[PointLight], eye: Vec3) -> Vec<&PointLight> {
+    let far = |light: &PointLight| light.position.distance_squared(eye);
+    let mut lights: Vec<_> = lights.iter().collect();
+    lights.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    lights.truncate(MAX_POINT_LIGHTS);
+    lights
 }
 
 fn cascades(

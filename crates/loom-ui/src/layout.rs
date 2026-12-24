@@ -1,6 +1,7 @@
 use crate::{Fonts, Look, NodeId, Rgba, Ui, UiError, WidgetId, float};
 use glyphon::Buffer;
-use taffy::prelude::{AvailableSpace, Position, Size, TaffyTree};
+use taffy::TraversePartialTree;
+use taffy::prelude::{AvailableSpace, Position, Size};
 
 #[cfg(test)]
 mod tests;
@@ -55,7 +56,7 @@ impl Rect {
     }
 }
 
-/// One drawn or hit box of a laid out `Ui`, in paint order.
+/// One drawn or hit box of a laid out `Ui`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
     pub node: NodeId,
@@ -76,6 +77,7 @@ pub(crate) struct Shaped {
 /// A `Ui` laid out on one screen: every box where it falls, and its text shaped, ready to hit or draw.
 pub struct Laid {
     pub screen: Screen,
+    /// In paint order: layer by layer, a parent before its children.
     pub boxes: Vec<Placed>,
     pub(crate) texts: Vec<Shaped>,
 }
@@ -84,7 +86,7 @@ impl Laid {
     /// How many layers the boxes fall in: their highest `layer` and one.
     #[must_use]
     pub fn layers(&self) -> u32 {
-        self.boxes.iter().map(|b| b.layer + 1).max().unwrap_or(0)
+        self.boxes.last().map_or(0, |b| b.layer + 1)
     }
 
     /// The box of `node`.
@@ -102,15 +104,9 @@ impl Laid {
     pub(crate) fn topmost(&self, at: [f32; 2]) -> Option<&Placed> {
         let scale = self.screen.scale();
         let at = [at[0] / scale, at[1] / scale];
-        let mut boxes: Vec<&Placed> = self
-            .boxes
-            .iter()
-            .filter(|placed| placed.look.is_some() || placed.id.is_some())
-            .collect();
-        boxes.sort_by_key(|placed| placed.layer);
-        boxes.into_iter().rev().find(|placed| {
+        self.boxes.iter().rev().find(|placed| {
             let radius = placed.look.map_or(0.0, |look| look.radius);
-            placed.rect.contains(at, radius)
+            (placed.look.is_some() || placed.id.is_some()) && placed.rect.contains(at, radius)
         })
     }
 
@@ -136,124 +132,137 @@ fn space(n: Option<f32>, available: AvailableSpace) -> Option<f32> {
 }
 
 /// Lays `ui` out on `screen` with `taffy`, measuring and shaping its text with `fonts`.
-pub fn layout(ui: &Ui, fonts: &mut Fonts, screen: Screen) -> Result<Laid, UiError> {
-    let fail = |e: taffy::TaffyError| UiError::Layout(e.to_string());
-    let mut tree: TaffyTree<usize> = TaffyTree::with_capacity(ui.nodes.len());
-    let mut ids = Vec::with_capacity(ui.nodes.len());
-    for (at, node) in ui.nodes.iter().enumerate() {
-        let id = if node.text.is_some() && node.children.is_empty() {
-            tree.new_leaf_with_context(node.style.clone(), at)
-        } else {
-            tree.new_leaf(node.style.clone())
-        };
-        ids.push(id.map_err(fail)?);
-    }
-    for (node, &id) in ui.nodes.iter().zip(&ids) {
-        let children: Vec<_> = node
-            .children
-            .iter()
-            .filter_map(|c| ids.get(*c).copied())
-            .collect();
-        tree.set_children(id, &children).map_err(fail)?;
-    }
-    let logical = screen.logical();
-    let root = *ids
-        .first()
-        .ok_or_else(|| UiError::Layout("no root".to_owned()))?;
-    tree.compute_layout_with_measure(
-        root,
-        Size {
-            width: AvailableSpace::Definite(logical[0]),
-            height: AvailableSpace::Definite(logical[1]),
-        },
-        |input, _, at, style| {
-            taffy::compute_leaf_layout(
-                input,
-                style,
-                |_, _| 0.0,
-                |known, available| {
-                    let text = at
-                        .and_then(|at| ui.nodes.get(*at))
-                        .and_then(|n| n.text.as_ref());
-                    let Some((text, look)) = text else {
-                        return Size::ZERO;
-                    };
-                    let [width, height] =
-                        fonts.measure(text, *look, space(known.width, available.width));
-                    Size {
-                        width: known.width.unwrap_or(width),
-                        height: known.height.unwrap_or(height),
-                    }
-                },
-            )
-        },
-    )
-    .map_err(fail)?;
+pub fn layout(mut ui: Ui, fonts: &mut Fonts, screen: Screen) -> Result<Laid, UiError> {
+    let [width, height] = screen.logical().map(AvailableSpace::Definite);
+    let root = ui.root.at;
+    ui.nodes
+        .compute_layout_with_measure(root, Size { width, height }, |input, _, node, style| {
+            let measure = |known: Size<Option<f32>>, available: Size<AvailableSpace>| {
+                let Some((text, look)) = node.and_then(|node| node.text.as_ref()) else {
+                    return Size::ZERO;
+                };
+                let wrap = space(known.width, available.width);
+                let [width, height] = fonts.measure(text, *look, wrap);
+                known.unwrap_or(Size { width, height })
+            };
+            taffy::compute_leaf_layout(input, style, |_, _| 0.0, measure)
+        })
+        .map_err(failed)?;
     let mut laid = Laid {
         screen,
-        boxes: Vec::new(),
+        boxes: Vec::with_capacity(ui.nodes.total_node_count()),
         texts: Vec::new(),
     };
-    place(ui, &tree, &ids, fonts, &mut laid, 0, ([0.0, 0.0], 0))?;
+    place(&ui, fonts, &mut laid, root, ([0.0, 0.0], 0))?;
+    laid.boxes.sort_by_key(|placed| placed.layer);
+    laid.texts.sort_by_key(|text| text.layer);
     Ok(laid)
+}
+
+fn failed(why: impl std::fmt::Display) -> UiError {
+    UiError::Layout(why.to_string())
 }
 
 fn place(
     ui: &Ui,
-    tree: &TaffyTree<usize>,
-    ids: &[taffy::NodeId],
     fonts: &mut Fonts,
     laid: &mut Laid,
-    at: usize,
+    at: taffy::NodeId,
     (origin, layer): ([f32; 2], u32),
 ) -> Result<(), UiError> {
-    let (Some(node), Some(id)) = (ui.nodes.get(at), ids.get(at)) else {
+    let Some(node) = ui.nodes.get_node_context(at) else {
         return Ok(());
     };
-    let layout = tree
-        .layout(*id)
-        .map_err(|e| UiError::Layout(e.to_string()))?;
+    let layout = ui.nodes.layout(at).map_err(failed)?;
     let rect = Rect {
         x: origin[0] + layout.location.x,
         y: origin[1] + layout.location.y,
         w: layout.size.width,
         h: layout.size.height,
     };
-    let layer = match node.style.position {
-        Position::Absolute if at > 0 => layer + 1,
+    let layer = match ui.nodes.style(at).map_err(failed)?.position {
+        Position::Absolute if at != ui.root.at => layer + 1,
         _ => layer,
     };
     laid.boxes.push(Placed {
-        node: NodeId {
-            tree: ui.tree,
-            index: at,
-        },
+        node: NodeId { at, ..ui.root },
         rect,
         look: node.look,
         id: node.id,
         layer,
     });
-    if node.children.is_empty()
+    if ui.nodes.child_count(at) == 0
         && let Some((text, style)) = &node.text
     {
-        let inner = Rect {
-            x: rect.x + layout.padding.left + layout.border.left,
-            y: rect.y + layout.padding.top + layout.border.top,
-            ..rect
-        };
-        let width = layout.content_box_width();
-        if let Some((buffer, _)) = fonts.shape(text, *style, laid.screen.scale(), Some(width + 0.5))
-        {
-            laid.texts.push(Shaped {
-                buffer,
-                rect: inner,
-                colour: style.colour,
-                layer,
-            });
-        }
+        let width = Some(layout.content_box_width() + 0.5);
+        let shaped = fonts.shape(text, *style, laid.screen.scale(), width);
+        laid.texts.extend(shaped.map(|(buffer, _)| Shaped {
+            buffer,
+            rect: Rect {
+                x: rect.x + layout.padding.left + layout.border.left,
+                y: rect.y + layout.padding.top + layout.border.top,
+                ..rect
+            },
+            colour: style.colour,
+            layer,
+        }));
     }
-    for &child in &node.children {
-        place(ui, tree, ids, fonts, laid, child, ([rect.x, rect.y], layer))?;
+    for child in ui.nodes.child_ids(at) {
+        place(ui, fonts, laid, child, ([rect.x, rect.y], layer))?;
     }
     Ok(())
+}
+
+/// A pointer over the HUD, frame to frame: the widget under it, the one held, and a click on release.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Pointer {
+    hot: Option<WidgetId>,
+    held: Option<WidgetId>,
+    over: bool,
+    down: bool,
+}
+
+impl Pointer {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Takes this frame's pointer, `at` in physical pixels, and returns a widget pressed and released on.
+    pub fn update(&mut self, laid: &Laid, at: Option<[f32; 2]>, down: bool) -> Option<WidgetId> {
+        self.step(at.and_then(|at| laid.topmost(at)), down)
+    }
+
+    pub(crate) fn step(&mut self, hit: Option<&Placed>, down: bool) -> Option<WidgetId> {
+        self.over = hit.is_some();
+        self.hot = hit.and_then(|placed| placed.id);
+        let clicked = match (self.down, down) {
+            (false, true) => {
+                self.held = self.hot;
+                None
+            }
+            (true, false) => self.held.take().filter(|held| self.hot == Some(*held)),
+            _ => None,
+        };
+        self.down = down;
+        clicked
+    }
+
+    /// The widget under the pointer.
+    #[must_use]
+    pub fn hot(&self) -> Option<WidgetId> {
+        self.hot
+    }
+
+    /// The widget the button went down on, while it is held.
+    #[must_use]
+    pub fn held(&self) -> Option<WidgetId> {
+        self.held
+    }
+
+    /// Whether the pointer is over a drawn box or widget of the HUD: the game should not take this click for the world.
+    #[must_use]
+    pub fn over_hud(&self) -> bool {
+        self.over
+    }
 }

@@ -10,7 +10,7 @@ May use: `loom-render`, `taffy`, `glyphon`, `bytemuck`; `egui` and `egui-wgpu` b
 ## Shapes
 
 ```rust
-pub struct Ui { pub theme: Theme, /* the nodes */ }
+pub struct Ui { pub theme: Theme, /* the nodes, in taffy's own tree */ }
 impl Ui {
     pub fn new(theme: Theme, root: taffy::Style) -> Self;     // the root fills the screen
     pub fn pointer(self, pointer: &Pointer) -> Self;          // last frame's hot and held widgets
@@ -22,7 +22,8 @@ impl Ui {
     pub fn badge(&mut self, parent: NodeId, text) -> NodeId;
     pub fn tooltip(&mut self, at: [f32; 2], text) -> NodeId;  // over everything, on a layer of its own
 }
-pub struct Node { pub style: taffy::Style, pub look: Option<Look>, pub text: Option<(String, TextStyle)>, pub id: Option<WidgetId> }
+pub struct Node { pub style: taffy::Style, pub data: NodeData }  // Node::new(style).look(..).text(..).id(..)
+pub struct NodeData { pub look: Option<Look>, pub text: Option<(String, TextStyle)>, pub id: Option<WidgetId> }
 
 pub struct Look { pub fill: Rgba, pub border: Rgba, pub border_width: f32, pub radius: f32, pub shadow: Shadow, pub stitch: Option<Stitch>, pub skin: Option<Slice> }
 pub struct Theme { pub card, button, button_hot, button_down, badge, tooltip: Look, pub text, badge_text, tooltip_text: TextStyle }
@@ -36,7 +37,7 @@ impl Fonts {
 }
 
 pub struct Screen { pub size: (u32, u32), pub scale: f32 }      // physical pixels, and a logical pixel's
-pub fn layout(ui: &Ui, fonts: &mut Fonts, screen: Screen) -> Result<Laid, UiError>;
+pub fn layout(ui: Ui, fonts: &mut Fonts, screen: Screen) -> Result<Laid, UiError>;
 impl Laid {
     pub fn covers(&self, at: [f32; 2]) -> bool;                // at in physical pixels
     pub fn hit(&self, at: [f32; 2]) -> Option<WidgetId>;       // at in physical pixels
@@ -71,7 +72,7 @@ let mut ui = Ui::new(theme, root).pointer(&pointer);
 let bar = ui.card(ui.root(), row);
 ui.badge(bar, "3");
 ui.button(bar, PLANT, "Plant");
-let laid = layout(&ui, &mut fonts, Screen { size, scale })?;
+let laid = layout(ui, &mut fonts, Screen { size, scale })?;
 if pointer.update(&laid, cursor, button_down) == Some(PLANT) { /* the game's action */ }
 hud.prepare(&gpu.device, &mut fonts, &laid)?;
 
@@ -82,7 +83,7 @@ dev.record(&mut frame);
 frame.submit()?;
 ```
 
-A `Ui` is built anew each frame, as an immediate-mode UI is; `Pointer` carries the hot and held widget from
+A `Ui` is built anew each frame, as an immediate-mode UI is, and `layout` consumes it; `Pointer` carries the hot and held widget from
 one frame to the next, and a click is a press and a release on one widget. `Pointer::over_hud` (and
 `Dev::wants_pointer`) tell the game a click is the HUD's and not the world's.
 

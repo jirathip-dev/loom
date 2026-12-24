@@ -1,23 +1,14 @@
 use crate::recipe::{
-    EFFECTS, OVER_LIT, PLACE, Recipe, SHEER, depth, entry, group, layout, pipeline_into,
-    shadow_sampler, texture, wgsl,
+    Binding, EFFECTS, OVER_LIT, PLACE, Recipe, SHEER, depth, filled, group, layout, pipeline_into,
+    shadow_sampler, wgsl,
 };
-use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
-use wgpu::util::DeviceExt;
+use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::{
-    BindGroupLayout, BindingResource, BindingType, CompareFunction, Face, RenderPipeline, Sampler,
-    ShaderStages, TextureFormat, TextureSampleType, TextureViewDimension,
+    BindGroupLayout, BindingResource, BufferUsages, CompareFunction, RenderPipeline, Sampler,
+    TextureFormat,
 };
 
 const SPARE: [u8; 48] = [0; 48];
-
-struct Layouts {
-    scene: BindGroupLayout,
-    material: BindGroupLayout,
-    effects: BindGroupLayout,
-    particles: BindGroupLayout,
-    around: BindGroupLayout,
-}
 
 /// Translucent meshes and soft particles over the lit scene, farthest first. Records nothing for a scene with neither.
 pub struct Transparent {
@@ -27,7 +18,8 @@ pub struct Transparent {
     depth: Target,
     map: Target,
     format: TextureFormat,
-    layouts: Layouts,
+    particles: BindGroupLayout,
+    around: BindGroupLayout,
     sampler: Sampler,
     pipelines: Option<[RenderPipeline; 2]>,
 }
@@ -35,81 +27,43 @@ pub struct Transparent {
 impl Transparent {
     pub fn new(device: &mut Device, hdr: Target, depth: Target, map: Target) -> Self {
         let format = device.format(hdr);
-        let light = device.target(TargetSpec {
-            label: "sheer",
-            format,
-            extent: Extent::Screen,
-        });
+        let light = device.target(TargetSpec::screen("sheer", format));
         let gpu = device.wgpu();
-        let around = layout(
-            gpu,
-            "around",
-            &[
-                texture(0, TextureSampleType::Depth, TextureViewDimension::D2),
-                texture(1, TextureSampleType::Depth, TextureViewDimension::D2Array),
-                entry(
-                    2,
-                    ShaderStages::FRAGMENT,
-                    BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                ),
-            ],
-        );
-        let storage = BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        };
-        let particles = entry(0, ShaderStages::VERTEX_FRAGMENT, storage);
+        let around = [Binding::Depth, Binding::DepthLayers, Binding::Compare];
         Self {
             light,
             hdr,
             depth,
             map,
             format,
-            layouts: Layouts {
-                scene: device.scene_layout().clone(),
-                material: device.material_layout().clone(),
-                effects: device.effects_layout().clone(),
-                particles: layout(gpu, "particles", &[particles]),
-                around,
-            },
+            particles: layout(gpu, "particles", &[Binding::Storage]),
+            around: layout(gpu, "around", &around),
             sampler: shadow_sampler(gpu),
             pipelines: None,
         }
     }
-}
 
-fn pipelines(gpu: &wgpu::Device, format: TextureFormat, layouts: &Layouts) -> [RenderPipeline; 2] {
-    let made = |label, own, group, mesh| {
-        pipeline_into(
-            gpu,
-            Recipe {
-                label,
-                shader: wgsl(label, &[PLACE, EFFECTS, SHEER, own]),
-                layouts: &[&layouts.scene, group, &layouts.effects, &layouts.around],
+    fn pipelines(&self, device: &Device) -> [RenderPipeline; 2] {
+        let made = |label, own, group, mesh: bool| {
+            let shader = wgsl(label, &[PLACE, EFFECTS, SHEER, own]);
+            let (scene, effects) = (device.scene_layout(), device.effects_layout());
+            let depth = depth(false, CompareFunction::LessEqual);
+            let recipe = Recipe {
+                layouts: &[scene, group, effects, &self.around],
                 mesh,
-                cull: mesh.then_some(Face::Back),
-                target: None,
+                cull: mesh.then_some(wgpu::Face::Back),
                 blend: Some(OVER_LIT),
-                depth: Some(depth(false, CompareFunction::LessEqual)),
-            },
-            &[format, format],
-        )
-    };
-    [
-        made(
-            "translucent",
-            include_str!("../shaders/translucent.wgsl"),
-            &layouts.material,
-            true,
-        ),
-        made(
-            "particles",
-            include_str!("../shaders/particles.wgsl"),
-            &layouts.particles,
-            false,
-        ),
-    ]
+                ..Recipe::mesh(label, shader, self.format, depth)
+            };
+            pipeline_into(device.wgpu(), recipe, &[self.format; 2])
+        };
+        let mesh = include_str!("../shaders/translucent.wgsl");
+        let particle = include_str!("../shaders/particles.wgsl");
+        [
+            made("translucent", mesh, device.material_layout(), true),
+            made("particles", particle, &self.particles, false),
+        ]
+    }
 }
 
 impl Module for Transparent {
@@ -117,41 +71,29 @@ impl Module for Transparent {
         if !frame.features().transparent {
             return;
         }
-        let [mesh, particle] = self
-            .pipelines
-            .get_or_insert_with(|| pipelines(frame.wgpu(), self.format, &self.layouts));
-        let rows = bytemuck::cast_slice(frame.particles());
-        let rows = frame
-            .wgpu()
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("particles"),
-                contents: if rows.is_empty() { &SPARE } else { rows },
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-        let particles = group(
-            frame.wgpu(),
-            &self.layouts.particles,
-            &[rows.as_entire_binding()],
-        );
-        let around = group(
-            frame.wgpu(),
-            &self.layouts.around,
-            &[
-                BindingResource::TextureView(frame.view(self.depth)),
-                BindingResource::TextureView(frame.view(self.map)),
-                BindingResource::Sampler(&self.sampler),
-            ],
-        );
+        let made = self.pipelines.take();
+        let made = made.unwrap_or_else(|| self.pipelines(frame));
+        let [mesh, particle] = self.pipelines.insert(made);
+        let rows = match bytemuck::cast_slice(frame.particles()) {
+            [] => &SPARE,
+            rows => rows,
+        };
+        let gpu = frame.wgpu();
+        let rows = filled(gpu, "particles", rows, BufferUsages::STORAGE);
+        let particles = group(gpu, &self.particles, &[rows.as_entire_binding()]);
+        let around = [
+            frame.read(self.depth),
+            frame.read(self.map),
+            BindingResource::Sampler(&self.sampler),
+        ];
+        let around = group(gpu, &self.around, &around);
         let light = if frame.wrote(self.light) {
             Attach::keep(self.light)
         } else {
             Attach::clear(self.light)
         };
-        let mut pass = frame.pass_into(
-            "transparent",
-            &[Attach::keep(self.hdr), light],
-            Some(Attach::read(self.depth)),
-        );
+        let to = [Attach::keep(self.hdr), light];
+        let mut pass = frame.pass_into("transparent", &to, Some(Attach::read(self.depth)));
         pass.bind_scene(0);
         pass.bind_effects(2);
         pass.set_bind_group(3, &around, &[]);

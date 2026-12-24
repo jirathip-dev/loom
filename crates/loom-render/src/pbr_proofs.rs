@@ -1,74 +1,77 @@
 use glam::Vec3;
 
+use crate::material::SurfaceUniform;
 use crate::scene::{sanitize_shadow_range, sanitize_time};
 use crate::{Atmosphere, Hemisphere, Material, PbrSurface, PointLight, Stylised, TextureId, Water};
+
+fn unit(value: f32) -> bool {
+    (0.0..=1.0).contains(&value)
+}
+
+fn clean(words: [u32; 32], terms: u32) -> SurfaceUniform {
+    let surface: SurfaceUniform = bytemuck::cast(words);
+    let rows = [
+        surface.colour_roughness,
+        surface.sheen_fuzz,
+        surface.warm_wrap,
+        surface.cool_tiles,
+        surface.rim,
+        surface.deep,
+        surface.foam,
+    ];
+    for value in rows.as_flattened() {
+        assert!(value.is_finite() && *value >= 0.0);
+    }
+    assert_eq!(surface.terms, [terms, 0, 0, 0]);
+    surface
+}
 
 #[kani::proof]
 fn pbr_and_water_uniforms_clamped_and_nan_free() {
     let material = Material {
-        colour: [kani::any(), kani::any(), kani::any()],
-        sheen: [kani::any(), kani::any(), kani::any()],
+        colour: kani::any(),
+        sheen: kani::any(),
         roughness: kani::any(),
         fuzz: kani::any(),
         fibre: TextureId(0),
         stylised: Stylised::default(),
     };
-    let m_words = material.uniform();
-    assert_eq!(m_words[24..], [0; 8]);
+    assert_eq!(material.uniform()[24..], [0; 8]);
 
     let has_hemi: bool = kani::any();
     let surface = PbrSurface {
-        colour: [kani::any(), kani::any(), kani::any()],
+        colour: kani::any(),
         roughness: kani::any(),
         metallic: kani::any(),
-        emissive: [kani::any(), kani::any(), kani::any()],
+        emissive: kani::any(),
         texture: TextureId(0),
         world_tiles: kani::any(),
         bump: kani::any(),
         hemisphere: has_hemi.then(|| Hemisphere {
-            warm: [kani::any(), kani::any(), kani::any()],
-            cool: [kani::any(), kani::any(), kani::any()],
+            warm: kani::any(),
+            cool: kani::any(),
         }),
-    };
-    let s_words = surface.uniform();
-    for &word in &s_words[..20] {
-        let v = f32::from_bits(word);
-        assert!(v.is_finite() && v >= 0.0);
     }
-    for &word in &s_words[24..] {
-        let v = f32::from_bits(word);
-        assert!(v.is_finite() && v >= 0.0);
-    }
-    assert!((0.0..=1.0).contains(&f32::from_bits(s_words[3])));
-    assert!((0.0..=1.0).contains(&f32::from_bits(s_words[27])));
-    assert!((0.0..=1.0).contains(&f32::from_bits(s_words[29])));
-    assert_eq!(s_words[20], if has_hemi { 34 } else { 32 });
-    assert_eq!(s_words[21..24], [0, 0, 0]);
+    .uniform();
+    let surface = clean(surface, if has_hemi { 34 } else { 32 });
+    assert!(unit(surface.colour_roughness[3]));
+    assert!(unit(surface.deep[3]) && unit(surface.foam[1]));
 
     let water = Water {
-        shallow: [kani::any(), kani::any(), kani::any()],
-        deep: [kani::any(), kani::any(), kani::any()],
-        foam: [kani::any(), kani::any(), kani::any()],
+        shallow: kani::any(),
+        deep: kani::any(),
+        foam: kani::any(),
         wave_scale: kani::any(),
         wave_speed: kani::any(),
         clarity: kani::any(),
-    };
-    let w_words = water.uniform();
-    for &word in &w_words[..20] {
-        let v = f32::from_bits(word);
-        assert!(v.is_finite() && v >= 0.0);
     }
-    for &word in &w_words[24..] {
-        let v = f32::from_bits(word);
-        assert!(v.is_finite() && v >= 0.0);
-    }
-    assert!((0.0..=1.0).contains(&f32::from_bits(w_words[19])));
-    assert_eq!(w_words[20], 16);
-    assert_eq!(w_words[21..24], [0, 0, 0]);
+    .uniform();
+    let water = clean(water, 16);
+    assert!(unit(water.rim[3]));
 
     let raw_light = PointLight {
         position: Vec3::new(kani::any(), kani::any(), kani::any()),
-        colour: [kani::any(), kani::any(), kani::any()],
+        colour: kani::any(),
         radius: kani::any(),
     };
     if let Some(light) = raw_light.sanitized() {
@@ -88,7 +91,7 @@ fn pbr_and_water_uniforms_clamped_and_nan_free() {
     }
 
     let atmo = Atmosphere {
-        horizon: [kani::any(), kani::any(), kani::any()],
+        horizon: kani::any(),
         fog_density: kani::any(),
         fog_start: kani::any(),
         fog_height_falloff: kani::any(),
@@ -103,7 +106,7 @@ fn pbr_and_water_uniforms_clamped_and_nan_free() {
     assert!(atmo.fog_start.is_finite() && atmo.fog_start >= 0.0);
     assert!(atmo.fog_height_falloff.is_finite() && atmo.fog_height_falloff >= 0.0);
     assert!(atmo.sun_glow.is_finite() && atmo.sun_glow >= 0.0);
-    assert!(atmo.cloud_cover.is_finite() && (0.0..=1.0).contains(&atmo.cloud_cover));
+    assert!(atmo.cloud_cover.is_finite() && unit(atmo.cloud_cover));
 
     let reach = sanitize_shadow_range(kani::any());
     assert!(reach.is_finite() && (12.0..=2_000.0).contains(&reach));

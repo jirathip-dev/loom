@@ -234,8 +234,7 @@ fn an_identity_lut_leaves_the_frame_and_a_swap_lut_swaps_its_channels() {
         .map(|(a, b)| a.abs_diff(*b))
         .max();
     assert!(most <= Some(1), "the identity LUT moved a byte by {most:?}");
-    let queue = gpu.device.queue().clone();
-    gpu.modules.grade.mood(&queue, |[r, g, b]| [b, g, r]);
+    gpu.modules.grade.mood(|[r, g, b]| [b, g, r]);
     let swapped = draw(&mut gpu, &scene, false, None);
     for (x, y) in [(10, 10), (300, 20), (160, 170), (40, 160)] {
         let ([r, g, b], got) = (pixel(&ungraded, x, y), pixel(&swapped, x, y));

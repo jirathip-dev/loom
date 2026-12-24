@@ -58,7 +58,7 @@ fn hotbar(fonts: &mut Fonts) -> Laid {
     ui.button(card, WidgetId(1), "Plant");
     ui.button(card, WidgetId(2), "Water");
     ui.tooltip([40.0, 100.0], "Seeds left");
-    layout(&ui, fonts, SCREEN).unwrap()
+    layout(ui, fonts, SCREEN).unwrap()
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn an_empty_hud_records_nothing() {
     let mut empty = Ui::new(Theme::cozy(), Style::default());
     let root = empty.root();
     empty.group(root, Style::default());
-    let empty_laid = layout(&empty, &mut fonts, SCREEN).unwrap();
+    let empty_laid = layout(empty, &mut fonts, SCREEN).unwrap();
     hud.prepare(&device, &mut fonts, &empty_laid).unwrap();
     let mut frame = device.frame(&scene()).unwrap().unwrap();
     hud.record(&mut frame);
@@ -118,10 +118,12 @@ fn an_empty_hud_records_nothing() {
     frame.submit().unwrap();
     assert_eq!(device.recorded(), &[], "cleared back to empty");
 
-    let mut text_only = Ui::new(Theme::cozy(), Style::default());
-    let root = text_only.root();
-    text_only.text(root, "hello");
-    let no_glyphs = layout(&text_only, &mut fonts, SCREEN).unwrap();
+    let text_only = || {
+        let mut ui = Ui::new(Theme::cozy(), Style::default());
+        ui.text(ui.root(), "hello");
+        ui
+    };
+    let no_glyphs = layout(text_only(), &mut fonts, SCREEN).unwrap();
     hud.prepare(&device, &mut fonts, &no_glyphs).unwrap();
     let mut frame = device.frame(&scene()).unwrap().unwrap();
     hud.record(&mut frame);
@@ -133,7 +135,7 @@ fn an_empty_hud_records_nothing() {
     db.set_sans_serif_family("Block");
     let mut loaded = Fonts::from_db(db);
     assert_eq!(loaded.faces(), 1);
-    let with_glyphs = layout(&text_only, &mut loaded, SCREEN).unwrap();
+    let with_glyphs = layout(text_only(), &mut loaded, SCREEN).unwrap();
     hud.prepare(&device, &mut loaded, &with_glyphs).unwrap();
     let mut frame = device.frame(&scene()).unwrap().unwrap();
     hud.record(&mut frame);
@@ -212,7 +214,7 @@ fn a_card_is_its_fill_inside_its_border_and_the_screen_outside() {
         .look(look),
     );
     let mut fonts = Fonts::new([]);
-    let laid = layout(&ui, &mut fonts, SCREEN).unwrap();
+    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
     let mut hud = Hud::new(&device);
     hud.prepare(&device, &mut fonts, &laid).unwrap();
     let mut frame = device.frame(&scene()).unwrap().unwrap();
@@ -286,7 +288,7 @@ fn skinned_ui() -> Ui {
     ui
 }
 
-fn render_skinned(device: &mut Device, ui: &Ui, skin: &[u8], size: (u32, u32)) -> Vec<u8> {
+fn render_skinned(device: &mut Device, ui: Ui, skin: &[u8], size: (u32, u32)) -> Vec<u8> {
     let mut fonts = Fonts::new([]);
     let laid = layout(ui, &mut fonts, SCREEN).unwrap();
     let mut hud = Hud::new(device);
@@ -311,7 +313,7 @@ fn a_semi_transparent_skin_blends_premultiplied() {
     let skin = [
         255, 255, 255, 128, 255, 255, 255, 128, 255, 255, 255, 0, 255, 255, 255, 0,
     ];
-    let image = render_skinned(&mut device, &skinned_ui(), &skin, (4, 1));
+    let image = render_skinned(&mut device, skinned_ui(), &skin, (4, 1));
     assert!(
         near(pixel(&image, (60, 60)), [188, 188, 188, 128]),
         "50% alpha straight-white skin premultiplies in linear light: {:?}",
@@ -350,7 +352,7 @@ fn a_skin_edge_does_not_bleed_clear_texel_colour() {
         })
         .look(skin_look([0.0, 0.0, 1.0, 1.0])),
     );
-    let image = render_skinned(&mut device, &ui, &skin, (2, 1));
+    let image = render_skinned(&mut device, ui, &skin, (2, 1));
     assert_eq!(
         pixel(&image, (40, 60)),
         [0, 0, 0, 255],
@@ -405,7 +407,7 @@ fn a_skinned_atlas_region_does_not_bleed_into_its_neighbour() {
         })
         .look(look),
     );
-    let image = render_skinned(&mut device, &ui, &skin, (4, 1));
+    let image = render_skinned(&mut device, ui, &skin, (4, 1));
     assert!(
         near(pixel(&image, (60, 60)), [0, 200, 0, 255]),
         "centre is green: {:?}",
@@ -443,7 +445,7 @@ fn text_draws_glyphs_in_the_requested_srgb_colour() {
         },
     );
     let mut fonts = test_fonts();
-    let laid = layout(&ui, &mut fonts, SCREEN).unwrap();
+    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
     let mut hud = Hud::new(&device);
     hud.prepare(&device, &mut fonts, &laid).unwrap();
     let mut frame = device.frame(&scene()).unwrap().unwrap();
@@ -576,6 +578,25 @@ mod dev {
             after_hide.iter().all(|&b| b == 0),
             "hiding the overlay stops Dev::record from drawing"
         );
+    }
+
+    #[test]
+    fn an_overlay_run_on_a_skipped_frame_still_uploads_its_textures() {
+        let mut device = match Device::offscreen(SIZE) {
+            Ok(device) => device,
+            Err(e) => return required(&e),
+        };
+        let mut dev = Dev::new(&device, None);
+        dev.toggle();
+        let red = egui::Color32::RED;
+        let at = egui::Rect::from_min_size(egui::pos2(200.0, 20.0), egui::vec2(60.0, 60.0));
+        for _ in 0..2 {
+            dev.run(egui::RawInput::default(), SCREEN, |ctx| {
+                ctx.debug_painter().rect_filled(at, 0.0, red);
+            });
+        }
+        let image = render_dev(&mut device, &mut dev);
+        assert_eq!(pixel(&image, (230, 50)), [255, 0, 0, 255]);
     }
 
     #[test]

@@ -1,8 +1,8 @@
 use crate::{
     Ao, Bloom, Bounce, Contact, Decals, Device, Exposure, Focus, Frame, FrameStats, GpuError,
-    Grade, Lamps, Lit, Material, MaterialId, MeshId, Module, PbrSurface, Prepass, Scene, Settle,
-    Shadow, Shafts, Sky, TextureId, Tone, Translucent, Transparent, Vertex, Water,
+    Grade, Lamps, Lit, Module, Prepass, Scene, Settle, Shadow, Shafts, Sky, Tone, Transparent,
 };
+use std::ops::{Deref, DerefMut};
 
 const LUT_SIZE: u32 = 16;
 
@@ -31,12 +31,11 @@ impl DefaultModules {
     pub fn new(device: &mut Device) -> Self {
         let shadow = Shadow::new(device);
         let lamps = Lamps::new(device);
-        let prepass = Prepass::new(device).with_effects(device);
+        let prepass = Prepass::new(device).with_effects();
         let contact = Contact::new(device, prepass.depth, prepass.normal);
         let decals = Decals::new(device, prepass.depth, prepass.normal);
         let ao = Ao::new(device, prepass.depth, prepass.normal);
         let lit = Lit::new(device, prepass.depth, shadow.map, ao.occlusion).with_effects(
-            device,
             decals.paint,
             lamps.map,
             contact.shade,
@@ -51,7 +50,7 @@ impl DefaultModules {
         let focus = Focus::new(device, lit.hdr, prepass.depth, sky.share)
             .with_effects(device, transparent.light);
         let bloom = Bloom::new(device, lit.hdr).with_effects(sky.share);
-        let exposure = Exposure::new(device, lit.hdr).with_effects(device, prepass.depth);
+        let exposure = Exposure::new(device, lit.hdr).with_effects(prepass.depth);
         let grade = Grade::new(device, LUT_SIZE, |colour| colour);
         let output = device.output();
         let tone = Tone::new(device, lit.hdr, output, Some(exposure.ev), Some(grade.lut))
@@ -100,7 +99,7 @@ impl Module for DefaultModules {
     }
 }
 
-/// A device and the default list on it.
+/// A device and the default list on it: a mesh, a material or a resize goes straight to the device.
 pub struct Gpu {
     pub device: Device,
     pub modules: DefaultModules,
@@ -139,40 +138,18 @@ impl Gpu {
         self.modules.record(&mut frame);
         frame.submit()
     }
+}
 
-    pub fn resize(&mut self, size: (u32, u32)) {
-        self.device.resize(size);
+impl Deref for Gpu {
+    type Target = Device;
+
+    fn deref(&self) -> &Device {
+        &self.device
     }
+}
 
-    pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId {
-        self.device.mesh(vertices, indices)
-    }
-
-    pub fn free(&mut self, mesh: MeshId) {
-        self.device.free(mesh);
-    }
-
-    pub fn texture(&mut self, pixels: &[u8], size: (u32, u32)) -> TextureId {
-        self.device.texture(pixels, size)
-    }
-
-    pub fn material(&mut self, material: &Material) -> MaterialId {
-        self.device.material(material)
-    }
-
-    pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId {
-        self.device.surface(surface)
-    }
-
-    pub fn water(&mut self, water: &Water) -> MaterialId {
-        self.device.water(water)
-    }
-
-    pub fn translucent(&mut self, surface: &Translucent) -> MaterialId {
-        self.device.translucent(surface)
-    }
-
-    pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError> {
-        self.device.pixels()
+impl DerefMut for Gpu {
+    fn deref_mut(&mut self) -> &mut Device {
+        &mut self.device
     }
 }

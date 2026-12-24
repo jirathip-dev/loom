@@ -1,95 +1,49 @@
-use crate::recipe::{Read, Recipe, Screen, group, layout, pipeline, texture};
-use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
-use wgpu::{
-    BindGroupLayout, BindingResource, RenderPipeline, TextureFormat, TextureSampleType,
-    TextureViewDimension,
-};
+use crate::recipe::{Binding, FullscreenPass, Recipe, Shared};
+use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
+use wgpu::TextureFormat;
 
 /// Ambient occlusion from the prepass's depth and normals: how open each pixel is to the sky.
 pub struct Ao {
     pub occlusion: Target,
-    depth: Target,
-    normal: Target,
-    layout: BindGroupLayout,
-    pipeline: RenderPipeline,
+    reads: [Target; 2],
+    pass: FullscreenPass,
     soft: Target,
-    blur: Screen,
+    blur: FullscreenPass,
 }
 
 impl Ao {
     pub fn new(device: &mut Device, depth: Target, normal: Target) -> Self {
-        let occlusion = device.target(TargetSpec {
-            label: "occlusion",
-            format: TextureFormat::R8Unorm,
-            extent: Extent::Screen,
-        });
-        let unfiltered = TextureSampleType::Float { filterable: false };
-        let layout = layout(
-            device.wgpu(),
-            "ao",
-            &[
-                texture(0, TextureSampleType::Depth, TextureViewDimension::D2),
-                texture(1, unfiltered, TextureViewDimension::D2),
-            ],
-        );
-        let pipeline = pipeline(
-            device.wgpu(),
-            Recipe {
-                label: "ao",
-                shader: wgpu::include_wgsl!("../shaders/ao.wgsl"),
-                layouts: &[device.scene_layout(), &layout],
-                mesh: false,
-                cull: None,
-                target: Some(device.format(occlusion)),
-                blend: None,
-                depth: None,
-            },
-        );
-        let format = device.format(occlusion);
-        let soft = device.target(TargetSpec {
-            label: "soft occlusion",
-            format,
-            extent: Extent::Screen,
-        });
-        let blur = Screen::new(
-            device,
-            "ao",
-            include_str!("../shaders/ao_blur.wgsl"),
-            &[Read::Colour, Read::Depth],
-            format,
-            None,
-        );
+        let format = TextureFormat::R8Unorm;
+        let shader = wgpu::include_wgsl!("../shaders/ao.wgsl");
+        let blur = include_str!("../shaders/ao_blur.wgsl");
         Self {
-            occlusion,
-            depth,
-            normal,
-            layout,
-            pipeline,
-            soft,
-            blur,
+            soft: device.target(TargetSpec::screen("soft occlusion", format)),
+            blur: FullscreenPass::on_use(
+                device,
+                &[Binding::Texels, Binding::Depth],
+                Shared::Effects,
+                Recipe::screen("ao", blur, format),
+            ),
+            occlusion: device.target(TargetSpec::screen("occlusion", format)),
+            reads: [depth, normal],
+            pass: FullscreenPass::new(
+                device,
+                &[Binding::Depth, Binding::Texels],
+                Shared::Scene,
+                Recipe::fullscreen("ao", shader, format),
+            ),
         }
     }
 }
 
 impl Module for Ao {
     fn record(&mut self, frame: &mut Frame<'_>) {
-        let read = group(
-            frame.wgpu(),
-            &self.layout,
-            &[
-                BindingResource::TextureView(frame.view(self.depth)),
-                BindingResource::TextureView(frame.view(self.normal)),
-            ],
-        );
-        let mut pass = frame.pass("ao", Some(Attach::clear(self.occlusion)), None);
-        pass.set_pipeline(&self.pipeline);
-        pass.bind_scene(0);
-        pass.set_bind_group(1, &read, &[]);
-        pass.fullscreen();
-        drop(pass);
+        let to = Attach::clear(self.occlusion);
+        self.pass.record(frame, to, &self.reads);
         if frame.features().look.soft_occlusion {
-            let reads = [self.occlusion, self.depth];
-            self.blur.draw(frame, &reads, Attach::clear(self.soft));
+            let [depth, _] = self.reads;
+            let to = Attach::clear(self.soft);
+            self.blur.record(frame, to, &[self.occlusion, depth]);
             frame.copy("ao", self.soft, self.occlusion);
         }
     }

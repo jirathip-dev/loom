@@ -12,9 +12,9 @@ struct Frame {
     inverse: mat4x4<f32>,
 }
 
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(1) @binding(0) var depth: texture_depth_2d;
-@group(1) @binding(1) var normals: texture_2d<f32>;
+@group(0) @binding(0) var depth: texture_depth_2d;
+@group(0) @binding(1) var normals: texture_2d<f32>;
+@group(1) @binding(0) var<uniform> frame: Frame;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {

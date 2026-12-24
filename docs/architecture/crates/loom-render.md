@@ -18,8 +18,8 @@ impl Gpu {
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
-    // and resize, mesh, free, texture, material, pixels: each one line onto `device`
 }
+impl Deref and DerefMut for Gpu { type Target = Device; }  // gpu.mesh, gpu.resize, gpu.pixels and the rest are the device's
 
 pub trait Module { fn record(&mut self, frame: &mut Frame<'_>); }
 
@@ -46,9 +46,8 @@ impl Device {
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError>;
 }
 
+impl Deref for Frame<'_> { type Target = Device; }  // wgpu, queue, format and the layouts, while recording
 impl Frame<'_> {
-    pub fn wgpu(&self) -> &wgpu::Device;
-    pub fn queue(&self) -> &wgpu::Queue;
     pub fn scene(&self) -> &SceneUniform;
     pub fn features(&self) -> Features;
     pub fn wrote(&self, target: Target) -> bool;
@@ -58,6 +57,8 @@ impl Frame<'_> {
     pub fn particles(&self) -> &[Particle];
     pub fn texture(&self, texture: Option<TextureId>) -> &wgpu::TextureView;
     pub fn view(&self, target: Target) -> &wgpu::TextureView;
+    pub fn read(&self, target: Target) -> wgpu::BindingResource<'_>;
+    pub fn write(&self, target: Target, texels: &[u8]);
     pub fn layer(&self, target: Target, layer: u32) -> wgpu::TextureView;
     pub fn pass(&mut self, label: &'static str, colour: Option<Attach>, depth: Option<Attach>) -> Pass<'_>;
     pub fn pass_into(&mut self, label: &'static str, colours: &[Attach], depth: Option<Attach>) -> Pass<'_>;
@@ -66,7 +67,8 @@ impl Frame<'_> {
 }
 
 pub struct TargetSpec { pub label: &'static str, pub format: wgpu::TextureFormat, pub extent: Extent }
-pub enum Extent { Screen, Fixed { width: u32, height: u32, layers: u32 } }
+pub enum Extent { Screen, Halved(u32), Fixed { width: u32, height: u32, layers: u32 } }
+impl TargetSpec { pub fn screen(label, format); pub fn halved(label, format, times: u32); pub fn fixed(label, format, size: (u32, u32), layers: u32); pub fn blank(); }
 pub struct Attach { pub target: Target, pub layer: Option<u32>, pub load: Load }
 pub struct Recorded { pub pass: &'static str, pub colour: Option<&'static str>, pub depth: Option<&'static str>, pub draws: u32 }
 
@@ -152,7 +154,7 @@ Each pass is a module: one Rust file in `src/modules/` and one WGSL file. A modu
 takes the `Target`s it reads. A frame is opened by `device.frame(&scene)`, holds one encoder, and is submitted
 once by the caller; each module's `record` adds its passes to it. The device owns every target, makes it on its
 first use, and makes the screen-sized ones again after a `resize`; a module asks the frame for a target's view while it records, so it never
-holds a dead texture. `recipe` holds the pipeline and bind group helpers a module builds with, and `wgpu` is
+holds a dead texture. `recipe` holds what a module builds with (below), and `wgpu` is
 re-exported so a game's own module builds against our version. A module names no other module: they meet only
 through the targets handed to `new` (`.drover/arch.toml`).
 
@@ -160,6 +162,24 @@ through the targets handed to `new` (`.drover/arch.toml`).
 modules and is written by `ci/gen` from that folder, never by hand: a new module is its file plus a run of
 `ci/gen`, and `lib.rs` is not touched. A conflict in `modules.rs` is fixed by running `ci/gen` again
 (`../hotspots-2026-12-14/`).
+
+`recipe` describes a pass as data. A `Binding` is what a shader reads at one binding, a list of them a bind group's
+layout. A `Recipe` is a pipeline: `Recipe::fullscreen` and `Recipe::mesh` fill in all that a pass does not change.
+`FullscreenPass` is a whole post pass: its own reads at group 0, the scene at group 1 and the effects at group 2
+when it asks for them (`Shared`), and one `record` with the targets to read; a `Uniform` binding is its settings
+and a `Sampler` binding a linear sampler, both its own. `record_into` draws into several targets of one format at
+once. `FullscreenPass::on_use` makes the pass of an effect a scene may leave off, with no pipeline before its first
+record, and `Recipe::screen` its recipe from a fragment shader over `EFFECTS` and `SCREEN`, the triangle and the
+helpers such shaders share. `Casters` is the depth-only passes of a shadow map.
+`uniform`, `filled`, `sampler`, `upload_2d` and `read_texture` make and read the buffers and textures.
+
+```rust
+let shader = wgpu::include_wgsl!("vignette.wgsl");
+let recipe = Recipe::fullscreen("vignette", shader, device.format(output));
+let pass = FullscreenPass::new(&device, &[Binding::Texels, Binding::Uniform], Shared::Nothing, recipe);
+// and each frame
+pass.record_with(frame, Attach::clear(output), &[self.image], [self.strength, 0.0, 0.0, 0.0], 1.0);
+```
 
 Built, in the default list's order (`DefaultModules`, the list `render` records):
 
@@ -180,7 +200,7 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Focus` | hdr, depth, the sky's `share`, `light` when given | a blurred image of each | `focus`, one draw into all of them at once and a copy for each, `light` only when the frame has any; nothing without `look.focus` |
 | `Bloom` | hdr, the sky's `share` when given | its own five targets, the screen halved 1 to 5 times | `bloom` ten times: the threshold, four downsamples, four upsamples, then the glow added into hdr by `intensity`; once more into `share` when a pass wrote it |
 | `Exposure` | hdr, depth with a mask | `ev`: 1 x 1, the exposure in stops | `exposure`, one draw: the log mean luminance of the lit pixels sets `key / mean`, clamped to `min` and `max`, moving `adapt` of the way each frame (the first frame at once) |
-| `Grade` | | `lut`: the table's offset from identity | `grade`, one draw: the caller's lookup table (`Grade::new`, `mood`) by `strength` |
+| `Grade` | | `lut`: the table's offset from identity | no pass: writes the caller's lookup table (`Grade::new`, `mood`) by `strength` into `lut` when either changed |
 | `Tone` | hdr, the output, `ev`, `lut`, `light` and the sky's `share` when given | | `tone`, one draw: exposure, tone mapping, the grade in sRGB, FXAA |
 
 A list may leave bloom, exposure or grade out: bloom adds into hdr in place, and a `Tone` given no `ev` or no

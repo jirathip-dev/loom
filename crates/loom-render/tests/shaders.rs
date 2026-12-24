@@ -38,8 +38,8 @@ fn every_shader_validates_without_a_gpu() {
     }
     assert_eq!(
         checked.len(),
-        25,
-        "add, ao's two, bloom's three, bounce's two, contact, decals, exposure's two, focus, grade, lit, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
+        24,
+        "add, ao's two, bloom's three, bounce's two, contact, decals, exposure's two, focus, lit, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
     );
 }
 

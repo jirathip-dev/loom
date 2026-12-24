@@ -1,5 +1,5 @@
-@group(2) @binding(0) var gathered: texture_2d<f32>;
-@group(2) @binding(1) var depth: texture_depth_2d;
+@group(0) @binding(0) var gathered: texture_2d<f32>;
+@group(0) @binding(1) var depth: texture_depth_2d;
 
 struct Out {
     @location(0) hdr: vec4<f32>,

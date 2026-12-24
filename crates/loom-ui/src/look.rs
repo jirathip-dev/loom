@@ -1,3 +1,7 @@
+use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
+
+pub use glyphon::fontdb;
+
 /// A colour in sRGB, 0 to 255 a channel, its alpha straight (not premultiplied).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Rgba(pub [u8; 4]);
@@ -97,6 +101,90 @@ pub struct TextStyle {
     pub colour: Rgba,
 }
 
+/// The fonts text is shaped with, and the cache of their rasterised glyphs. CPU only: a layout needs no GPU.
+pub struct Fonts {
+    pub(crate) system: FontSystem,
+    pub(crate) glyphs: SwashCache,
+}
+
+impl Fonts {
+    /// The caller's fonts, from their files' bytes (TrueType or OpenType); the first is the default face.
+    #[must_use]
+    pub fn new(fonts: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        let mut db = fontdb::Database::new();
+        for font in fonts {
+            db.load_font_data(font);
+        }
+        let first = db
+            .faces()
+            .next()
+            .and_then(|face| face.families.first())
+            .map(|(name, _)| name.clone());
+        if let Some(name) = first {
+            db.set_sans_serif_family(name);
+        }
+        Self::from_db(db)
+    }
+
+    /// Fonts from a caller-built `fontdb::Database`.
+    #[must_use]
+    pub fn from_db(db: fontdb::Database) -> Self {
+        Self {
+            system: FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
+            glyphs: SwashCache::new(),
+        }
+    }
+
+    /// How many faces are loaded: none, and text takes no space and draws nothing.
+    #[must_use]
+    pub fn faces(&self) -> usize {
+        self.system.db().len()
+    }
+
+    pub(crate) fn shape(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+        scale: f32,
+        width: Option<f32>,
+    ) -> Option<(Buffer, [f32; 2])> {
+        let size = style.size * scale;
+        let line = style.line * scale;
+        let usable = [style.size, style.line, scale, size, line]
+            .iter()
+            .all(|value| value.is_finite() && *value > 0.0);
+        if self.faces() == 0 || !usable {
+            return None;
+        }
+        let mut buffer = Buffer::new_empty(Metrics::new(size, line));
+        let wrap = width
+            .map(|w| w * scale)
+            .filter(|w| w.is_finite())
+            .map(|w| w.max(0.0));
+        buffer.set_size(wrap, None);
+        buffer.set_text(
+            text,
+            &Attrs::new().family(Family::SansSerif),
+            Shaping::Advanced,
+            None,
+        );
+        buffer.shape_until_scroll(&mut self.system, false);
+        let (mut wide, mut lines) = (0.0_f32, 0.0_f32);
+        for run in buffer.layout_runs() {
+            wide = wide.max(run.line_w);
+            lines += 1.0;
+        }
+        Some((buffer, [wide / scale, lines * style.line]))
+    }
+
+    /// The size of `text` in `style`, in logical pixels, wrapped at `width` when given.
+    #[must_use]
+    pub fn measure(&mut self, text: &str, style: TextStyle, width: Option<f32>) -> [f32; 2] {
+        self.shape(text, style, 1.0, width)
+            .map_or([0.0, 0.0], |(_, size)| size)
+    }
+}
+
 /// The looks the widgets of a `Ui` take.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Theme {
@@ -116,28 +204,43 @@ impl Theme {
     #[must_use]
     pub fn cozy() -> Self {
         let card = felt();
-        let (button, button_hot, button_down) = plush(card);
-        let text = |size: f32, line: f32, colour: Rgba| TextStyle { size, line, colour };
+        let button = Look {
+            fill: Rgba::rgb(236, 150, 110),
+            radius: 12.0,
+            stitch: card.stitch.map(|stitch| Stitch {
+                inset: 4.0,
+                colour: Rgba::rgb(255, 240, 225).alpha(170),
+                ..stitch
+            }),
+            ..card
+        };
+        let flat = |fill, radius, shadow| Look {
+            fill,
+            border_width: 0.0,
+            radius,
+            shadow,
+            stitch: None,
+            ..card
+        };
+        let text = |size, line, colour| TextStyle { size, line, colour };
         Self {
             card,
             button,
-            button_hot,
-            button_down,
-            badge: Look {
-                fill: Rgba::rgb(126, 170, 110),
-                border_width: 0.0,
-                radius: 999.0,
-                stitch: None,
-                shadow: Shadow::default(),
-                ..card
+            button_hot: Look {
+                fill: Rgba::rgb(244, 170, 130),
+                ..button
             },
-            tooltip: Look {
-                fill: Rgba::rgb(70, 50, 40).alpha(235),
-                border_width: 0.0,
-                radius: 8.0,
-                stitch: None,
-                ..card
+            button_down: Look {
+                fill: Rgba::rgb(210, 125, 90),
+                shadow: Shadow {
+                    offset: [0.0, 1.0],
+                    blur: 2.0,
+                    ..card.shadow
+                },
+                ..button
             },
+            badge: flat(Rgba::rgb(126, 170, 110), 999.0, Shadow::default()),
+            tooltip: flat(Rgba::rgb(70, 50, 40).alpha(235), 8.0, card.shadow),
             text: text(18.0, 24.0, Rgba::rgb(70, 46, 30)),
             badge_text: text(13.0, 16.0, Rgba::rgb(255, 255, 255)),
             tooltip_text: text(15.0, 20.0, card.fill),
@@ -165,33 +268,6 @@ fn felt() -> Look {
         }),
         skin: None,
     }
-}
-
-fn plush(card: Look) -> (Look, Look, Look) {
-    let button = Look {
-        fill: Rgba::rgb(236, 150, 110),
-        radius: 12.0,
-        stitch: card.stitch.map(|stitch| Stitch {
-            inset: 4.0,
-            colour: Rgba::rgb(255, 240, 225).alpha(170),
-            ..stitch
-        }),
-        ..card
-    };
-    let hot = Look {
-        fill: Rgba::rgb(244, 170, 130),
-        ..button
-    };
-    let down = Look {
-        fill: Rgba::rgb(210, 125, 90),
-        shadow: Shadow {
-            offset: [0.0, 1.0],
-            blur: 2.0,
-            ..card.shadow
-        },
-        ..button
-    };
-    (button, hot, down)
 }
 
 impl Default for Theme {

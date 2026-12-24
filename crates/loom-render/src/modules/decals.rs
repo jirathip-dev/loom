@@ -1,12 +1,12 @@
-use crate::recipe::{OVER, Recipe, entry, group, layout, linear, pipeline, texture};
-use crate::{Attach, Decal, Device, Extent, Frame, Module, Target, TargetSpec};
+use crate::recipe::{Binding, OVER, Recipe, filled, group, layout, pipeline, sampler};
+use crate::{Attach, Decal, Device, Frame, Module, Target, TargetSpec};
 use glam::Mat4;
-use std::ops::Range;
-use wgpu::util::DeviceExt;
 use wgpu::{
-    BindGroupLayout, BindingResource, BindingType, Face, RenderPipeline, Sampler, ShaderStages,
-    TextureFormat, TextureSampleType, TextureViewDimension,
+    AddressMode, BindGroupLayout, BindingResource, BufferUsages, RenderPipeline, Sampler,
+    TextureFormat,
 };
+
+const PAINT: TextureFormat = TextureFormat::Rgba8Unorm;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -36,80 +36,25 @@ pub struct Decals {
     surface: BindGroupLayout,
     picture: BindGroupLayout,
     sampler: Sampler,
-    layout: BindGroupLayout,
     pipeline: Option<RenderPipeline>,
 }
 
-type Run = (wgpu::BindGroup, Range<u32>);
-
-const PAINT: TextureFormat = TextureFormat::Rgba8Unorm;
-
 impl Decals {
     pub fn new(device: &mut Device, depth: Target, normal: Target) -> Self {
-        let paint = device.target(TargetSpec {
-            label: "paint",
-            format: PAINT,
-            extent: Extent::Screen,
-        });
+        let paint = device.target(TargetSpec::screen("paint", PAINT));
         let gpu = device.wgpu();
-        let float = |filterable| TextureSampleType::Float { filterable };
-        let surface = layout(
-            gpu,
-            "decals",
-            &[
-                texture(0, TextureSampleType::Depth, TextureViewDimension::D2),
-                texture(1, float(false), TextureViewDimension::D2),
-                entry(
-                    2,
-                    ShaderStages::VERTEX_FRAGMENT,
-                    BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                ),
-            ],
-        );
-        let picture = layout(
-            gpu,
-            "picture",
-            &[
-                texture(0, float(true), TextureViewDimension::D2),
-                entry(
-                    1,
-                    ShaderStages::FRAGMENT,
-                    BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                ),
-            ],
-        );
-        let sampler = linear(gpu);
+        let surface = [Binding::Depth, Binding::Texels, Binding::Storage];
+        let picture = [Binding::Filtered, Binding::Sampler];
         Self {
             paint,
             depth,
             normal,
-            surface,
-            picture,
-            sampler,
-            layout: device.scene_layout().clone(),
+            surface: layout(gpu, "decals", &surface),
+            picture: layout(gpu, "picture", &picture),
+            sampler: sampler(gpu, AddressMode::ClampToEdge),
             pipeline: None,
         }
     }
-}
-
-fn runs(frame: &Frame<'_>, layout: &BindGroupLayout, sampler: &Sampler) -> Vec<Run> {
-    let mut runs = Vec::new();
-    let mut first = 0;
-    for run in frame.decals().chunk_by(|a, b| a.texture == b.texture) {
-        let picture = frame.texture(run.first().and_then(|decal| decal.texture));
-        let read = [
-            BindingResource::TextureView(picture),
-            BindingResource::Sampler(sampler),
-        ];
-        let last = first + u32::try_from(run.len()).unwrap_or(0);
-        runs.push((group(frame.wgpu(), layout, &read), first..last));
-        first = last;
-    }
-    runs
 }
 
 impl Module for Decals {
@@ -117,39 +62,38 @@ impl Module for Decals {
         if frame.decals().is_empty() {
             return;
         }
+        let gpu = frame.wgpu();
         let pipeline = self.pipeline.get_or_insert_with(|| {
-            pipeline(
-                frame.wgpu(),
-                Recipe {
-                    label: "decals",
-                    shader: wgpu::include_wgsl!("../shaders/decals.wgsl"),
-                    layouts: &[&self.layout, &self.surface, &self.picture],
-                    mesh: false,
-                    cull: Some(Face::Front),
-                    target: Some(PAINT),
-                    blend: Some(OVER),
-                    depth: None,
-                },
-            )
+            let shader = wgpu::include_wgsl!("../shaders/decals.wgsl");
+            let recipe = Recipe {
+                layouts: &[frame.scene_layout(), &self.surface, &self.picture],
+                cull: Some(wgpu::Face::Front),
+                blend: Some(OVER),
+                ..Recipe::fullscreen("decals", shader, PAINT)
+            };
+            pipeline(gpu, recipe)
         });
         let rows: Vec<Row> = frame.decals().iter().map(Row::new).collect();
-        let rows = frame
-            .wgpu()
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("decals"),
-                contents: bytemuck::cast_slice(&rows),
-                usage: wgpu::BufferUsages::STORAGE,
-            });
-        let surface = group(
-            frame.wgpu(),
-            &self.surface,
-            &[
-                BindingResource::TextureView(frame.view(self.depth)),
-                BindingResource::TextureView(frame.view(self.normal)),
-                rows.as_entire_binding(),
-            ],
-        );
-        let runs = runs(frame, &self.picture, &self.sampler);
+        let rows = bytemuck::cast_slice(&rows);
+        let rows = filled(gpu, "decals", rows, BufferUsages::STORAGE);
+        let (depth, normal) = (frame.read(self.depth), frame.read(self.normal));
+        let surface = [depth, normal, rows.as_entire_binding()];
+        let surface = group(gpu, &self.surface, &surface);
+        let mut last = 0;
+        let runs: Vec<_> = frame
+            .decals()
+            .chunk_by(|a, b| a.texture == b.texture)
+            .map(|run| {
+                let picture = frame.texture(run.first().and_then(|decal| decal.texture));
+                let picture = [
+                    BindingResource::TextureView(picture),
+                    BindingResource::Sampler(&self.sampler),
+                ];
+                let first = last;
+                last += u32::try_from(run.len()).unwrap_or(0);
+                (group(gpu, &self.picture, &picture), first..last)
+            })
+            .collect();
         let mut pass = frame.pass("decals", Some(Attach::clear(self.paint)), None);
         pass.set_pipeline(pipeline);
         pass.bind_scene(0);

@@ -87,22 +87,16 @@ where
         while let Ok(built) = self.done.try_recv() {
             self.take(built, &mut made);
         }
-        let near = self.near(Vec2::new(eye.x, eye.z));
+        let near = near(self.origin, &self.bands, Vec2::new(eye.x, eye.z));
         self.cells = near
             .iter()
             .map(|(_, tile)| ((tile.x, tile.z), tile.lod))
             .collect();
-        let far: Vec<Tile<L>> = self
-            .ready
-            .keys()
-            .filter(|tile| !self.wanted(**tile))
-            .copied()
-            .collect();
-        for tile in far {
-            if let Some(value) = self.ready.remove(&tile) {
-                gone(value);
-            }
-        }
+        let (cells, coarsest) = (&self.cells, self.coarsest);
+        let far = |tile: &Tile<L>, _: &mut T| !wanted(cells, coarsest, *tile);
+        self.ready
+            .extract_if(.., far)
+            .for_each(|(_, value)| gone(value));
         let mut asks: Vec<(bool, f32, Tile<L>)> = Vec::new();
         for (distance, tile) in near {
             for lod in [self.coarsest, Some(tile.lod)].into_iter().flatten() {
@@ -150,20 +144,20 @@ where
 
     fn take(&mut self, (tile, built): (Tile<L>, B), made: &mut impl FnMut(B) -> T) {
         self.pending.remove(&tile);
-        if self.wanted(tile) {
+        if wanted(&self.cells, self.coarsest, tile) {
             self.ready.insert(tile, made(built));
         }
     }
+}
 
-    fn wanted(&self, tile: Tile<L>) -> bool {
-        self.cells
-            .get(&(tile.x, tile.z))
-            .is_some_and(|lod| tile.lod == *lod || Some(tile.lod) == self.coarsest)
-    }
-
-    fn near(&self, eye: Vec2) -> Vec<(f32, Tile<L>)> {
-        near(self.origin, &self.bands, eye)
-    }
+fn wanted<L: Copy + PartialEq>(
+    cells: &BTreeMap<(i16, i16), L>,
+    coarsest: Option<L>,
+    tile: Tile<L>,
+) -> bool {
+    cells
+        .get(&(tile.x, tile.z))
+        .is_some_and(|lod| tile.lod == *lod || Some(tile.lod) == coarsest)
 }
 
 pub(crate) fn near<L: Copy>(
@@ -201,15 +195,14 @@ pub(crate) fn cells<L>(
     if !size.is_finite() || size <= 0.0 || !reach.is_finite() || reach < 0.0 {
         return None;
     }
-    let lo = cell((eye - reach) / size);
-    let hi = cell((eye + reach) / size);
-    let min_x = i32::from(origin.0);
-    let min_z = i32::from(origin.1);
-    let max_x = min_x + i32::from(bands.tiles.0) - 1;
-    let max_z = min_z + i32::from(bands.tiles.1) - 1;
+    let along = |at: f32, first: i16, count: i16| {
+        let first = i32::from(first);
+        let last = first + i32::from(count) - 1;
+        cell((at - reach) / size).max(first)..=cell((at + reach) / size).min(last)
+    };
     Some((
-        lo.0.max(min_x)..=hi.0.min(max_x),
-        lo.1.max(min_z)..=hi.1.min(max_z),
+        along(eye.x, origin.0, bands.tiles.0),
+        along(eye.y, origin.1, bands.tiles.1),
     ))
 }
 
@@ -218,6 +211,6 @@ pub(crate) fn cells<L>(
     clippy::cast_possible_truncation,
     reason = "a float to int cast saturates; the result is clamped to the grid after"
 )]
-fn cell(at: Vec2) -> (i32, i32) {
-    (at.x.floor() as i32, at.y.floor() as i32)
+fn cell(at: f32) -> i32 {
+    at.floor() as i32
 }

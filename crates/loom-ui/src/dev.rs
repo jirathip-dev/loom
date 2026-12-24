@@ -97,11 +97,10 @@ pub struct Dev {
     pub ctx: egui::Context,
     pub times: FrameTimes,
     renderer: egui_wgpu::Renderer,
-    gpu: wgpu::Device,
-    queue: wgpu::Queue,
     shown: bool,
     jobs: Vec<egui::ClippedPrimitive>,
     screen: egui_wgpu::ScreenDescriptor,
+    set: Vec<(egui::TextureId, egui::epaint::ImageDelta)>,
     free: Vec<egui::TextureId>,
 }
 
@@ -130,14 +129,13 @@ impl Dev {
                 format,
                 egui_wgpu::RendererOptions::default(),
             ),
-            gpu: device.wgpu().clone(),
-            queue: device.queue().clone(),
             shown: false,
             jobs: Vec::new(),
             screen: egui_wgpu::ScreenDescriptor {
                 size_in_pixels: [1, 1],
                 pixels_per_point: 1.0,
             },
+            set: Vec::new(),
             free: Vec::new(),
         }
     }
@@ -187,14 +185,10 @@ impl Dev {
             times.window(ctx);
             panels(ctx);
         });
-        for (id, deltas) in &out.textures_delta.set {
-            for delta in deltas {
-                self.renderer
-                    .update_texture(&self.gpu, &self.queue, *id, delta);
-            }
+        for (id, deltas) in out.textures_delta.set.drain() {
+            self.set.extend(deltas.into_iter().map(|delta| (id, delta)));
         }
-        self.free.extend(out.textures_delta.free.iter().copied());
-        out.textures_delta.clear();
+        self.free.extend(out.textures_delta.free.drain());
         self.jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
         self.screen = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [screen.size.0.max(1), screen.size.1.max(1)],
@@ -209,13 +203,12 @@ impl Module for Dev {
             return;
         }
         let out = frame.output();
-        let commands = self.renderer.update_buffers(
-            &self.gpu,
-            &self.queue,
-            out.encoder,
-            &self.jobs,
-            &self.screen,
-        );
+        for (id, delta) in self.set.drain(..) {
+            self.renderer.update_texture(out.gpu, out.queue, id, &delta);
+        }
+        let commands =
+            self.renderer
+                .update_buffers(out.gpu, out.queue, out.encoder, &self.jobs, &self.screen);
         let mut pass = out
             .encoder
             .begin_render_pass(&wgpu::RenderPassDescriptor {

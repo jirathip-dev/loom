@@ -63,7 +63,7 @@ fn ran(device: &Device) -> Vec<Line> {
 
 const BLOOM: Line = ("bloom", Some("bloom"), None, 1);
 
-const DEFAULT_LIST: [Line; 20] = [
+const DEFAULT_LIST: [Line; 19] = [
     ("shadow", None, Some("shadow"), 2),
     ("shadow", None, Some("shadow"), 2),
     ("shadow", None, Some("shadow"), 2),
@@ -82,7 +82,6 @@ const DEFAULT_LIST: [Line; 20] = [
     BLOOM,
     ("bloom", Some("hdr"), None, 1),
     ("exposure", Some("exposure"), None, 1),
-    ("grade", Some("lut"), None, 1),
     ("tone", Some("output"), None, 1),
 ];
 
@@ -179,7 +178,7 @@ fn a_list_may_leave_out_bloom_exposure_and_grade() {
     plain.record(&mut frame);
     frame.submit().unwrap();
     let mut passes: Vec<Line> = DEFAULT_LIST.to_vec();
-    passes.retain(|line| !matches!(line.0, "bloom" | "exposure" | "grade"));
+    passes.retain(|line| !matches!(line.0, "bloom" | "exposure"));
     assert_eq!(ran(&gpu.device), passes);
 }
 

@@ -1,18 +1,23 @@
-mod screen;
+mod passes;
 
-pub use screen::{Read, Screen, blank, image, linear};
+pub use passes::*;
 
-use crate::{Instance, Vertex};
-use glam::Mat4;
+use crate::{GpuError, Instance, Vertex};
+use std::fmt::Display;
+use wgpu::util::DeviceExt;
 use wgpu::{
-    BindGroup, BindGroupLayout, BindGroupLayoutEntry, BindingResource, BindingType,
-    BufferBindingType, CompareFunction, DepthStencilState, Device, Face, RenderPipeline,
-    ShaderModuleDescriptor, ShaderStages, TextureFormat, TextureSampleType, TextureViewDimension,
-    VertexAttribute,
+    AddressMode, BindGroup, BindGroupLayout, BindGroupLayoutEntry, BindingResource, BindingType,
+    BlendState, Buffer, BufferBindingType, BufferUsages, CompareFunction, DepthStencilState,
+    Device, FilterMode, Queue, RenderPipeline, Sampler, SamplerBindingType, SamplerDescriptor,
+    ShaderModuleDescriptor, ShaderStages, Texture, TextureFormat, TextureSampleType, TextureUsages,
+    TextureView, TextureViewDimension, VertexAttribute,
 };
 
 /// The one depth format: the prepass's depth, the shadow map and every pass that tests against them.
 pub const DEPTH: TextureFormat = TextureFormat::Depth32Float;
+
+/// The format of the lit image and of every target its light is blended in.
+pub const HDR: TextureFormat = TextureFormat::Rgba16Float;
 
 const VERTEX_ATTRIBUTES: [VertexAttribute; 4] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Unorm8x4,
@@ -42,7 +47,7 @@ pub const LIT_EFFECTS: &str = include_str!("shaders/shared/lit_effects.wgsl");
 /// What the transparent pass's two shaders share, after `EFFECTS`: the sun's shadow, the haze and the two targets.
 pub const SHEER: &str = include_str!("shaders/shared/sheer.wgsl");
 
-/// What every `Screen` shader shares, after `EFFECTS`: the covering triangle and `place_of`, a pixel's place in the world.
+/// What every `Recipe::screen` shader shares, after `EFFECTS`: the covering triangle and `place_of`, a pixel's place in the world.
 pub const SCREEN: &str = include_str!("shaders/shared/screen.wgsl");
 
 const LEFT: wgpu::BlendComponent = wgpu::BlendComponent {
@@ -55,8 +60,7 @@ const LEFT: wgpu::BlendComponent = wgpu::BlendComponent {
 pub const ADD: wgpu::BlendState = wgpu::BlendState {
     color: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
-        dst_factor: wgpu::BlendFactor::One,
-        operation: wgpu::BlendOperation::Add,
+        ..LEFT
     },
     alpha: LEFT,
 };
@@ -79,63 +83,63 @@ pub fn wgsl<'a>(label: &'a str, parts: &[&str]) -> ShaderModuleDescriptor<'a> {
     }
 }
 
-/// A render pipeline over the one vertex layout, or over none for a fullscreen triangle.
-pub struct Recipe<'a> {
-    pub label: &'a str,
-    pub shader: ShaderModuleDescriptor<'a>,
-    pub layouts: &'a [&'a BindGroupLayout],
-    pub mesh: bool,
-    pub cull: Option<Face>,
-    pub target: Option<TextureFormat>,
-    pub blend: Option<wgpu::BlendState>,
-    pub depth: Option<DepthStencilState>,
+/// What a shader reads at one binding of a group: a colour texture `Filtered` through a `Sampler` or by its `Texels`, a depth map through `Compare`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Uniform,
+    Storage,
+    Filtered,
+    Texels,
+    Depth,
+    DepthLayers,
+    Sampler,
+    Compare,
 }
 
-#[must_use]
-pub fn uniform(binding: u32, visibility: ShaderStages) -> BindGroupLayoutEntry {
-    entry(
-        binding,
-        visibility,
-        BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
+impl Binding {
+    fn ty(self) -> BindingType {
+        let buffer = |ty| BindingType::Buffer {
+            ty,
             has_dynamic_offset: false,
             min_binding_size: None,
-        },
-    )
-}
-
-#[must_use]
-pub fn texture(
-    binding: u32,
-    sample_type: TextureSampleType,
-    view_dimension: TextureViewDimension,
-) -> BindGroupLayoutEntry {
-    entry(
-        binding,
-        ShaderStages::FRAGMENT,
-        BindingType::Texture {
+        };
+        let texture = |sample_type, view_dimension| BindingType::Texture {
             sample_type,
             view_dimension,
             multisampled: false,
-        },
-    )
-}
-
-#[must_use]
-pub fn entry(binding: u32, visibility: ShaderStages, ty: BindingType) -> BindGroupLayoutEntry {
-    BindGroupLayoutEntry {
-        binding,
-        visibility,
-        ty,
-        count: None,
+        };
+        let float = |filterable| {
+            let sample_type = TextureSampleType::Float { filterable };
+            texture(sample_type, TextureViewDimension::D2)
+        };
+        match self {
+            Self::Uniform => buffer(BufferBindingType::Uniform),
+            Self::Storage => buffer(BufferBindingType::Storage { read_only: true }),
+            Self::Filtered => float(true),
+            Self::Texels => float(false),
+            Self::Depth => texture(TextureSampleType::Depth, TextureViewDimension::D2),
+            Self::DepthLayers => texture(TextureSampleType::Depth, TextureViewDimension::D2Array),
+            Self::Sampler => BindingType::Sampler(SamplerBindingType::Filtering),
+            Self::Compare => BindingType::Sampler(SamplerBindingType::Comparison),
+        }
     }
 }
 
+/// The layout of a bind group that reads `bindings`, counted from 0.
 #[must_use]
-pub fn layout(device: &Device, label: &str, entries: &[BindGroupLayoutEntry]) -> BindGroupLayout {
+pub fn layout(device: &Device, label: &str, bindings: &[Binding]) -> BindGroupLayout {
+    let entries: Vec<_> = (0..)
+        .zip(bindings)
+        .map(|(binding, reads)| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::VERTEX_FRAGMENT,
+            ty: reads.ty(),
+            count: None,
+        })
+        .collect();
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some(label),
-        entries,
+        entries: &entries,
     })
 }
 
@@ -160,15 +164,162 @@ pub fn group(
     })
 }
 
-/// A uniform buffer of one `vec4<f32>`, a module's settings written each frame.
+/// An empty buffer of `size` bytes.
 #[must_use]
-pub fn settings(device: &Device, label: &str) -> wgpu::Buffer {
+pub fn buffer(device: &Device, label: &str, size: u64, usage: BufferUsages) -> Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
-        size: 16,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        size,
+        usage,
         mapped_at_creation: false,
     })
+}
+
+/// A uniform buffer that holds one `T`, written each frame.
+#[must_use]
+pub fn uniform<T>(device: &Device, label: &str) -> Buffer {
+    let size = size_of::<T>().try_into().unwrap_or(0);
+    buffer(
+        device,
+        label,
+        size,
+        BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+    )
+}
+
+/// A buffer made with its `contents`.
+#[must_use]
+pub fn filled(device: &Device, label: &str, contents: &[u8], usage: BufferUsages) -> Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents,
+        usage,
+    })
+}
+
+/// A linear sampler, `address` telling it what lies past a texture's edge.
+#[must_use]
+pub fn sampler(device: &Device, address: AddressMode) -> Sampler {
+    device.create_sampler(&SamplerDescriptor {
+        address_mode_u: address,
+        address_mode_v: address,
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        ..SamplerDescriptor::default()
+    })
+}
+
+/// The comparison sampler every shadow map is read with.
+#[must_use]
+pub fn shadow_sampler(device: &Device) -> Sampler {
+    device.create_sampler(&SamplerDescriptor {
+        compare: Some(CompareFunction::LessEqual),
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        ..SamplerDescriptor::default()
+    })
+}
+
+/// A size in texels as one layer, each side at least 1.
+#[must_use]
+pub fn extent((width, height): (u32, u32)) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: width.max(1),
+        height: height.max(1),
+        depth_or_array_layers: 1,
+    }
+}
+
+/// An empty 2D texture that `write` fills and a shader reads.
+#[must_use]
+pub fn image(device: &Device, label: &str, format: TextureFormat, size: (u32, u32)) -> Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: extent(size),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+/// Replaces every texel of `texture` with `texels`, row by row from the top left with no padding.
+pub fn write(queue: &Queue, texture: &Texture, texels: &[u8]) {
+    let texel = texture.format().block_copy_size(None).unwrap_or(0);
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(texture.width() * texel),
+        rows_per_image: None,
+    };
+    queue.write_texture(texture.as_image_copy(), texels, layout, texture.size());
+}
+
+/// The view of a new 2D texture holding `texels`.
+#[must_use]
+pub fn upload_2d(
+    device: &Device,
+    queue: &Queue,
+    label: &str,
+    format: TextureFormat,
+    (texels, size): (&[u8], (u32, u32)),
+) -> TextureView {
+    let texture = image(device, label, format, size);
+    write(queue, &texture, texels);
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+pub(crate) fn failed(why: impl Display) -> GpuError {
+    GpuError::Readback(why.to_string())
+}
+
+/// Waits for the submitted work and reads a `MAP_READ` buffer back.
+pub fn readback<T: bytemuck::AnyBitPattern>(
+    device: &Device,
+    buffer: &Buffer,
+) -> Result<Vec<T>, GpuError> {
+    let (sent, mapped) = std::sync::mpsc::channel();
+    buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+        sent.send(result).ok();
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(failed)?;
+    mapped.recv().map_err(failed)?.map_err(failed)?;
+    let view = buffer.get_mapped_range(..).map_err(failed)?;
+    Ok(bytemuck::cast_slice::<u8, T>(&view).to_vec())
+}
+
+/// Reads a `COPY_SRC` texture of four bytes a texel back, row by row from the top left.
+pub fn read_texture(
+    device: &Device,
+    queue: &Queue,
+    texture: &Texture,
+) -> Result<Vec<u8>, GpuError> {
+    let size = texture.size();
+    let row = size.width * 4;
+    let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let bytes = u64::from(padded) * u64::from(size.height);
+    let usage = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
+    let copy = buffer(device, "readback", bytes, usage);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(padded),
+        rows_per_image: None,
+    };
+    let into = wgpu::TexelCopyBufferInfo {
+        buffer: &copy,
+        layout,
+    };
+    encoder.copy_texture_to_buffer(texture.as_image_copy(), into, size);
+    queue.submit([encoder.finish()]);
+    let [row, padded] = [row, padded].map(|n| usize::try_from(n).unwrap_or(0));
+    Ok(readback::<u8>(device, &copy)?
+        .chunks(padded)
+        .flat_map(|line| line.iter().take(row).copied())
+        .collect())
 }
 
 #[must_use]
@@ -182,69 +333,60 @@ pub fn depth(write: bool, compare: CompareFunction) -> DepthStencilState {
     }
 }
 
-/// One matrix a shadow pass draws through, and its bind group.
-pub struct Caster {
-    buffer: wgpu::Buffer,
-    bound: BindGroup,
+/// A render pipeline over the one vertex layout, or over none for a fullscreen triangle.
+#[derive(Clone)]
+pub struct Recipe<'a> {
+    pub label: &'static str,
+    pub shader: ShaderModuleDescriptor<'a>,
+    pub layouts: &'a [&'a BindGroupLayout],
+    pub mesh: bool,
+    pub cull: Option<wgpu::Face>,
+    pub target: Option<TextureFormat>,
+    pub blend: Option<BlendState>,
+    pub depth: Option<DepthStencilState>,
 }
 
-impl Caster {
+impl<'a> Recipe<'a> {
+    /// A triangle over the whole of a `target`, which it replaces: no layouts, blend or depth.
     #[must_use]
-    pub fn new(device: &Device, layout: &BindGroupLayout) -> Self {
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("caster"),
-            size: size_of::<Mat4>().try_into().unwrap_or(0),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bound = group(device, layout, &[buffer.as_entire_binding()]);
-        Self { buffer, bound }
-    }
-
-    /// Writes this frame's `matrix` and gives the bind group that reads it.
-    #[must_use]
-    pub fn set(&self, queue: &wgpu::Queue, matrix: &Mat4) -> &BindGroup {
-        queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(matrix));
-        &self.bound
-    }
-}
-
-/// The depth-only pipeline of every shadow map, and the layout of its `Caster`s.
-#[must_use]
-pub fn casting(device: &Device, label: &str) -> (BindGroupLayout, RenderPipeline) {
-    let matrix = layout(device, label, &[uniform(0, ShaderStages::VERTEX)]);
-    let made = pipeline(
-        device,
-        Recipe {
+    pub fn fullscreen(
+        label: &'static str,
+        shader: ShaderModuleDescriptor<'a>,
+        target: TextureFormat,
+    ) -> Self {
+        Self {
             label,
-            shader: wgsl(label, &[PLACE, include_str!("shaders/shadow.wgsl")]),
-            layouts: &[&matrix],
-            mesh: true,
+            shader,
+            layouts: &[],
+            mesh: false,
             cull: None,
-            target: None,
+            target: Some(target),
             blend: None,
-            depth: Some(DepthStencilState {
-                bias: wgpu::DepthBiasState {
-                    constant: 2,
-                    slope_scale: 2.0,
-                    clamp: 0.0,
-                },
-                ..depth(true, CompareFunction::Less)
-            }),
-        },
-    );
-    (matrix, made)
-}
+            depth: None,
+        }
+    }
 
-/// The comparison sampler every shadow map is read with.
-#[must_use]
-pub fn shadow_sampler(device: &Device) -> wgpu::Sampler {
-    device.create_sampler(&wgpu::SamplerDescriptor {
-        compare: Some(CompareFunction::LessEqual),
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        ..wgpu::SamplerDescriptor::default()
-    })
+    /// `fullscreen` from the fragment shader alone, after `EFFECTS` and `SCREEN`, for a pass with `Shared::Effects`.
+    #[must_use]
+    pub fn screen(label: &'static str, shader: &str, target: TextureFormat) -> Self {
+        Self::fullscreen(label, wgsl(label, &[EFFECTS, SCREEN, shader]), target)
+    }
+
+    /// The scene's draws, their back faces culled, tested against a depth.
+    #[must_use]
+    pub fn mesh(
+        label: &'static str,
+        shader: ShaderModuleDescriptor<'a>,
+        target: TextureFormat,
+        depth: DepthStencilState,
+    ) -> Self {
+        Self {
+            mesh: true,
+            cull: Some(wgpu::Face::Back),
+            depth: Some(depth),
+            ..Self::fullscreen(label, shader, target)
+        }
+    }
 }
 
 /// A render pipeline from `recipe`, its shader's entry points `vs_main` and `fs_main`.

@@ -6,7 +6,7 @@ const SRGB_KNEE: f32 = 0.003_130_8;
 
 #[kani::proof]
 fn rgba_linear_alpha_exact_and_channels_finite_non_negative() {
-    let colour = Rgba([kani::any(), kani::any(), kani::any(), kani::any()]);
+    let colour = Rgba(kani::any());
     let [r, g, b, a] = colour.linear();
     assert_eq!(a, f32::from(colour.0[3]) / 255.0);
     assert!((0.0..=1.0).contains(&a));
@@ -103,7 +103,10 @@ fn any_hit() -> Option<Placed> {
     let drawn: bool = kani::any();
     let widget: bool = kani::any();
     present.then(|| Placed {
-        node: NodeId { tree: 0, index: 0 },
+        node: NodeId {
+            ui: 0,
+            at: taffy::NodeId::new(0),
+        },
         rect: Rect::default(),
         look: drawn.then(Look::default),
         id: widget.then(|| WidgetId(kani::any::<u8>().into())),

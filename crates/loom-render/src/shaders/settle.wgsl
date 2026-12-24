@@ -1,10 +1,10 @@
-@group(2) @binding(0) var hdr: texture_2d<f32>;
-@group(2) @binding(1) var front: texture_2d<f32>;
-@group(2) @binding(2) var history: texture_2d<f32>;
-@group(2) @binding(3) var sky_history: texture_2d<f32>;
-@group(2) @binding(4) var front_history: texture_2d<f32>;
-@group(2) @binding(5) var depth: texture_depth_2d;
-@group(2) @binding(6) var linear: sampler;
+@group(0) @binding(0) var hdr: texture_2d<f32>;
+@group(0) @binding(1) var front: texture_2d<f32>;
+@group(0) @binding(2) var history: texture_2d<f32>;
+@group(0) @binding(3) var sky_history: texture_2d<f32>;
+@group(0) @binding(4) var front_history: texture_2d<f32>;
+@group(0) @binding(5) var depth: texture_depth_2d;
+@group(0) @binding(6) var linear: sampler;
 
 fn dimmed(c: vec4<f32>) -> f32 {
     return 1.0 / (1.0 + max(c.r, max(c.g, c.b)));
