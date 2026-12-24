@@ -1,6 +1,7 @@
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var exposure: texture_2d<f32>;
 @group(0) @binding(2) var lut: texture_2d<f32>;
+@group(0) @binding(3) var sheer: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -47,9 +48,12 @@ fn graded(c: vec3<f32>) -> vec3<f32> {
 
 fn mapped(at: vec2<i32>) -> vec3<f32> {
     let last = vec2<i32>(textureDimensions(hdr)) - 1;
-    let texel = textureLoad(hdr, clamp(at, vec2<i32>(0), last), 0);
+    let held = clamp(at, vec2<i32>(0), last);
+    let texel = textureLoad(hdr, held, 0);
+    let before = textureLoad(sheer, min(held, vec2<i32>(textureDimensions(sheer)) - 1), 0).rgb;
     let gain = exp2(textureLoad(exposure, vec2<i32>(0), 0).r);
-    return graded(mix(texel.rgb, aces(texel.rgb * gain), texel.a));
+    let sky = max(texel.rgb - before, vec3<f32>(0.0)) + aces(before * gain);
+    return graded(mix(sky, aces(texel.rgb * gain), texel.a));
 }
 
 fn luma(c: vec3<f32>) -> f32 {

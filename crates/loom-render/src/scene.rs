@@ -1,3 +1,4 @@
+use crate::effects::Effects;
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
 use crate::{MaterialId, MeshId};
 use glam::{Mat4, Vec3};
@@ -192,6 +193,7 @@ pub struct Scene {
     pub(crate) time: f32,
     pub(crate) draws: Vec<Draw>,
     pub(crate) point_lights: Vec<PointLight>,
+    pub(crate) effects: Effects,
 }
 
 impl Scene {
@@ -207,6 +209,7 @@ impl Scene {
             time: 0.0,
             draws: Vec::new(),
             point_lights: Vec::new(),
+            effects: Effects::default(),
         }
     }
 

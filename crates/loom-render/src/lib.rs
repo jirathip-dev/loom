@@ -5,6 +5,8 @@
 )]
 
 mod device;
+mod effects;
+mod emitter;
 mod gpu;
 #[cfg(kani)]
 mod kani_proofs;
@@ -19,6 +21,8 @@ mod sdf;
 mod stream;
 
 pub use device::*;
+pub use effects::*;
+pub use emitter::*;
 pub use glam::{Mat4, Vec2, Vec3};
 pub use gpu::*;
 pub use material::*;

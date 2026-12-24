@@ -1,14 +1,22 @@
+mod drawn;
+mod effects;
 mod frame;
+mod sheer;
 mod surface;
 mod targets;
 mod uniform;
 
+pub use drawn::Face;
+pub use effects::{EffectsUniform, Features, LAMP_AXES};
 pub use frame::{Attach, Frame, FrameTarget, Load, Module, Pass, Recorded};
 pub use targets::{Extent, Target, TargetSpec};
 pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SceneUniform};
 
 use crate::recipe::{entry, group, layout, texture, uniform};
-use crate::{GpuError, Material, MaterialId, MeshId, PbrSurface, TextureId, Vertex, Water};
+use crate::{
+    GpuError, Material, MaterialId, MeshId, PbrSurface, TextureId, Translucent, Vertex, Water,
+};
+use glam::Vec3;
 use surface::Window;
 use targets::{Table, extent};
 use wgpu::util::DeviceExt;
@@ -21,6 +29,7 @@ struct Mesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    reach: f32,
 }
 
 /// The caller's GPU: the wgpu device and queue, the uploaded meshes, textures and materials, and every target.
@@ -35,6 +44,8 @@ pub struct Device {
     scene_group: wgpu::BindGroup,
     sampler: wgpu::Sampler,
     flat: wgpu::TextureView,
+    white: wgpu::TextureView,
+    effects: effects::Shared,
     targets: Table,
     output: Target,
     meshes: Vec<Option<Mesh>>,
@@ -210,9 +221,12 @@ impl Device {
             min_filter: wgpu::FilterMode::Linear,
             ..wgpu::SamplerDescriptor::default()
         });
-        let mut targets = Table::default();
-        let output = targets.add(&device, size, output_spec(window.as_ref()));
+        let mut targets = Table::new(device.clone(), size);
+        let output = targets.add(output_spec(window.as_ref()));
+        let white = upload(&device, &queue, &[255; 4], (1, 1));
         Self {
+            effects: effects::Shared::new(&device, &white),
+            white,
             flat: upload(&device, &queue, &[128, 128, 255, 255], (1, 1)),
             wgpu: device,
             queue,
@@ -246,6 +260,11 @@ impl Device {
         &self.scene_layout
     }
 
+    /// The bind group of the effects uniform and the visibility mask, `recipe::EFFECTS` in WGSL.
+    pub fn effects_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.effects.layout
+    }
+
     /// The one material model's bind group layout.
     pub fn material_layout(&self) -> &wgpu::BindGroupLayout {
         &self.material_layout
@@ -253,7 +272,7 @@ impl Device {
 
     /// Makes a target; a screen-sized one is made again on each resize.
     pub fn target(&mut self, spec: TargetSpec) -> Target {
-        self.targets.add(&self.wgpu, self.size, spec)
+        self.targets.add(spec)
     }
 
     /// The frame's last image: the window's, or the one `pixels` reads.
@@ -273,7 +292,7 @@ impl Device {
     /// Resizes every screen-sized target, and the window's surface on a window.
     pub fn resize(&mut self, size: (u32, u32)) {
         self.size = size;
-        self.targets.resize(&self.wgpu, size);
+        self.targets.resize(size);
         if let Some((surface, config)) = &mut self.window {
             config.width = size.0.max(1);
             config.height = size.1.max(1);
@@ -294,6 +313,10 @@ impl Device {
             vertices: buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX),
             indices: buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
             count: indices.len().try_into().unwrap_or(u32::MAX),
+            reach: vertices
+                .iter()
+                .map(|corner| Vec3::from_array(corner.at).length())
+                .fold(0.0, f32::max),
         };
         self.meshes.push(Some(mesh));
         MeshId(self.meshes.len() - 1)
@@ -327,6 +350,12 @@ impl Device {
     pub fn water(&mut self, water: &Water) -> MaterialId {
         let values = water.uniform();
         self.bind_material("water", &values, None)
+    }
+
+    /// Registers a blended surface for `Scene::translucent`.
+    pub fn translucent(&mut self, surface: &Translucent) -> MaterialId {
+        let values = surface.uniform();
+        self.bind_material("translucent", &values, None)
     }
 
     fn bind_material(

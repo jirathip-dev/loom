@@ -1,7 +1,12 @@
+use super::drawn::{Drawn, Face};
+use super::effects::{EffectsUniform, Features};
+use super::sheer::{Run, Sheer};
 use super::targets::Target;
 use super::uniform::SceneUniform;
 use super::{Device, surface};
-use crate::{FrameStats, GpuError, Instance, Scene};
+use crate::scene::Draw;
+use crate::{Decal, FrameStats, GpuError, Instance, Particle, Scene, TextureId};
+use glam::Vec3;
 use std::ops::{Deref, DerefMut, Range};
 use std::time::Instant;
 use wgpu::util::DeviceExt;
@@ -20,11 +25,12 @@ pub struct Recorded {
     pub draws: u32,
 }
 
-/// What a pass does with a target's contents when it starts.
+/// What a pass does with a target's contents when it starts; `Read` keeps a depth and never writes it, so the pass may sample it too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Load {
     Clear,
     Keep,
+    Read,
 }
 
 /// A target a pass draws into, one layer of it or all, cleared or kept.
@@ -54,20 +60,20 @@ impl Attach {
     }
 
     #[must_use]
+    pub fn read(target: Target) -> Self {
+        Self {
+            load: Load::Read,
+            ..Self::clear(target)
+        }
+    }
+
+    #[must_use]
     pub fn layer(self, layer: u32) -> Self {
         Self {
             layer: Some(layer),
             ..self
         }
     }
-}
-
-struct Drawn {
-    vertices: wgpu::Buffer,
-    indices: wgpu::Buffer,
-    count: u32,
-    material: wgpu::BindGroup,
-    instances: Range<u32>,
 }
 
 /// One frame of one device: a single encoder the modules record into, submitted once.
@@ -78,6 +84,11 @@ pub struct Frame<'d> {
     scene: SceneUniform,
     draws: Vec<Drawn>,
     instances: wgpu::Buffer,
+    placed: Vec<Instance>,
+    features: Features,
+    effects: EffectsUniform,
+    decals: Vec<Decal>,
+    sheer: Sheer,
     shown: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
     encoder: wgpu::CommandEncoder,
     log: Vec<Recorded>,
@@ -96,6 +107,9 @@ pub struct Pass<'f> {
     scene: &'f wgpu::BindGroup,
     draws: &'f [Drawn],
     instances: &'f wgpu::Buffer,
+    placed: &'f [Instance],
+    effects: &'f wgpu::BindGroup,
+    sheer: &'f Sheer,
     log: &'f mut Vec<Recorded>,
 }
 
@@ -103,41 +117,48 @@ fn ms(range: Range<Instant>) -> f32 {
     range.end.duration_since(range.start).as_secs_f32() * 1000.0
 }
 
+fn coloured(view: &wgpu::TextureView, load: Load) -> wgpu::RenderPassColorAttachment<'_> {
+    wgpu::RenderPassColorAttachment {
+        view,
+        depth_slice: None,
+        resolve_target: None,
+        ops: wgpu::Operations {
+            load: match load {
+                Load::Clear => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                Load::Keep | Load::Read => wgpu::LoadOp::Load,
+            },
+            store: wgpu::StoreOp::Store,
+        },
+    }
+}
+
 impl Device {
     /// Opens a frame of `scene`, or none while the window's surface is lost or covered.
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
         let start = Instant::now();
-        let mut instances: Vec<Instance> = Vec::new();
-        let mut draws = Vec::new();
-        for draw in &scene.draws {
-            let mesh = self
-                .meshes
-                .get(draw.mesh.0)
-                .and_then(Option::as_ref)
-                .ok_or(GpuError::FreedMesh(draw.mesh))?;
-            let material = self
-                .materials
-                .get(draw.material.0)
-                .ok_or(GpuError::UnknownMaterial(draw.material))?;
-            let first = u32::try_from(instances.len()).unwrap_or(u32::MAX);
-            instances.extend_from_slice(&draw.instances);
-            let last = u32::try_from(instances.len()).unwrap_or(u32::MAX);
-            draws.push(Drawn {
-                vertices: mesh.vertices.clone(),
-                indices: mesh.indices.clone(),
-                count: mesh.count,
-                material: material.clone(),
-                instances: first..last,
-            });
-        }
+        let mut placed: Vec<Instance> = Vec::new();
+        let draws = self.drawn(&scene.draws, &mut placed)?;
+        let clear = self.drawn(&scene.effects.translucent, &mut placed)?;
         let uniform = SceneUniform::new(scene);
         self.queue
             .write_buffer(&self.scene, 0, bytemuck::bytes_of(&uniform));
+        let [x, y, z, _] = uniform.eye;
+        let single = clear.iter().flat_map(|draw| {
+            draw.instances.clone().map(|one| Drawn {
+                instances: one..one + 1,
+                ..draw.clone()
+            })
+        });
+        let sheer = Sheer::new(scene, single.collect(), &placed, Vec3::new(x, y, z));
+        let effects = EffectsUniform::new(scene, &uniform);
+        let features = effects.features(!sheer.runs.is_empty());
+        let mask = scene.effects.visibility.as_ref();
+        self.effects.write(&self.wgpu, &self.queue, &effects, mask);
         let instances = self
             .wgpu
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("instances"),
-                contents: bytemuck::cast_slice(&instances),
+                contents: bytemuck::cast_slice(&placed),
                 usage: wgpu::BufferUsages::VERTEX,
             });
         let shown = surface::acquire(self.window.as_ref(), &self.wgpu)?;
@@ -159,10 +180,42 @@ impl Device {
             scene: uniform,
             draws,
             instances,
+            placed,
+            features,
+            effects,
+            decals: scene.effects.decals.clone(),
+            sheer,
             shown,
             encoder,
             log: Vec::new(),
         }))
+    }
+
+    fn drawn(&self, scene: &[Draw], placed: &mut Vec<Instance>) -> Result<Vec<Drawn>, GpuError> {
+        let mut draws = Vec::new();
+        for draw in scene {
+            let mesh = self
+                .meshes
+                .get(draw.mesh.0)
+                .and_then(Option::as_ref)
+                .ok_or(GpuError::FreedMesh(draw.mesh))?;
+            let material = self
+                .materials
+                .get(draw.material.0)
+                .ok_or(GpuError::UnknownMaterial(draw.material))?;
+            let first = u32::try_from(placed.len()).unwrap_or(u32::MAX);
+            placed.extend_from_slice(&draw.instances);
+            let last = u32::try_from(placed.len()).unwrap_or(u32::MAX);
+            draws.push(Drawn {
+                vertices: mesh.vertices.clone(),
+                indices: mesh.indices.clone(),
+                count: mesh.count,
+                reach: mesh.reach,
+                material: material.clone(),
+                instances: first..last,
+            });
+        }
+        Ok(draws)
     }
 }
 
@@ -180,6 +233,37 @@ impl Frame<'_> {
     #[must_use]
     pub fn scene(&self) -> &SceneUniform {
         &self.scene
+    }
+
+    /// The effects uniform: every value zero that the scene did not set.
+    #[must_use]
+    pub fn effects(&self) -> &EffectsUniform {
+        &self.effects
+    }
+
+    /// Which effects this frame's scene uses.
+    #[must_use]
+    pub fn features(&self) -> Features {
+        self.features
+    }
+
+    #[must_use]
+    pub fn decals(&self) -> &[Decal] {
+        &self.decals
+    }
+
+    /// The frame's particles, farthest first.
+    #[must_use]
+    pub fn particles(&self) -> &[Particle] {
+        &self.sheer.particles
+    }
+
+    /// An uploaded texture's view, white for none.
+    #[must_use]
+    pub fn texture(&self, texture: Option<TextureId>) -> &wgpu::TextureView {
+        texture
+            .and_then(|id| self.device.textures.get(id.0))
+            .unwrap_or(&self.device.white)
     }
 
     /// The view of `target` this frame: the window's image for the output on a window.
@@ -211,45 +295,44 @@ impl Frame<'_> {
         colour: Option<Attach>,
         depth: Option<Attach>,
     ) -> Pass<'_> {
+        self.pass_into(label, colour.as_slice(), depth)
+    }
+
+    /// `pass` into several colour targets at once; the log names the first.
+    pub fn pass_into(
+        &mut self,
+        label: &'static str,
+        colours: &[Attach],
+        depth: Option<Attach>,
+    ) -> Pass<'_> {
         let label_of = |attach: Option<Attach>| {
             attach.map(|attach| self.device.targets.spec(attach.target).label)
         };
         self.log.push(Recorded {
             pass: label,
-            colour: label_of(colour),
+            colour: label_of(colours.first().copied()),
             depth: label_of(depth),
             draws: 0,
         });
-        let colour = colour.map(|attach| (self.attached(attach), attach.load));
+        let colours: Vec<_> = colours
+            .iter()
+            .map(|&attach| (self.attached(attach), attach.load))
+            .collect();
         let depth = depth.map(|attach| (self.attached(attach), attach.load));
-        let colour = colour
-            .as_ref()
-            .map(|(view, load)| wgpu::RenderPassColorAttachment {
-                view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: match load {
-                        Load::Clear => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        Load::Keep => wgpu::LoadOp::Load,
-                    },
-                    store: wgpu::StoreOp::Store,
-                },
-            });
+        let colours: Vec<_> = colours
+            .iter()
+            .map(|(view, load)| Some(coloured(view, *load)))
+            .collect();
         let pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(label),
-            color_attachments: if colour.is_some() {
-                std::slice::from_ref(&colour)
-            } else {
-                &[]
-            },
+            color_attachments: &colours,
             depth_stencil_attachment: depth.as_ref().map(|(view, load)| {
                 wgpu::RenderPassDepthStencilAttachment {
                     view,
-                    depth_ops: Some(wgpu::Operations {
+                    depth_ops: (*load != Load::Read).then_some(wgpu::Operations {
                         load: match load {
                             Load::Clear => wgpu::LoadOp::Clear(1.0),
-                            Load::Keep => wgpu::LoadOp::Load,
+                            Load::Keep | Load::Read => wgpu::LoadOp::Load,
                         },
                         store: wgpu::StoreOp::Store,
                     }),
@@ -265,6 +348,9 @@ impl Frame<'_> {
             scene: &self.device.scene_group,
             draws: &self.draws,
             instances: &self.instances,
+            placed: &self.placed,
+            effects: &self.device.effects.group,
+            sheer: &self.sheer,
             log: &mut self.log,
         }
     }
@@ -320,6 +406,64 @@ impl Pass<'_> {
         self.inner.set_bind_group(slot, self.scene, &[]);
     }
 
+    /// Binds the effects uniform and the visibility mask at `slot`.
+    pub fn bind_effects(&mut self, slot: u32) {
+        self.inner.set_bind_group(slot, self.effects, &[]);
+    }
+
+    fn put(&mut self, draw: &Drawn, instances: Range<u32>, material_slot: Option<u32>) {
+        if let Some(slot) = material_slot {
+            self.inner.set_bind_group(slot, &draw.material, &[]);
+        }
+        self.inner.set_vertex_buffer(0, draw.vertices.slice(..));
+        self.inner
+            .set_index_buffer(draw.indices.slice(..), wgpu::IndexFormat::Uint32);
+        self.inner.draw_indexed(0..draw.count, 0, instances);
+    }
+
+    /// Draws the scene's instances that `face` may see.
+    pub fn draw_seen(&mut self, face: Face) {
+        if self.instances.size() == 0 {
+            return;
+        }
+        self.inner.set_vertex_buffer(1, self.instances.slice(..));
+        for draw in self.draws {
+            let runs = draw.seen(self.placed, face);
+            self.count(runs.len());
+            for run in runs {
+                self.put(draw, run, None);
+            }
+        }
+    }
+
+    /// Draws the translucent meshes and the particles farthest first, each kind through its own pipeline and group 1.
+    pub fn draw_sheer(
+        &mut self,
+        mesh: &wgpu::RenderPipeline,
+        particle: &wgpu::RenderPipeline,
+        particles: &wgpu::BindGroup,
+    ) {
+        let sheer = self.sheer;
+        for run in &sheer.runs {
+            match run {
+                Run::Particles(range) => {
+                    self.inner.set_pipeline(particle);
+                    self.inner.set_bind_group(1, particles, &[]);
+                    self.draw(0..6, range.clone());
+                }
+                Run::Mesh(index) => {
+                    let Some(draw) = sheer.meshes.get(*index) else {
+                        continue;
+                    };
+                    self.inner.set_pipeline(mesh);
+                    self.inner.set_vertex_buffer(1, self.instances.slice(..));
+                    self.put(draw, draw.instances.clone(), Some(1));
+                    self.count(1);
+                }
+            }
+        }
+    }
+
     /// Draws every draw of the scene, binding each one's material at `material_slot` when given.
     pub fn draw_scene(&mut self, material_slot: Option<u32>) {
         if self.instances.size() == 0 {
@@ -327,14 +471,7 @@ impl Pass<'_> {
         }
         self.inner.set_vertex_buffer(1, self.instances.slice(..));
         for draw in self.draws {
-            if let Some(slot) = material_slot {
-                self.inner.set_bind_group(slot, &draw.material, &[]);
-            }
-            self.inner.set_vertex_buffer(0, draw.vertices.slice(..));
-            self.inner
-                .set_index_buffer(draw.indices.slice(..), wgpu::IndexFormat::Uint32);
-            self.inner
-                .draw_indexed(0..draw.count, 0, draw.instances.clone());
+            self.put(draw, draw.instances.clone(), material_slot);
         }
         self.count(self.draws.len());
     }

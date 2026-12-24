@@ -193,7 +193,7 @@ fn local_lights(
         let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - v_h, 5.0);
         let spec = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
         let diff = base * (1.0 - metallic) / PI * (vec3<f32>(1.0) - fresnel);
-        sum += (diff + spec) * frame.point_col[i].rgb * (n_l * atten);
+        sum += (diff + spec) * frame.point_col[i].rgb * (n_l * atten) * lamp_shade(i, world, n);
     }
     return sum;
 }
@@ -263,7 +263,7 @@ fn water_surface(o: Out) -> vec4<f32> {
 
     let shallow_factor = clamp(o.colour.a, 0.0, 1.0);
     let bed_tint = mix(vec3<f32>(1.0), vec3<f32>(1.16, 1.08, 0.86), shallow_factor * shallow_factor);
-    let body = mix(surface.water_deep.rgb, surface.colour_roughness.rgb, pow(shallow_factor, 0.72)) * bed_tint;
+    let body = painted(mix(surface.water_deep.rgb, surface.colour_roughness.rgb, pow(shallow_factor, 0.72)) * bed_tint, o.clip.xy);
     let clarity = surface.rim.w;
     let c1 = sp1 * 1.1 + wave_phase(u, speed * 1.485);
     let c2 = sp2 * 1.2 - wave_phase(u, speed * 2.22);
@@ -298,7 +298,7 @@ fn water_surface(o: Out) -> vec4<f32> {
     var col = mix(diffuse, sky_refl, fresnel * 0.62) + frame.light.rgb * (spec + glint) + local_water;
     let foam_lit = surface.water_foam.rgb * (frame.ambient.rgb * 0.88 + frame.light.rgb * (0.35 + 0.65 * shade) / PI);
     col = mix(col, foam_lit, foam_mix);
-    return vec4<f32>(apply_atmosphere(col, o.world), 1.0);
+    return vec4<f32>(veiled(apply_atmosphere(col, o.world), o.world), 1.0);
 }
 
 struct Fleece {
@@ -375,7 +375,7 @@ fn pbr_surface(o: Out) -> vec4<f32> {
     let v_h = clamp(dot(v, h), 0.0, 1.0);
 
     let metallic = clamp(surface.water_deep.w, 0.0, 1.0);
-    let base = surface.colour_roughness.rgb * o.colour.rgb * detail_shade;
+    let base = painted(surface.colour_roughness.rgb * o.colour.rgb * detail_shade, o.clip.xy);
     let f0 = mix(vec3<f32>(0.04), base, metallic);
     let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.004);
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - v_h, 5.0);
@@ -395,7 +395,7 @@ fn pbr_surface(o: Out) -> vec4<f32> {
     let env_spec = mix(vec3<f32>(0.0), base * ambient * 0.9, metallic);
     let emissive = surface.water_deep.rgb * o.colour.rgb;
     let colour = direct + local + (ambient * base * (1.0 - metallic * 0.65) + env_spec) * ao + emissive;
-    return vec4<f32>(apply_atmosphere(colour, o.world), 1.0);
+    return vec4<f32>(veiled(apply_atmosphere(colour, o.world), o.world), 1.0);
 }
 
 fn plain(o: Out) -> vec4<f32> {
@@ -408,7 +408,7 @@ fn plain(o: Out) -> vec4<f32> {
     let n_v = max(dot(n, v), 1e-4);
     let n_h = max(dot(n, h), 0.0);
     let v_h = max(dot(v, h), 0.0);
-    let base = surface.colour_roughness.rgb * o.colour.rgb * texel.a;
+    let base = painted(surface.colour_roughness.rgb * o.colour.rgb * texel.a, o.clip.xy);
     let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.002);
     let fresnel = 0.04 + 0.96 * pow(1.0 - v_h, 5.0);
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
@@ -421,7 +421,7 @@ fn plain(o: Out) -> vec4<f32> {
     if frame.light.w > 0.5 {
         colour += local_lights(o.world, n, v, base, vec3<f32>(0.04), alpha, 0.0);
     }
-    return vec4<f32>(apply_atmosphere(colour, o.world), 1.0);
+    return vec4<f32>(veiled(apply_atmosphere(colour, o.world), o.world), 1.0);
 }
 
 fn stylised(o: Out) -> vec4<f32> {
@@ -440,7 +440,7 @@ fn stylised(o: Out) -> vec4<f32> {
     let n_v = max(dot(n, v), 1e-4);
     let n_h = max(dot(n, h), 0.0);
     let v_h = max(dot(v, h), 0.0);
-    let base = surface.colour_roughness.rgb * o.colour.rgb * fibre_shade;
+    let base = painted(surface.colour_roughness.rgb * o.colour.rgb * fibre_shade, o.clip.xy);
     let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.002);
     let fresnel = 0.04 + 0.96 * pow(1.0 - v_h, 5.0);
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
@@ -466,7 +466,7 @@ fn stylised(o: Out) -> vec4<f32> {
     if on(RIM) {
         colour += mix(base, surface.rim.rgb, 0.5) * rim(dot(n, v)) * surface.rim.w * ambient * ao;
     }
-    return vec4<f32>(apply_atmosphere(colour, o.world), 1.0);
+    return vec4<f32>(veiled(apply_atmosphere(colour, o.world), o.world), 1.0);
 }
 
 @fragment

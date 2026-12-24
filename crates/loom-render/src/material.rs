@@ -84,6 +84,32 @@ pub struct PbrSurface {
     pub hemisphere: Option<Hemisphere>,
 }
 
+/// A blended surface: glass, a ghost, a ward. Drawn only by `Scene::translucent`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Translucent {
+    /// Colour and opacity, multiplied by the vertex's and the instance's.
+    pub colour: [f32; 4],
+    /// Light of its own, added whatever the opacity.
+    pub glow: [f32; 3],
+    /// Opacity added where the surface turns from the eye, 0 to 1; the glow gathers there too.
+    pub edge: f32,
+}
+
+impl Translucent {
+    pub(crate) fn uniform(&self) -> [u32; 32] {
+        let [r, g, b, a] = self.colour.map(finite_unit);
+        let [gr, gg, gb] = self.glow.map(finite_non_neg);
+        let mut head = [0.0; 20];
+        for (slot, value) in head
+            .iter_mut()
+            .zip([r, g, b, a, gr, gg, gb, finite_unit(self.edge)])
+        {
+            *slot = value;
+        }
+        pack_surface(&head, 0, &[0.0; 8])
+    }
+}
+
 impl Material {
     pub(crate) fn uniform(&self) -> [u32; 32] {
         let Stylised {

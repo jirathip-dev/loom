@@ -1,5 +1,5 @@
 use loom_render::SceneUniform;
-use loom_render::recipe::{PLACE, STYLE};
+use loom_render::recipe::{EFFECTS, LIT_PLAIN, MEASURE, PLACE, SHEER, STYLE};
 use std::path::Path;
 use wgpu::naga;
 
@@ -12,7 +12,16 @@ fn every_shader_validates_without_a_gpu() {
         if path.extension().is_none_or(|ext| ext != "wgsl") {
             continue;
         }
-        let source = [PLACE, STYLE, &std::fs::read_to_string(&path).unwrap()].join("\n");
+        let own = std::fs::read_to_string(&path).unwrap();
+        let shared: &[&str] = match path.file_stem().and_then(|stem| stem.to_str()) {
+            Some("lit") => &[LIT_PLAIN],
+            Some("exposure") => &[MEASURE],
+            Some("exposure_seen") => &[EFFECTS, MEASURE],
+            Some("prepass_cut") => &[EFFECTS],
+            Some("particles" | "translucent") => &[EFFECTS, SHEER],
+            _ => &[],
+        };
+        let source = [&[PLACE, STYLE], shared, &[&own]].concat().join("\n");
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{}: {}", path.display(), e.emit_to_string(&source)));
         naga::valid::Validator::new(
@@ -25,8 +34,8 @@ fn every_shader_validates_without_a_gpu() {
     }
     assert_eq!(
         checked.len(),
-        11,
-        "ao, bloom's three, exposure, grade, lit, prepass, shadow, sky and tone: {checked:?}"
+        16,
+        "ao, bloom's three, decals, exposure's two, grade, lit, particles, prepass's two, shadow, sky, tone and translucent: {checked:?}"
     );
 }
 
@@ -77,5 +86,8 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
         );
         frame_shaders += 1;
     }
-    assert_eq!(frame_shaders, 4, "lit, sky, ao and prepass declare Frame");
+    assert_eq!(
+        frame_shaders, 9,
+        "lit, sky, ao, prepass's two, exposure_seen, decals, particles and translucent declare Frame"
+    );
 }

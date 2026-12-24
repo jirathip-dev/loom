@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 /// A texture in one device's table, drawn into by one module and read by others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Target(usize);
@@ -24,12 +26,13 @@ pub enum Extent {
 
 struct Entry {
     spec: TargetSpec,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
+    made: OnceLock<(wgpu::Texture, wgpu::TextureView)>,
 }
 
-#[derive(Default)]
+/// The targets, each made on its first use, so one no pass touches takes no memory.
 pub struct Table {
+    device: wgpu::Device,
+    size: (u32, u32),
     entries: Vec<Entry>,
 }
 
@@ -41,7 +44,11 @@ pub fn extent((width, height): (u32, u32)) -> wgpu::Extent3d {
     }
 }
 
-fn make(device: &wgpu::Device, size: (u32, u32), spec: TargetSpec) -> Entry {
+fn make(
+    device: &wgpu::Device,
+    size: (u32, u32),
+    spec: TargetSpec,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let size = match spec.extent {
         Extent::Screen => extent(size),
         Extent::Halved(times) => extent((
@@ -70,23 +77,31 @@ fn make(device: &wgpu::Device, size: (u32, u32), spec: TargetSpec) -> Entry {
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    Entry {
-        spec,
-        texture,
-        view,
-    }
+    (texture, view)
 }
 
 impl Table {
-    pub fn add(&mut self, device: &wgpu::Device, size: (u32, u32), spec: TargetSpec) -> Target {
-        self.entries.push(make(device, size, spec));
+    pub fn new(device: wgpu::Device, size: (u32, u32)) -> Self {
+        Self {
+            device,
+            size,
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn add(&mut self, spec: TargetSpec) -> Target {
+        self.entries.push(Entry {
+            spec,
+            made: OnceLock::new(),
+        });
         Target(self.entries.len() - 1)
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+    pub fn resize(&mut self, size: (u32, u32)) {
+        self.size = size;
         for entry in &mut self.entries {
             if !matches!(entry.spec.extent, Extent::Fixed { .. }) {
-                *entry = make(device, size, entry.spec);
+                entry.made = OnceLock::new();
             }
         }
     }
@@ -99,16 +114,23 @@ impl Table {
         &self.entries[target.0]
     }
 
+    fn made(&self, target: Target) -> &(wgpu::Texture, wgpu::TextureView) {
+        let entry = self.entry(target);
+        entry
+            .made
+            .get_or_init(|| make(&self.device, self.size, entry.spec))
+    }
+
     pub fn spec(&self, target: Target) -> TargetSpec {
         self.entry(target).spec
     }
 
     pub fn texture(&self, target: Target) -> &wgpu::Texture {
-        &self.entry(target).texture
+        &self.made(target).0
     }
 
     pub fn view(&self, target: Target) -> &wgpu::TextureView {
-        &self.entry(target).view
+        &self.made(target).1
     }
 
     pub fn layer(&self, target: Target, layer: u32) -> wgpu::TextureView {

@@ -1,17 +1,21 @@
 use crate::{
-    Ao, Bloom, Device, Exposure, Frame, FrameStats, GpuError, Grade, Lit, Material, MaterialId,
-    MeshId, Module, PbrSurface, Prepass, Scene, Shadow, Sky, TextureId, Tone, Vertex, Water,
+    Ao, Bloom, Decals, Device, Exposure, Frame, FrameStats, GpuError, Grade, Lamps, Lit, Material,
+    MaterialId, MeshId, Module, PbrSurface, Prepass, Scene, Shadow, Sky, TextureId, Tone,
+    Translucent, Transparent, Vertex, Water,
 };
 
 const LUT_SIZE: u32 = 16;
 
-/// The default list: shadow, prepass, ao, lit, sky, bloom, exposure, grade and tone, each fed the targets of the ones before.
+/// The default list in its order, each module fed the targets of the ones before; lamps, decals and transparent record nothing for a scene that has none.
 pub struct DefaultModules {
     pub shadow: Shadow,
+    pub lamps: Lamps,
     pub prepass: Prepass,
+    pub decals: Decals,
     pub ao: Ao,
     pub lit: Lit,
     pub sky: Sky,
+    pub transparent: Transparent,
     pub bloom: Bloom,
     pub exposure: Exposure,
     pub grade: Grade,
@@ -21,21 +25,32 @@ pub struct DefaultModules {
 impl DefaultModules {
     pub fn new(device: &mut Device) -> Self {
         let shadow = Shadow::new(device);
-        let prepass = Prepass::new(device);
+        let lamps = Lamps::new(device);
+        let prepass = Prepass::new(device).with_effects(device);
+        let decals = Decals::new(device, prepass.depth, prepass.normal);
         let ao = Ao::new(device, prepass.depth, prepass.normal);
-        let lit = Lit::new(device, prepass.depth, shadow.map, ao.occlusion);
+        let lit = Lit::new(device, prepass.depth, shadow.map, ao.occlusion).with_effects(
+            device,
+            decals.paint,
+            lamps.map,
+        );
         let sky = Sky::new(device, lit.hdr, prepass.depth);
+        let transparent = Transparent::new(device, lit.hdr, prepass.depth, shadow.map);
         let bloom = Bloom::new(device, lit.hdr);
-        let exposure = Exposure::new(device, lit.hdr);
+        let exposure = Exposure::new(device, lit.hdr).with_effects(device, prepass.depth);
         let grade = Grade::new(device, LUT_SIZE, |colour| colour);
         let output = device.output();
-        let tone = Tone::new(device, lit.hdr, output, Some(exposure.ev), Some(grade.lut));
+        let tone = Tone::new(device, lit.hdr, output, Some(exposure.ev), Some(grade.lut))
+            .with_effects(transparent.light);
         Self {
             shadow,
+            lamps,
             prepass,
+            decals,
             ao,
             lit,
             sky,
+            transparent,
             bloom,
             exposure,
             grade,
@@ -47,10 +62,13 @@ impl DefaultModules {
 impl Module for DefaultModules {
     fn record(&mut self, frame: &mut Frame<'_>) {
         self.shadow.record(frame);
+        self.lamps.record(frame);
         self.prepass.record(frame);
+        self.decals.record(frame);
         self.ao.record(frame);
         self.lit.record(frame);
         self.sky.record(frame);
+        self.transparent.record(frame);
         self.bloom.record(frame);
         self.exposure.record(frame);
         self.grade.record(frame);
@@ -124,6 +142,10 @@ impl Gpu {
 
     pub fn water(&mut self, water: &Water) -> MaterialId {
         self.device.water(water)
+    }
+
+    pub fn translucent(&mut self, surface: &Translucent) -> MaterialId {
+        self.device.translucent(surface)
     }
 
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError> {

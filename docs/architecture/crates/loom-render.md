@@ -1,7 +1,7 @@
 # loom-render
 
-The GPU through `wgpu`, game-blind, offscreen or on a window: shadow cascades, a prepass, ambient occlusion, the
-lit pass, the sky, tone mapping with FXAA, each a module a caller can reorder or add to. It knows meshes,
+The GPU through `wgpu`, game-blind, offscreen or on a window: shadow cascades, point light shadows, a prepass,
+decals, ambient occlusion, the lit pass, the sky, transparent effects, tone mapping with FXAA, each a module a caller can reorder or add to. It knows meshes,
 materials, a sun, an eye and a list of draws; it knows no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
 `../crate-rules.md`), and is expected to need none.
 
@@ -38,6 +38,8 @@ impl Device {
     pub fn material(&mut self, material: &Material) -> MaterialId;
     pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId;
     pub fn water(&mut self, water: &Water) -> MaterialId;
+    pub fn translucent(&mut self, surface: &Translucent) -> MaterialId;
+    pub fn effects_layout(&self) -> &wgpu::BindGroupLayout;
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError>;
     pub fn recorded(&self) -> &[Recorded];
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError>;
@@ -47,9 +49,15 @@ impl Frame<'_> {
     pub fn wgpu(&self) -> &wgpu::Device;
     pub fn queue(&self) -> &wgpu::Queue;
     pub fn scene(&self) -> &SceneUniform;
+    pub fn features(&self) -> Features;
+    pub fn effects(&self) -> &EffectsUniform;
+    pub fn decals(&self) -> &[Decal];
+    pub fn particles(&self) -> &[Particle];
+    pub fn texture(&self, texture: Option<TextureId>) -> &wgpu::TextureView;
     pub fn view(&self, target: Target) -> &wgpu::TextureView;
     pub fn layer(&self, target: Target, layer: u32) -> wgpu::TextureView;
     pub fn pass(&mut self, label: &'static str, colour: Option<Attach>, depth: Option<Attach>) -> Pass<'_>;
+    pub fn pass_into(&mut self, label: &'static str, colours: &[Attach], depth: Option<Attach>) -> Pass<'_>;
     pub fn submit(self) -> Result<FrameStats, GpuError>;
 }
 
@@ -96,6 +104,7 @@ impl Scene {
     pub fn with_shadow_range(self, reach: f32) -> Self;
     pub fn point_light(&mut self, light: PointLight);
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);
+    // and the effects below: emitter, translucent, decal, cutaway, visibility, lamp_shadows
 }
 pub struct Light { pub towards: Vec3, pub colour: [f32; 3] }
 pub struct PointLight { pub position: Vec3, pub colour: [f32; 3], pub radius: f32 }
@@ -137,8 +146,8 @@ test shape's.
 Each pass is a module: one Rust file in `src/modules/` and one WGSL file. A module is made once by its own
 `new(&mut Device, …)` on the caller's device; it makes the targets it writes, shows them as `pub` fields, and
 takes the `Target`s it reads. A frame is opened by `device.frame(&scene)`, holds one encoder, and is submitted
-once by the caller; each module's `record` adds its passes to it. The device owns every target, and `resize`
-makes the screen-sized ones again; a module asks the frame for a target's view while it records, so it never
+once by the caller; each module's `record` adds its passes to it. The device owns every target, makes it on its
+first use, and makes the screen-sized ones again after a `resize`; a module asks the frame for a target's view while it records, so it never
 holds a dead texture. `recipe` holds the pipeline and bind group helpers a module builds with, and `wgpu` is
 re-exported so a game's own module builds against our version. A module names no other module: they meet only
 through the targets handed to `new` (`.drover/arch.toml`).
@@ -153,18 +162,73 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | Module | Reads | Makes | Records |
 |---|---|---|---|
 | `Shadow` | | `map`: depth, 2048 x 2048, 3 layers | `shadow` three times, one a cascade, the scene's draws |
-| `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws |
+| `Lamps` | | `map`: depth, 512 x 512, 6 layers a light | `lamps` six times a shadowed point light, the instances that face of its cube may see; nothing without `lamp_shadows` |
+| `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws; with a cutaway and `with_effects`, through a shader that dithers |
+| `Decals` | depth, normal | `paint` | `decals`, one draw a run of decals that share a texture; nothing without a decal |
 | `Ao` | depth, normal | `occlusion` | `ao`, one draw |
 | `Lit` | depth, the shadow map, occlusion | `hdr` | `lit`, the scene's draws: the material model with sheen, fibre and normal map |
 | `Sky` | hdr, depth | | `sky`, one draw where the depth is clear |
+| `Transparent` | hdr, depth, the shadow map | `light`: what the pass adds, without what is behind it | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
 | `Bloom` | hdr | its own five targets, the screen halved 1 to 5 times | `bloom` ten times: the threshold, four downsamples, four upsamples, then the glow added into hdr by `intensity` |
-| `Exposure` | hdr | `ev`: 1 x 1, the exposure in stops | `exposure`, one draw: the log mean luminance of the lit pixels sets `key / mean`, clamped to `min` and `max`, moving `adapt` of the way each frame (the first frame at once) |
+| `Exposure` | hdr, depth with a mask | `ev`: 1 x 1, the exposure in stops | `exposure`, one draw: the log mean luminance of the lit pixels sets `key / mean`, clamped to `min` and `max`, moving `adapt` of the way each frame (the first frame at once) |
 | `Grade` | | `lut`: the table's offset from identity | `grade`, one draw: the caller's lookup table (`Grade::new`, `mood`) by `strength` |
-| `Tone` | hdr, the output, `ev` and `lut` when given | | `tone`, one draw: exposure, tone mapping, the grade in sRGB, FXAA |
+| `Tone` | hdr, the output, `ev`, `lut` and the transparent `light` when given | | `tone`, one draw: exposure, tone mapping, the grade in sRGB, FXAA |
 
 A list may leave bloom, exposure or grade out: bloom adds into hdr in place, and a `Tone` given no `ev` or no
 `lut` reads a zero target, which is no exposure change and no grade. The sky's pixels (hdr alpha 0) are not
-measured, exposed or tone mapped; bloom and the grade reach them. Exposure adapts per frame, not per second.
+measured, exposed or tone mapped; bloom and the grade reach them. What the transparent pass draws before the sky is
+exposed and tone mapped as it is before a surface, and the sky behind it is not. Exposure adapts per frame, not per
+second.
+
+## Effects
+
+Every effect is off until the scene of the frame asks for it. A scene that asks for none records the default list
+above without `Lamps`, `Decals` and `Transparent`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
+no pass, no target and no pipeline is made for an effect before its first use, and its first frame pays for them.
+`Prepass::with_effects` lets a cutaway cut the depth; a list that leaves it out draws the scene whole.
+`Lit::with_effects` hands the lit pass the targets it then reads; a list that leaves it out draws no decal,
+lamp shadow or mask. The effects uniform is written every frame, so a module of the caller's that binds it
+(`Pass::bind_effects`) reads zero counts when the scene asks for nothing. `Exposure::with_effects` takes the
+depth, so the exposure measures only what a mask shows in sight; `Tone::with_effects` takes
+`Transparent::light`, without which effects before the sky are neither exposed nor tone mapped.
+
+```rust
+impl Scene {
+    pub fn emitter(&mut self, emitter: Emitter);
+    pub fn translucent(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);
+    pub fn decal(&mut self, decal: Decal);
+    pub fn cutaway(&mut self, cutaway: Cutaway);
+    pub fn visibility(&mut self, visibility: Visibility);
+    pub fn lamp_shadows(&mut self, shadows: LampShadows);
+}
+pub struct Emitter { /* seed, at, time, stop, burst, count, life, scatter, velocity, spread, gravity, drag, colour, size, blend, lit, soft */ }
+impl Emitter { pub fn fire(seed: u64, at: Vec3, time: f32) -> Self; /* and smoke, magic, particles */ }
+pub struct Translucent { pub colour: [f32; 4], pub glow: [f32; 3], pub edge: f32 }
+pub struct Decal { pub place: Mat4, pub colour: [f32; 4], pub soft: f32, pub texture: Option<TextureId> }
+pub struct Cutaway { pub points: Vec<Vec3>, pub radius: f32, pub soft: f32, pub clearance: f32, pub strength: f32 }
+impl Visibility { pub fn new(texels: Vec<u8>, size: (u32, u32), origin: Vec2, extent: Vec2) -> Option<Self>; }
+pub struct LampShadows { pub count: u32, pub near: f32 }
+```
+
+- **Particles** are a pure function of an emitter's `seed` and `time`, worked out on the CPU each frame, so a
+  simulation never sees them and a rewind shows the same fire. They face the eye, fade where they meet a surface,
+  and are sorted with the translucent instances, farthest first. Alpha and additive share one premultiplied blend.
+  At most 1024 an emitter, 8192 a frame in the order the emitters were added.
+- **Translucent meshes** are lit by the ambient and the shadowed sun, are sorted by each instance's origin, cast no
+  shadow and write no depth.
+- **Decals** tint the albedo of what lies in their box before it is lit, so shadows and lamps fall on them. A face
+  turned from the box's y axis is not painted. At most 128 a frame.
+- **A cutaway** discards by a screen dither in the prepass; the lit pass then draws only what matches the prepass's
+  depth, so the two always agree. The shadow passes never see it. From above, geometry below a point's height stays,
+  so the floor does too. At most 16 points.
+- **The visibility mask** is `UNSEEN`, `REMEMBERED` or `SEEN` a texel, blended between texels: unseen surfaces are
+  black, remembered ones grey, and particles show only where it is seen. The sky is not masked. The exposure
+  measures only what is seen, and holds while nothing is. At most 2048 a side.
+- **Lamp shadows** go to the point lights nearest the eye, at most `MAX_LAMP_SHADOWS` (4). Each costs six passes,
+  one a cube face, over the instances that face may see.
+
+A number that is not finite counts as zero, an emitter's `stop` too: only `None` never stops. An effect left with
+nothing to show is dropped.
 
 ## Usage
 
@@ -252,7 +316,8 @@ the coarsest fallback.
 
 `tests/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
 and draw counts in order, a test's own module between sky and tone, a list without bloom, exposure and grade, a resize then a second frame, and a
-miswired module failing with `wgpu`'s message. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
+miswired module failing with `wgpu`'s message. `tests/effects/mod.rs` (in the same binary) holds each effect's passes,
+bounds and pixels, and that a scene without effects draws the same bytes before and after one with them. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
 byte-identical; `tests/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
 bright ground to a similar mean and adapts over frames, an identity table leaves the frame and a swapping one
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
