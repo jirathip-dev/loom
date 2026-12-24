@@ -1,10 +1,11 @@
 # loom-audio
 
 Sounds in, stereo samples out. A caller adds sounds to a `Mixer`, starts voices, and pulls interleaved `f32`
-frames with `fill`. No device, no files, no threads, no clock: the caller, or a later device crate, takes the
-samples to a speaker.
+frames with `fill`. The `Mixer` knows no device, files, threads or clock. An `Output` takes its samples to the
+default output device.
 
-May use: `loom-core` (`Seed`, `Stream`). Never: a device, files, threads, a clock.
+May use: `loom-core` (`Seed`, `Stream`), and `cpal` in `src/output/device.rs` alone, on macOS and Windows
+(`../../decisions/006-audio-output-dependency.md`). Never: files, threads of its own, a clock.
 
 ## What it promises
 
@@ -48,3 +49,28 @@ and distance, then the oldest. A new voice weaker than all of them is refused. T
 10 ms beside the new one, so for that time up to twice the limit is mixed. One not heard yet is dropped at once.
 Past twice the limit the oldest fading voice is cut, and its last sample falls to zero over 10 ms in its place, so a
 burst of plays never clicks.
+
+## The output
+
+A game owns both the `Mixer` and the `Output`, calls the mixer as it likes, and once a frame calls
+`Output::pump(&mut mixer, dt)`. That mixes just enough to fill a queue; the device's callback empties it. The two
+ends share only atomics, so neither waits for the other, and the callback allocates nothing.
+
+- **Latency.** The queue holds the `cushion` given to `open` plus the largest block the device has asked for. A new
+  sound waits behind what is queued, at most that and 64 mixer frames, then the device's own buffer. A cushion of
+  0.04 with blocks of 512 at 48 kHz is at most 52 ms before the device's buffer, and near 35 ms at 60 pumps a second.
+- **A late pump.** After a gap longer than the cushion the sound fades out over 10 ms, stays silent, and fades back
+  in where the mixer left off. `missed` counts the silent frames. A game that loads for longer should pump
+  meanwhile, or fade its music out first.
+- **An early pump.** A full queue takes nothing and the mixer does not move, so no sound is skipped.
+- **Conversion.** A mixer made at `Output::rate` is not resampled. Any other rate is interpolated linearly, and going
+  down is not filtered, so highs can fold. Mono gets the mean of both sides; past two channels the rest are silent.
+  Samples go out as `f32`, `i16` or `i32`, and a device with any other format is asked to take `f32`.
+- **No device.** `open` never fails: `status` says `Silent`, `NoDevice`, `Unsupported`, `Refused` or `Lost`. `pump`
+  then moves the mixer on by `dt` unheard, so sounds still end. On Linux it is always `Silent`.
+- **A lost device.** The next `pump` reports `Lost` and closes it. The game calls `open` again when it likes; the
+  mixer keeps playing across it, resampled if the rate changed. On macOS a stream follows a new default device by
+  itself; on Windows that is a `Lost`.
+- **Closing.** Dropping the `Output` stops the device at once. Fade the master bus out first to end without a click.
+
+`cargo run -p loom-audio --example tone` plays a quiet half-second tone and prints the status.
