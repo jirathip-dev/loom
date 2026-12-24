@@ -98,6 +98,20 @@ fn screen_logical_finite_when_scale_invalid_or_at_least_one() {
     }
 }
 
+#[kani::proof]
+fn rect_contains_never_panics_and_needs_positive_sides() {
+    let rect = Rect {
+        x: kani::any(),
+        y: kani::any(),
+        w: kani::any(),
+        h: kani::any(),
+    };
+    if rect.contains(kani::any(), kani::any()) {
+        assert!(rect.w > 0.0);
+        assert!(rect.h > 0.0);
+    }
+}
+
 fn any_hit() -> Option<Placed> {
     let present: bool = kani::any();
     let drawn: bool = kani::any();

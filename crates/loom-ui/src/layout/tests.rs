@@ -71,6 +71,55 @@ fn a_hit_finds_the_widget_under_the_point_and_none_in_the_gap() {
 }
 
 #[test]
+fn rect_with_a_negative_side_holds_nothing() {
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: -1.0,
+        h: 1.0,
+    };
+    assert!(!rect.contains([0.0, 0.0], 0.0));
+}
+
+#[test]
+fn rect_with_a_side_that_is_not_positive_holds_nothing() {
+    for side in [-1.0, -0.0, 0.0, f32::NEG_INFINITY, f32::NAN] {
+        for (w, h) in [(side, 1.0), (1.0, side), (side, side)] {
+            let rect = Rect {
+                x: 0.0,
+                y: 0.0,
+                w,
+                h,
+            };
+            assert!(!rect.contains([0.0, 0.0], 0.0), "{w} by {h}");
+        }
+    }
+}
+
+#[test]
+fn rect_holds_nothing_when_it_or_the_point_is_not_finite() {
+    let unit = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 1.0,
+        h: 1.0,
+    };
+    assert!(unit.contains([0.5, 0.5], 0.0));
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(!unit.contains([bad, 0.5], 0.0), "x {bad}");
+        assert!(!unit.contains([0.5, bad], 0.0), "y {bad}");
+        for rect in [
+            Rect { x: bad, ..unit },
+            Rect { y: bad, ..unit },
+            Rect { w: bad, ..unit },
+            Rect { h: bad, ..unit },
+        ] {
+            assert!(!rect.contains([0.5, 0.5], 0.0), "{rect:?}");
+        }
+    }
+}
+
+#[test]
 fn a_hit_misses_a_rounded_corner() {
     let laid = hotbar(SCREEN);
     let radius = Theme::cozy().card.radius;

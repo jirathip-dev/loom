@@ -127,7 +127,7 @@ layer. egui ships no font here either: `Dev::new` takes one.
 ## Tests
 
 The unit tests in `src/layout/tests.rs` need no GPU: a padded row with a gap, hits in and between boxes and
-off a rounded corner, a scale of 2 and a bad scale, a tooltip blocking clicks on a layer above, a drawn card
+off a rounded corner, a box with a side that is not positive or not finite, a scale of 2 and a bad scale, a tooltip blocking clicks on a layer above, a drawn card
 covering the HUD while groups and text pass through, a click and a dragged-off press, a button's hot and held
 looks (including dragging off and back on), text measured and wrapped using the checked-in synthetic font
 fixture (`tests/fixtures/block.ttf`), non-positive/non-finite text styles laying out as nothing, foreign

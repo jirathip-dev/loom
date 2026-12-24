@@ -42,17 +42,23 @@ pub struct Rect {
 }
 
 impl Rect {
-    /// Whether `at` is inside the box with its corners rounded by `radius`.
+    /// Whether `at` is in the box, its corners rounded by `radius`; an empty or non-finite box holds nothing.
     #[must_use]
     pub fn contains(self, at: [f32; 2], radius: f32) -> bool {
+        let finite = [at[0], at[1], self.x, self.y, self.w, self.h]
+            .iter()
+            .all(|v| v.is_finite());
+        if !finite || self.w <= 0.0 || self.h <= 0.0 {
+            return false;
+        }
         let half = [self.w / 2.0, self.h / 2.0];
         let r = radius.clamp(0.0, half[0].min(half[1]));
         let q = [
             (at[0] - self.x - half[0]).abs() - half[0] + r,
             (at[1] - self.y - half[1]).abs() - half[1] + r,
         ];
-        let outside = q[0].max(0.0).hypot(q[1].max(0.0));
-        outside + q[0].max(q[1]).min(0.0) - r <= 0.0
+        let [dx, dy, r] = [q[0].max(0.0), q[1].max(0.0), r].map(f64::from);
+        dx * dx + dy * dy <= r * r
     }
 }
 
