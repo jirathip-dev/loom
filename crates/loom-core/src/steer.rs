@@ -57,7 +57,11 @@ pub fn step_crowd(
     dt: f32,
 ) -> Vec<(Vec2, Vec2)> {
     let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
-    let blend = (params.blend_rate.max(0.0) * dt).clamp(0.0, 1.0);
+    let blend = if dt > 0.0 {
+        (params.blend_rate.max(0.0) * dt).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     neighbors::solve(agents, params.separation_radius, |member, nearby| {
         advance(member, nearby, obstacles, params, dt, blend)
     })
@@ -92,6 +96,14 @@ fn usable_speed(max_speed: f32) -> f32 {
     }
 }
 
+fn usable_weight(weight: f32) -> f32 {
+    if weight.is_nan() {
+        0.0
+    } else {
+        weight.clamp(-f32::MAX, f32::MAX)
+    }
+}
+
 fn desired_velocity(
     agent: SteerAgent,
     others: &[Member<'_>],
@@ -99,28 +111,57 @@ fn desired_velocity(
     obstacles: &[Obstacle],
     params: SteerParams,
 ) -> Vec2 {
+    let params = SteerParams {
+        separation_weight: usable_weight(params.separation_weight),
+        obstacle_weight: usable_weight(params.obstacle_weight),
+        ..params
+    };
+    let max_speed = usable_speed(agent.max_speed);
+    let combined = steering_sum(agent, others, self_index, obstacles, params, max_speed);
+    let total = combined.length();
+    if total.is_finite() {
+        return if total > max_speed && total > 1e-4 {
+            combined * (max_speed / total)
+        } else {
+            combined
+        };
+    }
+    let scale = params
+        .separation_weight
+        .abs()
+        .max(params.obstacle_weight.abs())
+        .max(1.0);
+    let unit = steering_sum(agent, others, self_index, obstacles, params, scale.recip());
+    let len = unit.length();
+    if len > scale.recip() {
+        unit * (max_speed / len)
+    } else {
+        unit * scale * max_speed
+    }
+}
+
+fn steering_sum(
+    agent: SteerAgent,
+    others: &[Member<'_>],
+    self_index: usize,
+    obstacles: &[Obstacle],
+    params: SteerParams,
+    gain: f32,
+) -> Vec2 {
     let to_goal = agent.goal - agent.pos;
     let dist = to_goal.length();
-    let max_speed = usable_speed(agent.max_speed);
     let seek = if dist > 1e-4 {
         let ramp = if params.arrival_radius > 1e-4 {
             (dist / params.arrival_radius).clamp(0.0, 1.0)
         } else {
             1.0
         };
-        (to_goal / dist) * (max_speed * ramp)
+        (to_goal / dist) * (gain * ramp)
     } else {
         Vec2::ZERO
     };
-    let push = separation_push(agent, others, self_index, params, max_speed)
-        + obstacle_push(agent, to_goal, obstacles, params, max_speed);
-    let combined = seek + push;
-    let total = combined.length();
-    if total > max_speed && total > 1e-4 {
-        combined * (max_speed / total)
-    } else {
-        combined
-    }
+    seek + (separation_push(agent, others, self_index, params, gain)
+        + obstacle_push(agent, to_goal, obstacles, params, gain))
 }
 
 fn separation_push(
@@ -128,7 +169,7 @@ fn separation_push(
     others: &[Member<'_>],
     self_index: usize,
     params: SteerParams,
-    max_speed: f32,
+    gain: f32,
 ) -> Vec2 {
     let mut push = Vec2::ZERO;
     for &(other_idx, other) in others {
@@ -146,7 +187,7 @@ fn separation_push(
             } else {
                 Vec2::new(-1.0, 0.0)
             };
-            let strength = (1.0 - len / reach.max(1e-4)) * params.separation_weight * max_speed;
+            let strength = (1.0 - len / reach.max(1e-4)) * params.separation_weight * gain;
             let side = Vec2::new(-dir.y, dir.x) * (0.25 * strength);
             push += dir * strength + side;
         }
@@ -159,7 +200,7 @@ fn obstacle_push(
     to_goal: Vec2,
     obstacles: &[Obstacle],
     params: SteerParams,
-    max_speed: f32,
+    gain: f32,
 ) -> Vec2 {
     let mut push = Vec2::ZERO;
     for obstacle in obstacles {
@@ -172,7 +213,7 @@ fn obstacle_push(
             } else {
                 Vec2::new(0.0, 1.0)
             };
-            let strength = (1.0 - len / reach.max(1e-4)) * params.obstacle_weight * max_speed;
+            let strength = (1.0 - len / reach.max(1e-4)) * params.obstacle_weight * gain;
             let tangent = Vec2::new(-dir.y, dir.x);
             let slide_sign = if tangent.dot(to_goal) >= 0.0 {
                 1.0

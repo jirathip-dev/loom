@@ -160,3 +160,137 @@ fn a_zero_time_step_still_pushes_an_agent_out_of_an_obstacle() {
     let next = step_crowd(&crowd, &[obstacle], SteerParams::default(), 0.0);
     assert_eq!(next, vec![(Vec2::new(1.3, 0.0), Vec2::ZERO)]);
 }
+
+const EDGES: [f32; 11] = [
+    f32::NAN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    f32::MAX,
+    -f32::MAX,
+    f32::MIN_POSITIVE,
+    0.0,
+    -0.0,
+    -1.0,
+    1e-4,
+    8.0,
+];
+
+fn edge_params(field: usize, value: f32) -> SteerParams {
+    let mut p = SteerParams::default();
+    let slot = match field {
+        0 => &mut p.separation_radius,
+        1 => &mut p.separation_weight,
+        2 => &mut p.obstacle_margin,
+        3 => &mut p.obstacle_weight,
+        4 => &mut p.arrival_radius,
+        _ => &mut p.blend_rate,
+    };
+    *slot = value;
+    p
+}
+
+fn edge_crowd() -> ([SteerAgent; 4], [Obstacle; 2]) {
+    let crowd = [
+        agent(1, Vec2::new(1.0, 2.0), Vec2::new(5.0, 2.0)),
+        agent(2, Vec2::new(1.0, 2.0), Vec2::new(-5.0, 2.0)),
+        agent(3, Vec2::new(1.3, 2.1), Vec2::new(1.3, 2.1)),
+        SteerAgent {
+            vel: Vec2::new(-3.0, 1.0),
+            ..agent(4, Vec2::new(2.2, 1.5), Vec2::new(9.0, -4.0))
+        },
+    ];
+    let obstacles = [
+        Obstacle {
+            center: Vec2::new(2.0, 1.4),
+            radius: 0.4,
+        },
+        Obstacle {
+            center: Vec2::new(3.0, 2.0),
+            radius: 0.5,
+        },
+    ];
+    (crowd, obstacles)
+}
+
+fn edge_cases() -> Vec<SteerParams> {
+    let mut cases: Vec<SteerParams> = (0..6)
+        .flat_map(|field| EDGES.map(|value| edge_params(field, value)))
+        .collect();
+    cases.extend(EDGES.iter().flat_map(|&a| {
+        EDGES.map(|b| SteerParams {
+            separation_radius: a,
+            separation_weight: b,
+            obstacle_margin: a,
+            obstacle_weight: b,
+            arrival_radius: a,
+            blend_rate: b,
+        })
+    }));
+    cases
+}
+
+#[test]
+fn bug_165_non_finite_steer_params_and_dt_keep_the_crowd_finite() {
+    let (crowd, obstacles) = edge_crowd();
+    let dts = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -1.0,
+        -0.0,
+        0.0,
+        f32::MIN_POSITIVE,
+        0.05,
+        1e30,
+    ];
+    for params in edge_cases() {
+        for dt in dts {
+            let next = step_crowd(&crowd, &obstacles, params, dt);
+            for ((pos, vel), a) in next.iter().zip(&crowd) {
+                assert!(
+                    pos.is_finite() && vel.is_finite(),
+                    "agent {} got ({pos}, {vel}) from {params:?}, dt={dt}",
+                    a.id
+                );
+                assert!(vel.length() <= a.max_speed * (1.0 + 1e-6));
+            }
+        }
+    }
+}
+
+#[test]
+fn bug_165_any_blend_rate_with_no_time_step_moves_nothing() {
+    let lone = [agent(1, Vec2::new(1.0, 2.0), Vec2::new(5.0, 2.0))];
+    for blend_rate in EDGES {
+        let params = SteerParams {
+            blend_rate,
+            ..SteerParams::default()
+        };
+        for dt in [0.0, -0.0, -1.0, f32::NAN, f32::NEG_INFINITY] {
+            let next = step_crowd(&lone, &[], params, dt);
+            assert_eq!(
+                next,
+                vec![(Vec2::new(1.0, 2.0), Vec2::ZERO)],
+                "blend_rate={blend_rate}, dt={dt}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_infinite_push_still_points_away_at_the_capped_speed() {
+    let crowd = [
+        agent(1, Vec2::new(-0.2, 0.0), Vec2::new(-0.2, 0.0)),
+        agent(2, Vec2::new(0.2, 0.0), Vec2::new(0.2, 0.0)),
+    ];
+    let params = SteerParams {
+        separation_weight: f32::INFINITY,
+        blend_rate: f32::INFINITY,
+        ..SteerParams::default()
+    };
+    let next = step_crowd(&crowd, &[], params, 0.05);
+    let [(_, left), (_, right)] = [next[0], next[1]];
+    assert!((left.length() - 2.0).abs() < 1e-5, "{left}");
+    assert!((right.length() - 2.0).abs() < 1e-5, "{right}");
+    assert!(left.x < 0.0 && right.x > 0.0, "{left} {right}");
+}

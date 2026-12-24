@@ -49,7 +49,10 @@ inside `arrival_radius`, is pushed off agents within `separation_radius` (two on
 slice order on equal ids) and slides around obstacles. A step never ends inside an obstacle that overlaps no
 other; where obstacles overlap, the push out of one can land in another. Speed is capped at `max_speed`, and a
 `max_speed` that is not positive and finite counts as 0. A `dt` that is not positive and finite moves no
-agent along its velocity, though one inside an obstacle is still pushed out.
+agent along its velocity nor blends it, though one inside an obstacle is still pushed out. A NaN weight counts
+as 0 and an infinite one as the largest finite weight; a push too strong to add up in `f32` is added again at
+a smaller scale and keeps its direction at the capped speed, so no `SteerParams` puts a non-finite float in the
+result (D9).
 
 For 128 or more agents, the solver bins positions in a square grid each step. Each cell is slightly wider
 than the longest possible separation reach to allow for floating point rounding. A cell and its eight
