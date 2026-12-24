@@ -21,7 +21,7 @@ struct Layouts {
 
 /// Translucent meshes and soft particles over the lit scene, farthest first. Records nothing for a scene with neither.
 pub struct Transparent {
-    /// The pass's own light, without what is behind it, so `Tone` can expose it before a sky it leaves alone.
+    /// The light that stands before the sky, without the sky behind it, so `Tone` can expose the one and not the other.
     pub light: Target,
     hdr: Target,
     depth: Target,
@@ -142,9 +142,14 @@ impl Module for Transparent {
                 BindingResource::Sampler(&self.sampler),
             ],
         );
+        let light = if frame.wrote(self.light) {
+            Attach::keep(self.light)
+        } else {
+            Attach::clear(self.light)
+        };
         let mut pass = frame.pass_into(
             "transparent",
-            &[Attach::keep(self.hdr), Attach::clear(self.light)],
+            &[Attach::keep(self.hdr), light],
             Some(Attach::read(self.depth)),
         );
         pass.bind_scene(0);

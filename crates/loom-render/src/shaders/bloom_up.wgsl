@@ -1,5 +1,6 @@
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var linear: sampler;
+@group(0) @binding(2) var<uniform> bloom: vec4<f32>;
 
 struct Out {
     @builtin(position) at: vec4<f32>,
@@ -23,5 +24,5 @@ fn fs_main(o: Out) -> @location(0) vec4<f32> {
     let corners = tap(o.uv, t, -1.0, -1.0) + tap(o.uv, t, 1.0, -1.0) + tap(o.uv, t, -1.0, 1.0) + tap(o.uv, t, 1.0, 1.0);
     let edges = tap(o.uv, t, 0.0, -1.0) + tap(o.uv, t, -1.0, 0.0) + tap(o.uv, t, 1.0, 0.0) + tap(o.uv, t, 0.0, 1.0);
     let centre = tap(o.uv, t, 0.0, 0.0);
-    return vec4<f32>((corners + edges * 2.0 + centre * 4.0) / 16.0, 0.0);
+    return vec4<f32>((corners + edges * 2.0 + centre * 4.0) / 16.0 * bloom.y, 0.0);
 }

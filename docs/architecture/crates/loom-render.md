@@ -1,7 +1,8 @@
 # loom-render
 
 The GPU through `wgpu`, game-blind, offscreen or on a window: shadow cascades, point light shadows, a prepass,
-decals, ambient occlusion, the lit pass, the sky, transparent effects, tone mapping with FXAA, each a module a caller can reorder or add to. It knows meshes,
+contact shadows, decals, ambient occlusion, the lit pass, light bounce, the sky, sun shafts, transparent effects,
+smoothed edges, depth of field, tone mapping with FXAA, each a module a caller can reorder or add to. It knows meshes,
 materials, a sun, an eye and a list of draws; it knows no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
 `../crate-rules.md`), and is expected to need none.
 
@@ -50,6 +51,8 @@ impl Frame<'_> {
     pub fn queue(&self) -> &wgpu::Queue;
     pub fn scene(&self) -> &SceneUniform;
     pub fn features(&self) -> Features;
+    pub fn wrote(&self, target: Target) -> bool;
+    pub fn last_wrote(&self, target: Target) -> bool;
     pub fn effects(&self) -> &EffectsUniform;
     pub fn decals(&self) -> &[Decal];
     pub fn particles(&self) -> &[Particle];
@@ -58,6 +61,7 @@ impl Frame<'_> {
     pub fn layer(&self, target: Target, layer: u32) -> wgpu::TextureView;
     pub fn pass(&mut self, label: &'static str, colour: Option<Attach>, depth: Option<Attach>) -> Pass<'_>;
     pub fn pass_into(&mut self, label: &'static str, colours: &[Attach], depth: Option<Attach>) -> Pass<'_>;
+    pub fn copy(&mut self, label: &'static str, from: Target, to: Target);
     pub fn submit(self) -> Result<FrameStats, GpuError>;
 }
 
@@ -104,7 +108,7 @@ impl Scene {
     pub fn with_shadow_range(self, reach: f32) -> Self;
     pub fn point_light(&mut self, light: PointLight);
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);
-    // and the effects below: emitter, translucent, decal, cutaway, visibility, lamp_shadows
+    // and the effects below: emitter, translucent, decal, cutaway, visibility, lamp_shadows, look
 }
 pub struct Light { pub towards: Vec3, pub colour: [f32; 3] }
 pub struct PointLight { pub position: Vec3, pub colour: [f32; 3], pub radius: f32 }
@@ -164,33 +168,48 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Shadow` | | `map`: depth, 2048 x 2048, 3 layers | `shadow` three times, one a cascade, the scene's draws |
 | `Lamps` | | `map`: depth, 512 x 512, 6 layers a light | `lamps` six times a shadowed point light, the instances that face of its cube may see; nothing without `lamp_shadows` |
 | `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws; with a cutaway and `with_effects`, through a shader that dithers |
+| `Contact` | depth, normal | `shade` | `contact`, one draw; nothing without `look.contact` |
 | `Decals` | depth, normal | `paint` | `decals`, one draw a run of decals that share a texture; nothing without a decal |
-| `Ao` | depth, normal | `occlusion` | `ao`, one draw |
+| `Ao` | depth, normal | `occlusion` | `ao`, one draw; with `look.soft_occlusion`, one more that blurs it and a copy back |
 | `Lit` | depth, the shadow map, occlusion | `hdr` | `lit`, the scene's draws: the material model with sheen, fibre and normal map |
-| `Sky` | hdr, depth | | `sky`, one draw where the depth is clear |
-| `Transparent` | hdr, depth, the shadow map | `light`: what the pass adds, without what is behind it | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
-| `Bloom` | hdr | its own five targets, the screen halved 1 to 5 times | `bloom` ten times: the threshold, four downsamples, four upsamples, then the glow added into hdr by `intensity` |
+| `Bounce` | hdr, depth, normal | its own two targets, one the screen quartered | `bounce` three times: gather, spread, add into hdr; nothing without `look.bounce` |
+| `Sky` | hdr, depth | `share`: the sky's part of the hdr, written only by a pass that blends pixels | `sky`, one draw where the depth is clear |
+| `Shafts` | hdr, depth, the shadow map, the `light` before the sky when given | its own, the screen halved | `shafts` twice: march, add into hdr and, before the sky, into `light`; nothing without `look.shafts` |
+| `Transparent` | hdr, depth, the shadow map | `light`: what stands before the sky, without the sky | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
+| `Settle` | hdr, depth, the sky's `share`, `light` when given | a history and a settled image of each | `settle`, one draw into all of them at once and two copies for each, `light` only when the frame has any; nothing without `look.edges` |
+| `Focus` | hdr, depth, the sky's `share`, `light` when given | a blurred image of each | `focus`, one draw into all of them at once and a copy for each, `light` only when the frame has any; nothing without `look.focus` |
+| `Bloom` | hdr, the sky's `share` when given | its own five targets, the screen halved 1 to 5 times | `bloom` ten times: the threshold, four downsamples, four upsamples, then the glow added into hdr by `intensity`; once more into `share` when a pass wrote it |
 | `Exposure` | hdr, depth with a mask | `ev`: 1 x 1, the exposure in stops | `exposure`, one draw: the log mean luminance of the lit pixels sets `key / mean`, clamped to `min` and `max`, moving `adapt` of the way each frame (the first frame at once) |
 | `Grade` | | `lut`: the table's offset from identity | `grade`, one draw: the caller's lookup table (`Grade::new`, `mood`) by `strength` |
-| `Tone` | hdr, the output, `ev`, `lut` and the transparent `light` when given | | `tone`, one draw: exposure, tone mapping, the grade in sRGB, FXAA |
+| `Tone` | hdr, the output, `ev`, `lut`, `light` and the sky's `share` when given | | `tone`, one draw: exposure, tone mapping, the grade in sRGB, FXAA |
 
 A list may leave bloom, exposure or grade out: bloom adds into hdr in place, and a `Tone` given no `ev` or no
 `lut` reads a zero target, which is no exposure change and no grade. The sky's pixels (hdr alpha 0) are not
-measured, exposed or tone mapped; bloom and the grade reach them. What the transparent pass draws before the sky is
-exposed and tone mapped as it is before a surface, and the sky behind it is not. Exposure adapts per frame, not per
-second.
+measured, exposed or tone mapped; bloom and the grade reach them. What the transparent pass and the shafts put before
+the sky is exposed and tone mapped as it is before a surface, and the sky behind it is not. Exposure adapts per frame,
+not per second.
 
 ## Effects
 
 Every effect is off until the scene of the frame asks for it. A scene that asks for none records the default list
-above without `Lamps`, `Decals` and `Transparent`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
+above without `Lamps`, `Contact`, `Decals`, `Bounce`, `Shafts`, `Transparent`, `Settle` and `Focus`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
 no pass, no target and no pipeline is made for an effect before its first use, and its first frame pays for them.
 `Prepass::with_effects` lets a cutaway cut the depth; a list that leaves it out draws the scene whole.
 `Lit::with_effects` hands the lit pass the targets it then reads; a list that leaves it out draws no decal,
-lamp shadow or mask. The effects uniform is written every frame, so a module of the caller's that binds it
-(`Pass::bind_effects`) reads zero counts when the scene asks for nothing. `Exposure::with_effects` takes the
-depth, so the exposure measures only what a mask shows in sight; `Tone::with_effects` takes
-`Transparent::light`, without which effects before the sky are neither exposed nor tone mapped.
+lamp shadow, contact shadow, environment light or mask. The effects uniform is written every frame, so a module of
+the caller's that binds it (`Pass::bind_effects`) reads zero counts when the scene asks for nothing.
+`Exposure::with_effects` takes the depth, so the exposure measures only what a mask shows in sight;
+`Tone::with_effects` takes `Transparent::light` and `Sky::share`, without which effects before the sky are neither
+exposed nor tone mapped.
+
+A pixel is all sky or all surface until `Settle` or `Focus` blends it. From there three images go through the same
+blend with the same weights: the hdr, `share` (the sky's part, its alpha how much of the pixel is sky) and `light`
+(what stands before the sky, black over a surface). What is left of the hdr is the surfaces' part. `Tone` exposes and
+tone maps that part and `light`, each at the brightness it had before it was thinned by the blend, and adds the sky's
+as it is, so no silhouette is brighter or darker than both its sides. A pass of the caller's between `Settle` and
+`Tone` that blends the hdr must blend the other two alike, and one that adds to the hdr adds the same into `share`
+times its alpha, as `Bloom` does. A target holds this frame's image only when `Frame::wrote` says so, and a history is
+a frame old only when `Frame::last_wrote` does; after a frame with no light before the sky, `Settle` blends with black.
 
 ```rust
 impl Scene {
@@ -229,6 +248,51 @@ pub struct LampShadows { pub count: u32, pub near: f32 }
 
 A number that is not finite counts as zero, an emitter's `stop` too: only `None` never stops. An effect left with
 nothing to show is dropped.
+
+## Look
+
+`Scene::look` sets how the frame is finished. Each field is off by default and cleaned as the effects are.
+
+```rust
+pub struct Look { pub environment: Option<EnvironmentLight>, pub contact: Option<ContactShadows>, pub bounce: Option<LightBounce>, pub shafts: Option<SunShafts>, pub soft_occlusion: bool, pub edges: Option<SmoothEdges>, pub focus: Option<DepthOfField> }
+pub struct EnvironmentLight { pub ground: [f32; 3], pub diffuse: f32, pub specular: f32 }
+pub struct ContactShadows { pub length: f32 }
+pub struct LightBounce { pub strength: f32, pub radius: f32 }
+pub struct SunShafts { pub density: f32, pub reach: f32 }
+pub struct SmoothEdges { pub history: f32 }
+pub struct DepthOfField { pub distance: f32, pub range: f32, pub blur: f32 }
+```
+
+- **Environment light** adds the scene's sky and horizon above and its lit `ground` below to the flat ambient: by
+  the normal, and by the mirrored direction, sharper the smoother the surface. Water keeps its own sky reflection.
+- **Contact shadows** march the depth towards the sun for `length` metres. They darken the sun only.
+- **Light bounce** gathers the lit colour around each pixel within `radius` metres. It sees only what is on the
+  screen, and takes the receiver's colour from its lit colour, as no target holds the albedo.
+- **Sun shafts** march each eye ray through the shadow cascades for `reach` metres.
+- **Soft occlusion** blurs the ambient occlusion over 9 pixels, among those at a like depth.
+- **Smooth edges** is temporal: the camera moves by a part of a pixel, 16 places in turn, and each frame is blended
+  into the last ones at the place the depth says a pixel was, held within its neighbours' colours. Multisampling
+  would make every target and pipeline multisampled, a game's own modules too; a filter as SMAA needs lookup
+  images and sees one frame only. This also averages the noise of the dithered passes. It takes some frames to
+  settle, and a moving thing smooths less, as only the camera's motion is known. FXAA still runs after it.
+- **Depth of field** keeps `range` metres either side of `distance` sharp and blurs fully at twice that. A blurred
+  far surface does not bleed over a sharp near one.
+
+What each adds to a frame on an Apple M4 at 1920x1080, over 200 baked shapes at 8 ms, as the median of
+`tests/perf.rs` on a quiet machine:
+
+| Effect | ms | Effect | ms |
+|---|---|---|---|
+| environment light | under 0.2 | 64 decals | 0.1 |
+| contact shadows | 1.4 | cutaway | 0.2 |
+| light bounce | 2.8 | visibility mask | 0.7 |
+| sun shafts | 2.7 | 4 lamps with shadows | 4 to 5 |
+| soft occlusion | 1.8 | 20 fires and smokes | 1.9 |
+| smooth edges | 1.2 | the whole `Look` at once | about 17 |
+| depth of field | 2.4 | | |
+
+Smooth edges and depth of field each blend one image more in a frame with shafts, particles or translucent meshes.
+The whole `Look` at once takes that frame to about 26 ms, past the 60 frames a second target: a game picks from it.
 
 ## Usage
 
@@ -317,7 +381,7 @@ the coarsest fallback.
 `tests/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
 and draw counts in order, a test's own module between sky and tone, a list without bloom, exposure and grade, a resize then a second frame, and a
 miswired module failing with `wgpu`'s message. `tests/effects/mod.rs` (in the same binary) holds each effect's passes,
-bounds and pixels, and that a scene without effects draws the same bytes before and after one with them. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
+bounds and pixels, `tests/effects/look.rs` those of each `Look` field, `tests/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same bytes before and after one with them. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
 byte-identical; `tests/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
 bright ground to a similar mean and adapts over frames, an identity table leaves the frame and a swapping one
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
@@ -327,7 +391,7 @@ the GPU tests report themselves skipped, and every shader still validates there.
 `tests/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/stylised.rs`
 draws each term alone and all off against a copy of the plain lit shader (`tests/today/lit.wgsl`).
 `tests/perf.rs`, run by hand with `--ignored`, draws 200 baked test shapes at 1080p and fails a frame p99 over
-16.6 ms.
+16.6 ms, and prints what each effect adds.
 
 Target: 60 frames a second at 1920x1080 on an Apple Silicon Mac and on a mid-range desktop GPU
 (`docs/decisions/001-foundation.md`).

@@ -1,12 +1,12 @@
 use super::drawn::{Drawn, Face};
-use super::effects::{EffectsUniform, Features};
+use super::effects::{EffectsUniform, Features, JITTERS, jitter};
 use super::sheer::{Run, Sheer};
 use super::targets::Target;
 use super::uniform::SceneUniform;
 use super::{Device, surface};
 use crate::scene::Draw;
 use crate::{Decal, FrameStats, GpuError, Instance, Particle, Scene, TextureId};
-use glam::Vec3;
+use glam::{Mat4, Vec2, Vec3};
 use std::ops::{Deref, DerefMut, Range};
 use std::time::Instant;
 use wgpu::util::DeviceExt;
@@ -89,9 +89,11 @@ pub struct Frame<'d> {
     effects: EffectsUniform,
     decals: Vec<Decal>,
     sheer: Sheer,
+    steady: Option<Mat4>,
     shown: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
     encoder: wgpu::CommandEncoder,
     log: Vec<Recorded>,
+    wrote: Vec<Target>,
 }
 
 /// The frame's encoder and its last image, lent to a module that begins its own passes after tone mapping.
@@ -139,7 +141,9 @@ impl Device {
         let mut placed: Vec<Instance> = Vec::new();
         let draws = self.drawn(&scene.draws, &mut placed)?;
         let clear = self.drawn(&scene.effects.translucent, &mut placed)?;
-        let uniform = SceneUniform::new(scene);
+        let edges = scene.look.edges.is_some();
+        let uniform = SceneUniform::new(scene, self.step_aside(edges));
+        let steady = scene.eye.proj * scene.eye.view;
         self.queue
             .write_buffer(&self.scene, 0, bytemuck::bytes_of(&uniform));
         let [x, y, z, _] = uniform.eye;
@@ -150,8 +154,9 @@ impl Device {
             })
         });
         let sheer = Sheer::new(scene, single.collect(), &placed, Vec3::new(x, y, z));
-        let effects = EffectsUniform::new(scene, &uniform);
-        let features = effects.features(!sheer.runs.is_empty());
+        let effects = EffectsUniform::new(scene, &uniform)
+            .settled(self.phase, self.past.map(|past| past * steady.inverse()));
+        let features = effects.features(!sheer.runs.is_empty(), scene.look);
         let mask = scene.effects.visibility.as_ref();
         self.effects.write(&self.wgpu, &self.queue, &effects, mask);
         let instances = self
@@ -185,10 +190,18 @@ impl Device {
             effects,
             decals: scene.effects.decals.clone(),
             sheer,
+            steady: edges.then_some(steady),
             shown,
             encoder,
             log: Vec::new(),
+            wrote: Vec::new(),
         }))
+    }
+
+    fn step_aside(&mut self, edges: bool) -> Option<Vec2> {
+        self.phase = if edges { self.phase % JITTERS + 1 } else { 0 };
+        self.past = self.past.filter(|_| edges);
+        edges.then(|| jitter(self.phase, self.size))
     }
 
     fn drawn(&self, scene: &[Draw], placed: &mut Vec<Instance>) -> Result<Vec<Drawn>, GpuError> {
@@ -245,6 +258,18 @@ impl Frame<'_> {
     #[must_use]
     pub fn features(&self) -> Features {
         self.features
+    }
+
+    /// Whether a pass or a copy of this frame has written `target` yet: if not, it holds an older frame's image.
+    #[must_use]
+    pub fn wrote(&self, target: Target) -> bool {
+        self.wrote.contains(&target)
+    }
+
+    /// Whether the last submitted frame wrote `target`: if not, a history kept in it is more than a frame old.
+    #[must_use]
+    pub fn last_wrote(&self, target: Target) -> bool {
+        self.device.wrote.contains(&target)
     }
 
     #[must_use]
@@ -314,6 +339,8 @@ impl Frame<'_> {
             depth: label_of(depth),
             draws: 0,
         });
+        self.wrote
+            .extend(colours.iter().map(|attach| attach.target));
         let colours: Vec<_> = colours
             .iter()
             .map(|&attach| (self.attached(attach), attach.load))
@@ -355,6 +382,23 @@ impl Frame<'_> {
         }
     }
 
+    /// Copies the whole of `from` over `to`, a target of its size and format, and adds a line with no draws to the log.
+    pub fn copy(&mut self, label: &'static str, from: Target, to: Target) {
+        let targets = &self.device.targets;
+        self.log.push(Recorded {
+            pass: label,
+            colour: Some(targets.spec(to).label),
+            depth: None,
+            draws: 0,
+        });
+        self.wrote.push(to);
+        self.encoder.copy_texture_to_texture(
+            targets.texture(from).as_image_copy(),
+            targets.texture(to).as_image_copy(),
+            targets.texture(from).size(),
+        );
+    }
+
     /// Lends the encoder and the output's view this frame: the window's image on a window.
     pub fn output(&mut self) -> FrameTarget<'_> {
         let output = self.device.output;
@@ -378,6 +422,8 @@ impl Frame<'_> {
         }
         self.device.wait()?;
         self.device.recorded = self.log;
+        self.device.past = self.steady;
+        self.device.wrote = self.wrote;
         let triangles = self
             .draws
             .iter()

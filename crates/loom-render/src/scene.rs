@@ -1,6 +1,6 @@
 use crate::effects::Effects;
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
-use crate::{MaterialId, MeshId};
+use crate::{Look, MaterialId, MeshId};
 use glam::{Mat4, Vec3};
 
 #[cfg(kani)]
@@ -194,6 +194,7 @@ pub struct Scene {
     pub(crate) draws: Vec<Draw>,
     pub(crate) point_lights: Vec<PointLight>,
     pub(crate) effects: Effects,
+    pub(crate) look: Look,
 }
 
 impl Scene {
@@ -210,6 +211,7 @@ impl Scene {
             draws: Vec::new(),
             point_lights: Vec::new(),
             effects: Effects::default(),
+            look: Look::default(),
         }
     }
 

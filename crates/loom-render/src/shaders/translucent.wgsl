@@ -62,5 +62,5 @@ fn fs_main(o: Out) -> Sheer {
     let sun = max(dot(n, towards_sun()), 0.0) * sun_reaches(o.world) / PI;
     let body = own.rgb * (frame.ambient.rgb + frame.light.rgb * sun);
     let glow = surface.glow_edge.rgb * mix(1.0, edge, surface.glow_edge.w);
-    return sheer(vec4<f32>(veiled(hazed(body * alpha + glow, alpha, o.world), o.world), alpha));
+    return sheer(vec4<f32>(veiled(hazed(body * alpha + glow, alpha, o.world), o.world), alpha), o.clip);
 }

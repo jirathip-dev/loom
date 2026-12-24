@@ -61,5 +61,5 @@ fn fs_main(o: Out) -> Sheer {
         light = mix(light, frame.ambient.rgb + sun, one.look.y);
     }
     let cover = alpha * (1.0 - one.look.x);
-    return sheer(vec4<f32>(hazed(one.colour.rgb * light * alpha, cover, o.world), cover));
+    return sheer(vec4<f32>(hazed(one.colour.rgb * light * alpha, cover, o.world), cover), o.clip);
 }

@@ -1,4 +1,4 @@
-use crate::recipe::{OVER, Recipe, entry, group, layout, pipeline, texture};
+use crate::recipe::{OVER, Recipe, entry, group, layout, linear, pipeline, texture};
 use crate::{Attach, Decal, Device, Extent, Frame, Module, Target, TargetSpec};
 use glam::Mat4;
 use std::ops::Range;
@@ -82,11 +82,7 @@ impl Decals {
                 ),
             ],
         );
-        let sampler = gpu.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..wgpu::SamplerDescriptor::default()
-        });
+        let sampler = linear(gpu);
         Self {
             paint,
             depth,

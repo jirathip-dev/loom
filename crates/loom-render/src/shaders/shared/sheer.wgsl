@@ -34,6 +34,7 @@ struct Sheer {
     @location(1) light: vec4<f32>,
 }
 
-fn sheer(colour: vec4<f32>) -> Sheer {
-    return Sheer(colour, colour);
+fn sheer(colour: vec4<f32>, at: vec4<f32>) -> Sheer {
+    let sky = textureLoad(scene_depth, vec2<i32>(at.xy), 0) >= 1.0;
+    return Sheer(colour, select(vec4<f32>(0.0), colour, sky));
 }

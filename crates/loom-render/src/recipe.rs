@@ -1,3 +1,7 @@
+mod screen;
+
+pub use screen::{Read, Screen, blank, image, linear};
+
 use crate::{Instance, Vertex};
 use glam::Mat4;
 use wgpu::{
@@ -38,17 +42,32 @@ pub const LIT_EFFECTS: &str = include_str!("shaders/shared/lit_effects.wgsl");
 /// What the transparent pass's two shaders share, after `EFFECTS`: the sun's shadow, the haze and the two targets.
 pub const SHEER: &str = include_str!("shaders/shared/sheer.wgsl");
 
+/// What every `Screen` shader shares, after `EFFECTS`: the covering triangle and `place_of`, a pixel's place in the world.
+pub const SCREEN: &str = include_str!("shaders/shared/screen.wgsl");
+
+const LEFT: wgpu::BlendComponent = wgpu::BlendComponent {
+    src_factor: wgpu::BlendFactor::Zero,
+    dst_factor: wgpu::BlendFactor::One,
+    operation: wgpu::BlendOperation::Add,
+};
+
+/// Adds light to a target and leaves its alpha.
+pub const ADD: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: LEFT,
+};
+
 /// Everything in front of a mesh added back to front: a premultiplied colour, its alpha 0 where it only adds light.
 pub const OVER: wgpu::BlendState = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
 
 /// `OVER`, but the target keeps its own alpha: in the lit image that is 1 for a surface and 0 for the sky.
 pub const OVER_LIT: wgpu::BlendState = wgpu::BlendState {
     color: wgpu::BlendComponent::OVER,
-    alpha: wgpu::BlendComponent {
-        src_factor: wgpu::BlendFactor::Zero,
-        dst_factor: wgpu::BlendFactor::One,
-        operation: wgpu::BlendOperation::Add,
-    },
+    alpha: LEFT,
 };
 
 /// A shader module from WGSL parts, joined in order.

@@ -1,10 +1,12 @@
+mod apart;
 mod lists;
+mod look;
 
 use crate::{DEFAULT_LIST, Line, SIZE, ran, stage, two_draws};
 use loom_render::{
-    Blend, Cutaway, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Light, MAX_DECALS,
-    MAX_PARTICLES, Mat4, Material, MaterialId, MeshId, PointLight, Scene, Stylised, Translucent,
-    Vec2, Vec3, Visibility,
+    Blend, Cutaway, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Light, Look, MAX_DECALS,
+    MAX_PARTICLES, Mat4, Material, MaterialId, MeshId, PointLight, Scene, Stylised, SunShafts,
+    Translucent, Vec2, Vec3, Visibility,
 };
 
 const RED: [f32; 4] = [0.9, 0.05, 0.05, 1.0];
@@ -465,9 +467,13 @@ fn towards_the_sky() -> Eye {
 }
 
 fn unlit(sky: f32, emitters: &[Emitter]) -> Scene {
+    under(0.0, sky, emitters)
+}
+
+fn under(sun: f32, sky: f32, emitters: &[Emitter]) -> Scene {
     let light = Light {
-        towards: Vec3::Y,
-        colour: [0.0; 3],
+        towards: Vec3::new(0.0, 1.0, -0.01),
+        colour: [sun; 3],
     };
     let mut scene = Scene::new(towards_the_sky(), light, [sky; 3], [0.0; 3]);
     for one in emitters {
@@ -476,15 +482,24 @@ fn unlit(sky: f32, emitters: &[Emitter]) -> Scene {
     scene
 }
 
-fn exposed(gpu: &mut Gpu, scene: &Scene, gain: f32) -> impl Fn(f32) -> [u8; 3] + use<> {
+fn expose(gpu: &mut Gpu, gain: f32) {
     gpu.modules.bloom.intensity = 0.0;
     gpu.modules.exposure.min = gain;
     gpu.modules.exposure.max = gain;
     gpu.modules.exposure.adapt = 1.0;
+}
+
+fn exposed(gpu: &mut Gpu, scene: &Scene, gain: f32) -> impl Fn(f32) -> [u8; 3] + use<> {
+    expose(gpu, gain);
     gpu.render(scene).unwrap();
     let image = gpu.pixels().unwrap();
     move |x| stage::pixel(&image, SIZE, &towards_the_sky(), Vec3::X * x)
 }
+
+const AIR: SunShafts = SunShafts {
+    density: 0.05,
+    reach: 10.0,
+};
 
 #[test]
 fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
@@ -500,17 +515,28 @@ fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
     let flame = puff(Vec3::ZERO, [2.0, 0.7, 0.2, 0.6], Blend::Additive);
     let smoke = puff(Vec3::Z, [0.2, 0.2, 0.2, 0.5], Blend::Alpha);
     let glows = [
-        ("a flame", vec![flame], false),
-        ("five flames", vec![flame; 5], false),
-        ("a flame in smoke", vec![flame, smoke], false),
-        ("a ghost", Vec::new(), true),
+        ("a flame", vec![flame], false, 0.0),
+        ("five flames", vec![flame; 5], false, 0.0),
+        ("a flame in smoke", vec![flame, smoke], false, 0.0),
+        ("a ghost", Vec::new(), true, 0.0),
+        ("shafts", Vec::new(), false, 9.0),
+        (
+            "a flame in smoke and shafts",
+            vec![flame, smoke],
+            false,
+            9.0,
+        ),
     ];
-    for (gain, (what, emitters, haunted)) in [0.25, 1.0, 8.0]
+    for (gain, (what, emitters, haunted, sun)) in [0.25, 1.0, 8.0]
         .iter()
         .flat_map(|gain| glows.iter().map(move |glow| (*gain, glow)))
     {
         let mut shot = |walled: bool| {
-            let mut scene = unlit(0.0, emitters);
+            let mut scene = under(*sun, 0.0, emitters);
+            scene.look(Look {
+                shafts: (*sun > 0.0).then_some(AIR),
+                ..Look::default()
+            });
             if walled {
                 scene.draw(set.floor, set.grey, &[Instance::new(facing, [1.0; 4])]);
             }

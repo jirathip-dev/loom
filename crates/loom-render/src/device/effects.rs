@@ -1,8 +1,8 @@
 use super::uniform::SceneUniform;
-use crate::recipe::{entry, group, layout, texture, uniform};
-use crate::{MAX_CUTAWAY_POINTS, MAX_LAMP_SHADOWS, Scene, Visibility};
+use crate::recipe::{entry, group, layout, linear, texture, uniform};
+use crate::{Look, MAX_CUTAWAY_POINTS, MAX_LAMP_SHADOWS, Scene, Visibility};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use wgpu::{BindGroupLayout, BindingType, ShaderStages, TextureSampleType, TextureViewDimension};
 
@@ -16,9 +16,11 @@ pub const LAMP_AXES: [(Vec3, Vec3); 6] = [
     (Vec3::NEG_Z, Vec3::Y),
 ];
 const LAMP_FACES: usize = LAMP_AXES.len();
+/// How many places in a pixel a smoothed frame takes in turn.
+pub const JITTERS: u16 = 16;
 const LAYERS: usize = MAX_LAMP_SHADOWS * LAMP_FACES;
 
-/// The effects as the shaders read them, matching `recipe::EFFECTS` (`counts`: cutaway points, lamps, 1 with a mask, decals).
+/// The effects as the shaders read them, matching `recipe::EFFECTS`; the shader says what each `w` holds.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct EffectsUniform {
@@ -30,23 +32,31 @@ pub struct EffectsUniform {
     pub sight_area: [f32; 4],
     pub sight_look: [f32; 4],
     pub lamps: [Mat4; LAYERS],
+    pub ground: [f32; 4],
+    pub near_light: [f32; 4],
+    pub air: [f32; 4],
+    pub focus: [f32; 4],
+    pub past: Mat4,
+    pub settle: [f32; 4],
 }
 
 /// Which effects a frame's scene uses, so a module records nothing for the rest.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Features {
     pub decals: usize,
     pub cutaway: bool,
     pub visibility: bool,
     pub lamps: usize,
     pub transparent: bool,
+    pub look: Look,
 }
 
 impl Features {
     /// Whether an effect changes how opaque surfaces are lit.
     #[must_use]
     pub fn relit(&self) -> bool {
-        self.decals + self.lamps > 0 || self.cutaway || self.visibility
+        let look = self.look.environment.is_some() || self.look.contact.is_some();
+        self.decals + self.lamps > 0 || self.cutaway || self.visibility || look
     }
 }
 
@@ -90,10 +100,42 @@ impl EffectsUniform {
             u32::from(effects.visibility.is_some()),
             of(effects.decals.len()),
         ];
+        made.finish(&scene.look);
         made
     }
 
-    pub(super) fn features(&self, transparent: bool) -> Features {
+    fn finish(&mut self, look: &Look) {
+        if let Some(light) = look.environment {
+            let [r, g, b] = light.ground;
+            self.ground = [r, g, b, light.diffuse];
+            self.near_light[0] = light.specular;
+        }
+        if let Some(shadows) = look.contact {
+            self.near_light[1] = shadows.length;
+        }
+        if let Some(bounce) = look.bounce {
+            self.near_light[2] = bounce.strength;
+            self.near_light[3] = bounce.radius;
+        }
+        if let Some(shafts) = look.shafts {
+            self.air = [shafts.density, shafts.reach, 0.0, 0.0];
+        }
+        if let Some(focus) = look.focus {
+            self.focus = [focus.distance, focus.range, focus.blur, 0.0];
+        }
+        if let Some(edges) = look.edges {
+            self.settle[0] = edges.history;
+        }
+    }
+
+    pub(super) fn settled(mut self, phase: u16, past: Option<Mat4>) -> Self {
+        self.settle[1] = f32::from(phase);
+        self.settle[2] = if past.is_some() { 1.0 } else { 0.0 };
+        self.past = past.unwrap_or(Mat4::IDENTITY);
+        self
+    }
+
+    pub(super) fn features(&self, transparent: bool, look: Look) -> Features {
         let [points, lamps, mask, decals] = self.counts;
         let of = |count| usize::try_from(count).unwrap_or(0);
         Features {
@@ -102,8 +144,25 @@ impl EffectsUniform {
             visibility: mask > 0,
             lamps: of(lamps),
             transparent,
+            look,
         }
     }
+}
+
+fn halton(mut index: u16, base: u16) -> f32 {
+    let (mut sum, mut part) = (0.0, 1.0);
+    while index > 0 {
+        part /= f32::from(base);
+        sum += part * f32::from(index % base);
+        index /= base;
+    }
+    sum
+}
+
+pub fn jitter(phase: u16, (width, height): (u32, u32)) -> Vec2 {
+    let side = |n: u32| f32::from(u16::try_from(n.max(1)).unwrap_or(u16::MAX));
+    let within = Vec2::new(halton(phase, 2), halton(phase, 3)) - 0.5;
+    within * 2.0 / Vec2::new(side(width), side(height))
 }
 
 fn lamp_faces([x, y, z, radius]: [f32; 4], near: f32) -> [Mat4; LAMP_FACES] {
@@ -147,11 +206,7 @@ impl Shared {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..wgpu::SamplerDescriptor::default()
-        });
+        let sampler = linear(device);
         let group = bound(device, &layout, &uniform, seen, &sampler);
         Self {
             layout,

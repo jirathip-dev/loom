@@ -1,9 +1,11 @@
 use crate::recipe::{Recipe, depth, pipeline};
-use crate::{Attach, Device, Frame, Module, Target};
+use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
 use wgpu::{CompareFunction, RenderPipeline};
 
 /// The sky's colour wherever the lit scene left the depth clear.
 pub struct Sky {
+    /// The sky's part of the hdr and in alpha how much of the pixel it is, written only by a pass that blends pixels.
+    pub share: Target,
     hdr: Target,
     depth: Target,
     pipeline: RenderPipeline,
@@ -24,7 +26,13 @@ impl Sky {
                 depth: Some(depth(false, CompareFunction::LessEqual)),
             },
         );
+        let share = device.target(TargetSpec {
+            label: "sky share",
+            format: device.format(hdr),
+            extent: Extent::Screen,
+        });
         Self {
+            share,
             hdr,
             depth: depth_target,
             pipeline,

@@ -1,5 +1,5 @@
 use loom_render::SceneUniform;
-use loom_render::recipe::{EFFECTS, LIT_PLAIN, MEASURE, PLACE, SHEER, STYLE};
+use loom_render::recipe::{EFFECTS, LIT_PLAIN, MEASURE, PLACE, SCREEN, SHEER, STYLE};
 use std::path::Path;
 use wgpu::naga;
 
@@ -19,6 +19,10 @@ fn every_shader_validates_without_a_gpu() {
             Some("exposure_seen") => &[EFFECTS, MEASURE],
             Some("prepass_cut") => &[EFFECTS],
             Some("particles" | "translucent") => &[EFFECTS, SHEER],
+            Some(
+                "add" | "ao_blur" | "bounce" | "bounce_spread" | "contact" | "focus" | "settle"
+                | "shafts" | "shafts_add",
+            ) => &[EFFECTS, SCREEN],
             _ => &[],
         };
         let source = [&[PLACE, STYLE], shared, &[&own]].concat().join("\n");
@@ -34,8 +38,8 @@ fn every_shader_validates_without_a_gpu() {
     }
     assert_eq!(
         checked.len(),
-        16,
-        "ao, bloom's three, decals, exposure's two, grade, lit, particles, prepass's two, shadow, sky, tone and translucent: {checked:?}"
+        25,
+        "add, ao's two, bloom's three, bounce's two, contact, decals, exposure's two, focus, grade, lit, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
     );
 }
 

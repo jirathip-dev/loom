@@ -7,10 +7,17 @@ struct Effects {
     sight_area: vec4<f32>,
     sight_look: vec4<f32>,
     lamps: array<mat4x4<f32>, 24>,
+    ground: vec4<f32>,
+    near_light: vec4<f32>,
+    air: vec4<f32>,
+    focus: vec4<f32>,
+    past: mat4x4<f32>,
+    settle: vec4<f32>,
 }
 
 fn noise(at: vec2<f32>) -> f32 {
-    return fract(52.9829189 * fract(dot(at, vec2<f32>(0.06711056, 0.00583715))));
+    let turned = at + 5.588238 * effects.settle.y;
+    return fract(52.9829189 * fract(dot(turned, vec2<f32>(0.06711056, 0.00583715))));
 }
 
 fn cut(world: vec3<f32>, at: vec2<f32>) -> bool {

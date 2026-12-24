@@ -16,7 +16,7 @@ use crate::recipe::{entry, group, layout, texture, uniform};
 use crate::{
     GpuError, Material, MaterialId, MeshId, PbrSurface, TextureId, Translucent, Vertex, Water,
 };
-use glam::Vec3;
+use glam::{Mat4, Vec3};
 use surface::Window;
 use targets::{Table, extent};
 use wgpu::util::DeviceExt;
@@ -53,6 +53,9 @@ pub struct Device {
     materials: Vec<wgpu::BindGroup>,
     window: Option<Window>,
     recorded: Vec<Recorded>,
+    past: Option<Mat4>,
+    wrote: Vec<Target>,
+    phase: u16,
 }
 
 fn block_on<F: Future>(future: F) -> F::Output {
@@ -244,6 +247,9 @@ impl Device {
             materials: Vec::new(),
             window,
             recorded: Vec::new(),
+            past: None,
+            wrote: Vec::new(),
+            phase: 0,
         }
     }
 
@@ -292,6 +298,7 @@ impl Device {
     /// Resizes every screen-sized target, and the window's surface on a window.
     pub fn resize(&mut self, size: (u32, u32)) {
         self.size = size;
+        self.past = None;
         self.targets.resize(size);
         if let Some((surface, config)) = &mut self.window {
             config.width = size.0.max(1);

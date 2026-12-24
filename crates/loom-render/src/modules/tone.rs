@@ -1,8 +1,6 @@
-use crate::recipe::{Recipe, group, layout, pipeline, texture};
-use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
-use wgpu::{
-    BindGroupLayout, RenderPipeline, TextureFormat, TextureSampleType, TextureViewDimension,
-};
+use crate::recipe::{Recipe, blank, group, layout, pipeline, texture};
+use crate::{Attach, Device, Frame, Module, Target};
+use wgpu::{BindGroupLayout, RenderPipeline, TextureSampleType, TextureViewDimension};
 
 /// Tone mapping with FXAA, from the lit image into the output, under an exposure and a grade when given.
 pub struct Tone {
@@ -10,7 +8,7 @@ pub struct Tone {
     exposure: Target,
     lut: Target,
     neutral: Target,
-    sheer: Option<Target>,
+    apart: Option<[Target; 2]>,
     output: Target,
     layout: BindGroupLayout,
     pipeline: RenderPipeline,
@@ -24,15 +22,7 @@ impl Tone {
         exposure: Option<Target>,
         lut: Option<Target>,
     ) -> Self {
-        let neutral = device.target(TargetSpec {
-            label: "neutral",
-            format: TextureFormat::R16Float,
-            extent: Extent::Fixed {
-                width: 1,
-                height: 1,
-                layers: 1,
-            },
-        });
+        let neutral = blank(device);
         let unfiltered = TextureSampleType::Float { filterable: false };
         let layout = layout(
             device.wgpu(),
@@ -42,6 +32,7 @@ impl Tone {
                 texture(1, unfiltered, TextureViewDimension::D2),
                 texture(2, unfiltered, TextureViewDimension::D2),
                 texture(3, unfiltered, TextureViewDimension::D2),
+                texture(4, unfiltered, TextureViewDimension::D2),
             ],
         );
         let pipeline = pipeline(
@@ -62,18 +53,18 @@ impl Tone {
             exposure: exposure.unwrap_or(neutral),
             lut: lut.unwrap_or(neutral),
             neutral,
-            sheer: None,
+            apart: None,
             output,
             layout,
             pipeline,
         }
     }
 
-    /// Exposes and tone maps the transparent pass's `light` where it stands before the sky, as it is before a surface.
+    /// Exposes and tone maps the `light` that stands before the sky as it is before a surface, and leaves the sky's `share` of a blended pixel alone.
     #[must_use]
-    pub fn with_effects(self, light: Target) -> Self {
+    pub fn with_effects(self, light: Target, share: Target) -> Self {
         Self {
-            sheer: Some(light),
+            apart: Some([light, share]),
             ..self
         }
     }
@@ -81,7 +72,13 @@ impl Tone {
 
 impl Module for Tone {
     fn record(&mut self, frame: &mut Frame<'_>) {
-        let sheer = self.sheer.filter(|_| frame.features().transparent);
+        let [sheer, share] = self.apart.unwrap_or([self.neutral; 2]).map(|target| {
+            if frame.wrote(target) {
+                target
+            } else {
+                self.neutral
+            }
+        });
         let read = group(
             frame.wgpu(),
             &self.layout,
@@ -89,7 +86,8 @@ impl Module for Tone {
                 wgpu::BindingResource::TextureView(frame.view(self.hdr)),
                 wgpu::BindingResource::TextureView(frame.view(self.exposure)),
                 wgpu::BindingResource::TextureView(frame.view(self.lut)),
-                wgpu::BindingResource::TextureView(frame.view(sheer.unwrap_or(self.neutral))),
+                wgpu::BindingResource::TextureView(frame.view(sheer)),
+                wgpu::BindingResource::TextureView(frame.view(share)),
             ],
         );
         let mut pass = frame.pass("tone", Some(Attach::clear(self.output)), None);

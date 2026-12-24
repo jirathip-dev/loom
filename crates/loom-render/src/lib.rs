@@ -12,6 +12,7 @@ mod gpu;
 mod invariant_proofs;
 #[cfg(kani)]
 mod kani_proofs;
+mod look;
 mod material;
 mod modules;
 #[cfg(kani)]
@@ -27,6 +28,7 @@ pub use effects::*;
 pub use emitter::*;
 pub use glam::{Mat4, Vec2, Vec3};
 pub use gpu::*;
+pub use look::*;
 pub use material::*;
 pub use modules::*;
 pub use pick::*;

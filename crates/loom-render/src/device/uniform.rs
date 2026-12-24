@@ -1,7 +1,7 @@
 use crate::scene::DEFAULT_SHADOW_RANGE;
 use crate::{PointLight, Scene};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 /// How many shadow cascades the sun casts, each a layer of the shadow map scaled by `Scene::with_shadow_range`.
 pub const CASCADES: usize = 3;
@@ -30,10 +30,11 @@ pub struct SceneUniform {
 }
 
 impl SceneUniform {
-    pub(super) fn new(scene: &Scene) -> Self {
+    pub(super) fn new(scene: &Scene, aside: Option<Vec2>) -> Self {
         let eye = scene.eye.view.inverse().w_axis;
         let eye3 = Vec3::new(eye.x, eye.y, eye.z);
-        let view_proj = scene.eye.proj * scene.eye.view;
+        let steady = scene.eye.proj * scene.eye.view;
+        let view_proj = aside.map_or(steady, |by| Mat4::from_translation(by.extend(0.0)) * steady);
         let light = scene.light.towards;
         let [lr, lg, lb] = scene.light.colour;
         let [ar, ag, ab] = scene.ambient;
@@ -52,7 +53,7 @@ impl SceneUniform {
             ambient: [ar, ag, ab, scale],
             sky: [sr, sg, sb, 0.0],
             inverse: view_proj.inverse(),
-            cascades: cascades(view_proj, light, slices, backoff),
+            cascades: cascades(steady, light, slices, backoff),
             horizon: [hr, hg, hb, atmo.fog_height_falloff],
             fog: [
                 atmo.fog_density,

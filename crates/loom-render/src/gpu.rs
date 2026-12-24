@@ -1,21 +1,26 @@
 use crate::{
-    Ao, Bloom, Decals, Device, Exposure, Frame, FrameStats, GpuError, Grade, Lamps, Lit, Material,
-    MaterialId, MeshId, Module, PbrSurface, Prepass, Scene, Shadow, Sky, TextureId, Tone,
-    Translucent, Transparent, Vertex, Water,
+    Ao, Bloom, Bounce, Contact, Decals, Device, Exposure, Focus, Frame, FrameStats, GpuError,
+    Grade, Lamps, Lit, Material, MaterialId, MeshId, Module, PbrSurface, Prepass, Scene, Settle,
+    Shadow, Shafts, Sky, TextureId, Tone, Translucent, Transparent, Vertex, Water,
 };
 
 const LUT_SIZE: u32 = 16;
 
-/// The default list in its order, each module fed the targets of the ones before; lamps, decals and transparent record nothing for a scene that has none.
+/// The default list in its order, each module fed the targets of the ones before; one whose effect the scene leaves off records nothing.
 pub struct DefaultModules {
     pub shadow: Shadow,
     pub lamps: Lamps,
     pub prepass: Prepass,
+    pub contact: Contact,
     pub decals: Decals,
     pub ao: Ao,
     pub lit: Lit,
+    pub bounce: Bounce,
     pub sky: Sky,
+    pub shafts: Shafts,
     pub transparent: Transparent,
+    pub settle: Settle,
+    pub focus: Focus,
     pub bloom: Bloom,
     pub exposure: Exposure,
     pub grade: Grade,
@@ -27,30 +32,44 @@ impl DefaultModules {
         let shadow = Shadow::new(device);
         let lamps = Lamps::new(device);
         let prepass = Prepass::new(device).with_effects(device);
+        let contact = Contact::new(device, prepass.depth, prepass.normal);
         let decals = Decals::new(device, prepass.depth, prepass.normal);
         let ao = Ao::new(device, prepass.depth, prepass.normal);
         let lit = Lit::new(device, prepass.depth, shadow.map, ao.occlusion).with_effects(
             device,
             decals.paint,
             lamps.map,
+            contact.shade,
         );
         let sky = Sky::new(device, lit.hdr, prepass.depth);
+        let bounce = Bounce::new(device, lit.hdr, prepass.depth, prepass.normal);
         let transparent = Transparent::new(device, lit.hdr, prepass.depth, shadow.map);
-        let bloom = Bloom::new(device, lit.hdr);
+        let shafts =
+            Shafts::new(device, lit.hdr, prepass.depth, shadow.map).with_effects(transparent.light);
+        let settle = Settle::new(device, lit.hdr, prepass.depth, sky.share)
+            .with_effects(device, transparent.light);
+        let focus = Focus::new(device, lit.hdr, prepass.depth, sky.share)
+            .with_effects(device, transparent.light);
+        let bloom = Bloom::new(device, lit.hdr).with_effects(sky.share);
         let exposure = Exposure::new(device, lit.hdr).with_effects(device, prepass.depth);
         let grade = Grade::new(device, LUT_SIZE, |colour| colour);
         let output = device.output();
         let tone = Tone::new(device, lit.hdr, output, Some(exposure.ev), Some(grade.lut))
-            .with_effects(transparent.light);
+            .with_effects(transparent.light, sky.share);
         Self {
             shadow,
             lamps,
             prepass,
+            contact,
             decals,
             ao,
             lit,
+            bounce,
             sky,
+            shafts,
             transparent,
+            settle,
+            focus,
             bloom,
             exposure,
             grade,
@@ -64,11 +83,16 @@ impl Module for DefaultModules {
         self.shadow.record(frame);
         self.lamps.record(frame);
         self.prepass.record(frame);
+        self.contact.record(frame);
         self.decals.record(frame);
         self.ao.record(frame);
         self.lit.record(frame);
+        self.bounce.record(frame);
         self.sky.record(frame);
+        self.shafts.record(frame);
         self.transparent.record(frame);
+        self.settle.record(frame);
+        self.focus.record(frame);
         self.bloom.record(frame);
         self.exposure.record(frame);
         self.grade.record(frame);

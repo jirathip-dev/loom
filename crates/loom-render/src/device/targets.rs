@@ -64,6 +64,12 @@ fn make(
             ..extent((width, height))
         },
     };
+    let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+        | wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::COPY_SRC;
+    if !spec.format.is_depth_stencil_format() {
+        usage |= wgpu::TextureUsages::COPY_DST;
+    }
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(spec.label),
         size,
@@ -71,9 +77,7 @@ fn make(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: spec.format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
+        usage,
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

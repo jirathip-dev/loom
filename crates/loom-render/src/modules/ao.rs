@@ -1,4 +1,4 @@
-use crate::recipe::{Recipe, group, layout, pipeline, texture};
+use crate::recipe::{Read, Recipe, Screen, group, layout, pipeline, texture};
 use crate::{Attach, Device, Extent, Frame, Module, Target, TargetSpec};
 use wgpu::{
     BindGroupLayout, BindingResource, RenderPipeline, TextureFormat, TextureSampleType,
@@ -12,6 +12,8 @@ pub struct Ao {
     normal: Target,
     layout: BindGroupLayout,
     pipeline: RenderPipeline,
+    soft: Target,
+    blur: Screen,
 }
 
 impl Ao {
@@ -43,12 +45,28 @@ impl Ao {
                 depth: None,
             },
         );
+        let format = device.format(occlusion);
+        let soft = device.target(TargetSpec {
+            label: "soft occlusion",
+            format,
+            extent: Extent::Screen,
+        });
+        let blur = Screen::new(
+            device,
+            "ao",
+            include_str!("../shaders/ao_blur.wgsl"),
+            &[Read::Colour, Read::Depth],
+            format,
+            None,
+        );
         Self {
             occlusion,
             depth,
             normal,
             layout,
             pipeline,
+            soft,
+            blur,
         }
     }
 }
@@ -68,5 +86,11 @@ impl Module for Ao {
         pass.bind_scene(0);
         pass.set_bind_group(1, &read, &[]);
         pass.fullscreen();
+        drop(pass);
+        if frame.features().look.soft_occlusion {
+            let reads = [self.occlusion, self.depth];
+            self.blur.draw(frame, &reads, Attach::clear(self.soft));
+            frame.copy("ao", self.soft, self.occlusion);
+        }
     }
 }

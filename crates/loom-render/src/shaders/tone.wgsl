@@ -2,6 +2,7 @@
 @group(0) @binding(1) var exposure: texture_2d<f32>;
 @group(0) @binding(2) var lut: texture_2d<f32>;
 @group(0) @binding(3) var sheer: texture_2d<f32>;
+@group(0) @binding(4) var share: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -46,14 +47,24 @@ fn graded(c: vec3<f32>) -> vec3<f32> {
     return decode(clamp(e + mix(low, high, f.z), vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
+fn within(at: vec2<i32>, size: vec2<u32>) -> vec2<i32> {
+    return clamp(at, vec2<i32>(0), vec2<i32>(size) - 1);
+}
+
+fn exposed(light: vec3<f32>, cover: f32, gain: f32) -> vec3<f32> {
+    return cover * aces(max(light, vec3<f32>(0.0)) / max(cover, 1e-4) * gain);
+}
+
 fn mapped(at: vec2<i32>) -> vec3<f32> {
-    let last = vec2<i32>(textureDimensions(hdr)) - 1;
-    let held = clamp(at, vec2<i32>(0), last);
+    let held = within(at, textureDimensions(hdr));
     let texel = textureLoad(hdr, held, 0);
-    let before = textureLoad(sheer, min(held, vec2<i32>(textureDimensions(sheer)) - 1), 0).rgb;
+    let front = textureLoad(sheer, within(held, textureDimensions(sheer)), 0).rgb;
+    let blended = textureLoad(share, within(held, textureDimensions(share)), 0);
     let gain = exp2(textureLoad(exposure, vec2<i32>(0), 0).r);
-    let sky = max(texel.rgb - before, vec3<f32>(0.0)) + aces(before * gain);
-    return graded(mix(sky, aces(texel.rgb * gain), texel.a));
+    let open = 1.0 - texel.a;
+    let sky = select(max(texel.rgb - front, vec3<f32>(0.0)) * open, blended.rgb, blended.a > 0.0);
+    let surface = exposed(texel.rgb - front - sky, texel.a, gain);
+    return graded(sky + exposed(front, open, gain) + surface);
 }
 
 fn luma(c: vec3<f32>) -> f32 {

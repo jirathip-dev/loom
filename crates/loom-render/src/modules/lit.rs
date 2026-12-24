@@ -14,6 +14,7 @@ const SHADER: &str = include_str!("../shaders/lit.wgsl");
 struct Relit {
     paint: Target,
     lamps: Target,
+    contact: Target,
     light: BindGroupLayout,
     layouts: [BindGroupLayout; 3],
     pipeline: Option<RenderPipeline>,
@@ -31,7 +32,7 @@ pub struct Lit {
     relit: Option<Relit>,
 }
 
-fn light_entries() -> [BindGroupLayoutEntry; 5] {
+fn light_entries() -> [BindGroupLayoutEntry; 6] {
     let float = TextureSampleType::Float { filterable: false };
     [
         texture(0, TextureSampleType::Depth, TextureViewDimension::D2Array),
@@ -43,6 +44,7 @@ fn light_entries() -> [BindGroupLayoutEntry; 5] {
         texture(2, float, TextureViewDimension::D2),
         texture(3, float, TextureViewDimension::D2),
         texture(4, TextureSampleType::Depth, TextureViewDimension::D2Array),
+        texture(5, float, TextureViewDimension::D2),
     ]
 }
 
@@ -93,13 +95,20 @@ impl Lit {
         }
     }
 
-    /// Lets a scene's decals (`paint`), point light shadows (`lamps`) and visibility mask reach the surfaces.
+    /// Lets a scene's decals (`paint`), point light shadows (`lamps`), contact shadows, environment light and visibility mask reach the surfaces.
     #[must_use]
-    pub fn with_effects(self, device: &Device, paint: Target, lamps: Target) -> Self {
+    pub fn with_effects(
+        self,
+        device: &Device,
+        paint: Target,
+        lamps: Target,
+        contact: Target,
+    ) -> Self {
         Self {
             relit: Some(Relit {
                 paint,
                 lamps,
+                contact,
                 light: layout(device.wgpu(), "relit", &light_entries()),
                 layouts: [
                     device.scene_layout().clone(),
@@ -114,7 +123,7 @@ impl Lit {
 }
 
 impl Relit {
-    fn reads(&self, features: Features, flat: Target, layered: Target) -> [Target; 2] {
+    fn reads(&self, features: Features, flat: Target, layered: Target) -> [Target; 3] {
         [
             if features.decals > 0 {
                 self.paint
@@ -125,6 +134,11 @@ impl Relit {
                 self.lamps
             } else {
                 layered
+            },
+            if features.look.contact.is_some() {
+                self.contact
+            } else {
+                flat
             },
         ]
     }

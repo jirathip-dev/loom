@@ -1,5 +1,6 @@
 @group(2) @binding(3) var paint: texture_2d<f32>;
 @group(2) @binding(4) var lamp_map: texture_depth_2d_array;
+@group(2) @binding(5) var contact: texture_2d<f32>;
 @group(3) @binding(0) var<uniform> effects: Effects;
 @group(3) @binding(1) var sight: texture_2d<f32>;
 @group(3) @binding(2) var sight_sampler: sampler;
@@ -41,4 +42,33 @@ fn lamp_shade(lamp: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
         }
     }
     return lit / 9.0;
+}
+
+fn contact_shade(at: vec2<f32>) -> f32 {
+    if effects.near_light.y <= 0.0 {
+        return 1.0;
+    }
+    return textureLoad(contact, vec2<i32>(at), 0).r;
+}
+
+fn around(along: vec3<f32>, rough: f32) -> vec3<f32> {
+    let horizon = select(frame.sky.rgb, frame.horizon.rgb, any(frame.horizon.rgb > vec3<f32>(0.0)));
+    let above = mix(horizon, frame.sky.rgb, sqrt(clamp(along.y, 0.0, 1.0)));
+    let sun = frame.light.rgb * max(safe_sun_dir().y, 0.0) / PI;
+    let below = effects.ground.rgb * (frame.sky.rgb + sun);
+    let width = mix(0.05, 1.0, rough);
+    return mix(below, above, smoothstep(-width, width, along.y));
+}
+
+fn surroundings(n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, f0: vec3<f32>, metallic: f32) -> vec3<f32> {
+    if effects.ground.w + effects.near_light.x <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let rough = clamp(surface.colour_roughness.w, 0.0, 1.0);
+    let n_v = clamp(dot(n, v), 0.0, 1.0);
+    let r = rough * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * n_v)) * r.x + r.y;
+    let mirrored = f0 * (r.z - 1.04 * a) + max(r.w + 1.04 * a, 0.0);
+    let diffuse = around(n, 1.0) * base * (1.0 - metallic) * effects.ground.w;
+    return diffuse + around(reflect(-v, n), rough) * mirrored * effects.near_light.x;
 }

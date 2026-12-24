@@ -278,7 +278,7 @@ fn water_surface(o: Out) -> vec4<f32> {
     let sky_refl = mix(frame.sky.rgb * 0.55, horizon * 0.85, sky_t);
 
     let fresnel = 0.03 + 0.76 * pow(1.0 - n_v, 4.4);
-    let shade = sunlit(o.world, base_n);
+    let shade = sunlit(o.world, base_n) * contact_shade(o.clip.xy);
     let spec = ggx(n_h, 0.055) * smith(n_v, n_l, 0.055) * fresnel * n_l * shade;
     let glint = pow(n_h, 240.0) * 1.65 * shade;
 
@@ -381,7 +381,7 @@ fn pbr_surface(o: Out) -> vec4<f32> {
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - v_h, 5.0);
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base * (1.0 - metallic) / PI * (vec3<f32>(1.0) - fresnel);
-    let shade = sunlit(o.world, normalize(o.normal));
+    let shade = sunlit(o.world, normalize(o.normal)) * contact_shade(o.clip.xy);
     let direct = (diffuse + specular) * frame.light.rgb * (n_l * shade);
     var local = vec3<f32>(0.0);
     if frame.light.w > 0.5 {
@@ -394,7 +394,8 @@ fn pbr_surface(o: Out) -> vec4<f32> {
     }
     let env_spec = mix(vec3<f32>(0.0), base * ambient * 0.9, metallic);
     let emissive = surface.water_deep.rgb * o.colour.rgb;
-    let colour = direct + local + (ambient * base * (1.0 - metallic * 0.65) + env_spec) * ao + emissive;
+    let colour = direct + local + (ambient * base * (1.0 - metallic * 0.65) + env_spec) * ao
+        + surroundings(n, v, base, f0, metallic) * ao + emissive;
     return vec4<f32>(veiled(apply_atmosphere(colour, o.world), o.world), 1.0);
 }
 
@@ -414,10 +415,11 @@ fn plain(o: Out) -> vec4<f32> {
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base / PI * (1.0 - fresnel);
     let sheen = surface.sheen_fuzz.rgb * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
-    let shade = sunlit(o.world, normalize(o.normal));
+    let shade = sunlit(o.world, normalize(o.normal)) * contact_shade(o.clip.xy);
     let direct = (diffuse + vec3<f32>(specular) + sheen) * frame.light.rgb * n_l * shade;
     let ao = textureLoad(occlusion, vec2<i32>(o.clip.xy), 0).r;
-    var colour = direct + frame.ambient.rgb * base * ao;
+    var colour = direct + frame.ambient.rgb * base * ao
+        + surroundings(n, v, base, vec3<f32>(0.04), 0.0) * ao;
     if frame.light.w > 0.5 {
         colour += local_lights(o.world, n, v, base, vec3<f32>(0.04), alpha, 0.0);
     }
@@ -446,7 +448,7 @@ fn stylised(o: Out) -> vec4<f32> {
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base / PI * (1.0 - fresnel);
     let sheen = surface.sheen_fuzz.rgb * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
-    let shade = sunlit(o.world, normalize(o.normal));
+    let shade = sunlit(o.world, normalize(o.normal)) * contact_shade(o.clip.xy);
     var direct = (diffuse + vec3<f32>(specular) + sheen) * frame.light.rgb * n_l * shade;
     if on(WRAP) {
         let raw = dot(n, l);
@@ -459,7 +461,8 @@ fn stylised(o: Out) -> vec4<f32> {
     if on(HEMISPHERE) {
         ambient *= mix(surface.cool_tiles.rgb, surface.warm_wrap.rgb, hemisphere(n.y));
     }
-    var colour = direct + ambient * base * ao;
+    var colour = direct + ambient * base * ao
+        + surroundings(n, v, base, vec3<f32>(0.04), 0.0) * ao;
     if frame.light.w > 0.5 {
         colour += local_lights(o.world, n, v, base, vec3<f32>(0.04), alpha, 0.0);
     }
