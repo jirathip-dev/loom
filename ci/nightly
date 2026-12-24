@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+./.gatekeeper/run list --json | python3 -c '
+import json, re, sys
+
+text = open(".github/workflows/nightly.yml").read().split("\njobs:\n")[1]
+parts = re.split(r"^  ([\w-]+):\n", text, flags=re.M)[1:]
+jobs = dict(zip(parts[::2], parts[1::2]))
+reports = re.search(r"needs: \[(.*)\]", jobs["issue"])[1].split(", ")
+budgets = {}
+for job in json.load(sys.stdin)["jobs"]:
+    for gate in (planned["gate"] for planned in job["gates"]):
+        if gate["when"] == "nightly":
+            budgets[gate["leg"]] = budgets.get(gate["leg"], 0) + gate["budget"]
+bad = [] if budgets else ["gatekeeper lists no nightly gate"]
+for leg, budget in sorted(budgets.items()):
+    runs = [n for n, body in jobs.items() if re.search(rf"check --ci --nightly --leg {leg}(\s|$)", body)]
+    if not runs:
+        bad.append(f"no job runs the nightly gates of leg {leg}")
+    for name in runs:
+        limit = re.search(r"timeout-minutes: (\d+)", jobs[name])
+        if not limit or int(limit[1]) * 60 <= budget:
+            bad.append(f"job {name}: timeout-minutes is not over the {budget} s its nightly gates may take")
+        if name not in reports:
+            bad.append(f"job {name}: not in the needs of the issue job, so its failure opens no issue")
+print("\n".join(bad))
+sys.exit(bool(bad))
+'

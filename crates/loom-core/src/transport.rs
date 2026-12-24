@@ -78,7 +78,7 @@ impl TransportNetwork {
         goal: NodeId,
         allowed: impl Fn(LinkKind) -> bool,
     ) -> Option<Route> {
-        if !self.nodes.contains_key(&start) || !self.nodes.contains_key(&goal) {
+        if !self.nodes.contains_key(&goal) {
             return None;
         }
         if start == goal {
@@ -107,9 +107,6 @@ impl TransportNetwork {
                     total_cost: cost,
                 });
             }
-            if cost > best.get(&current).copied().unwrap_or(u32::MAX) {
-                continue;
-            }
             for link in self
                 .links
                 .iter()
@@ -122,7 +119,9 @@ impl TransportNetwork {
                 let step = edge_cost(a.distance(b), link.speed_factor);
                 let next_cost = cost.saturating_add(step);
                 if best.get(&link.to).is_none_or(|&seen| next_cost < seen) {
-                    best.insert(link.to, next_cost);
+                    if let Some(seen) = best.insert(link.to, next_cost) {
+                        queue.remove(&(seen, link.to));
+                    }
                     prev.insert(link.to, current);
                     queue.insert((next_cost, link.to));
                 }

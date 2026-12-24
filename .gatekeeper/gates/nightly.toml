@@ -1,0 +1,5 @@
+about = "every leg with a nightly gate has a job in nightly.yml that runs it, outlasts its gates' budgets and opens the issue when it fails (ci/nightly)"
+fix = "add or correct the job ci/nightly names in .github/workflows/nightly.yml"
+budget_secs = 10
+paths = [".github/workflows/nightly.yml", ".gatekeeper/**", "ci/nightly"]
+run = "ci/nightly"

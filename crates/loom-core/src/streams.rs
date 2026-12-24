@@ -102,5 +102,5 @@ pub(crate) fn unit_below(bits: u64, p: f32) -> bool {
 
 pub(crate) fn bits_to_unit(bits: u64) -> f32 {
     let mantissa = u32::try_from(bits >> 41).unwrap_or(0);
-    f32::from_bits(0x3F80_0000 | mantissa) - 1.0
+    f32::from_bits(0x3F80_0000 + mantissa) - 1.0
 }

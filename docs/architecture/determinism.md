@@ -19,8 +19,8 @@ results across platforms are not promised.
 | D5 | One schedule, one thread, one total order: the order the caller lists | `Runner::new` chains the systems and sets `bevy_ecs`'s single-threaded executor, held by the same schedule test; R6 keeps the parallel executor out of the build; sim-lints (`std::thread::spawn`, `scope`, `Builder`), fixture `thread-spawn` |
 | D6 | No wall clock, environment or file reads | sim-lints (`Instant`, `SystemTime`, `std::env`, `std::fs`), fixtures `wall-clock`, `env-read`, `fs-read`; R10's `std::fs` ban |
 | D7 | State never holds an ECS `Entity`, only `SimId` | types: `Registry` takes only `Serialize` types, and `bevy_ecs` is built without its `serialize` feature, so `Entity` cannot be registered |
-| D8 | Every component and resource in the world is in the state registry, so it is saved and hashed | `Registry::unregistered(&world)` counts the parts that are neither registered nor loom's own; the caller asserts it is 0 after its runs. No loom test drives it yet |
-| D9 | State holds finite floats only | the save path: `serde_json` writes a non-finite float as `null`, which `Registry::restore` cannot read back into a float, so a saved and resumed run fails loudly. No loom test feeds it one yet |
+| D8 | Every component and resource in the world is in the state registry, so it is saved and hashed | `Registry::unregistered(&world)` counts the parts that are neither registered nor loom's own; the caller asserts it is 0 after its runs. Test `bug_163_every_part_present_and_not_registered_is_counted_once` (`crates/loom-core/tests/core/registry_laws.rs`) checks the count for every mix of present and registered parts |
+| D9 | State holds finite floats only | the save path: `serde_json` writes a non-finite float as `null`, which `Registry::restore` cannot read back into a float, so a saved and resumed run fails loudly. Test `a_float_that_is_not_finite_fails_to_load_instead_of_changing_the_run` (`crates/loom-core/tests/core/registry_laws.rs`) |
 
 ## sim-lints
 

@@ -18,10 +18,16 @@ pub struct SiteId(pub u32);
 pub struct ReservationId(pub u64);
 
 /// Deterministic resource inventory with optional total-unit capacity.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inventory {
     pub(crate) stocks: BTreeMap<ResourceId, u32>,
     pub(crate) capacity: Option<u32>,
+}
+
+impl Default for Inventory {
+    fn default() -> Self {
+        Self::unbounded()
+    }
 }
 
 impl Inventory {
@@ -72,13 +78,11 @@ impl Inventory {
     pub fn take(&mut self, resource: ResourceId, amount: u32) -> u32 {
         let current = self.count(resource);
         let taken = current.min(amount);
-        if taken > 0 {
-            let remain = current - taken;
-            if remain == 0 {
-                self.stocks.remove(&resource);
-            } else {
-                self.stocks.insert(resource, remain);
-            }
+        let remain = current - taken;
+        if remain == 0 {
+            self.stocks.remove(&resource);
+        } else {
+            self.stocks.insert(resource, remain);
         }
         taken
     }

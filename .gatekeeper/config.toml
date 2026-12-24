@@ -19,6 +19,23 @@ unsafe_crates = ["loom-render"]
 [rust.machete-ignored]
 glam = "pins glam onto the libm feature across the workspace for cross-platform determinism"
 
+[budgets]
+"rust/mutants" = 7800
+
+[rust.mutants]
+cap_secs = 7200
+paths = [
+  "crates/loom-core/src/canonical.rs",
+  "crates/loom-core/src/economy.rs",
+  "crates/loom-core/src/ids.rs",
+  "crates/loom-core/src/log.rs",
+  "crates/loom-core/src/registry.rs",
+  "crates/loom-core/src/schedule.rs",
+  "crates/loom-core/src/steer/neighbors.rs",
+  "crates/loom-core/src/streams.rs",
+  "crates/loom-core/src/transport.rs",
+]
+
 [legs.macos]
 platform = "macos"
 setup = ["rust"]

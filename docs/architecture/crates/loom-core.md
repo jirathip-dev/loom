@@ -119,3 +119,20 @@ the same one until the batch finishes.
 
 Kani proves the stock, claim and batch laws (`src/invariant_proofs.rs`). Under `cfg(kani)` `economy` keeps its stocks in
 `small_map`, a two-entry stand-in for `BTreeMap`, so the proofs cover this crate's logic and take the standard map as given.
+
+## Laws under test
+
+The `*_laws.rs` files in `crates/loom-core/tests/core/` hold a part to a second, plainer account of itself over
+seeded cases: `Inventory`, `ReservationLedger`, `Workstation` and `DispatchQueue` to a model checked after every call,
+`TransportNetwork::route` to relaxation over every link, `canonical` to bytes written out by hand for each serde type,
+`Registry::unregistered` to every mix of present and registered parts. `src/steer/tests.rs` holds the crowd grid to
+the pairs a full scan finds in reach. The cases come from the tests' own generator, `cases.rs`, so a broken `Stream`
+cannot hide itself.
+
+The files under `[rust.mutants]` in `.gatekeeper/config.toml` have no surviving mutant, and
+`.gatekeeper/baseline/rust-mutants.txt` is empty to keep it so: `rust/mutants` fails on the first one. No pull request
+runs it. The `mutants` job of `.github/workflows/nightly.yml` does, when that workflow is dispatched on a Sunday (UTC)
+or, on any day, with its `mutants` input on. The workflow has no schedule of its own, so until drover dispatches it every
+Sunday the gate is manual; by hand it is `./.gatekeeper/run check --nightly --gate rust/mutants`.
+Code whose mutant no test can tell apart is redundant, so it is simplified and not listed. `nav.rs`, `nav/`
+and `steer.rs` are not under it yet.
