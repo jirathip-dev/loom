@@ -77,7 +77,7 @@ fn centre(device: &mut Device, scene: &Scene, list: &mut [&mut dyn Module]) -> [
     for module in list {
         module.record(&mut frame);
     }
-    frame.submit().unwrap();
+    frame.submit_ahead().unwrap();
     let image = device.pixels().unwrap();
     stage::pixel(&image, SIZE, &towards_the_sky(), Vec3::ZERO)
 }

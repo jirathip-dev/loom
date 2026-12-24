@@ -1,14 +1,16 @@
+mod submit;
+
+pub use submit::FRAMES_IN_FLIGHT;
+
 use super::effects::{EffectsUniform, Features, JITTERS, jitter};
 use super::face::Face;
 use super::figures::{Bent, Coated};
 use super::sheer::{Run, Sheer};
 use super::uniform::SceneUniform;
 use super::{Device, Mesh, Target, acquire};
-use crate::recipe::{failed, filled, write};
+use crate::recipe::{filled, write};
 use crate::scene::Draw;
-use crate::{
-    Decal, FrameStats, GpuError, Instance, MaterialId, MeshId, Particle, Scene, TextureId,
-};
+use crate::{Decal, GpuError, Instance, MaterialId, MeshId, Particle, Scene, TextureId};
 use glam::{Mat4, Vec2, Vec4};
 use std::ops::{Deref, DerefMut, Range};
 use std::time::Instant;
@@ -124,10 +126,6 @@ pub struct Pass<'f> {
     device: &'f Device,
     content: &'f Content,
     line: Option<&'f mut Recorded>,
-}
-
-fn ms(range: Range<Instant>) -> f32 {
-    range.end.duration_since(range.start).as_secs_f32() * 1000.0
 }
 
 fn load_op<V>(load: Load, clear: V) -> wgpu::Operations<V> {
@@ -399,35 +397,6 @@ impl Frame<'_> {
             view,
             format: device.format(device.output),
         }
-    }
-
-    /// Submits the frame, presents it on a window and waits for the GPU to finish it.
-    pub fn submit(self) -> Result<FrameStats, GpuError> {
-        let submitted = Instant::now();
-        self.device.queue.submit([self.encoder.finish()]);
-        if let Some((frame, _)) = self.shown {
-            self.device.queue.present(frame);
-        }
-        let waited = self.device.wgpu.poll(wgpu::PollType::wait_indefinitely());
-        waited.map_err(failed)?;
-        self.device.recorded = self.log;
-        self.device.past = self.steady;
-        self.device.wrote = self.wrote;
-        let Content { draws, coats, .. } = &self.content;
-        let triangles = |span: &Span| {
-            let mesh = self.device.uploaded(span.mesh)?;
-            Some((mesh.count / 3).saturating_mul(span.instances.end - span.instances.start))
-        };
-        Ok(FrameStats {
-            cpu_ms: ms(self.start..submitted),
-            gpu_ms: ms(submitted..Instant::now()),
-            draws: u32::try_from(draws.len() + coats.len()).unwrap_or(u32::MAX),
-            triangles: draws
-                .iter()
-                .filter_map(triangles)
-                .chain(coats.iter().map(Coated::triangles))
-                .fold(0, u32::saturating_add),
-        })
     }
 }
 

@@ -229,7 +229,7 @@ fn shafts_light_the_air_the_sun_reaches_and_not_the_air_in_shadow() {
     let [bare, sun] = shots(&mut set, &mut open, [Look::default(), airy]);
     let [roofed_bare, shade] = shots(&mut set, &mut roofed, [Look::default(), airy]);
     let ground = Vec3::ZERO;
-    assert_eq!(bare(ground), roofed_bare(ground), "the ground stays lit");
+    stage::assert_alike(&bare(ground), &roofed_bare(ground), "the ground stays lit");
     let of = |rgb| stage::sum(rgb);
     let (none, sun, shade) = (of(bare(ground)), of(sun(ground)), of(shade(ground)));
     assert!(sun > shade + 6 && shade >= none, "{none}, {shade}, {sun}");
@@ -265,7 +265,7 @@ fn steps(image: &[u8]) -> u32 {
 fn after(set: &mut Set, scene: &mut Scene, look: Look, frames: u32) -> Vec<u8> {
     scene.look(look);
     for _ in 0..frames {
-        set.gpu.render(scene).unwrap();
+        set.gpu.render_ahead(scene).unwrap();
     }
     set.gpu.pixels().unwrap()
 }
@@ -317,7 +317,7 @@ fn smooth_edges_step_less_than_fxaa_and_leave_no_trail() {
     assert!(apart <= 1, "a flat place moved by {apart}");
     let gone = after(&mut set, &mut empty, smooth, 1);
     let bare = after(&mut set, &mut empty, Look::default(), 1);
-    assert_eq!(at(&gone, Vec3::Y), at(&bare, Vec3::Y), "no ghost");
+    stage::assert_alike(&at(&gone, Vec3::Y), &at(&bare, Vec3::Y), "no ghost");
 }
 
 #[test]
@@ -341,7 +341,7 @@ fn focus_blurs_what_is_far_from_its_distance_and_not_what_is_at_it() {
     assert!(top(&far) * 20 > top(&sharp) * 19, "and sharp when focused");
     let ball = Vec3::Y + ABOVE.normalize();
     let at = |image: &[u8]| stage::pixel(image, SIZE, &Set::eye(ABOVE), ball);
-    assert_eq!(at(&near), at(&sharp), "the near ball keeps its pixels");
+    stage::assert_alike(&at(&near), &at(&sharp), "the near ball keeps its pixels");
 }
 
 #[test]
@@ -415,13 +415,14 @@ fn a_glow_that_comes_back_never_darkens_the_sky() {
         };
         let glowing = frames(Some(0.0), 20);
         let bare = frames(None, 32);
-        assert!(glowing != bare, "the glow shows");
+        assert!(!stage::alike(&glowing, &bare), "the glow shows");
         for frame in 1..=8 {
             let back = frames(Some(0.4), 1);
-            assert!(back != bare, "the glow is back");
-            let lost = bare.iter().zip(&back);
-            let worst = lost.map(|(sky, lit)| sky.saturating_sub(*lit)).max();
-            assert_eq!(worst, Some(0), "darker at gain {gain}, frame {frame}");
+            assert!(!stage::alike(&back, &bare), "the glow is back");
+            let both = bare.iter().zip(&back);
+            let darker: Vec<u8> = both.map(|(sky, lit)| *sky.min(lit)).collect();
+            let what = format!("darker at gain {gain}, frame {frame}");
+            stage::assert_alike(&darker, &bare, &what);
         }
     }
 }

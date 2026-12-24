@@ -1,5 +1,5 @@
 use crate::stage;
-use loom_render::recipe::{STYLE, wgsl};
+use loom_render::recipe::{self, STYLE, wgsl};
 use loom_render::wgpu::{self, util::DeviceExt};
 
 const TOLERANCE: f32 = 1e-5;
@@ -104,18 +104,7 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<f32> {
     }
     encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
     queue.submit([encoder.finish()]);
-    read(device, &readback)
-}
-
-fn read(device: &wgpu::Device, readback: &wgpu::Buffer) -> Vec<f32> {
-    let (sent, mapped) = std::sync::mpsc::channel();
-    readback.map_async(wgpu::MapMode::Read, .., move |result| {
-        sent.send(result).ok();
-    });
-    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
-    mapped.recv().unwrap().unwrap();
-    let view = readback.get_mapped_range(..).unwrap();
-    bytemuck::cast_slice::<u8, f32>(&view).to_vec()
+    recipe::readback(device, &readback).unwrap()
 }
 
 #[test]

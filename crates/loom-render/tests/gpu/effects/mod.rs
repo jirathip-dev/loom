@@ -62,7 +62,7 @@ impl Set {
     }
 
     fn shot(&mut self, scene: &Scene) -> impl Fn(Vec3) -> [u8; 3] + use<> {
-        self.gpu.render(scene).unwrap();
+        self.gpu.render_ahead(scene).unwrap();
         let image = self.gpu.pixels().unwrap();
         move |world| stage::pixel(&image, SIZE, &Self::eye(ABOVE), world)
     }
@@ -338,7 +338,11 @@ fn the_nearest_lamps_cast_shadows_only_when_asked() {
         stage::sum(dark) + 40 < stage::sum(bright),
         "behind the ball {dark:?}, {bright:?} without shadows"
     );
-    assert_eq!(with(open), without(open), "nothing stands before the lamp");
+    stage::assert_alike(
+        &with(open),
+        &without(open),
+        "nothing stands before the lamp",
+    );
 }
 
 #[test]
@@ -420,9 +424,9 @@ fn a_scene_without_effects_is_the_same_before_and_after_one_with_them() {
     let ball = set.ball;
     dress(&mut set.gpu, &mut dressed, ball);
     set.gpu.render(&dressed).unwrap();
-    assert!(set.gpu.pixels().unwrap() != before);
+    assert!(!stage::alike(&set.gpu.pixels().unwrap(), &before));
     set.gpu.render(&plain).unwrap();
-    assert!(set.gpu.pixels().unwrap() == before, "an effect stayed on");
+    stage::assert_alike(&set.gpu.pixels().unwrap(), &before, "an effect stayed on");
 }
 
 #[test]
@@ -492,7 +496,7 @@ fn expose(gpu: &mut Gpu, gain: f32) {
 
 fn exposed(gpu: &mut Gpu, scene: &Scene, gain: f32) -> impl Fn(f32) -> [u8; 3] + use<> {
     expose(gpu, gain);
-    gpu.render(scene).unwrap();
+    gpu.render_ahead(scene).unwrap();
     let image = gpu.pixels().unwrap();
     move |x| stage::pixel(&image, SIZE, &towards_the_sky(), Vec3::X * x)
 }

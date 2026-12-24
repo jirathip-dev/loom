@@ -52,7 +52,7 @@ fn cliff(set: &mut Set, scene: &mut Scene, glow: f32) {
 }
 
 fn green(gpu: &mut Gpu, scene: &Scene) -> Vec<u8> {
-    gpu.render(scene).unwrap();
+    gpu.render_ahead(scene).unwrap();
     let image = gpu.pixels().unwrap();
     image.iter().skip(1).step_by(4).copied().collect()
 }
@@ -73,7 +73,7 @@ fn a_silhouette_stays_between_its_sides(surface: f32, sky: f32) {
         scene.look(look);
         expose(&mut set.gpu, 1.0);
         for _ in 0..frames {
-            set.gpu.render(&scene).unwrap();
+            set.gpu.render_ahead(&scene).unwrap();
         }
         let blended = GAINS.map(|gain| {
             expose(&mut set.gpu, gain);
@@ -124,7 +124,7 @@ fn a_bright_silhouette_glows_over_the_sky_as_it_does_unblended() {
     let mut row = |look, frames| {
         scene.look(look);
         for _ in 1..frames {
-            set.gpu.render(&scene).unwrap();
+            set.gpu.render_ahead(&scene).unwrap();
         }
         let image = green(&mut set.gpu, &scene);
         image[image.len() / 2..][..width].to_vec()
@@ -150,13 +150,13 @@ fn shafts_cross_a_blended_skyline_unbroken(gain: f32) {
         scene.look(look);
         expose(&mut set.gpu, gain);
         for _ in 1..frames {
-            set.gpu.render(&scene).unwrap();
+            set.gpu.render_ahead(&scene).unwrap();
         }
         let image = green(&mut set.gpu, &scene);
         let mut open = under(9.0, 0.0, &[]);
         open.look(look);
         for _ in 1..frames {
-            set.gpu.render(&open).unwrap();
+            set.gpu.render_ahead(&open).unwrap();
         }
         let sky = green(&mut set.gpu, &open);
         assert!(

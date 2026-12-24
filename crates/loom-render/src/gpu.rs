@@ -97,11 +97,22 @@ impl Gpu {
 
     /// Renders `scene` through the default list and waits for the GPU to finish it.
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError> {
-        let Some(mut frame) = self.device.frame(scene)? else {
-            return Ok(FrameStats::default());
-        };
-        self.modules.record(&mut frame);
-        frame.submit()
+        self.drawn(scene)?
+            .map_or_else(|| Ok(FrameStats::default()), Frame::submit)
+    }
+
+    /// `render` that leaves the frame on the GPU, as `Frame::submit_ahead` does.
+    pub fn render_ahead(&mut self, scene: &Scene) -> Result<FrameStats, GpuError> {
+        self.drawn(scene)?
+            .map_or_else(|| Ok(FrameStats::default()), Frame::submit_ahead)
+    }
+
+    fn drawn(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
+        let mut frame = self.device.frame(scene)?;
+        if let Some(frame) = &mut frame {
+            self.modules.record(frame);
+        }
+        Ok(frame)
     }
 }
 

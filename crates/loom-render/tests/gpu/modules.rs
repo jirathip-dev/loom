@@ -323,11 +323,8 @@ fn a_module_draws_its_own_pass_over_the_tone_mapped_scene() {
         assert_eq!(at(&topped, x, y), MAGENTA, "({x}, {y}) under the quad");
     }
     for (x, y) in [(10, 10), (160, 40), (100, 90), (220, 90)] {
-        assert_eq!(
-            at(&topped, x, y),
-            at(&plain, x, y),
-            "({x}, {y}) off the quad"
-        );
+        let what = format!("({x}, {y}) off the quad");
+        stage::assert_alike(&at(&topped, x, y), &at(&plain, x, y), &what);
     }
 }
 

@@ -22,6 +22,7 @@ impl Gpu {
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
+    pub fn render_ahead(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
 }
 
 pub struct DefaultModules {
@@ -103,6 +104,7 @@ impl Frame<'_> {
     pub fn layer(&self, target: Target, layer: u32) -> wgpu::TextureView;
     pub fn pass(&mut self, label: &'static str, colour: Option<Attach>, depth: Option<Attach>) -> Pass<'_>;
     pub fn submit(self) -> Result<FrameStats, GpuError>;
+    pub fn submit_ahead(self) -> Result<FrameStats, GpuError>;
 }
 
 #[derive(Clone, Copy)]
@@ -160,7 +162,8 @@ pub struct SceneUniform {
 - `Device::frame` checks every draw's mesh and material (`FreedMesh`, `UnknownMaterial`), uploads the
   instances and the scene uniform, takes the window's next image and opens one encoder. `submit` is the one
   queue submit, the present on a window, the wait, and the frame's `FrameStats`, whose `draws` and
-  `triangles` stay the scene's, as today.
+  `triangles` stay the scene's, as today. `submit_ahead` is the same with a shorter wait: until at most
+  `FRAMES_IN_FLIGHT` frames are unfinished.
 - `Pass` is a wgpu render pass that counts. `draw_scene` draws every draw of the scene, binding each one's
   material at the slot given; `fullscreen` is the one triangle over the target; both, and `draw` and
   `draw_indexed`, add to the log. Every other call (`set_pipeline`, `set_bind_group`, a buffer of the
@@ -249,6 +252,7 @@ stateDiagram-v2
     Idle --> Open: frame(scene) [draws checked, instances and scene uniform uploaded, one encoder]
     Open --> Open: module.record(frame) [its passes go onto the encoder and the log]
     Open --> Idle: frame.submit() [one queue submit, present, wait; the log becomes device.recorded()]
+    Open --> Idle: frame.submit_ahead() [the same, waiting only past FRAMES_IN_FLIGHT unfinished frames]
     Open --> Idle: frame dropped [nothing submitted; recorded() still shows the frame before]
 ```
 

@@ -1,7 +1,7 @@
 mod hull;
 mod scatter;
 
-use crate::stage::{self, ball, pixel, plush};
+use crate::stage::{self, assert_alike, ball, pixel, plush};
 use loom_render::{
     Coat, ContactShadows, Cutaway, Figure, Gpu, GpuError, Instance, LampShadows, Look, MAX_FIBRES,
     MAX_FIGURES, Mat4, PointLight, Scene, Skin, SmoothEdges, Vec3,
@@ -14,7 +14,7 @@ const TO: Vec3 = Vec3::new(0.0, 0.75, 0.0);
 const LYING: Vec3 = Vec3::new(0.0, 0.42, 0.0);
 
 fn drawn(gpu: &mut Gpu, scene: &Scene) -> Vec<u8> {
-    gpu.render(scene).unwrap();
+    gpu.render_ahead(scene).unwrap();
     gpu.pixels().unwrap()
 }
 
@@ -96,7 +96,8 @@ fn a_still_skinned_mesh_draws_as_the_rigid_one_does() {
         (soft, Mat4::NAN),
     ] {
         let scene = view(&plush, [figure(mesh, bone)]);
-        assert!(drawn(&mut gpu, &scene) == wanted, "{mesh:?} under {bone}");
+        let what = format!("{mesh:?} under {bone}");
+        assert_alike(&drawn(&mut gpu, &scene), &wanted, &what);
     }
     let aside = |figure: Figure| Figure {
         at: Instance::new(Mat4::from_translation(Vec3::X * 90.0), [1.0; 4]),
@@ -105,11 +106,12 @@ fn a_still_skinned_mesh_draws_as_the_rigid_one_does() {
     let after = [plush.tube(LYING, BEND, true), plush.ball(TO, true)].map(aside);
     let last = [figure(soft, Mat4::IDENTITY)];
     let scene = view(&plush, after.into_iter().chain(last));
-    assert!(drawn(&mut gpu, &scene) == wanted, "behind another figure");
+    assert_alike(&drawn(&mut gpu, &scene), &wanted, "behind another figure");
     let mut nowhere = figure(soft, Mat4::IDENTITY);
     nowhere.at.place = Mat4::NAN;
     let empty = drawn(&mut gpu, &view(&plush, []));
-    assert!(drawn(&mut gpu, &view(&plush, [nowhere])) == empty);
+    let unplaced = drawn(&mut gpu, &view(&plush, [nowhere]));
+    assert_alike(&unplaced, &empty, "a figure nowhere");
 }
 
 fn roughness(image: &[u8], empty: &[u8]) -> usize {
@@ -144,10 +146,7 @@ fn a_coat_roughens_the_outline_and_its_mask_keeps_an_area_bare() {
     let bare = drawn(&mut gpu, &scene(vec![plush.ball(TO, false)]));
     let coated = scene(vec![plush.ball(TO, true)]);
     let furry = drawn(&mut gpu, &coated);
-    assert!(
-        furry == drawn(&mut gpu, &coated),
-        "the same input, two pictures"
-    );
+    assert_alike(&furry, &drawn(&mut gpu, &coated), "the same input");
     let (smooth, rough) = (roughness(&bare, &empty), roughness(&furry, &empty));
     assert!(rough * 2 > smooth * 3, "bare {smooth}, coated {rough}");
     let eye = stage::eye(from, TO, SIZE);

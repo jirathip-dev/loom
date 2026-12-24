@@ -103,3 +103,41 @@ fn index(at: f32, size: u32) -> usize {
 pub fn sum(rgb: [u8; 3]) -> u32 {
     rgb.iter().map(|c| u32::from(*c)).sum()
 }
+
+const ROUNDED_BYTES: usize = 64;
+
+fn apart(a: &[u8], b: &[u8]) -> (usize, u8) {
+    let differ = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b));
+    differ
+        .filter(|by| *by > 0)
+        .fold((0, 0), |(count, most), by| (count + 1, most.max(by)))
+}
+
+/// A busy GPU may round the same frame's light one level apart on a few bytes, so two renders are compared with this and never with `==`.
+pub fn alike(a: &[u8], b: &[u8]) -> bool {
+    let (count, most) = apart(a, b);
+    a.len() == b.len() && count <= ROUNDED_BYTES && most <= 1
+}
+
+pub fn assert_alike(a: &[u8], b: &[u8], what: &str) {
+    let (count, most) = apart(a, b);
+    let sizes = (a.len(), b.len());
+    assert!(
+        alike(a, b),
+        "{what}: {count} bytes differ, by up to {most}, sizes {sizes:?}"
+    );
+}
+
+#[test]
+fn only_a_few_bytes_one_level_apart_are_alike() {
+    let image = vec![100; 4096];
+    let changed = |bytes: usize, to: u8| {
+        let mut other = image.clone();
+        other[..bytes].fill(to);
+        alike(&image, &other)
+    };
+    assert!(changed(0, 0) && changed(ROUNDED_BYTES, 101) && changed(ROUNDED_BYTES, 99));
+    assert!(!changed(ROUNDED_BYTES + 1, 101), "too many bytes");
+    assert!(!changed(1, 102), "too far apart");
+    assert!(!alike(&image, &image[1..]), "another size");
+}

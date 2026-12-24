@@ -67,7 +67,7 @@ pub struct MaterialId(usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CoatId(usize);
 
-/// What one frame cost.
+/// What one frame cost; `gpu_ms` is how long its submit waited for the GPU.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub cpu_ms: f32,

@@ -99,7 +99,7 @@ fn shoot(device: &mut Device, scene: &Scene, today: bool) -> Vec<u8> {
     lit.record(&mut frame);
     sky.record(&mut frame);
     tone.record(&mut frame);
-    frame.submit().unwrap();
+    frame.submit_ahead().unwrap();
     device.pixels().unwrap()
 }
 

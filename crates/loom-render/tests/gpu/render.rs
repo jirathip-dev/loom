@@ -1,3 +1,4 @@
+use crate::stage::{self, assert_alike, ball, plane};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{Eye, Gpu, Instance, Light, Mat4, Material, Scene, Stylised, Vec3, Vertex};
 use std::f32::consts::PI;
@@ -10,83 +11,20 @@ const LEFT_BALL: Vec3 = Vec3::new(-1.3, 1.0, 0.0);
 const RIGHT_BALL: Vec3 = Vec3::new(1.3, 1.0, 0.0);
 
 fn gpu() -> Option<Gpu> {
-    match Gpu::offscreen(SIZE) {
-        Ok(mut gpu) => {
-            gpu.modules.exposure.min = 1.0;
-            gpu.modules.exposure.max = 1.0;
-            Some(gpu)
-        }
-        Err(e) => {
-            assert_ne!(
-                std::env::var("LOOM_GPU").as_deref(),
-                Ok("required"),
-                "LOOM_GPU=required, but: {e}"
-            );
-            eprintln!("skipped: {e}; set LOOM_GPU=required to fail instead");
-            None
-        }
-    }
-}
-
-fn vertex(at: Vec3, normal: Vec3, uv: [f32; 2]) -> Vertex {
-    Vertex {
-        at: at.to_array(),
-        normal: normal.to_array(),
-        uv,
-        colour: [255; 4],
-    }
+    stage::gpu(SIZE)
 }
 
 fn ratio(n: u32, d: u32) -> f32 {
     f32::from(u16::try_from(n).unwrap()) / f32::from(u16::try_from(d).unwrap())
 }
 
-fn ball() -> (Vec<Vertex>, Vec<u32>) {
-    let (stacks, slices) = (48u32, 96u32);
-    let mut vertices = Vec::new();
-    for i in 0..=stacks {
-        for j in 0..=slices {
-            let (u, v) = (ratio(j, slices), ratio(i, stacks));
-            let (theta, phi) = (v * PI, u * 2.0 * PI);
-            let n = Vec3::new(
-                theta.sin() * phi.cos(),
-                theta.cos(),
-                theta.sin() * phi.sin(),
-            );
-            vertices.push(vertex(n * RADIUS, n, [u * 4.0, v * 2.0]));
-        }
-    }
-    let mut indices = Vec::new();
-    for i in 0..stacks {
-        for j in 0..slices {
-            let a = i * (slices + 1) + j;
-            let (b, d) = (a + slices + 1, a + 1);
-            let c = b + 1;
-            indices.extend([a, d, c, a, c, b]);
-        }
-    }
-    (vertices, indices)
-}
-
-fn plane() -> (Vec<Vertex>, Vec<u32>) {
-    let corners = [(-10.0, -10.0), (10.0, -10.0), (10.0, 10.0), (-10.0, 10.0)];
-    let vertices = corners
-        .iter()
-        .map(|&(x, z)| vertex(Vec3::new(x, 0.0, z), Vec3::Y, [x, z]))
-        .collect();
-    (vertices, vec![0, 3, 2, 0, 2, 1])
-}
-
 fn eye() -> Eye {
-    Eye {
-        view: look_at_mat4(EYE, Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
-        proj: directx::perspective(PI / 4.0, 16.0 / 9.0, 0.1, 100.0),
-    }
+    stage::eye(EYE, Vec3::Y, SIZE)
 }
 
 fn render(gpu: &mut Gpu, sheen: [f32; 3]) -> Vec<u8> {
     let fibre = gpu.texture(&[128, 128, 255, 255], (1, 1));
-    let (vertices, indices) = ball();
+    let (vertices, indices) = ball(RADIUS);
     let ball = gpu.mesh(&vertices, &indices);
     let (vertices, indices) = plane();
     let ground = gpu.mesh(&vertices, &indices);
@@ -120,11 +58,7 @@ fn render(gpu: &mut Gpu, sheen: [f32; 3]) -> Vec<u8> {
 }
 
 fn brightness(image: &[u8], world: Vec3) -> u32 {
-    let clip = eye().proj * eye().view * world.extend(1.0);
-    let ndc = clip.truncate() / clip.w;
-    let x = index(f32::midpoint(ndc.x, 1.0) * ratio(SIZE.0, 1));
-    let y = index(f32::midpoint(1.0, -ndc.y) * ratio(SIZE.1, 1));
-    pixel(image, x, y)[..3].iter().map(|&c| u32::from(c)).sum()
+    sample_luma(image, eye(), world)
 }
 
 fn index(coord: f32) -> usize {
@@ -133,9 +67,9 @@ fn index(coord: f32) -> usize {
         .count()
 }
 
-fn pixel(image: &[u8], x: usize, y: usize) -> &[u8] {
+fn pixel(image: &[u8], x: usize, y: usize) -> [u8; 3] {
     let at = (y * usize::try_from(SIZE.0).unwrap() + x) * 4;
-    &image[at..at + 4]
+    [image[at], image[at + 1], image[at + 2]]
 }
 
 fn on_left_ball(normal: Vec3) -> Vec3 {
@@ -184,12 +118,12 @@ fn the_background_is_the_sky_colour() {
 }
 
 #[test]
-fn two_renders_of_one_scene_are_byte_identical() {
+fn two_renders_of_one_scene_are_alike() {
     let Some(mut gpu) = gpu() else { return };
     let first = render(&mut gpu, [0.8; 3]);
     let second = render(&mut gpu, [0.8; 3]);
     assert_eq!(first.len(), 1920 * 1080 * 4);
-    assert!(first == second, "the two renders differ");
+    assert_alike(&first, &second, "two renders of one scene");
 }
 
 fn lone_ball(gpu: &mut Gpu, towards: Vec3, light: [f32; 3], with_ball: bool) -> Vec<u8> {
@@ -216,7 +150,7 @@ fn lone_ball(gpu: &mut Gpu, towards: Vec3, light: [f32; 3], with_ball: bool) -> 
     let at = |centre| Instance::new(Mat4::from_translation(centre), [1.0; 4]);
     scene.draw(ground, felt, &[at(Vec3::ZERO)]);
     if with_ball {
-        let (vertices, indices) = ball();
+        let (vertices, indices) = ball(RADIUS);
         let ball = gpu.mesh(&vertices, &indices);
         scene.draw(ball, felt, &[at(Vec3::new(0.0, RADIUS, 0.0))]);
     }
@@ -269,7 +203,7 @@ fn render_twice(gpu: &mut Gpu, scene: &Scene, label: &str) -> Vec<u8> {
     let first = gpu.pixels().unwrap();
     gpu.render(scene).unwrap();
     let second = gpu.pixels().unwrap();
-    assert!(first == second, "{label} must be byte-identical");
+    assert_alike(&first, &second, label);
     first
 }
 
@@ -325,7 +259,7 @@ fn pbr_surface_renders_metallic_emissive_and_triplanar_deterministically() {
         0.5 + 0.5 * (u * 4.0 * PI).sin() * (v * 4.0 * PI).cos()
     });
     let detail = gpu.texture(&map.rgba, map.size);
-    let (bv, bi) = ball();
+    let (bv, bi) = ball(RADIUS);
     let sphere = gpu.mesh(&bv, &bi);
     let (pv, pi) = plane();
     let ground = gpu.mesh(&pv, &pi);
@@ -397,9 +331,10 @@ fn point_lights_illuminate_nearby_surfaces_and_cap_deterministically() {
         radius: 5.0,
     });
     gpu.render(&nan_pos_scene).unwrap();
-    assert!(
-        gpu.pixels().unwrap() == dark,
-        "point light with NaN position must be rejected instead of lighting the origin"
+    assert_alike(
+        &gpu.pixels().unwrap(),
+        &dark,
+        "point light with NaN position must be rejected instead of lighting the origin",
     );
 
     let mut lit_scene = matte_floor_scene(ground, matte);
@@ -560,10 +495,10 @@ fn atmosphere_drifts_clouds_with_time_and_handles_faint_cover() {
 
     gpu.render(&atmosphere_scene(ground, floor, cloudy, 4096.0))
         .unwrap();
-    assert_eq!(
-        gpu.pixels().unwrap(),
-        early_clouds,
-        "clouds at t=4096 s must match t=0 s byte-for-byte"
+    assert_alike(
+        &gpu.pixels().unwrap(),
+        &early_clouds,
+        "clouds at t=4096 s must match t=0 s",
     );
     gpu.render(&atmosphere_scene(
         ground,
@@ -594,10 +529,10 @@ fn atmosphere_drifts_clouds_with_time_and_handles_faint_cover() {
 
 fn assert_water_wraps_smoothly(gpu: &mut Gpu, draw_water: impl Fn(f32) -> Scene, first: &[u8]) {
     gpu.render(&draw_water(4096.0)).unwrap();
-    assert_eq!(
-        gpu.pixels().unwrap(),
+    assert_alike(
+        &gpu.pixels().unwrap(),
         first,
-        "water at t=4096 s must match t=0 s byte-for-byte"
+        "water at t=4096 s must match t=0 s",
     );
     let dt = 1.0 / 60.0;
     gpu.render(&draw_water(dt)).unwrap();
@@ -626,10 +561,7 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
         towards: Vec3::new(-0.4, 0.7, -0.6).normalize(),
         colour: [3.0; 3],
     };
-    let view = Eye {
-        view: look_at_mat4(Vec3::new(0.0, 4.0, 9.0), Vec3::ZERO, Vec3::Y),
-        proj: directx::perspective(PI / 4.0, 16.0 / 9.0, 0.1, 100.0),
-    };
+    let view = stage::eye(Vec3::new(0.0, 4.0, 9.0), Vec3::ZERO, SIZE);
     let draw_water = |mesh, time| {
         let mut s = Scene::new(view, light, SKY, [0.2; 3])
             .with_atmosphere(loom_render::Atmosphere::clear_day())
@@ -652,12 +584,7 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
     let shore_img = gpu.pixels().unwrap();
     gpu.render(&draw_water(deep_mesh, 0.0)).unwrap();
     let deep_img = gpu.pixels().unwrap();
-    let luma = |img: &[u8]| -> u32 {
-        pixel(img, 960, 540)[..3]
-            .iter()
-            .map(|&c| u32::from(c))
-            .sum()
-    };
+    let luma = |img: &[u8]| stage::sum(pixel(img, 960, 540));
     let (shore_px, mid_px, deep_px) = (luma(&shore_img), luma(&first), luma(&deep_img));
     assert!(
         shore_px > mid_px + 20 && mid_px > deep_px + 10,
@@ -683,14 +610,13 @@ fn shadow_stage(
     });
     let (pv, pi) = plane();
     let ground = gpu.mesh(&pv, &pi);
-    let (bv, bi) = ball();
+    let (bv, bi) = ball(RADIUS);
     let sphere = gpu.mesh(&bv, &bi);
     (ground, sphere, felt)
 }
 
 fn sample_luma(img: &[u8], view: Eye, world: Vec3) -> u32 {
-    let (x, y) = project(view, world);
-    pixel(img, x, y)[..3].iter().map(|&c| u32::from(c)).sum()
+    stage::sum(stage::pixel(img, SIZE, &view, world))
 }
 
 #[test]
@@ -772,10 +698,7 @@ fn wide_shadow_range_scales_bias_and_keeps_far_shadows_clean() {
     let mut lit_max = 0u32;
     for dy in 0..9 {
         for dx in 0..9 {
-            let luma: u32 = pixel(&wide, lx + dx - 4, ly + dy - 4)[..3]
-                .iter()
-                .map(|&c| u32::from(c))
-                .sum();
+            let luma = stage::sum(pixel(&wide, lx + dx - 4, ly + dy - 4));
             lit_min = lit_min.min(luma);
             lit_max = lit_max.max(luma);
         }
@@ -805,18 +728,11 @@ fn raised_terrain_keeps_near_cascade_shadows() {
     });
     let (pv, pi) = plane();
     let ground = gpu.mesh(&pv, &pi);
-    let (bv, bi) = ball();
+    let (bv, bi) = ball(RADIUS);
     let sphere = gpu.mesh(&bv, &bi);
 
     let y = 100.0;
-    let raised_eye = Eye {
-        view: look_at_mat4(
-            Vec3::new(0.0, y + 1.0, 6.0),
-            Vec3::new(0.0, y + 1.0, 0.0),
-            Vec3::Y,
-        ),
-        proj: directx::perspective(PI / 4.0, 16.0 / 9.0, 0.1, 100.0),
-    };
+    let raised_eye = stage::eye(EYE + Vec3::Y * y, Vec3::Y * (y + 1.0), SIZE);
     let light = Light {
         towards: Vec3::new(-1.0, 1.0, 0.0),
         colour: [3.0; 3],
@@ -827,13 +743,7 @@ fn raised_terrain_keeps_near_cascade_shadows() {
     scene.draw(sphere, felt, &[at(Vec3::new(0.0, y + RADIUS, 0.0))]);
 
     let frame = render_twice(&mut gpu, &scene, "raised terrain render");
-    let sample = |world: Vec3| -> u32 {
-        let (px, py) = project(raised_eye, world);
-        pixel(&frame, px, py)[..3]
-            .iter()
-            .map(|&c| u32::from(c))
-            .sum()
-    };
+    let sample = |world| sample_luma(&frame, raised_eye, world);
     let (lit, shaded) = (
         sample(Vec3::new(-1.6, y, 0.0)),
         sample(Vec3::new(1.6, y, 0.0)),

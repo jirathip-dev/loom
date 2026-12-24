@@ -18,6 +18,7 @@ impl Gpu {
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
+    pub fn render_ahead(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
 }
 impl Deref and DerefMut for Gpu { type Target = Device; }  // gpu.mesh, gpu.resize, gpu.pixels and the rest are the device's
 
@@ -69,7 +70,9 @@ impl Frame<'_> {
     pub fn pass_into(&mut self, label: &'static str, colours: &[Attach], depth: Option<Attach>) -> Pass<'_>;
     pub fn copy(&mut self, label: &'static str, from: Target, to: Target);
     pub fn submit(self) -> Result<FrameStats, GpuError>;
+    pub fn submit_ahead(self) -> Result<FrameStats, GpuError>;
 }
+pub const FRAMES_IN_FLIGHT: usize = 2;
 
 pub struct TargetSpec { pub label: &'static str, pub format: wgpu::TextureFormat, pub extent: Extent }
 pub enum Extent { Screen, Halved(u32), Fixed { width: u32, height: u32, layers: u32 } }
@@ -416,6 +419,13 @@ gpu.modules.tone.record(&mut frame);
 frame.submit()?;
 ```
 
+`render` and `submit` wait until the GPU has finished the frame, so the CPU and the GPU take turns, and `gpu_ms` is
+that whole wait. `render_ahead` and `submit_ahead` draw the same images and wait only while more than
+`FRAMES_IN_FLIGHT` frames are unfinished, the new one among them: the CPU can prepare a frame while the GPU draws the
+one before. There `gpu_ms` is only what was left to wait, not a frame's GPU time, and a failed wait may be an earlier
+frame's. A frame `wgpu` refuses (it used a destroyed buffer, say) goes to the device's error handler, and both calls
+still return its stats. `pixels` waits for the last frame whichever call drew it. A caller may mix the two.
+
 A module that begins its own passes, an overlay drawn last into the output after `tone`, takes
 `frame.output()`: the frame's encoder, the output's view (the window's image on a window) and its format. Its
 passes are not in `recorded()`.
@@ -484,8 +494,8 @@ the coarsest fallback.
 `tests/gpu/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
 and draw counts in order, a test's own module between sky and tone, a list without bloom, exposure and grade, a resize then a second frame, and a
 miswired module failing with `wgpu`'s message. `tests/gpu/effects/mod.rs` holds each effect's passes,
-bounds and pixels, `tests/gpu/effects/look.rs` those of each `Look` field, `tests/gpu/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same bytes before and after one with them. `tests/gpu/figures/` holds skinning, coats and the picking box. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
-byte-identical; `tests/gpu/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
+bounds and pixels, `tests/gpu/effects/look.rs` those of each `Look` field, `tests/gpu/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same picture before and after one with them. `tests/gpu/figures/` holds skinning, coats and the picking box. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
+alike, at most 64 bytes one level apart, since a busy GPU rounds the same light differently now and then; `tests/gpu/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
 bright ground to a similar mean and adapts over frames, an identity table leaves the frame and a swapping one
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,

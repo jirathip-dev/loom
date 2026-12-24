@@ -1,8 +1,8 @@
-use crate::stage::required;
+use crate::stage::{assert_alike, required, sum, vertex};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{
     Eye, Gpu, Instance, Light, Mat4, Material, MaterialId, MeshId, Module, Scene, Stylised, Tone,
-    Vec3, Vertex,
+    Vec3,
 };
 use std::f32::consts::PI;
 
@@ -16,12 +16,7 @@ fn gpu() -> Option<Gpu> {
 
 fn square(gpu: &mut Gpu, half: f32, normal: Vec3, along: [Vec3; 2]) -> MeshId {
     let [u, v] = along.map(|axis| axis * half);
-    let corner = |at: Vec3| Vertex {
-        at: at.to_array(),
-        normal: normal.to_array(),
-        uv: [0.0, 0.0],
-        colour: [255; 4],
-    };
+    let corner = |at: Vec3| vertex(at, normal, [0.0; 2]);
     gpu.mesh(
         &[corner(-u - v), corner(u - v), corner(u + v), corner(-u + v)],
         &[0, 1, 2, 0, 2, 3],
@@ -70,17 +65,13 @@ fn draw(gpu: &mut Gpu, scene: &Scene, bloom: bool, plain: Option<&mut Tone>) -> 
         list.grade.record(&mut frame);
         list.tone.record(&mut frame);
     }
-    frame.submit().unwrap();
+    frame.submit_ahead().unwrap();
     gpu.pixels().unwrap()
 }
 
 fn pixel(image: &[u8], x: usize, y: usize) -> [u8; 3] {
     let at = (y * 320 + x) * 4;
     [image[at], image[at + 1], image[at + 2]]
-}
-
-fn sum(rgb: [u8; 3]) -> u32 {
-    rgb.iter().map(|&c| u32::from(c)).sum()
 }
 
 fn lamp(gpu: &mut Gpu, light: f32) -> Scene {
@@ -118,8 +109,7 @@ fn bloom_raises_the_pixels_around_a_bright_light_only() {
         draw(&mut gpu, &dim, true, None),
         draw(&mut gpu, &dim, false, None),
     );
-    let most = with.iter().zip(&without).map(|(a, b)| a.abs_diff(*b)).max();
-    assert_eq!(most, Some(0), "a light under the threshold blooms");
+    assert_alike(&with, &without, "a light under the threshold blooms");
 }
 
 fn ground(gpu: &mut Gpu, ambient: f32) -> Scene {
@@ -178,15 +168,15 @@ fn exposure_adapts_over_frames_after_the_scene_darkens() {
     let Some(mut gpu) = gpu() else { return };
     let bright = ground(&mut gpu, 4.0);
     let dark = ground(&mut gpu, 0.05);
-    gpu.render(&bright).unwrap();
-    gpu.render(&dark).unwrap();
+    gpu.render_ahead(&bright).unwrap();
+    gpu.render_ahead(&dark).unwrap();
     let first = mean(&gpu.pixels().unwrap());
     assert!(
         first + 40.0 < settled,
         "first dark frame {first}, settled {settled}"
     );
     for _ in 0..150 {
-        gpu.render(&dark).unwrap();
+        gpu.render_ahead(&dark).unwrap();
     }
     let last = mean(&gpu.pixels().unwrap());
     assert!(

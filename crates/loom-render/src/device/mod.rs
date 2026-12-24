@@ -8,7 +8,7 @@ mod uniform;
 
 pub use effects::{EffectsUniform, Features, LAMP_AXES};
 pub use face::Face;
-pub use frame::{Attach, Frame, FrameTarget, Load, Module, Pass, Recorded};
+pub use frame::{Attach, FRAMES_IN_FLIGHT, Frame, FrameTarget, Load, Module, Pass, Recorded};
 pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SceneUniform};
 
 use crate::figure::Hull;
@@ -19,6 +19,7 @@ use crate::{
     GpuError, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent, Vertex, Water,
 };
 use glam::{Mat4, Vec3};
+use std::collections::VecDeque;
 use std::sync::OnceLock;
 use wgpu::{BufferUsages, TextureFormat};
 
@@ -56,6 +57,7 @@ pub struct Device {
     textures: Vec<wgpu::TextureView>,
     materials: Vec<wgpu::BindGroup>,
     window: Option<Window>,
+    in_flight: VecDeque<wgpu::SubmissionIndex>,
     recorded: Vec<Recorded>,
     past: Option<Mat4>,
     wrote: Vec<Target>,
@@ -218,6 +220,7 @@ impl Device {
             textures: Vec::new(),
             materials: Vec::new(),
             window,
+            in_flight: VecDeque::new(),
             recorded: Vec::new(),
             past: None,
             wrote: Vec::new(),

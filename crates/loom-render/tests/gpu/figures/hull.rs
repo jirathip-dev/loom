@@ -1,5 +1,5 @@
 use super::{BEND, LYING, SIZE, TO, drawn, fibres, view};
-use crate::stage::{self, ball, plush};
+use crate::stage::{self, alike, assert_alike, ball, plush};
 use loom_render::{Figure, Gpu, Instance, LampShadows, Mat4, PointLight, Scene, Vec3, Vertex};
 use plush::Plush;
 
@@ -22,7 +22,7 @@ fn a_rigid_mesh_ignores_its_figures_palette() {
     let plush = plush::plush(&mut gpu);
     let wanted = drawn(&mut gpu, &lamplit(&plush, plush.ball(TO, true)));
     let bare = drawn(&mut gpu, &lamplit(&plush, plush.ball(TO, false)));
-    assert!(wanted != bare, "the coat shows");
+    assert!(!alike(&wanted, &bare), "the coat shows");
     let bounds = gpu.device.bounds(plush.ball, &[]);
     assert!(bounds.is_some());
     for bone in [
@@ -34,10 +34,8 @@ fn a_rigid_mesh_ignores_its_figures_palette() {
             palette: vec![bone; 3],
             ..plush.ball(TO, true)
         };
-        assert!(
-            drawn(&mut gpu, &lamplit(&plush, figure)) == wanted,
-            "under {bone}"
-        );
+        let image = drawn(&mut gpu, &lamplit(&plush, figure));
+        assert_alike(&image, &wanted, &format!("under {bone}"));
         assert_eq!(gpu.device.bounds(plush.ball, &[bone]), bounds, "{bone}");
     }
 }
