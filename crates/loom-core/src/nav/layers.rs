@@ -2,19 +2,17 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CellPos, NavGrid, Reach, TileCost, octile, search};
+use super::{CellPos, NavGrid, Reach, TileCost, octile, shortest_path};
+use crate::ids::id_type;
 
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-/// Position of a layer in the order the layers were added.
-pub struct LayerId(pub u16);
-
-#[derive(
-    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-/// Number of a link, never reused within one [`LayeredNav`].
-pub struct LinkId(pub u32);
+id_type! {
+    /// Position of a layer in the order the layers were added.
+    #[derive(Default)]
+    pub struct LayerId(pub u16);
+    /// Number of a link, never reused within one [`LayeredNav`].
+    #[derive(Default)]
+    pub struct LinkId(pub u32);
+}
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -65,7 +63,7 @@ impl LayeredNav {
         let fits = self
             .layers
             .first()
-            .is_none_or(|first| first.grid.cell_size().to_bits() == grid.cell_size().to_bits());
+            .is_none_or(|first| first.grid.cell_size.to_bits() == grid.cell_size.to_bits());
         if !fits || !height.is_finite() {
             return None;
         }
@@ -142,18 +140,14 @@ impl LayeredNav {
                 .iter()
                 .all(|(to, price)| *price >= octile(from.cell, to.cell, floor))
         });
-        search::cheapest(
-            start,
-            goal,
-            |at| {
-                if guided {
-                    octile(at.cell, goal.cell, floor)
-                } else {
-                    0
-                }
-            },
-            |at| self.steps(&exits, at),
-        )
+        let estimate = |at: LayerCell| {
+            if guided {
+                octile(at.cell, goal.cell, floor)
+            } else {
+                0
+            }
+        };
+        shortest_path(start, goal, estimate, |at| self.steps(&exits, at)).map(|(path, _)| path)
     }
 
     /// Floods across layers through cells costing at most `budget`.
@@ -232,21 +226,22 @@ impl LayeredNav {
         exits
     }
 
-    fn steps(&self, exits: &Exits, at: LayerCell) -> Vec<(LayerCell, u32)> {
-        let mut out: Vec<_> = self
-            .layer(at.layer)
+    fn steps<'a>(
+        &'a self,
+        exits: &'a Exits,
+        at: LayerCell,
+    ) -> impl Iterator<Item = (LayerCell, u32)> + 'a {
+        self.layer(at.layer)
             .into_iter()
-            .flat_map(|grid| grid.steps(at.cell))
-            .map(|(cell, price)| (LayerCell::new(at.layer, cell), price))
-            .collect();
-        out.extend(exits.get(&at).into_iter().flatten());
-        out
+            .flat_map(move |grid| grid.steps(at.cell))
+            .map(move |(cell, price)| (LayerCell::new(at.layer, cell), price))
+            .chain(exits.get(&at).into_iter().flatten().copied())
     }
 }
 
 fn least_rise_and_most_radius(height: f32, layer: &Layer, radius: f64) -> (f64, f64) {
     let [from, to, size, rounding] =
-        [height, layer.height, layer.grid.cell_size(), f32::EPSILON].map(f64::from);
+        [height, layer.height, layer.grid.cell_size, f32::EPSILON].map(f64::from);
     let rise = (to - from).abs() / size;
     if rise == 0.0 {
         return (rise, radius);

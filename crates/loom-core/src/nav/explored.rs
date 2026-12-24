@@ -68,7 +68,7 @@ impl Explored {
             for cell in sight.area(&shape, Some(viewer.cell)) {
                 self.mark(cell);
                 for (dx, dz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx, dz))) {
-                    let beside = CellPos::new(cell.x.saturating_add(dx), cell.z.saturating_add(dz));
+                    let beside = cell.offset(dx, dz);
                     if !sight.cost(beside).walkable() && shape.contains(beside) {
                         self.mark(beside);
                     }

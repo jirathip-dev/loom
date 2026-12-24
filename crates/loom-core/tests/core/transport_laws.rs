@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use glam::Vec2;
 use loom_core::{
     DispatchQueue, HaulOrder, HaulOrderId, HaulState, LinkKind, NodeId, ReservationId, ResourceId,
-    SiteId, TransportNetwork,
+    Route, SiteId, TransportNetwork,
 };
 
 use crate::cases::Cases;
@@ -13,6 +13,7 @@ const SPEEDS: [f32; 4] = [0.5, 1.0, 2.0, 4.0];
 
 struct Map {
     net: TransportNetwork,
+    at: BTreeMap<NodeId, u16>,
     ids: Vec<NodeId>,
     links: Vec<(NodeId, NodeId, LinkKind, u32)>,
 }
@@ -23,7 +24,7 @@ fn map(cases: &mut Cases) -> Map {
     for i in 0..2 + cases.below(7) {
         let (id, x) = (NodeId(u32::from(i * 5 % 11)), cases.below(6));
         net.add_node(id, Vec2::new(f32::from(x), 2.0));
-        at.insert(id, u32::from(x));
+        at.insert(id, x);
     }
     let ids: Vec<NodeId> = at.keys().copied().collect();
     let mut links = Vec::new();
@@ -31,11 +32,16 @@ fn map(cases: &mut Cases) -> Map {
         let (a, b) = (cases.pick(&ids), cases.pick(&ids));
         let (kind, speed) = (cases.pick(&KINDS), usize::from(cases.below(4)));
         net.connect_both(a, b, kind, SPEEDS[speed]);
-        let cost = (at[&a].abs_diff(at[&b]) * [200, 100, 50, 25][speed]).max(1);
+        let cost = (u32::from(at[&a].abs_diff(at[&b])) * [200, 100, 50, 25][speed]).max(1);
         links.push((a, b, kind, cost));
         links.push((b, a, kind, cost));
     }
-    Map { net, ids, links }
+    Map {
+        net,
+        at,
+        ids,
+        links,
+    }
 }
 
 fn cheapest(map: &Map, start: NodeId, allowed: &[LinkKind]) -> BTreeMap<NodeId, u32> {
@@ -90,11 +96,9 @@ fn a_route_is_a_cheapest_one_and_ties_go_to_the_nearest_then_lowest_node() {
                 };
                 assert_eq!(Some(&route.total_cost), best.get(&goal), "seed {seed}");
                 assert_eq!(route.nodes, first_way(&map, &best, goal, allowed));
-                let points: Vec<Option<Vec2>> =
-                    map.net.waypoints(&route).into_iter().map(Some).collect();
-                let nodes: Vec<Option<Vec2>> =
-                    route.nodes.iter().map(|&n| map.net.position(n)).collect();
-                assert_eq!(points, nodes);
+                let place = |node| Vec2::new(f32::from(map.at[node]), 2.0);
+                let places: Vec<Vec2> = route.nodes.iter().map(place).collect();
+                assert_eq!(map.net.waypoints(&route), places);
                 found += usize::from(route.nodes.len() > 2);
             }
         }
@@ -164,8 +168,11 @@ fn a_node_that_was_never_added_has_no_place_and_no_route() {
     let (known, unknown) = (NodeId(1), NodeId(2));
     net.add_node(known, Vec2::new(3.0, -4.0));
     net.connect_both(known, unknown, KINDS[0], 1.0);
-    assert_eq!(net.position(known), Some(Vec2::new(3.0, -4.0)));
-    assert_eq!(net.position(unknown), None);
+    let both = Route {
+        nodes: vec![known, unknown],
+        total_cost: 0,
+    };
+    assert_eq!(net.waypoints(&both), [Vec2::new(3.0, -4.0)]);
     for (start, goal) in [(known, unknown), (unknown, known), (unknown, unknown)] {
         assert_eq!(net.route(start, goal, |_| true), None);
     }

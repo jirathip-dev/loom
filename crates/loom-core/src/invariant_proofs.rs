@@ -325,7 +325,7 @@ fn nav_set_cost_writes_only_its_cell() {
 fn nav_cell_size_is_positive_and_finite() {
     let requested: f32 = kani::any();
     let grid = NavGrid::new(CellPos::default(), 0, 0, requested, TileCost(1));
-    let size = grid.cell_size();
+    let size = grid.cell_size;
     assert!(size.is_finite() && size > 0.0);
     if requested.is_finite() && requested > 0.0 {
         assert_eq!(size.to_bits(), requested.to_bits());

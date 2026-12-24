@@ -1,7 +1,10 @@
 use bevy_ecs::component::Component;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::world::World;
-use loom_core::{NextId, Registry, SectionName, Seed, SimId, State, Streams, Tick};
+use loom_core::{
+    NextId, Registry, SectionName, Seed, SimId, State, StateHash, Stream, StreamName, Streams,
+    Tick, canonical,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Component, Clone, Copy, Serialize, Deserialize)]
@@ -100,13 +103,40 @@ fn a_state_saved_as_json_restores_to_the_same_hash() -> Result<(), Box<dyn std::
     let mut original = forward();
     original
         .resource_mut::<Streams>()
-        .of(loom_core::StreamName("drift"))
+        .of(StreamName("drift"))
         .bits();
     let state = registry.capture(&mut original)?;
     let saved: State = serde_json::from_str(&serde_json::to_string(&state)?)?;
     let restored = registry.capture(&mut registry.restore(&saved)?)?;
     assert_eq!(restored, state);
     assert_eq!(restored.hash()?, state.hash()?);
+    Ok(())
+}
+
+#[test]
+fn the_total_is_the_hash_of_the_states_canonical_bytes() -> Result<(), Box<dyn std::error::Error>> {
+    let state = registry().capture(&mut forward())?;
+    let mut bytes = Vec::new();
+    canonical(&state, &mut bytes)?;
+    assert_eq!(state.hash()?.total, StateHash::of(&bytes));
+    Ok(())
+}
+
+#[derive(Component, Serialize, Deserialize)]
+struct Dice(Stream);
+
+#[test]
+fn a_component_that_holds_a_stream_saves_and_restores() -> Result<(), Box<dyn std::error::Error>> {
+    let registry = Registry::default().component::<Dice>("Dice");
+    let mut original = world();
+    let stream = original
+        .resource_mut::<Streams>()
+        .of(StreamName("dice"))
+        .clone();
+    original.spawn((SimId(1), Dice(stream)));
+    let state = registry.capture(&mut original)?;
+    let saved: State = serde_json::from_str(&serde_json::to_string(&state)?)?;
+    assert_eq!(registry.capture(&mut registry.restore(&saved)?)?, state);
     Ok(())
 }
 

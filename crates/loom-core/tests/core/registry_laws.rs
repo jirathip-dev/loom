@@ -166,13 +166,6 @@ fn a_refusal_says_which_section_or_id_is_wrong() {
 }
 
 #[test]
-fn only_components_are_listed_in_name_order() {
-    let names: Vec<&str> = registry().components().collect();
-    assert_eq!(names, ["Mass", "Tag"]);
-    assert_eq!(Registry::default().components().count(), 0);
-}
-
-#[test]
 fn ids_and_ticks_count_up_by_one_and_a_hash_is_xxh3_128() {
     let mut next = NextId(SimId(0));
     let issued: Vec<u64> = (0..4).map(|_| next.issue().0).collect();

@@ -33,25 +33,58 @@ pub fn canonical<T: Serialize + ?Sized>(
     value: &T,
     out: &mut Vec<u8>,
 ) -> Result<(), CanonicalError> {
-    value.serialize(&mut Writer(out))
+    stream(value, &mut |bytes| out.extend_from_slice(bytes))
 }
 
-struct Writer<'a>(&'a mut Vec<u8>);
+pub(crate) fn stream<T: Serialize + ?Sized>(value: &T, sink: &mut dyn FnMut(&[u8])) -> Done {
+    value.serialize(&mut Writer(sink))
+}
+
+struct Writer<'a>(&'a mut dyn FnMut(&[u8]));
 
 type Done = Result<(), CanonicalError>;
 
-impl Writer<'_> {
-    fn len(&mut self, len: usize) -> Done {
-        let len = u64::try_from(len).map_err(|_| CanonicalError::Unsized)?;
-        self.0.extend_from_slice(&len.to_le_bytes());
-        Ok(())
-    }
+macro_rules! numbers {
+    ($($method:ident($number:ty))*) => {$(
+        fn $method(self, v: $number) -> Done {
+            (self.0)(&v.to_le_bytes());
+            Ok(())
+        }
+    )*};
+}
 
-    fn bytes(&mut self, bytes: &[u8]) -> Done {
-        self.len(bytes.len())?;
-        self.0.extend_from_slice(bytes);
-        Ok(())
-    }
+macro_rules! variants {
+    ($($method:ident)*) => {$(
+        fn $method(
+            self,
+            _name: &'static str,
+            _index: u32,
+            variant: &'static str,
+            _len: usize,
+        ) -> Result<Self, CanonicalError> {
+            self.serialize_str(variant)?;
+            Ok(self)
+        }
+    )*};
+}
+
+macro_rules! compounds {
+    ($($compound:ident { $($method:ident($($key:ident)?))+ })*) => {$(
+        impl ser::$compound for &mut Writer<'_> {
+            type Ok = ();
+            type Error = CanonicalError;
+            $(fn $method<T: Serialize + ?Sized>(
+                &mut self,
+                $($key: &'static str,)?
+                value: &T,
+            ) -> Done {
+                value.serialize(&mut **self)
+            })+
+            fn end(self) -> Done {
+                Ok(())
+            }
+        }
+    )*};
 }
 
 impl ser::Serializer for &mut Writer<'_> {
@@ -65,71 +98,32 @@ impl ser::Serializer for &mut Writer<'_> {
     type SerializeStruct = Self;
     type SerializeStructVariant = Self;
 
+    numbers! {
+        serialize_i8(i8) serialize_i16(i16) serialize_i32(i32) serialize_i64(i64)
+        serialize_i128(i128) serialize_u8(u8) serialize_u16(u16) serialize_u32(u32)
+        serialize_u64(u64) serialize_u128(u128) serialize_f32(f32) serialize_f64(f64)
+    }
+    variants! { serialize_tuple_variant serialize_struct_variant }
+
     fn serialize_bool(self, v: bool) -> Done {
-        self.0.push(u8::from(v));
-        Ok(())
-    }
-    fn serialize_i8(self, v: i8) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_i16(self, v: i16) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_i32(self, v: i32) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_i64(self, v: i64) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_i128(self, v: i128) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_u8(self, v: u8) -> Done {
-        self.0.push(v);
-        Ok(())
-    }
-    fn serialize_u16(self, v: u16) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_u32(self, v: u32) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_u64(self, v: u64) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_u128(self, v: u128) -> Done {
-        self.0.extend_from_slice(&v.to_le_bytes());
-        Ok(())
-    }
-    fn serialize_f32(self, v: f32) -> Done {
-        self.serialize_u32(v.to_bits())
-    }
-    fn serialize_f64(self, v: f64) -> Done {
-        self.serialize_u64(v.to_bits())
+        self.serialize_u8(v.into())
     }
     fn serialize_char(self, v: char) -> Done {
-        self.serialize_u32(u32::from(v))
+        self.serialize_u32(v.into())
     }
     fn serialize_str(self, v: &str) -> Done {
-        self.bytes(v.as_bytes())
+        self.serialize_bytes(v.as_bytes())
     }
     fn serialize_bytes(self, v: &[u8]) -> Done {
-        self.bytes(v)
-    }
-    fn serialize_none(self) -> Done {
-        self.0.push(0);
+        self.serialize_seq(Some(v.len()))?;
+        (self.0)(v);
         Ok(())
     }
+    fn serialize_none(self) -> Done {
+        self.serialize_u8(0)
+    }
     fn serialize_some<T: Serialize + ?Sized>(self, value: &T) -> Done {
-        self.0.push(1);
+        self.serialize_u8(1)?;
         value.serialize(self)
     }
     fn serialize_unit(self) -> Done {
@@ -164,8 +158,12 @@ impl ser::Serializer for &mut Writer<'_> {
         value.serialize(self)
     }
     fn serialize_seq(self, len: Option<usize>) -> Result<Self, CanonicalError> {
-        self.len(len.ok_or(CanonicalError::Unsized)?)?;
+        let len = len.and_then(|len| u64::try_from(len).ok());
+        self.serialize_u64(len.ok_or(CanonicalError::Unsized)?)?;
         Ok(self)
+    }
+    fn serialize_map(self, len: Option<usize>) -> Result<Self, CanonicalError> {
+        self.serialize_seq(len)
     }
     fn serialize_tuple(self, _len: usize) -> Result<Self, CanonicalError> {
         Ok(self)
@@ -177,110 +175,17 @@ impl ser::Serializer for &mut Writer<'_> {
     ) -> Result<Self, CanonicalError> {
         Ok(self)
     }
-    fn serialize_tuple_variant(
-        self,
-        _name: &'static str,
-        _index: u32,
-        variant: &'static str,
-        _len: usize,
-    ) -> Result<Self, CanonicalError> {
-        self.serialize_str(variant)?;
-        Ok(self)
-    }
-    fn serialize_map(self, len: Option<usize>) -> Result<Self, CanonicalError> {
-        self.serialize_seq(len)
-    }
     fn serialize_struct(self, _name: &'static str, _len: usize) -> Result<Self, CanonicalError> {
         Ok(self)
     }
-    fn serialize_struct_variant(
-        self,
-        _name: &'static str,
-        _index: u32,
-        variant: &'static str,
-        _len: usize,
-    ) -> Result<Self, CanonicalError> {
-        self.serialize_str(variant)?;
-        Ok(self)
-    }
 }
 
-impl ser::SerializeSeq for &mut Writer<'_> {
-    type Ok = ();
-    type Error = CanonicalError;
-    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Done {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Done {
-        Ok(())
-    }
-}
-
-impl ser::SerializeTuple for &mut Writer<'_> {
-    type Ok = ();
-    type Error = CanonicalError;
-    fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Done {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Done {
-        Ok(())
-    }
-}
-
-impl ser::SerializeTupleStruct for &mut Writer<'_> {
-    type Ok = ();
-    type Error = CanonicalError;
-    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Done {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Done {
-        Ok(())
-    }
-}
-
-impl ser::SerializeTupleVariant for &mut Writer<'_> {
-    type Ok = ();
-    type Error = CanonicalError;
-    fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Done {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Done {
-        Ok(())
-    }
-}
-
-impl ser::SerializeMap for &mut Writer<'_> {
-    type Ok = ();
-    type Error = CanonicalError;
-    fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Done {
-        key.serialize(&mut **self)
-    }
-    fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Done {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Done {
-        Ok(())
-    }
-}
-
-impl ser::SerializeStruct for &mut Writer<'_> {
-    type Ok = ();
-    type Error = CanonicalError;
-    fn serialize_field<T: Serialize + ?Sized>(&mut self, _key: &'static str, value: &T) -> Done {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Done {
-        Ok(())
-    }
-}
-
-impl ser::SerializeStructVariant for &mut Writer<'_> {
-    type Ok = ();
-    type Error = CanonicalError;
-    fn serialize_field<T: Serialize + ?Sized>(&mut self, _key: &'static str, value: &T) -> Done {
-        value.serialize(&mut **self)
-    }
-    fn end(self) -> Done {
-        Ok(())
-    }
+compounds! {
+    SerializeSeq { serialize_element() }
+    SerializeTuple { serialize_element() }
+    SerializeTupleStruct { serialize_field() }
+    SerializeTupleVariant { serialize_field() }
+    SerializeMap { serialize_key() serialize_value() }
+    SerializeStruct { serialize_field(_key) }
+    SerializeStructVariant { serialize_field(_key) }
 }

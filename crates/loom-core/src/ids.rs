@@ -12,19 +12,27 @@ pub struct Tick(pub u64);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seed(pub u64);
 
-#[derive(
-    Component, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-/// A sim entity's stable id, kept across save and load.
-pub struct SimId(pub u64);
+macro_rules! id_type {
+    ($($(#[$meta:meta])* pub struct $name:ident(pub $number:ty);)+) => {$(
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[derive(serde::Serialize, serde::Deserialize)]
+        pub struct $name(pub $number);
+    )+};
+}
+pub(crate) use id_type;
+
+id_type! {
+    /// A sim entity's stable id, kept across save and load.
+    #[derive(Component)]
+    pub struct SimId(pub u64);
+    /// An XXH3-128 hash of canonical state bytes.
+    pub struct StateHash(pub u128);
+}
 
 /// The counter that hands out `SimId`s; part of the saved state.
 #[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NextId(pub SimId);
-
-/// An XXH3-128 hash of canonical state bytes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct StateHash(pub u128);
 
 impl Tick {
     /// The tick after this one.

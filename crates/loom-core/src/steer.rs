@@ -77,15 +77,24 @@ fn advance(
 ) -> (Vec2, Vec2) {
     let desired = desired_velocity(*agent, nearby, idx, obstacles, params);
     let vel = agent.vel.lerp(desired, blend);
-    let speed = vel.length();
-    let max_speed = usable_speed(agent.max_speed);
-    let capped = if speed > max_speed && speed > f32::EPSILON {
+    let speed = usable_speed(agent.max_speed);
+    let capped = capped(vel, vel.length(), speed, f32::EPSILON);
+    let next_pos = resolve_overlaps(agent.pos + capped * dt, *agent, obstacles);
+    (next_pos, capped)
+}
+
+fn capped(vel: Vec2, speed: f32, max_speed: f32, still: f32) -> Vec2 {
+    if speed > max_speed && speed > still {
         vel * (max_speed / speed)
     } else {
         vel
-    };
-    let next_pos = resolve_overlaps(agent.pos + capped * dt, *agent, obstacles);
-    (next_pos, capped)
+    }
+}
+
+fn away(gap: Vec2, reach: f32, on_top: Vec2) -> Option<(Vec2, f32)> {
+    let len = gap.length();
+    let dir = if len > 1e-4 { gap / len } else { on_top };
+    (len < reach).then(|| (dir, 1.0 - len / reach.max(1e-4)))
 }
 
 fn usable_speed(max_speed: f32) -> f32 {
@@ -120,11 +129,7 @@ fn desired_velocity(
     let combined = steering_sum(agent, others, self_index, obstacles, params, max_speed);
     let total = combined.length();
     if total.is_finite() {
-        return if total > max_speed && total > 1e-4 {
-            combined * (max_speed / total)
-        } else {
-            combined
-        };
+        return capped(combined, total, max_speed, 1e-4);
     }
     let scale = params
         .separation_weight
@@ -178,18 +183,14 @@ fn separation_push(
         }
         let gap = agent.pos - other.pos;
         let reach = agent.radius + other.radius + params.separation_radius;
-        let len = gap.length();
-        if len < reach {
-            let dir = if len > 1e-4 {
-                gap / len
-            } else if (agent.id, self_index) < (other.id, other_idx) {
-                Vec2::new(1.0, 0.0)
-            } else {
-                Vec2::new(-1.0, 0.0)
-            };
-            let strength = (1.0 - len / reach.max(1e-4)) * params.separation_weight * gain;
-            let side = Vec2::new(-dir.y, dir.x) * (0.25 * strength);
-            push += dir * strength + side;
+        let on_top = if (agent.id, self_index) < (other.id, other_idx) {
+            Vec2::X
+        } else {
+            Vec2::NEG_X
+        };
+        if let Some((dir, depth)) = away(gap, reach, on_top) {
+            let strength = depth * params.separation_weight * gain;
+            push += dir * strength + dir.perp() * (0.25 * strength);
         }
     }
     push
@@ -206,15 +207,9 @@ fn obstacle_push(
     for obstacle in obstacles {
         let gap = agent.pos - obstacle.center;
         let reach = agent.radius + obstacle.radius + params.obstacle_margin;
-        let len = gap.length();
-        if len < reach {
-            let dir = if len > 1e-4 {
-                gap / len
-            } else {
-                Vec2::new(0.0, 1.0)
-            };
-            let strength = (1.0 - len / reach.max(1e-4)) * params.obstacle_weight * gain;
-            let tangent = Vec2::new(-dir.y, dir.x);
+        if let Some((dir, depth)) = away(gap, reach, Vec2::Y) {
+            let strength = depth * params.obstacle_weight * gain;
+            let tangent = dir.perp();
             let slide_sign = if tangent.dot(to_goal) >= 0.0 {
                 1.0
             } else {
@@ -228,15 +223,8 @@ fn obstacle_push(
 
 fn resolve_overlaps(mut pos: Vec2, agent: SteerAgent, obstacles: &[Obstacle]) -> Vec2 {
     for obstacle in obstacles {
-        let gap = pos - obstacle.center;
         let min_dist = agent.radius + obstacle.radius;
-        let len = gap.length();
-        if len < min_dist {
-            let dir = if len > 1e-4 {
-                gap / len
-            } else {
-                Vec2::new(0.0, 1.0)
-            };
+        if let Some((dir, _)) = away(pos - obstacle.center, min_dist, Vec2::Y) {
             pos = obstacle.center + dir * min_dist;
         }
     }

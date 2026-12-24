@@ -15,6 +15,7 @@ mod log;
 pub mod nav;
 mod registry;
 mod schedule;
+mod search;
 #[cfg(kani)]
 mod small_map;
 pub mod steer;

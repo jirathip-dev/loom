@@ -146,6 +146,35 @@ fn far_off_points_and_a_grid_at_the_edge_of_the_coordinates_do_not_overflow() {
     assert_eq!(around.map(|p| p.len()), Some(9));
 }
 
+#[test]
+fn a_world_path_turns_only_at_the_gap_in_a_wall() {
+    let mut grid = NavGrid::new(cell(0, 0), 8, 4, 1.0, PLAIN);
+    grid.fill_rect(cell(3, 0), cell(3, 1), TileCost::IMPASSABLE);
+    let from = Vec2::new(0.1, 0.9);
+    let to = Vec2::new(7.9, 0.1);
+    let route = grid.find_world_path(from, to).unwrap_or_default();
+    assert_eq!(route, [from, grid.cell_to_world(cell(3, 2)), to]);
+    assert_world_route_clear(&grid, &route);
+}
+
+#[test]
+fn a_world_path_between_centres_never_grazes_a_wall_whatever_the_cell_size() {
+    for size in [1.0, 0.1, 0.3, 0.37, 0.7, 1.1, 3.3] {
+        for x in 0..40 {
+            let z = 2 * x + 1;
+            for wall in [cell(x + 1, z), cell(x, z + 1)] {
+                let mut grid = NavGrid::new(cell(x, z), 3, 3, size, PLAIN);
+                grid.set_cost(wall, TileCost::IMPASSABLE);
+                let [a, b] = [cell(x, z), cell(x + 2, z + 2)].map(|c| grid.cell_to_world(c));
+                for (from, to) in [(a, b), (b, a)] {
+                    let route = grid.find_world_path(from, to).unwrap_or_default();
+                    assert!(route.len() > 2, "size {size}, wall {wall:?}: {route:?}");
+                }
+            }
+        }
+    }
+}
+
 fn assert_world_route_clear(grid: &NavGrid, route: &[Vec2]) {
     for pair in route.windows(2) {
         if let [a, b] = pair {

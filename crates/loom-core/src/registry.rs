@@ -13,11 +13,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use xxhash_rust::xxh3::Xxh3;
 
-use crate::{CanonicalError, NextId, SimId, StateHash, Streams, Tick, canonical};
+use crate::canonical::stream;
+use crate::{CanonicalError, NextId, SimId, StateHash, Streams, Tick};
 
 /// The name a component or resource is saved and hashed under.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct SectionName(pub String);
+
+type Sections = BTreeMap<SectionName, Value>;
 
 /// The whole saved state of a world: what save, dump and the hash all read.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -25,8 +28,8 @@ pub struct State {
     pub tick: Tick,
     pub next_id: SimId,
     pub streams: Streams,
-    pub resources: BTreeMap<SectionName, Value>,
-    pub entities: BTreeMap<SimId, BTreeMap<SectionName, Value>>,
+    pub resources: Sections,
+    pub entities: BTreeMap<SimId, Sections>,
 }
 
 /// The state hash at a tick: the total and one hash per section.
@@ -65,6 +68,8 @@ impl std::error::Error for RegistryError {}
 type Read<K> = fn(&World, K) -> Option<serde_json::Result<Value>>;
 type Write<K> = fn(&mut World, K, Value) -> serde_json::Result<()>;
 
+type Entries<K> = BTreeMap<&'static str, Entry<K>>;
+
 struct Entry<K> {
     type_id: TypeId,
     read: Read<K>,
@@ -74,8 +79,8 @@ struct Entry<K> {
 /// Every component and resource that is sim state, each by name with typed read and write.
 #[derive(Default)]
 pub struct Registry {
-    components: BTreeMap<&'static str, Entry<Entity>>,
-    resources: BTreeMap<&'static str, Entry<()>>,
+    components: Entries<Entity>,
+    resources: Entries<()>,
     derived: BTreeMap<&'static str, TypeId>,
 }
 
@@ -135,11 +140,6 @@ impl Registry {
         self.derived.contains_key(name)
     }
 
-    /// The names of the registered components, in name order.
-    pub fn components(&self) -> impl Iterator<Item = &'static str> {
-        self.components.keys().copied()
-    }
-
     /// How many component or resource types in the world's sim state are neither registered nor core.
     #[must_use]
     pub fn unregistered(&self, world: &World) -> usize {
@@ -180,39 +180,20 @@ impl Registry {
 
     /// Reads the world's state through the registry, entities in `SimId` order.
     pub fn capture(&self, world: &mut World) -> Result<State, RegistryError> {
-        let tick = *world
-            .get_resource::<Tick>()
-            .ok_or(RegistryError::Missing("Tick"))?;
-        let next_id = world
-            .get_resource::<NextId>()
-            .ok_or(RegistryError::Missing("NextId"))?
-            .0;
-        let streams = world
-            .get_resource::<Streams>()
-            .ok_or(RegistryError::Missing("Streams"))?
-            .clone();
-        let mut resources = BTreeMap::new();
-        for (name, entry) in &self.resources {
-            if let Some(value) = (entry.read)(world, ()) {
-                resources.insert(section(name), value.map_err(|e| invalid(name, &e))?);
-            }
-        }
+        let tick = core::<Tick>(world, "Tick")?;
+        let next_id = core::<NextId>(world, "NextId")?.0;
+        let streams = core::<Streams>(world, "Streams")?;
+        let resources = read_map(&self.resources, world, ())?;
         let mut ids = BTreeMap::new();
         for (entity, id) in world.query::<(Entity, &SimId)>().iter(world) {
             if ids.insert(*id, entity).is_some() {
                 return Err(RegistryError::DuplicateId(*id));
             }
         }
-        let mut entities = BTreeMap::new();
-        for (id, entity) in ids {
-            let mut parts = BTreeMap::new();
-            for (name, entry) in &self.components {
-                if let Some(value) = (entry.read)(world, entity) {
-                    parts.insert(section(name), value.map_err(|e| invalid(name, &e))?);
-                }
-            }
-            entities.insert(id, parts);
-        }
+        let entities = ids
+            .into_iter()
+            .map(|(id, entity)| Ok((id, read_map(&self.components, world, entity)?)))
+            .collect::<Result<_, _>>()?;
         Ok(State {
             tick,
             next_id,
@@ -228,17 +209,10 @@ impl Registry {
         world.insert_resource(state.tick);
         world.insert_resource(NextId(state.next_id));
         world.insert_resource(state.streams.clone());
-        for (name, value) in &state.resources {
-            let entry = lookup(&self.resources, name)?;
-            (entry.write)(&mut world, (), value.clone()).map_err(|e| invalid(&name.0, &e))?;
-        }
+        write_map(&self.resources, &mut world, (), &state.resources)?;
         for (id, parts) in &state.entities {
             let entity = world.spawn(*id).id();
-            for (name, value) in parts {
-                let entry = lookup(&self.components, name)?;
-                (entry.write)(&mut world, entity, value.clone())
-                    .map_err(|e| invalid(&name.0, &e))?;
-            }
+            write_map(&self.components, &mut world, entity, parts)?;
         }
         Ok(world)
     }
@@ -248,21 +222,21 @@ impl State {
     /// XXH3-128 over the canonical bytes of the whole state, and per section.
     pub fn hash(&self) -> Result<HashReport, CanonicalError> {
         let mut sections: BTreeMap<SectionName, Xxh3> = BTreeMap::new();
-        let mut feed = |name: &SectionName, part: &[u8]| {
-            sections.entry(name.clone()).or_default().update(part);
-        };
-        feed(&section("Streams"), &bytes(&self.streams)?);
+        let streams = sections.entry(section("Streams")).or_default();
+        digest(&self.streams, streams)?;
         for (name, value) in &self.resources {
-            feed(name, &bytes(value)?);
+            digest(value, sections.entry(name.clone()).or_default())?;
         }
         for (id, parts) in &self.entities {
             for (name, value) in parts {
-                feed(name, &bytes(&(id, value))?);
+                digest(&(id, value), sections.entry(name.clone()).or_default())?;
             }
         }
+        let mut total = Xxh3::default();
+        digest(self, &mut total)?;
         Ok(HashReport {
             tick: self.tick,
-            total: StateHash::of(&bytes(self)?),
+            total: StateHash(total.digest128()),
             sections: sections
                 .into_iter()
                 .map(|(name, hasher)| (name, StateHash(hasher.digest128())))
@@ -271,10 +245,40 @@ impl State {
     }
 }
 
-fn bytes<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, CanonicalError> {
-    let mut out = Vec::new();
-    canonical(value, &mut out)?;
-    Ok(out)
+fn digest<T: Serialize>(value: &T, hasher: &mut Xxh3) -> Result<(), CanonicalError> {
+    stream(value, &mut |bytes| hasher.update(bytes))
+}
+
+fn core<T: Resource + Clone>(world: &World, name: &'static str) -> Result<T, RegistryError> {
+    let part = world.get_resource::<T>().cloned();
+    part.ok_or(RegistryError::Missing(name))
+}
+
+fn read_map<K: Copy>(
+    entries: &Entries<K>,
+    world: &World,
+    key: K,
+) -> Result<Sections, RegistryError> {
+    entries
+        .iter()
+        .filter_map(|(name, entry)| Some((name, (entry.read)(world, key)?)))
+        .map(|(name, value)| Ok((section(name), value.map_err(|e| invalid(name, &e))?)))
+        .collect()
+}
+
+fn write_map<K: Copy>(
+    entries: &Entries<K>,
+    world: &mut World,
+    key: K,
+    sections: &Sections,
+) -> Result<(), RegistryError> {
+    for (name, value) in sections {
+        let entry = entries
+            .get(name.0.as_str())
+            .ok_or_else(|| RegistryError::Unknown(name.clone()))?;
+        (entry.write)(world, key, value.clone()).map_err(|e| invalid(&name.0, &e))?;
+    }
+    Ok(())
 }
 
 fn section(name: &str) -> SectionName {
@@ -286,13 +290,4 @@ fn invalid(name: &str, error: &serde_json::Error) -> RegistryError {
         section: section(name),
         message: error.to_string(),
     }
-}
-
-fn lookup<'a, K>(
-    entries: &'a BTreeMap<&'static str, Entry<K>>,
-    name: &SectionName,
-) -> Result<&'a Entry<K>, RegistryError> {
-    entries
-        .get(name.0.as_str())
-        .ok_or_else(|| RegistryError::Unknown(name.clone()))
 }

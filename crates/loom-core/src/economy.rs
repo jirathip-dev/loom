@@ -5,17 +5,16 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Game-blind identifier for a stackable resource type.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct ResourceId(pub u16);
+use crate::ids::id_type;
 
-/// Game-blind identifier for a storage or production site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct SiteId(pub u32);
-
-/// Unique identifier for a resource reservation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct ReservationId(pub u64);
+id_type! {
+    /// Game-blind identifier for a stackable resource type.
+    pub struct ResourceId(pub u16);
+    /// Game-blind identifier for a storage or production site.
+    pub struct SiteId(pub u32);
+    /// Unique identifier for a resource reservation.
+    pub struct ReservationId(pub u64);
+}
 
 /// Deterministic resource inventory with optional total-unit capacity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +48,7 @@ impl Inventory {
 
     #[must_use]
     pub fn total(&self) -> u32 {
-        self.stocks.values().copied().fold(0, u32::saturating_add)
+        sum(self.stocks.values().copied())
     }
 
     #[must_use]
@@ -78,11 +77,10 @@ impl Inventory {
     pub fn take(&mut self, resource: ResourceId, amount: u32) -> u32 {
         let current = self.count(resource);
         let taken = current.min(amount);
-        let remain = current - taken;
-        if remain == 0 {
+        if taken == current {
             self.stocks.remove(&resource);
         } else {
-            self.stocks.insert(resource, remain);
+            self.stocks.insert(resource, current - taken);
         }
         taken
     }
@@ -118,14 +116,15 @@ pub struct ReservationLedger {
     active: BTreeMap<ReservationId, Reservation>,
 }
 
+fn sum(amounts: impl Iterator<Item = u32>) -> u32 {
+    amounts.fold(0, u32::saturating_add)
+}
+
 pub(crate) fn reserved<'a>(
     active: impl Iterator<Item = &'a Reservation>,
     counts: impl Fn(&Reservation) -> bool,
 ) -> u32 {
-    active
-        .filter(|r| counts(r))
-        .map(|r| r.amount)
-        .fold(0, u32::saturating_add)
+    sum(active.filter(|r| counts(r)).map(|r| r.amount))
 }
 
 pub(crate) const fn fits(amount: u32, free: u32) -> bool {
@@ -160,10 +159,8 @@ impl ReservationLedger {
         resource: ResourceId,
         amount: u32,
     ) -> Option<ReservationId> {
-        if !fits(amount, self.available_to_take(site, inv, resource)) {
-            return None;
-        }
-        Some(self.insert(holder, site, resource, amount, ReservationKind::Take))
+        let free = self.available_to_take(site, inv, resource);
+        self.reserve(holder, site, resource, amount, ReservationKind::Take, free)
     }
 
     /// Reserves `amount` storage slots for delivery if unreserved capacity covers it.
@@ -175,10 +172,8 @@ impl ReservationLedger {
         resource: ResourceId,
         amount: u32,
     ) -> Option<ReservationId> {
-        if !fits(amount, self.free_to_put(site, inv)) {
-            return None;
-        }
-        Some(self.insert(holder, site, resource, amount, ReservationKind::Put))
+        let free = self.free_to_put(site, inv);
+        self.reserve(holder, site, resource, amount, ReservationKind::Put, free)
     }
 
     /// Commits a reservation against `inv`, removing it from the ledger and returning moved units.
@@ -209,14 +204,18 @@ impl ReservationLedger {
         self.active.len()
     }
 
-    fn insert(
+    fn reserve(
         &mut self,
         holder: u64,
         site: SiteId,
         resource: ResourceId,
         amount: u32,
         kind: ReservationKind,
-    ) -> ReservationId {
+        free: u32,
+    ) -> Option<ReservationId> {
+        if !fits(amount, free) {
+            return None;
+        }
         self.next = self.next.saturating_add(1);
         let id = ReservationId(self.next);
         self.active.insert(
@@ -230,7 +229,7 @@ impl ReservationLedger {
                 kind,
             },
         );
-        id
+        Some(id)
     }
 }
 
@@ -266,20 +265,15 @@ impl Workstation {
 
     /// Advances production by `work` units; returns true when a batch finishes.
     pub fn step(&mut self, recipe: &Recipe, work: u32) -> bool {
-        let out_total = recipe
-            .outputs
-            .iter()
-            .map(|(_, qty)| *qty)
-            .fold(0_u32, u32::saturating_add);
+        let out_total = sum(recipe.outputs.iter().map(|&(_, qty)| qty));
         if !self.working {
             let mut needed: BTreeMap<ResourceId, u32> = BTreeMap::new();
             for &(res, qty) in &recipe.inputs {
                 let slot = needed.entry(res).or_insert(0);
                 *slot = slot.saturating_add(qty);
             }
-            let ready = needed
-                .iter()
-                .all(|(&res, &qty)| self.input.count(res) >= qty);
+            let mut needed = needed.iter();
+            let ready = needed.all(|(&res, &qty)| self.input.count(res) >= qty);
             if !ready || self.output.free_space() < out_total {
                 return false;
             }

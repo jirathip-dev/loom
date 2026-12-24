@@ -2,17 +2,20 @@ mod arc;
 mod area;
 mod explored;
 mod layers;
-mod reach;
-mod search;
 
 pub use arc::{Arc, ArcHit, Struck};
 pub use area::AreaShape;
 pub use explored::{Explored, Seen, Viewer};
 pub use layers::{LayerCell, LayerId, LayeredNav, LinkId, NavLink};
-pub use reach::Reach;
+
+use std::cmp::Ordering;
 
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
+
+use crate::ids::id_type;
+pub use crate::search::Reach;
+use crate::search::shortest_path;
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -28,11 +31,16 @@ impl CellPos {
     pub const fn new(x: i32, z: i32) -> Self {
         Self { x, z }
     }
+
+    const fn offset(self, dx: i32, dz: i32) -> Self {
+        Self::new(self.x.saturating_add(dx), self.z.saturating_add(dz))
+    }
 }
 
-/// Caller-chosen price of a cardinal step onto a cell, 1.4 times it diagonal; zero is impassable.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct TileCost(pub u16);
+id_type! {
+    /// Caller-chosen price of a cardinal step onto a cell, 1.4 times it diagonal; zero is impassable.
+    pub struct TileCost(pub u16);
+}
 
 impl TileCost {
     pub const IMPASSABLE: Self = Self(0);
@@ -43,8 +51,16 @@ impl TileCost {
     }
 }
 
-const CARDINAL: [(i32, i32, u32); 4] = [(1, 0, 10), (-1, 0, 10), (0, 1, 10), (0, -1, 10)];
-const DIAGONAL: [(i32, i32, u32); 4] = [(1, 1, 14), (1, -1, 14), (-1, 1, 14), (-1, -1, 14)];
+const STEPS: [(i32, i32, u32); 8] = [
+    (1, 0, 10),
+    (-1, 0, 10),
+    (0, 1, 10),
+    (0, -1, 10),
+    (1, 1, 14),
+    (1, -1, 14),
+    (-1, 1, 14),
+    (-1, -1, 14),
+];
 
 /// Weighted 2D grid with deterministic 8-way A* pathfinding and string-pulled world routes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -52,7 +68,7 @@ pub struct NavGrid {
     origin: CellPos,
     width: u32,
     height: u32,
-    cell_size: f32,
+    pub(crate) cell_size: f32,
     costs: Vec<TileCost>,
 }
 
@@ -72,26 +88,6 @@ impl NavGrid {
             },
             costs: vec![fill; len],
         }
-    }
-
-    #[must_use]
-    pub const fn origin(&self) -> CellPos {
-        self.origin
-    }
-
-    #[must_use]
-    pub const fn width(&self) -> u32 {
-        self.width
-    }
-
-    #[must_use]
-    pub const fn height(&self) -> u32 {
-        self.height
-    }
-
-    #[must_use]
-    pub const fn cell_size(&self) -> f32 {
-        self.cell_size
     }
 
     pub(crate) fn index(&self, cell: CellPos) -> Option<usize> {
@@ -115,12 +111,8 @@ impl NavGrid {
 
     /// Marks every cell inside an axis-aligned inclusive rectangle with `cost`.
     pub fn fill_rect(&mut self, min: CellPos, max: CellPos, cost: TileCost) {
-        let x0 = min.x.min(max.x);
-        let x1 = min.x.max(max.x);
-        let z0 = min.z.min(max.z);
-        let z1 = min.z.max(max.z);
-        for z in z0..=z1 {
-            for x in x0..=x1 {
+        for z in min.z.min(max.z)..=min.z.max(max.z) {
+            for x in min.x.min(max.x)..=min.x.max(max.x) {
                 self.set_cost(CellPos::new(x, z), cost);
             }
         }
@@ -156,98 +148,53 @@ impl NavGrid {
             return None;
         }
         let floor = self.cheapest_walkable();
-        search::cheapest(
-            start,
-            goal,
-            |cell| octile(cell, goal, floor),
-            |cell| self.steps(cell),
-        )
+        let estimate = |cell| octile(cell, goal, floor);
+        shortest_path(start, goal, estimate, |cell| self.steps(cell)).map(|(path, _)| path)
+    }
+
+    /// Floods once through cells costing at most `budget`. A blocked start reaches nothing.
+    #[must_use]
+    pub fn reachable(&self, start: CellPos, budget: u32) -> Reach {
+        if !self.cost(start).walkable() {
+            return Reach::default();
+        }
+        Reach::flood(start, budget, |cell| self.steps(cell))
     }
 
     /// Finds a string-pulled world XZ route between `from` and `to`.
     #[must_use]
     pub fn find_world_path(&self, from: Vec2, to: Vec2) -> Option<Vec<Vec2>> {
-        let from_cell = self.world_to_cell(from);
-        let to_cell = self.world_to_cell(to);
+        let [from_cell, to_cell] = [from, to].map(|end| self.world_to_cell(end));
         let start = self.nearest_walkable(from_cell)?;
         let goal = self.nearest_walkable(to_cell)?;
         let cells = self.find_path(start, goal)?;
-        let thinned = self.smooth_cells(&cells);
-        let mut points: Vec<Vec2> = thinned.into_iter().map(|c| self.cell_to_world(c)).collect();
-        let from_exact = from.is_finite() && self.cost(from_cell).walkable();
-        let to_exact = to.is_finite() && self.cost(to_cell).walkable();
-        if points.len() == 1 {
-            if let Some(only) = points.first_mut() {
-                if to_exact {
-                    *only = to;
-                } else if from_exact {
-                    *only = from;
-                }
-            }
-            return Some(points);
+        let exact = |end: Vec2, cell| {
+            (end.is_finite() && self.cost(cell).walkable()).then(|| self.waypoint(end, cell))
+        };
+        let (first, last) = (exact(from, from_cell), exact(to, to_cell));
+        if start == goal {
+            let only = last.or(first).map(|end| end.world);
+            return Some(vec![only.unwrap_or_else(|| self.cell_to_world(goal))]);
         }
-        if points.len() == 2 && from_exact && to_exact && self.world_line_clear(from, to) {
-            return Some(vec![from, to]);
-        }
-        self.apply_world_ends(&mut points, from, from_exact, to, to_exact);
-        Some(points)
-    }
-
-    fn apply_world_ends(
-        &self,
-        points: &mut Vec<Vec2>,
-        from: Vec2,
-        from_exact: bool,
-        to: Vec2,
-        to_exact: bool,
-    ) {
-        if from_exact && let Some(&second) = points.get(1) {
-            if self.world_line_clear(from, second) {
-                if let Some(first) = points.first_mut() {
-                    *first = from;
-                }
-            } else if points.first().copied() != Some(from) {
-                points.insert(0, from);
-            }
-        }
-        if to_exact && let Some(&before_last) = points.get(points.len().saturating_sub(2)) {
-            if self.world_line_clear(before_last, to) {
-                if let Some(last) = points.last_mut() {
-                    *last = to;
-                }
-            } else if points.last().copied() != Some(to) {
-                points.push(to);
-            }
-        }
+        let centres = cells
+            .into_iter()
+            .map(|cell| self.waypoint(self.cell_to_world(cell), cell));
+        let line: Vec<_> = first.into_iter().chain(centres).chain(last).collect();
+        Some(self.pull_string(&line))
     }
 
     /// Returns `cell` if walkable, or the closest walkable cell within a 3-cell radius.
     #[must_use]
     pub fn nearest_walkable(&self, cell: CellPos) -> Option<CellPos> {
-        if self.cost(cell).walkable() {
-            return Some(cell);
-        }
-        for radius in 1..=3_i32 {
-            let mut best: Option<(i32, CellPos)> = None;
-            for dz in -radius..=radius {
-                for dx in -radius..=radius {
-                    if dx.abs() != radius && dz.abs() != radius {
-                        continue;
-                    }
-                    let probe = CellPos::new(cell.x.saturating_add(dx), cell.z.saturating_add(dz));
-                    if self.cost(probe).walkable() {
-                        let d2 = dx * dx + dz * dz;
-                        if best.is_none_or(|(bd, bp)| (d2, probe) < (bd, bp)) {
-                            best = Some((d2, probe));
-                        }
-                    }
-                }
-            }
-            if let Some((_, found)) = best {
-                return Some(found);
-            }
-        }
-        None
+        (0..=3_i32).find_map(|radius| {
+            (-radius..=radius)
+                .flat_map(|dz| (-radius..=radius).map(move |dx| (dx, dz)))
+                .filter(|(dx, dz)| dx.abs().max(dz.abs()) == radius)
+                .map(|(dx, dz)| (dx * dx + dz * dz, cell.offset(dx, dz)))
+                .filter(|&(_, probe)| self.cost(probe).walkable())
+                .min()
+                .map(|(_, probe)| probe)
+        })
     }
 
     fn cheapest_walkable(&self) -> u16 {
@@ -260,222 +207,103 @@ impl NavGrid {
     }
 
     fn steps(&self, at: CellPos) -> impl Iterator<Item = (CellPos, u32)> + '_ {
-        self.neighbours(at).into_iter().map(|(cell, scale)| {
-            let cost = u32::from(self.cost(cell).0) * scale / 10;
-            (cell, cost.max(1))
+        STEPS.into_iter().filter_map(move |(dx, dz, scale)| {
+            let next = at.offset(dx, dz);
+            let cost = self.cost(next);
+            (cost.walkable() && self.corner_open(at, next))
+                .then(|| (next, (u32::from(cost.0) * scale / 10).max(1)))
         })
     }
 
-    fn neighbours(&self, at: CellPos) -> Vec<(CellPos, u32)> {
-        let mut out = Vec::with_capacity(8);
-        for (dx, dz, scale) in CARDINAL {
-            let next = CellPos::new(at.x.saturating_add(dx), at.z.saturating_add(dz));
-            if self.cost(next).walkable() {
-                out.push((next, scale));
-            }
-        }
-        for (dx, dz, scale) in DIAGONAL {
-            let next = CellPos::new(at.x.saturating_add(dx), at.z.saturating_add(dz));
-            let side_a = CellPos::new(at.x.saturating_add(dx), at.z);
-            let side_b = CellPos::new(at.x, at.z.saturating_add(dz));
-            if self.cost(next).walkable()
-                && self.cost(side_a).walkable()
-                && self.cost(side_b).walkable()
-            {
-                out.push((next, scale));
-            }
-        }
-        out
+    fn corner_open(&self, from: CellPos, to: CellPos) -> bool {
+        self.cost(CellPos::new(to.x, from.z)).walkable()
+            && self.cost(CellPos::new(from.x, to.z)).walkable()
     }
 
-    fn smooth_cells(&self, path: &[CellPos]) -> Vec<CellPos> {
-        if path.len() <= 2 {
-            return path.to_vec();
-        }
+    fn waypoint(&self, world: Vec2, cell: CellPos) -> Waypoint {
+        let at = if world == self.cell_to_world(cell) {
+            centre(cell)
+        } else {
+            [world.x, world.y].map(|axis| f64::from(axis) / f64::from(self.cell_size))
+        };
+        let cost = self.cost(cell).0;
+        Waypoint { world, at, cost }
+    }
+
+    fn pull_string(&self, line: &[Waypoint]) -> Vec<Vec2> {
+        let mut rest = line;
         let mut out = Vec::new();
-        let mut anchor = 0_usize;
-        if let Some(&first) = path.first() {
-            out.push(first);
+        while let Some((anchor, ahead)) = rest.split_first() {
+            out.push(anchor.world);
+            let clear =
+                |next: &&Waypoint| self.ray_clear(anchor.at, next.at, anchor.cost.max(next.cost));
+            let hidden = ahead.iter().skip(1).take_while(clear).count();
+            rest = ahead.get(hidden..).unwrap_or_default();
         }
-        while anchor + 1 < path.len() {
-            let mut farthest = anchor + 1;
-            for probe in (anchor + 2)..path.len() {
-                let (Some(&a), Some(&b)) = (path.get(anchor), path.get(probe)) else {
-                    break;
-                };
-                if self.line_clear(a, b) {
-                    farthest = probe;
-                } else {
-                    break;
-                }
-            }
-            if let Some(&next) = path.get(farthest) {
-                out.push(next);
-            }
-            anchor = farthest;
-        }
+        out.dedup();
         out
-    }
-
-    fn line_clear(&self, a: CellPos, b: CellPos) -> bool {
-        let dx = (b.x - a.x).abs();
-        let dz = (b.z - a.z).abs();
-        let sx = if a.x < b.x { 1 } else { -1 };
-        let sz = if a.z < b.z { 1 } else { -1 };
-        let mut err = dx - dz;
-        let mut cur = a;
-        let max_cost = self.cost(a).0.max(self.cost(b).0);
-        loop {
-            let c = self.cost(cur);
-            if !c.walkable() || c.0 > max_cost {
-                return false;
-            }
-            if cur == b {
-                return true;
-            }
-            let e2 = err * 2;
-            let step_x = e2 > -dz;
-            let step_z = e2 < dx;
-            if step_x && step_z {
-                let side_a = CellPos::new(cur.x + sx, cur.z);
-                let side_b = CellPos::new(cur.x, cur.z + sz);
-                if !self.cost(side_a).walkable() || !self.cost(side_b).walkable() {
-                    return false;
-                }
-            }
-            if step_x {
-                err -= dz;
-                cur.x += sx;
-            }
-            if step_z {
-                err += dx;
-                cur.z += sz;
-            }
-        }
     }
 
     /// Traces cell centres through nonzero cells, checking both sides of corner crossings.
     #[must_use]
     pub fn visible(&self, from: CellPos, to: CellPos) -> bool {
-        if !self.cost(from).walkable() || !self.cost(to).walkable() {
-            return false;
-        }
-        WorldRay::new(
-            f64::from(from.x) + 0.5,
-            f64::from(from.z) + 0.5,
-            f64::from(to.x) + 0.5,
-            f64::from(to.z) + 0.5,
-        )
-        .is_some_and(|ray| self.clear_ray(ray, u16::MAX))
+        self.cost(from).walkable()
+            && self.cost(to).walkable()
+            && self.ray_clear(centre(from), centre(to), u16::MAX)
     }
 
-    fn world_line_clear(&self, a: Vec2, b: Vec2) -> bool {
-        if !a.is_finite() || !b.is_finite() {
-            return false;
-        }
-        let cs = f64::from(self.cell_size);
-        let ray = WorldRay::new(
-            f64::from(a.x) / cs,
-            f64::from(a.y) / cs,
-            f64::from(b.x) / cs,
-            f64::from(b.y) / cs,
-        );
-        let Some((cx, cz, end)) = ray else {
+    fn ray_clear(&self, from: Point, to: Point, dearest: u16) -> bool {
+        let (Some(mut at), Some(end)) = (cell_at(from), cell_at(to)) else {
             return false;
         };
-        let max_cost = self
-            .cost(CellPos::new(cx, cz))
-            .0
-            .max(self.cost(CellPos::new(end.end_x, end.end_z)).0);
-        self.clear_ray((cx, cz, end), max_cost)
-    }
-
-    fn clear_ray(&self, (mut cx, mut cz, ray): (i32, i32, WorldRay), max_cost: u16) -> bool {
         loop {
-            let c = self.cost(CellPos::new(cx, cz));
-            if !c.walkable() || c.0 > max_cost {
+            let cost = self.cost(at);
+            if !cost.walkable() || cost.0 > dearest {
                 return false;
             }
-            if cx == ray.end_x && cz == ray.end_z {
+            if at == end {
                 return true;
             }
-            let (advance_x, advance_z) = ray.next_step(cx, cz);
-            if advance_x && advance_z {
-                let side_a = CellPos::new(cx + ray.step_x, cz);
-                let side_b = CellPos::new(cx, cz + ray.step_z);
-                if !self.cost(side_a).walkable() || !self.cost(side_b).walkable() {
+            let (next_x, hit_x) = axis_step(from[0], to[0], at.x, end.x);
+            let (next_z, hit_z) = axis_step(from[1], to[1], at.z, end.z);
+            at = if (hit_x - hit_z).abs() <= 1e-9 {
+                let next = CellPos::new(next_x, next_z);
+                if !self.corner_open(at, next) {
                     return false;
                 }
-            }
-            if advance_x {
-                cx += ray.step_x;
-            }
-            if advance_z {
-                cz += ray.step_z;
-            }
+                next
+            } else if hit_x < hit_z {
+                CellPos::new(next_x, at.z)
+            } else {
+                CellPos::new(at.x, next_z)
+            };
         }
     }
 }
 
-struct WorldRay {
-    ax: f64,
-    az: f64,
-    dx: f64,
-    dz: f64,
-    end_x: i32,
-    end_z: i32,
-    step_x: i32,
-    step_z: i32,
+type Point = [f64; 2];
+
+struct Waypoint {
+    world: Vec2,
+    at: Point,
+    cost: u16,
 }
 
-impl WorldRay {
-    fn new(ax: f64, az: f64, bx: f64, bz: f64) -> Option<(i32, i32, Self)> {
-        let start_x = floor_cell_axis(ax)?;
-        let start_z = floor_cell_axis(az)?;
-        let end_x = floor_cell_axis(bx)?;
-        let end_z = floor_cell_axis(bz)?;
-        Some((
-            start_x,
-            start_z,
-            Self {
-                ax,
-                az,
-                dx: bx - ax,
-                dz: bz - az,
-                end_x,
-                end_z,
-                step_x: step_dir(start_x, end_x),
-                step_z: step_dir(start_z, end_z),
-            },
-        ))
-    }
-
-    fn next_step(&self, cx: i32, cz: i32) -> (bool, bool) {
-        let can_x = cx != self.end_x;
-        let can_z = cz != self.end_z;
-        if !can_x || !can_z {
-            return (can_x, can_z);
-        }
-        let tx = axis_hit_t(self.ax, self.dx, cx, self.step_x);
-        let tz = axis_hit_t(self.az, self.dz, cz, self.step_z);
-        if (tx - tz).abs() <= 1e-9 {
-            (true, true)
-        } else if tx < tz {
-            (true, false)
-        } else {
-            (false, true)
-        }
-    }
+fn centre(cell: CellPos) -> Point {
+    [cell.x, cell.z].map(|axis| f64::from(axis) + 0.5)
 }
 
-const fn step_dir(start: i32, end: i32) -> i32 {
-    if end > start {
-        1
-    } else if end < start {
-        -1
-    } else {
-        0
-    }
+fn cell_at([x, z]: Point) -> Option<CellPos> {
+    Some(CellPos::new(floor_cell_axis(x)?, floor_cell_axis(z)?))
+}
+
+fn axis_step(from: f64, to: f64, cell: i32, end: i32) -> (i32, f64) {
+    let (next, edge) = match cell.cmp(&end) {
+        Ordering::Less => (cell + 1, f64::from(cell) + 1.0),
+        Ordering::Equal => return (cell, f64::INFINITY),
+        Ordering::Greater => (cell - 1, f64::from(cell)),
+    };
+    (next, (edge - from) / (to - from))
 }
 
 #[expect(
@@ -511,15 +339,6 @@ fn floor_cell_axis(v: f64) -> Option<i32> {
 )]
 const fn narrow(v: f64) -> f32 {
     v as f32
-}
-
-fn axis_hit_t(origin: f64, delta: f64, cell: i32, step: i32) -> f64 {
-    let boundary = if step > 0 {
-        f64::from(cell) + 1.0
-    } else {
-        f64::from(cell)
-    };
-    (boundary - origin) / delta
 }
 
 pub(crate) fn octile(a: CellPos, b: CellPos, cheapest: u16) -> u32 {

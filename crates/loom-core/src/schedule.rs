@@ -21,8 +21,7 @@ impl Runner {
     pub fn step(&mut self, world: &mut World) {
         self.0.run(world);
         let mut tick = world.get_resource_or_insert_with(Tick::default);
-        let next = tick.next();
-        *tick = next;
+        *tick = tick.next();
     }
 }
 
