@@ -159,13 +159,11 @@ impl Registry {
             ])
             .collect();
         let components = world.components();
-        let Some(sim_id) = components.get_id(TypeId::of::<SimId>()) else {
-            return 0;
-        };
+        let sim_id = components.get_id(TypeId::of::<SimId>());
         let parts: BTreeSet<_> = world
             .archetypes()
             .iter()
-            .filter(|archetype| archetype.contains(sim_id))
+            .filter(|archetype| sim_id.is_some_and(|id| archetype.contains(id)))
             .flat_map(|archetype| archetype.components().iter().copied())
             .chain(world.iter_resources().map(|(id, _, _)| id))
             .collect();

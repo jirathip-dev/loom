@@ -134,3 +134,26 @@ fn a_derived_resource_is_neither_saved_nor_hashed_and_is_known_as_derived()
     assert!(!registry.is_derived("Clock"));
     Ok(())
 }
+
+#[derive(Resource)]
+struct HiddenState(u32);
+
+#[derive(Component)]
+struct HiddenPart;
+
+#[test]
+fn bug_163_unregistered_counts_resources_with_or_without_sim_id_entities() {
+    let mut resource_only = world();
+    resource_only.insert_resource(HiddenState(7));
+    assert_eq!(Registry::default().unregistered(&resource_only), 1);
+    assert_eq!(Registry::default().unregistered(&world()), 0);
+
+    let mut with_entities = forward();
+    with_entities.insert_resource(HiddenState(7));
+    with_entities.spawn((SimId(4), HiddenPart));
+    assert_eq!(registry().unregistered(&with_entities), 2);
+    assert_eq!(
+        resource_only.get_resource::<HiddenState>().map(|h| h.0),
+        Some(7)
+    );
+}
