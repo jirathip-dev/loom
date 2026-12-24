@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use loom_core::Stream;
 
 use crate::level::{Ramp, clean, float, frames, volume};
@@ -106,15 +109,7 @@ impl LayerVoice {
 
     fn envelope(&self) -> f32 {
         let at = self.frame.saturating_sub(self.delay);
-        if at < self.attack {
-            return float(at) / float(self.attack);
-        }
-        let fallen = (at - self.attack).saturating_sub(self.hold);
-        if self.looped || fallen == 0 {
-            return 1.0;
-        }
-        let left = 1.0 - float(fallen) / float(self.decay.max(1));
-        left.max(0.0) * left.max(0.0)
+        share(at, [self.attack, self.hold, self.decay], self.looped)
     }
 
     fn source(&mut self) -> f32 {
@@ -135,6 +130,18 @@ impl LayerVoice {
             }
         }
     }
+}
+
+fn share(at: u32, [attack, hold, decay]: [u32; 3], looped: bool) -> f32 {
+    if at < attack {
+        return float(at) / float(attack);
+    }
+    let fallen = (at - attack).saturating_sub(hold);
+    if looped || fallen == 0 {
+        return 1.0;
+    }
+    let left = 1.0 - float(fallen) / float(decay.max(1));
+    left.max(0.0) * left.max(0.0)
 }
 
 fn noise(stream: &mut Stream) -> f32 {

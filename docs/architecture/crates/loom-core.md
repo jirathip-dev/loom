@@ -119,6 +119,9 @@ the same one until the batch finishes.
 
 Kani proves the stock, claim and batch laws (`src/invariant_proofs.rs`). Under `cfg(kani)` `economy` keeps its stocks in
 `small_map`, a two-entry stand-in for `BTreeMap`, so the proofs cover this crate's logic and take the standard map as given.
+A `proofs.rs` under a module holds that module's own laws: mutual sight on a 3 by 3 grid with any walls, `fill_rect`,
+`Explored`, `Arc` input, broken areas, the order of a log, and the steering inputs. Searches and `step_crowd` are held by
+tests alone: Kani does not finish on `BTreeMap`, and glam's `sqrt` is inline assembly on some targets.
 
 ## Laws under test
 

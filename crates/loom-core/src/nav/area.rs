@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::f32::consts::TAU;
 
 use glam::Vec2;

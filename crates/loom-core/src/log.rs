@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::fmt;
 
 use serde::de::DeserializeOwned;
@@ -103,6 +106,12 @@ fn json<T: DeserializeOwned>(line: usize, text: &str) -> Result<T, Refused> {
     })
 }
 
+fn unsorted<C>(entries: &[Stamped<C>]) -> Option<usize> {
+    entries
+        .windows(2)
+        .position(|pair| matches!(pair, [a, b] if (a.tick, a.seq) >= (b.tick, b.seq)))
+}
+
 impl<S: DeserializeOwned, C: DeserializeOwned> InputLog<S, C> {
     /// Reads a JSON-lines log, refusing a wrong `format`, a wrong `sim` or entries out of order.
     pub fn parse(text: &str, sim: u32) -> Result<Self, Refused> {
@@ -115,10 +124,7 @@ impl<S: DeserializeOwned, C: DeserializeOwned> InputLog<S, C> {
             .enumerate()
             .map(|(i, line)| json::<Stamped<C>>(i + 2, line))
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(i) = entries
-            .windows(2)
-            .position(|pair| matches!(pair, [a, b] if (a.tick, a.seq) >= (b.tick, b.seq)))
-        {
+        if let Some(i) = unsorted(&entries) {
             return Err(Refused::Unsorted { line: i + 3 });
         }
         Ok(Self { header, entries })

@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::{Bounds, CoatId, Instance, MaterialId, MeshId, Scene, Vertex};
 use glam::{Mat4, Vec3};
 
@@ -88,16 +91,20 @@ impl Clean {
         let rest = std::iter::repeat(Skin::rigid(0));
         let skins = skins.iter().copied().chain(rest);
         let skins = skins.take(vertices.len()).map(Skin::sanitized).collect();
-        let (whole, _) = indices.as_chunks::<3>();
-        let here = |&i: &u32| usize::try_from(i).is_ok_and(|i| i < vertices.len());
-        let indices = whole.iter().filter(|corners| corners.iter().all(here));
-        let indices = indices.flatten().copied().collect();
+        let indices = whole_triangles(indices, vertices.len()).collect();
         Self {
             vertices,
             skins,
             indices,
         }
     }
+}
+
+fn whole_triangles(indices: &[u32], vertices: usize) -> impl Iterator<Item = u32> {
+    let (whole, _) = indices.as_chunks::<3>();
+    let here = move |&i: &u32| usize::try_from(i).is_ok_and(|i| i < vertices);
+    let whole = whole.iter().filter(move |corners| corners.iter().all(here));
+    whole.flatten().copied()
 }
 
 #[derive(Clone, Debug, Default)]

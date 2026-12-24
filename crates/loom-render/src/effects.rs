@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::emitter::Emitter;
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
 use crate::scene::Draw;

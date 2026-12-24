@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

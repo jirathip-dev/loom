@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::collections::BTreeMap;
 
 use glam::Vec2;

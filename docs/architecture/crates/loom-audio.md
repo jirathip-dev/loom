@@ -15,6 +15,10 @@ May use: `loom-core` (`Seed`, `Stream`), and `cpal` in `src/output/device.rs` al
   of its range, and a sum above 0.8 bends smoothly towards 1.
 - It is bounded: 256 voices, 64 buses, 16 layers a recipe, 600 seconds a time. `fill` allocates nothing.
 
+Kani proves the parts these rest on: the limiter, `Ramp`, a voice's `stop`, the clip cursor, falloff and panning, the
+wave shapes, and what the device takes from the queue (a `proofs.rs` under each module). The nightly
+`kani-ui-audio` gate runs them. The `Mixer` as a whole and the filter's output are held by tests alone.
+
 It is not part of a simulation: nothing in it is saved or hashed, and a game may drop it without changing a run.
 
 ## Sounds

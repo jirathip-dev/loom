@@ -2,6 +2,8 @@ mod arc;
 mod area;
 mod explored;
 mod layers;
+#[cfg(kani)]
+mod proofs;
 
 pub use arc::{Arc, ArcHit, Struck};
 pub use area::AreaShape;

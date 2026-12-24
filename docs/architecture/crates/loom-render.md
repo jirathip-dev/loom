@@ -472,6 +472,10 @@ swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,
 the GPU tests report themselves skipped, and every shader still validates there.
 
+Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`, a mesh's triangles, `Cutaway`,
+`Visibility`, `LampShadows` and an `Emitter`'s numbers (a `proofs.rs` under each module), and the laws in
+`src/invariant_proofs.rs` and `src/kani_proofs.rs`. The nightly `kani` gate runs them.
+
 `tests/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/stylised.rs`
 draws each term alone and all off against a copy of the plain lit shader (`tests/today/lit.wgsl`).
 `tests/perf.rs`, run by hand with `--ignored`, draws 200 baked test shapes at 1080p and fails a frame p99 over

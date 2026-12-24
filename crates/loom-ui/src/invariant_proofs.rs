@@ -209,3 +209,44 @@ fn pointer_update_without_a_position_misses_the_hud() {
         assert!(pointer.held().is_none() || pointer.held() == held_before);
     }
 }
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn a_drawn_box_blocks_the_widget_under_it() {
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: 8.0,
+        h: 8.0,
+    };
+    let any_box = || Placed {
+        rect,
+        ..any_hit().unwrap_or(Placed {
+            node: NodeId {
+                ui: 0,
+                at: taffy::NodeId::new(0),
+            },
+            rect,
+            look: None,
+            id: None,
+            layer: 0,
+        })
+    };
+    let (under, over) = (any_box(), any_box());
+    let shown = |placed: &Placed| placed.look.is_some() || placed.id.is_some();
+    let top = [over, under].into_iter().find(shown);
+    let laid = Laid {
+        screen: Screen {
+            size: (8, 8),
+            scale: 1.0,
+        },
+        boxes: vec![under, over],
+        texts: Vec::new(),
+    };
+    let hit = laid.topmost([4.0, 4.0]);
+    assert_eq!(hit.is_some(), top.is_some());
+    assert_eq!(
+        hit.and_then(|placed| placed.id),
+        top.and_then(|placed| placed.id)
+    );
+}

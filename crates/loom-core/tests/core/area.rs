@@ -159,3 +159,43 @@ fn a_cone_stays_narrow_a_long_way_out() {
         assert!(half.contains(cell(0, far)) && !half.contains(cell(-1, far)));
     }
 }
+
+#[test]
+fn an_area_is_every_cell_its_shape_holds_and_no_other() {
+    let grid = open(21);
+    let (centre, sizes) = (cell(1, -2), [0.0, 0.4, 1.0, 2.5, 6.4]);
+    let whole = grid.area(
+        &AreaShape::Circle {
+            centre,
+            radius: 99.0,
+        },
+        None,
+    );
+    let mut shapes = Vec::new();
+    for a in sizes {
+        shapes.push(AreaShape::Circle { centre, radius: a });
+        for b in sizes {
+            shapes.push(AreaShape::Ring {
+                centre,
+                inner: a,
+                outer: b,
+            });
+            shapes.push(cone(Vec2::new(a, 1.0 - b), b, 6.4));
+            for to in [centre, cell(-4, 3), cell(5, -2), cell(2, 6)] {
+                shapes.push(AreaShape::Line {
+                    from: centre,
+                    to,
+                    width: a,
+                });
+            }
+        }
+    }
+    for shape in shapes {
+        let scan: Vec<_> = whole
+            .iter()
+            .copied()
+            .filter(|&c| shape.contains(c))
+            .collect();
+        assert_eq!(grid.area(&shape, None), scan, "{shape:?}");
+    }
+}

@@ -1,4 +1,6 @@
 mod neighbors;
+#[cfg(kani)]
+mod proofs;
 #[cfg(test)]
 mod tests;
 
@@ -57,14 +59,18 @@ pub fn step_crowd(
     dt: f32,
 ) -> Vec<(Vec2, Vec2)> {
     let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
-    let blend = if dt > 0.0 {
-        (params.blend_rate.max(0.0) * dt).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let blend = blend(params.blend_rate, dt);
     neighbors::solve(agents, params.separation_radius, |member, nearby| {
         advance(member, nearby, obstacles, params, dt, blend)
     })
+}
+
+fn blend(rate: f32, dt: f32) -> f32 {
+    if dt > 0.0 {
+        (rate.max(0.0) * dt).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
 }
 
 fn advance(

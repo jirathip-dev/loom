@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use serde::{Deserialize, Serialize};
 
 use super::{AreaShape, CellPos, NavGrid, index_in};

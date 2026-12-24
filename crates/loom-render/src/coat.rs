@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::Vertex;
 use crate::material::{finite_non_neg, finite_unit};
 use glam::Vec3;

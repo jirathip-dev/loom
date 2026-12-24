@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 /// A sound's position: full volume within `near`, silent from `far` on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
@@ -29,6 +32,16 @@ pub(crate) struct Heard {
     pub(crate) right: f32,
 }
 
+impl Heard {
+    fn panned(falloff: f32, pan: f32) -> Self {
+        Self {
+            falloff,
+            left: falloff * ((1.0 - pan) * 0.5).sqrt(),
+            right: falloff * f32::midpoint(1.0, pan).sqrt(),
+        }
+    }
+}
+
 impl Place {
     pub(crate) fn valid(&self) -> bool {
         let [x, y, z] = self.at;
@@ -43,11 +56,7 @@ impl Listener {
 
     pub(crate) fn hears(&self, place: Option<&Place>) -> Heard {
         let (falloff, pan) = place.map_or((1.0, 0.0), |place| self.falloff_and_pan(place));
-        Heard {
-            falloff,
-            left: falloff * ((1.0 - pan) * 0.5).sqrt(),
-            right: falloff * f32::midpoint(1.0, pan).sqrt(),
-        }
+        Heard::panned(falloff, pan)
     }
 
     fn falloff_and_pan(&self, place: &Place) -> (f32, f32) {
@@ -57,19 +66,23 @@ impl Listener {
         let (distance, length) = (dot(away, away).sqrt(), dot(right, right).sqrt());
         let near = f64::from(place.near).max(0.0);
         let far = f64::from(place.far).max(near);
-        let kept = if distance <= near {
-            1.0
-        } else if distance >= far {
-            0.0
-        } else {
-            (far - distance) / (far - near)
-        };
+        let kept = kept(distance, near, far);
         let side = if distance > 0.0 && length > 0.0 {
             dot(away, right) / (length * distance.max(near))
         } else {
             0.0
         };
         (narrow(kept * kept), narrow(side.clamp(-1.0, 1.0)))
+    }
+}
+
+fn kept(distance: f64, near: f64, far: f64) -> f64 {
+    if distance <= near {
+        1.0
+    } else if distance >= far {
+        0.0
+    } else {
+        (far - distance) / (far - near)
     }
 }
 

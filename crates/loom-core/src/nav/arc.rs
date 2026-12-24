@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 

@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 pub(crate) const LONGEST_SECS: f32 = 600.0;
 
 #[derive(Clone, Copy, Debug)]
