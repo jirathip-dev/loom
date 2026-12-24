@@ -95,6 +95,7 @@ separately for each agent.
 Run `cargo run --locked -p loom-core --example crowd_timing` for a local
 CPU measurement. It times a single step including grid construction on a 100-column lattice spaced 1.5
 units apart with no obstacles. The timing excludes rendering and all other simulation work.
+The nightly `bench` gate runs it in release with no limit; its job prints the times, green or red.
 
 ## Transport: `transport`
 

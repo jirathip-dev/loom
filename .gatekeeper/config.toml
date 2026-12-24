@@ -54,6 +54,10 @@ setup = ["rust"]
 platform = "linux"
 setup = ["rust"]
 
+[legs.bench]
+platform = "macos"
+setup = ["rust"]
+
 [pin]
 version = "1.15.0"
 aarch64-apple-darwin = "206186c44e8645f6d61eb081f19c65ea4027fd099aed282ac05e5b2075ce2c44"

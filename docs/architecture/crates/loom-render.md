@@ -484,8 +484,8 @@ Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`,
 
 `tests/gpu/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/gpu/stylised.rs`
 draws each term alone and all off against a copy of the plain lit shader (`tests/gpu/today/lit.wgsl`).
-`tests/gpu/perf.rs`, run by hand with `--ignored`, draws 200 baked test shapes at 1080p and fails a frame p99 over
-16.6 ms, and prints what each effect adds.
+`tests/gpu/perf.rs`, run by the nightly `bench` gate or by hand with `--ignored`, draws 200 baked test shapes at 1080p
+and fails a frame p99 over 16.6 ms, and prints what each effect adds.
 
 Target: 60 frames a second at 1920x1080 on an Apple Silicon Mac and on a mid-range desktop GPU
 (`docs/decisions/001-foundation.md`).

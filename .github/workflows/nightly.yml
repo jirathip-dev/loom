@@ -77,6 +77,27 @@ jobs:
       - run: ./.gatekeeper/run check --ci --nightly --leg coverage
       - if: ${{ inputs.red }}
         run: exit 1
+  bench:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          rust=$(tr -d '\r' < mise.toml | sed -n 's/^rust = "\(.*\)"$/\1/p')
+          rustup toolchain install "$rust" --profile minimal --component rustfmt
+          rustup default "$rust"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/gatekeeper
+          key: ${{ runner.os }}-gatekeeper-${{ hashFiles('.gatekeeper/config.toml') }}
+      - run: ./.gatekeeper/run check --ci --nightly --leg bench
+      - run: cat target/gatekeeper/local-bench.log
+      - if: ${{ inputs.red }}
+        run: exit 1
   mutants:
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     timeout-minutes: 190
@@ -103,7 +124,7 @@ jobs:
       - if: ${{ inputs.red }}
         run: exit 1
   issue:
-    needs: [linux, macos, coverage, mutants]
+    needs: [linux, macos, coverage, bench, mutants]
     if: ${{ failure() || cancelled() }}
     runs-on: ubuntu-latest
     permissions:
@@ -113,9 +134,13 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TITLE: "nightly: staging red"
       RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      NEEDS: ${{ toJSON(needs) }}
     steps:
       - run: |
-          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json title --jq "map(select(.title == \"$TITLE\")) | length")
-          if [ "$open" = 0 ]; then
-            gh issue create --title "$TITLE" --body "The nightly CI run failed: $RUN"
+          red=$(jq -r 'to_entries | map(select(.value.result == "failure" or .value.result == "cancelled") | .key) | join(", ")' <<< "$NEEDS")
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
+          if [ -z "$open" ]; then
+            gh issue create --title "$TITLE" --body "The nightly CI run failed in $red: $RUN"
+          else
+            gh issue comment "$open" --body "The nightly CI run failed in $red: $RUN"
           fi
