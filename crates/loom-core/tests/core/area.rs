@@ -104,21 +104,6 @@ fn a_line_is_unbroken_the_same_both_ways_and_as_wide_as_asked() {
 }
 
 #[test]
-fn sight_drops_what_a_wall_hides_and_the_wall() {
-    let mut grid = open(7);
-    grid.fill_rect(cell(1, -3), cell(1, 3), TileCost::IMPASSABLE);
-    let shape = AreaShape::Circle {
-        centre: cell(0, 0),
-        radius: 3.0,
-    };
-    let all = grid.area(&shape, None);
-    let seen = grid.area(&shape, Some(cell(0, 0)));
-    assert!(all.contains(&cell(1, 0)) && all.contains(&cell(3, 0)));
-    let near: Vec<_> = all.into_iter().filter(|c| c.x <= 0).collect();
-    assert_eq!(seen, near);
-}
-
-#[test]
 fn broken_and_enormous_shapes_are_empty_or_the_whole_grid() {
     let corner = cell(i32::MAX - 1, i32::MIN);
     let grid = NavGrid::new(corner, 2, 2, 1.0, TileCost(10));

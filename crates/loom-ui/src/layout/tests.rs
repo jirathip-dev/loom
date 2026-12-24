@@ -119,6 +119,56 @@ fn rect_holds_nothing_when_it_or_the_point_is_not_finite() {
     }
 }
 
+fn in_rounded_box(rect: Rect, at: [f32; 2], radius: f32) -> bool {
+    let sides = [rect.w, rect.h].map(f64::from);
+    let curve = f64::from(radius).clamp(0.0, sides[0].min(sides[1]) / 2.0);
+    let past = |axis: usize, from: f32| {
+        let along = f64::from(at[axis]) - f64::from(from);
+        (curve - along).max(along - (sides[axis] - curve)).max(0.0)
+    };
+    past(0, rect.x).powi(2) + past(1, rect.y).powi(2) <= curve.powi(2)
+}
+
+#[test]
+fn bug_179_a_rect_of_any_floats_answers_and_holds_only_the_points_of_its_rounded_box() {
+    let bad = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+    let sides = [-f32::MAX, -1.0, -0.0, 0.0, f32::EPSILON, 0.5, 4.0, 6.0];
+    let places = [-1.0, 0.0, 0.25, 0.5, 1.0, 2.0, 3.75, 4.0, 6.5];
+    let radii = [f32::NEG_INFINITY, -1.0, 0.0, 0.5, 2.0, f32::INFINITY];
+    let (mut held, mut missed) = (0, 0);
+    for (w, h) in sides.iter().chain(&bad).flat_map(|&w| {
+        let sides = sides.iter().chain(&bad);
+        sides.map(move |&h| (w, h))
+    }) {
+        for corner in places.iter().chain(&bad).copied() {
+            let rect = Rect {
+                x: corner,
+                y: 0.5,
+                w,
+                h,
+            };
+            let real = corner.is_finite() && w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0;
+            for (px, py) in places.iter().chain(&bad).flat_map(|&px| {
+                let places = places.iter().chain(&bad);
+                places.map(move |&py| (px, py))
+            }) {
+                assert!(!rect.contains([px, py], f32::NAN));
+                for radius in radii {
+                    let expected = real
+                        && px.is_finite()
+                        && py.is_finite()
+                        && in_rounded_box(rect, [px, py], radius);
+                    let got = rect.contains([px, py], radius);
+                    assert_eq!(got, expected, "{rect:?} at {px}, {py} with {radius}");
+                    held += u32::from(got);
+                    missed += u32::from(real && !got);
+                }
+            }
+        }
+    }
+    assert!(held > 1_000 && missed > 1_000, "{held} and {missed}");
+}
+
 #[test]
 fn a_hit_misses_a_rounded_corner() {
     let laid = hotbar(SCREEN);

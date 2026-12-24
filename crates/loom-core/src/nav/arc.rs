@@ -1,6 +1,8 @@
 #[cfg(kani)]
 mod proofs;
 
+use std::cmp::Ordering;
+
 use glam::{DVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 
@@ -110,8 +112,8 @@ impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
         }
         let mut t = 0.0_f64;
         for _ in 0..MAX_SEGMENTS {
-            let cross_x = self.crossing(from.x, velocity.x, cell.x);
-            let cross_z = self.crossing(from.z, velocity.z, cell.z);
+            let (cross_x, way_x) = self.crossing(from.x, velocity.x, cell.x);
+            let (cross_z, way_z) = self.crossing(from.z, velocity.z, cell.z);
             let crossing = cross_x.min(cross_z).max(t);
             let next = crossing.min(t + self.until_next_sample(t)).min(self.end);
             if let Some(struck) = self.struck(next, cell) {
@@ -124,14 +126,8 @@ impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
             if crossing > t {
                 continue;
             }
-            let corner = (cross_x - cross_z).abs() <= 1e-9;
-            let step = |moves: bool, v: f64| match (moves, v > 0.0) {
-                (false, _) => 0,
-                (true, true) => 1,
-                (true, false) => -1,
-            };
-            let step_x = step(corner || cross_x < cross_z, velocity.x);
-            let step_z = step(corner || cross_z < cross_x, velocity.z);
+            let step_x = if cross_x - cross_z <= 1e-9 { way_x } else { 0 };
+            let step_z = if cross_z - cross_x <= 1e-9 { way_z } else { 0 };
             let side_x = CellPos::new(cell.x.checked_add(step_x)?, cell.z);
             let side_z = CellPos::new(cell.x, cell.z.checked_add(step_z)?);
             cell = CellPos::new(side_x.x, side_z.z);
@@ -155,12 +151,13 @@ impl<G: Fn(Vec2) -> f32, B: Fn(CellPos) -> Option<f32>> Flight<G, B> {
         half_cell.max(t / FINE_SAMPLES)
     }
 
-    fn crossing(&self, from: f64, velocity: f64, cell: i32) -> f64 {
-        if velocity == 0.0 {
-            return f64::INFINITY;
-        }
-        let edge = f64::from(cell) + if velocity > 0.0 { 1.0 } else { 0.0 };
-        (edge * self.size - from) / velocity
+    fn crossing(&self, from: f64, velocity: f64, cell: i32) -> (f64, i32) {
+        let (edge, way) = match velocity.partial_cmp(&0.0) {
+            Some(Ordering::Greater) => (f64::from(cell) + 1.0, 1),
+            Some(Ordering::Less) => (f64::from(cell), -1),
+            _ => return (f64::INFINITY, 0),
+        };
+        ((edge * self.size - from) / velocity, way)
     }
 
     fn struck(&self, t: f64, cell: CellPos) -> Option<Struck> {

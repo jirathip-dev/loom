@@ -122,15 +122,6 @@ fn the_same_crowd_and_steps_give_the_same_bits() {
 }
 
 #[test]
-fn a_zero_or_bad_time_step_moves_nothing() {
-    let crowd = [agent(1, Vec2::new(1.0, 2.0), Vec2::new(5.0, 2.0))];
-    for dt in [0.0, -1.0, f32::NAN, f32::INFINITY] {
-        let next = step_crowd(&crowd, &[], SteerParams::default(), dt);
-        assert_eq!(next, vec![(Vec2::new(1.0, 2.0), Vec2::ZERO)], "dt={dt}");
-    }
-}
-
-#[test]
 fn a_bad_max_speed_stops_the_agent_instead_of_freeing_it() {
     for max_speed in [-2.0, f32::NAN, f32::INFINITY] {
         let crowd = [SteerAgent {
@@ -266,7 +257,7 @@ fn bug_165_any_blend_rate_with_no_time_step_moves_nothing() {
             blend_rate,
             ..SteerParams::default()
         };
-        for dt in [0.0, -0.0, -1.0, f32::NAN, f32::NEG_INFINITY] {
+        for dt in [0.0, -0.0, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let next = step_crowd(&lone, &[], params, dt);
             assert_eq!(
                 next,

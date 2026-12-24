@@ -130,6 +130,22 @@ fn bug_164_a_route_is_found_exactly_when_links_join_the_ends_at_any_cost() {
     }
 }
 
+#[test]
+fn bug_164_a_route_whose_cost_saturates_is_still_found() {
+    let mut net = TransportNetwork::default();
+    net.add_node(NodeId(1), Vec2::new(0.0, 0.0));
+    net.add_node(NodeId(2), Vec2::new(1e7, 0.0));
+    net.add_node(NodeId(3), Vec2::new(2e7, 0.0));
+    net.connect_both(NodeId(1), NodeId(2), KINDS[0], 0.05);
+    net.connect_both(NodeId(2), NodeId(3), KINDS[0], 0.05);
+    let route = net.route(NodeId(1), NodeId(3), |_| true);
+    assert_eq!(
+        route.as_ref().map(|r| r.nodes.clone()),
+        Some(vec![NodeId(1), NodeId(2), NodeId(3)])
+    );
+    assert_eq!(route.map(|r| r.total_cost), Some(u32::MAX));
+}
+
 fn pair_cost(distance: f32, speed: f32) -> Option<u32> {
     let mut net = TransportNetwork::default();
     net.add_node(NodeId(1), Vec2::new(-1.0, 0.0));

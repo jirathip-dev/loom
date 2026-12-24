@@ -128,8 +128,11 @@ tests alone: Kani does not finish on `BTreeMap`, and glam's `sqrt` is inline ass
 The `*_laws.rs` files in `crates/loom-core/tests/core/` hold a part to a second, plainer account of itself over
 seeded cases: `Inventory`, `ReservationLedger`, `Workstation` and `DispatchQueue` to a model checked after every call,
 `TransportNetwork::route` to relaxation over every link, `canonical` to bytes written out by hand for each serde type,
-`Registry::unregistered` to every mix of present and registered parts. `src/steer/tests.rs` holds the crowd grid to
-the pairs a full scan finds in reach. The cases come from the tests' own generator, `cases.rs`, so a broken `Stream`
+`Registry::unregistered` to every mix of present and registered parts. `NavGrid` routes and reach are held to relaxation
+over every step and their ties to a plain best-first search, sight to whole-number geometry, `area` to a scan of the
+whole grid, `Explored` to the cells in sight of each viewer, `Arc::first_hit` to the flight solved cell by cell, and
+`step_crowd` to an `f64` account of its pushes. `src/steer/tests.rs` holds the crowd grid to the pairs a full scan finds
+in reach. The cases come from the tests' own generator, `cases.rs`, so a broken `Stream`
 cannot hide itself.
 
 The files under `[rust.mutants]` in `.gatekeeper/config.toml` have no surviving mutant, and
@@ -137,5 +140,5 @@ The files under `[rust.mutants]` in `.gatekeeper/config.toml` have no surviving 
 runs it. The `mutants` job of `.github/workflows/nightly.yml` does, when that workflow is dispatched on a Sunday (UTC)
 or, on any day, with its `mutants` input on. The workflow has no schedule of its own, so until drover dispatches it every
 Sunday the gate is manual; by hand it is `./.gatekeeper/run check --nightly --gate rust/mutants`.
-Code whose mutant no test can tell apart is redundant, so it is simplified and not listed. `nav.rs`, `nav/`
-and `steer.rs` are not under it yet.
+Code whose mutant no test can tell apart is redundant, so it is simplified and not listed. Every source file of the crate
+is under it but `lib.rs`, which has no code to mutate, and the files only Kani compiles (`small_map.rs` and the proofs).

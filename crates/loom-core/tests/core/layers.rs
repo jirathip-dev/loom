@@ -168,6 +168,15 @@ fn a_link_is_one_way_unless_told_and_carries_nobody_while_closed() {
 }
 
 #[test]
+fn a_link_cheaper_than_its_distance_is_worth_walking_away_from_the_goal_for() {
+    let mut nav = storeys(12);
+    let (back, goal) = (at(GROUND, 0, 0), at(GROUND, 11, 0));
+    nav.add_link(link(back, goal, 1, false)).unwrap();
+    let path = nav.find_path(at(GROUND, 3, 0), goal).unwrap();
+    assert_eq!(price(&nav, &path), 31, "{path:?}");
+}
+
+#[test]
 fn a_misfit_layer_or_link_is_refused_and_extreme_prices_stay_bounded() {
     let mut nav = storeys(2);
     let coarse = NavGrid::new(CellPos::new(0, 0), 2, 2, 2.0, TileCost(10));
@@ -224,6 +233,8 @@ fn a_sphere_shrinks_with_height_and_sight_needs_every_layer_between() {
             .all(|&c| { nav.sphere(c, 5.0, false).contains(&centre) && nav.visible(c, centre) })
     );
 
+    nav.set_cost(at(LayerId(2), 6, 5), TileCost::IMPASSABLE);
+    assert!(nav.visible(centre, at(UPPER, 7, 5)), "a wall above both");
     nav.set_cost(at(UPPER, 6, 5), TileCost::IMPASSABLE);
     let seen = nav.sphere(centre, 7.0, true);
     assert!(seen.contains(&at(GROUND, 7, 5)));
@@ -289,6 +300,11 @@ fn a_sphere_leaves_out_what_is_just_past_its_edge() {
         assert_eq!([above(2.9999), above(3.0)], [0, 1], "size {size}");
         assert_eq!([above(4.9999), above(5.0)], [45, 49], "size {size}");
     }
+    let mut high = LayeredNav::default();
+    high.add_layer(flat(1), 1000.0).unwrap();
+    high.add_layer(flat(1), 1003.0).unwrap();
+    let reached = [2.9995, 3.0].map(|r| high.sphere(at(GROUND, 0, 0), r, false).len());
+    assert_eq!(reached, [1, 2], "a thousand up");
 }
 
 #[test]

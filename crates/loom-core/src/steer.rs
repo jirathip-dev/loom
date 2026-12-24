@@ -4,6 +4,8 @@ mod proofs;
 #[cfg(test)]
 mod tests;
 
+use std::cmp::Ordering;
+
 use glam::Vec2;
 use neighbors::Member;
 use serde::{Deserialize, Serialize};
@@ -90,8 +92,8 @@ fn advance(
 }
 
 fn capped(vel: Vec2, speed: f32, max_speed: f32, still: f32) -> Vec2 {
-    if speed > max_speed && speed > still {
-        vel * (max_speed / speed)
+    if speed > still {
+        vel * (max_speed / speed).min(1.0)
     } else {
         vel
     }
@@ -162,11 +164,7 @@ fn steering_sum(
     let to_goal = agent.goal - agent.pos;
     let dist = to_goal.length();
     let seek = if dist > 1e-4 {
-        let ramp = if params.arrival_radius > 1e-4 {
-            (dist / params.arrival_radius).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
+        let ramp = (dist / params.arrival_radius.max(1e-4)).clamp(0.0, 1.0);
         (to_goal / dist) * (gain * ramp)
     } else {
         Vec2::ZERO
@@ -189,10 +187,9 @@ fn separation_push(
         }
         let gap = agent.pos - other.pos;
         let reach = agent.radius + other.radius + params.separation_radius;
-        let on_top = if (agent.id, self_index) < (other.id, other_idx) {
-            Vec2::X
-        } else {
-            Vec2::NEG_X
+        let on_top = match (agent.id, self_index).cmp(&(other.id, other_idx)) {
+            Ordering::Less => Vec2::X,
+            _ => Vec2::NEG_X,
         };
         if let Some((dir, depth)) = away(gap, reach, on_top) {
             let strength = depth * params.separation_weight * gain;

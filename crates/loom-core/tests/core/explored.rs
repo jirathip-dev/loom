@@ -18,25 +18,6 @@ fn bytes(explored: &Explored) -> Vec<u8> {
 }
 
 #[test]
-fn what_a_viewer_leaves_behind_is_seen_before_and_walls_hide_the_rest() {
-    let mut sight = NavGrid::new(cell(-1, -1), 12, 9, 1.0, TileCost(1));
-    sight.fill_rect(cell(4, -1), cell(4, 7), TileCost::IMPASSABLE);
-    let mut explored = Explored::over(&sight);
-    assert_eq!(explored.seen(cell(0, 0)), Seen::Never);
-    explored.look(&sight, &[viewer(2, 2, 4.0)]);
-    assert_eq!(explored.seen(cell(2, 2)), Seen::Now);
-    assert_eq!(explored.seen(cell(4, 2)), Seen::Now, "the wall is seen");
-    assert_eq!(explored.seen(cell(5, 2)), Seen::Never, "behind the wall");
-    assert_eq!(explored.seen(cell(-1, -1)), Seen::Never, "out of radius");
-    explored.look(&sight, &[viewer(8, 2, 2.0)]);
-    assert_eq!(explored.seen(cell(2, 2)), Seen::Before);
-    assert_eq!(explored.seen(cell(8, 2)), Seen::Now);
-    explored.look(&sight, &[]);
-    assert_eq!(explored.seen(cell(8, 2)), Seen::Before);
-    assert_eq!(explored.seen(cell(99, 2)), Seen::Never);
-}
-
-#[test]
 fn equal_knowledge_saves_and_hashes_equal_whatever_the_viewer_order() {
     let sight = NavGrid::new(cell(0, 0), 13, 13, 1.0, TileCost(1));
     let (a, b) = (viewer(1, 1, 3.0), viewer(11, 9, 5.5));

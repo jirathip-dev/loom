@@ -18,6 +18,7 @@ fn below_is_the_remainder_of_the_bits_it_draws_and_reaches_every_value_evenly() 
         assert_eq!(drawn, raw, "one draw a number");
     }
     let mut dice = stream(5);
+    assert_eq!(dice.below(0), 0);
     let mut faces = [0_u16; 6];
     for _ in 0..6 * DRAWS {
         faces[usize::try_from(dice.below(6)).unwrap()] += 1;

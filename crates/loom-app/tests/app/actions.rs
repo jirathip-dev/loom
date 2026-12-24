@@ -147,3 +147,91 @@ fn a_nan_source_leaves_the_actions_other_sources_working() {
     actions.step();
     assert_eq!(actions.value(Act::Jump), 1.0);
 }
+
+const EDGES: [f32; 13] = [
+    f32::NAN,
+    f32::INFINITY,
+    f32::NEG_INFINITY,
+    f32::MAX,
+    -f32::MAX,
+    f32::MIN_POSITIVE,
+    0.0,
+    -0.0,
+    0.15,
+    -0.2,
+    0.6,
+    1.0,
+    -1.0,
+];
+
+const SOURCES: [Source; 6] = [
+    Source::Key(KeyCode::Space),
+    Source::Wheel,
+    Source::Drag(MouseButton::Right, Axis::X),
+    Source::Drag(MouseButton::Right, Axis::Y),
+    Source::Pad(PadButton::South),
+    Source::Stick(PadAxis::LeftX),
+];
+
+fn frame(a: f32, b: f32) -> [Input; 7] {
+    [
+        Input::Key(KeyCode::Space, a > 0.0),
+        Input::Mouse(MouseButton::Right, true),
+        Input::Wheel(a),
+        Input::Wheel(b),
+        Input::Moved(a, b),
+        Input::Pad(PadButton::South, a),
+        Input::Stick(PadAxis::LeftX, b),
+    ]
+}
+
+fn read(source: Source, a: f32, b: f32) -> f32 {
+    match source {
+        Source::Key(_) => f32::from(u8::from(a > 0.0)),
+        Source::Wheel => a + b,
+        Source::Stick(_) if b.is_nan() || b.abs() <= 0.15 => 0.0,
+        Source::Stick(_) => ((b.abs().min(1.0) - 0.15) / (1.0 - 0.15)).copysign(b),
+        Source::Drag(_, Axis::Y) => b,
+        _ => a,
+    }
+}
+
+fn folded(terms: &[f32]) -> f32 {
+    let sum: f32 = terms.iter().filter(|term| !term.is_nan()).sum();
+    if sum.is_nan() {
+        0.0
+    } else {
+        sum.clamp(-1.0, 1.0)
+    }
+}
+
+#[test]
+fn bug_178_every_raw_input_and_scale_folds_to_a_number_from_minus_one_to_one() {
+    for (from, scale) in SOURCES.iter().flat_map(|&s| EDGES.map(|e| (s, e))) {
+        let steady = Bind {
+            from: Source::Key(KeyCode::Enter),
+            scale: 0.25,
+        };
+        let binds = Binds(vec![(0_u8, Bind { from, scale }), (0, steady), (1, steady)]);
+        for (a, b) in EDGES.iter().flat_map(|&a| EDGES.map(|b| (a, b))) {
+            let mut actions = Actions::new(binds.clone());
+            actions.feed(Input::Key(KeyCode::Enter, true));
+            let mut before = 0.0;
+            for (a, b) in [(a, b), (b, a), (0.0, 0.0)] {
+                for input in frame(a, b) {
+                    actions.feed(input);
+                }
+                actions.step();
+                let value = actions.value(0);
+                let model = folded(&[read(from, a, b) * scale, 0.25]);
+                let case = format!("{from:?} times {scale}, fed {a} and {b}: {value}");
+                assert!((-1.0..=1.0).contains(&value), "{case}");
+                assert!((value - model).abs() < 1e-6, "{case}, not {model}");
+                assert_eq!(actions.held(0), value != 0.0, "{case}");
+                assert_eq!(actions.pressed(0), value != 0.0 && before == 0.0, "{case}");
+                assert_eq!(actions.value(1), 0.25, "{case} reached another action");
+                before = value;
+            }
+        }
+    }
+}

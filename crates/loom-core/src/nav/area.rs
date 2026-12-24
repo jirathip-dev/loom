@@ -65,9 +65,6 @@ impl AreaShape {
                 size(angle)?;
                 let toward = toward.as_dvec2();
                 let length = toward.length_squared().sqrt();
-                if !length.is_finite() || length <= 0.0 {
-                    return None;
-                }
                 Prepared::Cone {
                     apex: point(apex),
                     toward: toward / length,

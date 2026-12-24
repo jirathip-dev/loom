@@ -192,7 +192,7 @@ impl NavGrid {
             (-radius..=radius)
                 .flat_map(|dz| (-radius..=radius).map(move |dx| (dx, dz)))
                 .filter(|(dx, dz)| dx.abs().max(dz.abs()) == radius)
-                .map(|(dx, dz)| (dx * dx + dz * dz, cell.offset(dx, dz)))
+                .map(|(dx, dz)| (dx.abs().min(dz.abs()), cell.offset(dx, dz)))
                 .filter(|&(_, probe)| self.cost(probe).walkable())
                 .min()
                 .map(|(_, probe)| probe)
@@ -268,17 +268,14 @@ impl NavGrid {
             }
             let (next_x, hit_x) = axis_step(from[0], to[0], at.x, end.x);
             let (next_z, hit_z) = axis_step(from[1], to[1], at.z, end.z);
-            at = if (hit_x - hit_z).abs() <= 1e-9 {
-                let next = CellPos::new(next_x, next_z);
-                if !self.corner_open(at, next) {
-                    return false;
-                }
-                next
-            } else if hit_x < hit_z {
-                CellPos::new(next_x, at.z)
-            } else {
-                CellPos::new(at.x, next_z)
-            };
+            let next = CellPos::new(
+                if hit_x - hit_z <= 1e-9 { next_x } else { at.x },
+                if hit_z - hit_x <= 1e-9 { next_z } else { at.z },
+            );
+            if !self.corner_open(at, next) {
+                return false;
+            }
+            at = next;
         }
     }
 }
@@ -327,11 +324,8 @@ fn cell_holding(pos: Vec2, cell_size: f32) -> CellPos {
 )]
 fn floor_cell_axis(v: f64) -> Option<i32> {
     let f = v.floor();
-    if f.is_finite() && f >= f64::from(i32::MIN) && f <= f64::from(i32::MAX) {
-        Some(f as i32)
-    } else {
-        None
-    }
+    let range = f64::from(i32::MIN)..=f64::from(i32::MAX);
+    range.contains(&f).then_some(f as i32)
 }
 
 #[expect(

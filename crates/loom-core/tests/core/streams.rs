@@ -35,17 +35,3 @@ fn a_saved_stream_resumes_where_it_stopped() -> Result<(), serde_json::Error> {
     }
     Ok(())
 }
-
-#[test]
-fn draws_stay_in_their_ranges() {
-    let mut streams = Streams::new(Seed(1));
-    let rng = streams.of(DRIFT);
-    for _ in 0..10_000 {
-        assert!(rng.below(6) < 6);
-        let unit = rng.unit();
-        assert!((0.0..1.0).contains(&unit));
-    }
-    assert_eq!(rng.below(0), 0);
-    assert!(!rng.chance(0.0));
-    assert!(rng.chance(1.0));
-}

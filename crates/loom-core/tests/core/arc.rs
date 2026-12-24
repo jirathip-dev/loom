@@ -44,6 +44,7 @@ fn a_fast_shot_never_tunnels_a_thin_wall_or_a_pinched_corner() {
     let hit = shot.first_hit(0.5, 0.25, |_| 0.0, wall(4000, f32::INFINITY));
     assert_eq!(hit.map(|h| h.cell), Some(CellPos::new(4000, 2)));
     assert!((hit.unwrap().at.x - 1000.0).abs() < 1e-3);
+    assert_eq!(on_flat(shot, wall(4000, 1.0)), None, "level with the top");
     let across = arc(Vec3::new(0.5, 1.0, 0.5), Vec3::new(1.0, 0.0, 1.0), 0.0);
     let beside = |cell| (cell == CellPos::new(0, 1)).then_some(2.0);
     assert_eq!(
@@ -96,7 +97,9 @@ fn broken_or_endless_flights_end_without_a_hit() {
     );
     let endless = arc(Vec3::ONE, Vec3::new(1e9, 0.0, 1e9), 0.0);
     assert_eq!(endless.first_hit(1e9, 1e-3, |_| 0.0, |_| None), None);
-    assert_eq!(on_flat(up, |_| Some(2.0)).map(|h| h.time), Some(0.0));
+    let struck_within = |time| up.first_hit(time, 1.0, |_| 0.0, |_| Some(2.0));
+    assert_eq!(struck_within(0.0).map(|h| h.time), Some(0.0));
+    assert_eq!(struck_within(-1.0), None);
 }
 
 #[test]

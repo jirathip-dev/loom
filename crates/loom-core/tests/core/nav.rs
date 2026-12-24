@@ -2,76 +2,9 @@ use glam::Vec2;
 use loom_core::{CellPos, NavGrid, TileCost};
 
 const PLAIN: TileCost = TileCost(10);
-const CHEAP: TileCost = TileCost(6);
-const DEAR: TileCost = TileCost(16);
 
 fn cell(x: i32, z: i32) -> CellPos {
     CellPos::new(x, z)
-}
-
-#[test]
-fn routes_around_a_wall_without_cutting_corners() {
-    let mut grid = NavGrid::new(cell(0, 0), 8, 8, 1.0, PLAIN);
-    grid.fill_rect(cell(3, 0), cell(3, 5), TileCost::IMPASSABLE);
-    let path = grid.find_path(cell(1, 2), cell(6, 2)).unwrap_or_default();
-    assert!(path.len() > 6);
-    assert_eq!(path.first().copied(), Some(cell(1, 2)));
-    assert_eq!(path.last().copied(), Some(cell(6, 2)));
-    assert!(path.iter().all(|&c| grid.cost(c).walkable()));
-    for pair in path.windows(2) {
-        if let [a, b] = pair {
-            assert!(a.x.abs_diff(b.x) <= 1 && a.z.abs_diff(b.z) <= 1);
-            if a.x != b.x && a.z != b.z {
-                assert!(
-                    grid.cost(cell(b.x, a.z)).walkable() && grid.cost(cell(a.x, b.z)).walkable()
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn prefers_a_cheap_corridor_over_dear_ground() {
-    let mut grid = NavGrid::new(cell(0, 0), 10, 6, 1.0, DEAR);
-    grid.fill_rect(cell(0, 4), cell(9, 4), CHEAP);
-    grid.fill_rect(cell(0, 1), cell(0, 4), CHEAP);
-    grid.fill_rect(cell(9, 1), cell(9, 4), CHEAP);
-    let path = grid.find_path(cell(0, 1), cell(9, 1)).unwrap_or_default();
-    assert!(path.iter().any(|c| c.z == 4));
-}
-
-#[test]
-fn the_same_grid_gives_the_same_route_among_equal_cost_ties() {
-    let build = || NavGrid::new(cell(-4, -4), 9, 9, 1.0, PLAIN);
-    let first = build().find_path(cell(-4, -4), cell(4, 1));
-    assert!(first.is_some());
-    for _ in 0..8 {
-        assert_eq!(build().find_path(cell(-4, -4), cell(4, 1)), first);
-    }
-    let reverse = build().find_path(cell(4, 1), cell(-4, -4));
-    assert_eq!(reverse.as_ref().map(Vec::len), first.as_ref().map(Vec::len));
-}
-
-fn price(grid: &NavGrid, path: &[CellPos]) -> u32 {
-    path.windows(2)
-        .map(|pair| match pair {
-            [a, b] => {
-                let scale = if a.x != b.x && a.z != b.z { 14 } else { 10 };
-                (u32::from(grid.cost(*b).0) * scale / 10).max(1)
-            }
-            _ => 0,
-        })
-        .sum()
-}
-
-#[test]
-fn finds_the_cheapest_route_when_cells_cost_less_than_the_estimate_assumed() {
-    let mut grid = NavGrid::new(cell(0, 0), 4, 2, 1.0, TileCost(9));
-    for c in [cell(2, 0), cell(3, 0), cell(0, 1)] {
-        grid.set_cost(c, TileCost(1));
-    }
-    let path = grid.find_path(cell(0, 0), cell(3, 1)).unwrap_or_default();
-    assert_eq!(price(&grid, &path), 20, "{path:?}");
 }
 
 #[test]
@@ -93,14 +26,6 @@ fn an_unreachable_goal_has_no_path() {
         grid.find_world_path(Vec2::new(1.5, 1.5), Vec2::new(6.5, 6.5)),
         None
     );
-}
-
-#[test]
-fn a_diagonal_squeeze_between_two_walls_is_closed() {
-    let mut grid = NavGrid::new(cell(0, 0), 2, 2, 1.0, PLAIN);
-    grid.set_cost(cell(1, 0), TileCost::IMPASSABLE);
-    grid.set_cost(cell(0, 1), TileCost::IMPASSABLE);
-    assert_eq!(grid.find_path(cell(0, 0), cell(1, 1)), None);
 }
 
 #[test]
@@ -274,43 +199,6 @@ fn reach_is_inclusive_and_frozen_when_the_grid_changes() {
     assert_eq!(grid.reachable(start, 20).cost(goal), Some(20));
     assert_eq!(grid.reachable(cell(-1, 0), 20).cells().len(), 0);
     assert_eq!(grid.reachable(cell(-1, -2), u32::MAX).cells().len(), 0);
-}
-
-#[test]
-fn reach_matches_shortest_route_prices_on_every_three_by_three_wall_pattern() {
-    let start = cell(1, 1);
-    for mask in 0..512_u32 {
-        let mut grid = NavGrid::new(cell(0, 0), 3, 3, 1.0, PLAIN);
-        for i in 0..9 {
-            let weight = if mask & (1 << i) != 0 {
-                TileCost::IMPASSABLE
-            } else if i % 2 == 0 {
-                CHEAP
-            } else {
-                DEAR
-            };
-            grid.set_cost(cell(i % 3, i / 3), weight);
-        }
-        let budget = 28;
-        let reach = grid.reachable(start, budget);
-        assert_eq!(reach, grid.reachable(start, budget));
-        for i in 0..9 {
-            let goal = cell(i % 3, i / 3);
-            let expected = grid
-                .find_path(start, goal)
-                .map(|p| price(&grid, &p))
-                .filter(|&cost| cost <= budget);
-            assert_eq!(reach.cost(goal), expected);
-            assert_eq!(
-                reach.path_to(goal).map(|p| {
-                    assert_eq!(p.first(), Some(&start));
-                    assert_eq!(p.last(), Some(&goal));
-                    price(&grid, &p)
-                }),
-                expected
-            );
-        }
-    }
 }
 
 #[test]
