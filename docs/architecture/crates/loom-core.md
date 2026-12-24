@@ -34,6 +34,13 @@ then estimate, then `CellPos`, so the same grid gives the same route. An unreach
 cells into straight legs, and keeps an end cell's centre as a waypoint when the exact endpoint leg would
 clip a wall or costlier cell.
 
+`reachable(start, budget)` uses the same step costs and corner rules to price every destination
+within an inclusive budget. Its `Reach` stores one predecessor per visited cell. Query costs or paths
+from that snapshot until the grid changes. Ties follow cost and coordinate order, so an equal-cost path
+may differ from the one returned by A*. A blocked start yields an empty result.
+`visible(from, to)` traces cell centres through positive-cost cells. Prices do not obscure the line.
+Supply a separate grid when sight blockers differ from movement blockers.
+
 ## Steering: `steer`
 
 `step_crowd` takes the agents, circular obstacles, `SteerParams` and `dt`, and returns each agent's next

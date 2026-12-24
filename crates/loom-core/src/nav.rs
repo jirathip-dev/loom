@@ -1,3 +1,7 @@
+mod reach;
+
+pub use reach::Reach;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec2;
@@ -173,10 +177,8 @@ impl NavGrid {
                 return Some(reconstruct(&came_from, goal));
             }
             let base_g = g_score.get(&current).copied().unwrap_or(u32::MAX);
-            for (next, step_scale) in self.neighbours(current) {
-                let tile_cost = u32::from(self.cost(next).0);
-                let step = tile_cost.saturating_mul(step_scale) / 10;
-                let tentative = base_g.saturating_add(step.max(1));
+            for (next, step) in self.steps(current) {
+                let tentative = base_g.saturating_add(step);
                 if g_score.get(&next).is_none_or(|&seen| tentative < seen) {
                     came_from.insert(next, current);
                     g_score.insert(next, tentative);
@@ -283,6 +285,13 @@ impl NavGrid {
             .unwrap_or(1)
     }
 
+    fn steps(&self, at: CellPos) -> impl Iterator<Item = (CellPos, u32)> + '_ {
+        self.neighbours(at).into_iter().map(|(cell, scale)| {
+            let cost = u32::from(self.cost(cell).0) * scale / 10;
+            (cell, cost.max(1))
+        })
+    }
+
     fn neighbours(&self, at: CellPos) -> Vec<(CellPos, u32)> {
         let mut out = Vec::with_capacity(8);
         for (dx, dz, scale) in CARDINAL {
@@ -371,6 +380,21 @@ impl NavGrid {
         }
     }
 
+    /// Traces cell centres through nonzero cells, checking both sides of corner crossings.
+    #[must_use]
+    pub fn visible(&self, from: CellPos, to: CellPos) -> bool {
+        if !self.cost(from).walkable() || !self.cost(to).walkable() {
+            return false;
+        }
+        WorldRay::new(
+            f64::from(from.x) + 0.5,
+            f64::from(from.z) + 0.5,
+            f64::from(to.x) + 0.5,
+            f64::from(to.z) + 0.5,
+        )
+        .is_some_and(|ray| self.clear_ray(ray, u16::MAX))
+    }
+
     fn world_line_clear(&self, a: Vec2, b: Vec2) -> bool {
         if !a.is_finite() || !b.is_finite() {
             return false;
@@ -382,13 +406,17 @@ impl NavGrid {
             f64::from(b.x) / cs,
             f64::from(b.y) / cs,
         );
-        let Some((mut cx, mut cz, ray)) = ray else {
+        let Some((cx, cz, end)) = ray else {
             return false;
         };
         let max_cost = self
             .cost(CellPos::new(cx, cz))
             .0
-            .max(self.cost(CellPos::new(ray.end_x, ray.end_z)).0);
+            .max(self.cost(CellPos::new(end.end_x, end.end_z)).0);
+        self.clear_ray((cx, cz, end), max_cost)
+    }
+
+    fn clear_ray(&self, (mut cx, mut cz, ray): (i32, i32, WorldRay), max_cost: u16) -> bool {
         loop {
             let c = self.cost(CellPos::new(cx, cz));
             if !c.walkable() || c.0 > max_cost {

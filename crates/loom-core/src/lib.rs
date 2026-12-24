@@ -24,7 +24,7 @@ pub use economy::{
 };
 pub use ids::{NextId, Seed, SimId, StateHash, Tick};
 pub use log::{FORMAT, InputLog, LogHeader, MAGIC, Refused, SaveHeader, Stamped};
-pub use nav::{CellPos, NavGrid, TileCost};
+pub use nav::{CellPos, NavGrid, Reach, TileCost};
 pub use registry::{HashReport, Registry, RegistryError, SectionName, State};
 pub use schedule::{Runner, in_order};
 pub use steer::{Obstacle, SteerAgent, SteerParams, step_crowd};

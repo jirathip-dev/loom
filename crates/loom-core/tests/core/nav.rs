@@ -228,6 +228,94 @@ fn world_paths_across_random_walled_grids_never_clip_a_wall() {
 }
 
 #[test]
+fn reach_is_inclusive_and_frozen_when_the_grid_changes() {
+    let start = cell(-1, -1);
+    let mut grid = NavGrid::new(start, 3, 3, 1.0, PLAIN);
+    let goal = cell(0, 0);
+    assert_eq!(
+        grid.reachable(start, 0).cells().collect::<Vec<_>>(),
+        [(start, 0)]
+    );
+    assert_eq!(grid.reachable(start, 13).path_to(goal), None);
+    let saved = grid.reachable(start, 14);
+    assert_eq!(saved.path_to(goal), Some(vec![start, goal]));
+    grid.set_cost(cell(-1, 0), TileCost::IMPASSABLE);
+    assert_eq!(saved.cost(goal), Some(14));
+    assert_eq!(grid.reachable(start, 14).cost(goal), None);
+    assert_eq!(grid.reachable(start, 20).cost(goal), Some(20));
+    assert_eq!(grid.reachable(cell(-1, 0), 20).cells().len(), 0);
+    assert_eq!(grid.reachable(cell(-1, -2), u32::MAX).cells().len(), 0);
+}
+
+#[test]
+fn reach_matches_shortest_route_prices_on_every_three_by_three_wall_pattern() {
+    let start = cell(1, 1);
+    for mask in 0..512_u32 {
+        let mut grid = NavGrid::new(cell(0, 0), 3, 3, 1.0, PLAIN);
+        for i in 0..9 {
+            let weight = if mask & (1 << i) != 0 {
+                TileCost::IMPASSABLE
+            } else if i % 2 == 0 {
+                CHEAP
+            } else {
+                DEAR
+            };
+            grid.set_cost(cell(i % 3, i / 3), weight);
+        }
+        let budget = 28;
+        let reach = grid.reachable(start, budget);
+        assert_eq!(reach, grid.reachable(start, budget));
+        for i in 0..9 {
+            let goal = cell(i % 3, i / 3);
+            let expected = grid
+                .find_path(start, goal)
+                .map(|p| price(&grid, &p))
+                .filter(|&cost| cost <= budget);
+            assert_eq!(reach.cost(goal), expected);
+            assert_eq!(
+                reach.path_to(goal).map(|p| {
+                    assert_eq!(p.first(), Some(&start));
+                    assert_eq!(p.last(), Some(&goal));
+                    price(&grid, &p)
+                }),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn visibility_is_symmetric_and_ignores_cost_but_respects_grazing_corners() {
+    let a = cell(-2, -2);
+    let b = cell(2, 2);
+    let mut grid = NavGrid::new(a, 5, 5, 0.25, PLAIN);
+    grid.set_cost(cell(0, 0), TileCost(u16::MAX));
+    assert!(grid.visible(a, b) && grid.visible(b, a));
+    assert!(grid.visible(a, a));
+    assert!(!grid.visible(a, cell(3, 3)));
+    grid.set_cost(cell(-1, 0), TileCost::IMPASSABLE);
+    assert!(!grid.visible(a, b));
+    assert!(!grid.visible(b, a));
+    assert!(!grid.visible(cell(-1, 0), cell(-1, 0)));
+    for i in 0..25 {
+        for j in 0..25 {
+            let from = cell(i % 5 - 2, i / 5 - 2);
+            let to = cell(j % 5 - 2, j / 5 - 2);
+            assert_eq!(grid.visible(from, to), grid.visible(to, from));
+        }
+    }
+}
+
+#[test]
+fn reach_and_sight_work_at_extreme_grid_coordinates() {
+    let a = cell(i32::MAX - 1, i32::MIN);
+    let b = cell(i32::MAX, i32::MIN + 1);
+    let grid = NavGrid::new(a, 2, 2, 1.0, TileCost(u16::MAX));
+    assert_eq!(grid.reachable(a, u32::MAX).cost(b), Some(91_749));
+    assert!(grid.visible(a, b) && grid.visible(b, a));
+}
+
+#[test]
 fn bug_164_a_path_whose_cost_reaches_u32_max_is_still_found() {
     let dearest = TileCost(u16::MAX);
     let grid = NavGrid::new(cell(0, 0), 65_539, 1, 1.0, dearest);
