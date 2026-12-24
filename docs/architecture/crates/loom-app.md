@@ -56,7 +56,8 @@ impl Pacer {
 
 - An action's `value` is the sum of its sources, each times its `scale`, clamped to -1 to 1. A key or a button
   is 0 or 1; a stick has a dead zone. `pressed` is true on the frame the value leaves 0. The caller asks for
-  actions, never for a key or a button.
+  actions, never for a key or a button. A source that reads NaN counts as 0, so a value is always a number;
+  Kani proves the range for every `f32`.
 - `Actions::feed` takes one raw `Input` (a key, a mouse button, the wheel, the cursor's move, a pad button
   or a stick) and `Actions::step` folds the frame's input into the values; the loop calls both, and a test can.
 - `Pacer::add` returns the whole ticks now due, at most 8 a frame; time beyond that is dropped, so a slow

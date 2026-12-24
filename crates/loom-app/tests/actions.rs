@@ -98,3 +98,54 @@ fn a_drag_counts_only_while_its_button_is_held_and_only_for_its_frame() {
     actions.step();
     assert_eq!(actions.value(Act::Look), 0.0);
 }
+
+fn rests_after(source: Source, scale: f32, inputs: &[Input]) {
+    let bind = Bind {
+        from: source,
+        scale,
+    };
+    let mut actions = Actions::new(Binds(vec![(0_u8, bind)]));
+    for input in inputs {
+        actions.feed(*input);
+    }
+    actions.step();
+    assert_eq!(actions.value(0), 0.0, "{inputs:?}");
+    assert!(!actions.held(0));
+    assert!(!actions.pressed(0));
+}
+
+#[test]
+fn a_nan_stick_leaves_the_action_at_rest() {
+    let stick = Source::Stick(PadAxis::LeftX);
+    rests_after(stick, 1.0, &[Input::Stick(PadAxis::LeftX, f32::NAN)]);
+}
+
+#[test]
+fn an_infinite_wheel_on_a_zero_scale_leaves_the_action_at_rest() {
+    for lines in [f32::INFINITY, f32::NEG_INFINITY] {
+        rests_after(Source::Wheel, 0.0, &[Input::Wheel(lines)]);
+    }
+}
+
+#[test]
+fn opposite_infinite_wheels_leave_the_action_at_rest() {
+    let turns = [Input::Wheel(f32::INFINITY), Input::Wheel(f32::NEG_INFINITY)];
+    rests_after(Source::Wheel, 1.0, &turns);
+}
+
+#[test]
+fn an_infinite_stick_is_a_full_push() {
+    let mut actions = actions();
+    actions.feed(Input::Stick(PadAxis::LeftX, f32::NEG_INFINITY));
+    actions.step();
+    assert_eq!(actions.value(Act::Steer), -1.0);
+}
+
+#[test]
+fn a_nan_source_leaves_the_actions_other_sources_working() {
+    let mut actions = actions();
+    actions.feed(Input::Pad(PadButton::South, f32::NAN));
+    actions.feed(Input::Key(KeyCode::Space, true));
+    actions.step();
+    assert_eq!(actions.value(Act::Jump), 1.0);
+}

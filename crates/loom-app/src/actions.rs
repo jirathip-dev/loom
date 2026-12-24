@@ -85,11 +85,19 @@ pub struct Actions<A> {
     before: BTreeMap<A, f32>,
 }
 
+fn or_rest(value: f32) -> f32 {
+    if value.is_nan() { 0.0 } else { value }
+}
+
+fn unit(value: f32) -> f32 {
+    or_rest(value).clamp(-1.0, 1.0)
+}
+
 fn dead_zone(value: f32) -> f32 {
     if value.abs() <= DEAD_ZONE {
         0.0
     } else {
-        value.signum() * (value.abs() - DEAD_ZONE) / (1.0 - DEAD_ZONE)
+        unit(value.signum() * (value.abs() - DEAD_ZONE) / (1.0 - DEAD_ZONE))
     }
 }
 
@@ -123,10 +131,10 @@ impl<A: Copy + Ord> Actions<A> {
     pub fn step(&mut self) {
         let mut now = BTreeMap::new();
         for (action, bind) in &self.binds {
-            *now.entry(*action).or_insert(0.0) += self.source(bind.from) * bind.scale;
+            *now.entry(*action).or_insert(0.0) += or_rest(self.source(bind.from) * bind.scale);
         }
         for value in now.values_mut() {
-            *value = f32::clamp(*value, -1.0, 1.0);
+            *value = unit(*value);
         }
         self.before = std::mem::replace(&mut self.now, now);
         self.wheel = 0.0;
@@ -150,7 +158,7 @@ impl<A: Copy + Ord> Actions<A> {
         }
     }
 
-    /// The sum of the action's sources, each times its scale, clamped to -1 to 1.
+    /// The sum of the action's sources, each times its scale, clamped to -1 to 1; never NaN.
     pub fn value(&self, action: A) -> f32 {
         self.now.get(&action).copied().unwrap_or(0.0)
     }
@@ -162,5 +170,43 @@ impl<A: Copy + Ord> Actions<A> {
     /// True on the frame the action's value leaves 0.
     pub fn pressed(&self, action: A) -> bool {
         self.held(action) && self.before.get(&action).copied().unwrap_or(0.0) == 0.0
+    }
+}
+
+#[cfg(kani)]
+mod proofs {
+    use super::{DEAD_ZONE, dead_zone, or_rest, unit};
+
+    #[kani::proof]
+    fn dead_zone_stays_from_minus_one_to_one() {
+        let value: f32 = kani::any();
+        let out = dead_zone(value);
+        assert!((-1.0..=1.0).contains(&out));
+        if value.is_nan() || value.abs() <= DEAD_ZONE {
+            assert!(out == 0.0);
+        }
+    }
+
+    #[kani::proof]
+    fn a_folded_value_stays_from_minus_one_to_one() {
+        let sum: f32 = kani::any();
+        let folded = unit(sum);
+        assert!((-1.0..=1.0).contains(&folded));
+        if sum.is_nan() {
+            assert!(folded == 0.0);
+        } else if sum.abs() <= 1.0 {
+            assert!(folded == sum);
+        }
+    }
+
+    #[kani::proof]
+    fn a_nan_term_adds_nothing_and_any_other_is_kept() {
+        let term: f32 = kani::any();
+        let kept = or_rest(term);
+        assert!(if term.is_nan() {
+            kept == 0.0
+        } else {
+            kept == term
+        });
     }
 }
