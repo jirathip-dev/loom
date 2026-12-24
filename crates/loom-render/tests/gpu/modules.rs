@@ -1,8 +1,4 @@
-mod effects;
-mod figures;
-mod stage;
-mod stream;
-
+use crate::stage;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::recipe::{Recipe, pipeline};
 use loom_render::{
@@ -10,9 +6,9 @@ use loom_render::{
     Stylised, Target, Tone, Vec3, Vertex, wgpu,
 };
 
-const SIZE: (u32, u32) = (320, 180);
+pub const SIZE: (u32, u32) = (320, 180);
 
-fn two_draws(gpu: &mut Gpu) -> Scene {
+pub fn two_draws(gpu: &mut Gpu) -> Scene {
     let corner = |x: f32, y: f32| Vertex {
         at: [x, y, 0.0],
         normal: [0.0, 0.0, 1.0],
@@ -47,14 +43,14 @@ fn two_draws(gpu: &mut Gpu) -> Scene {
     scene
 }
 
-type Line = (
+pub type Line = (
     &'static str,
     Option<&'static str>,
     Option<&'static str>,
     u32,
 );
 
-fn ran(device: &Device) -> Vec<Line> {
+pub fn ran(device: &Device) -> Vec<Line> {
     device
         .recorded()
         .iter()
@@ -64,7 +60,7 @@ fn ran(device: &Device) -> Vec<Line> {
 
 const BLOOM: Line = ("bloom", Some("bloom"), None, 1);
 
-const DEFAULT_LIST: [Line; 19] = [
+pub const DEFAULT_LIST: [Line; 19] = [
     ("shadow", None, Some("shadow"), 2),
     ("shadow", None, Some("shadow"), 2),
     ("shadow", None, Some("shadow"), 2),

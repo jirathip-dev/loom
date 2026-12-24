@@ -1,5 +1,3 @@
-#![allow(dead_code, reason = "each test file uses its own share of the stage")]
-
 pub mod plush;
 
 use glam::camera::rh::{proj::directx, view::look_at_mat4};

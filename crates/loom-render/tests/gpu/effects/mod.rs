@@ -2,7 +2,8 @@ mod apart;
 mod lists;
 mod look;
 
-use crate::{DEFAULT_LIST, Line, SIZE, ran, stage, two_draws};
+use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
+use crate::stage;
 use loom_render::{
     Blend, Cutaway, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Light, Look, MAX_DECALS,
     MAX_PARTICLES, Mat4, Material, MaterialId, MeshId, PointLight, Scene, Stylised, SunShafts,

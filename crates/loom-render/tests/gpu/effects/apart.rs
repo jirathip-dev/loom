@@ -1,5 +1,5 @@
 use super::{AIR, Set, expose, puff, set, under, unlit};
-use crate::{SIZE, ran};
+use crate::modules::{SIZE, ran};
 use loom_render::{
     Blend, DepthOfField, Gpu, Hemisphere, Instance, Look, Mat4, PbrSurface, Scene, SmoothEdges,
     SunShafts, Vec3,
@@ -63,36 +63,53 @@ fn ends(green: &[u8]) -> [u8; 2] {
     [row[2], row[width - 3]]
 }
 
-#[test]
-fn a_silhouette_is_never_brighter_or_darker_than_both_its_sides() {
+fn a_silhouette_stays_between_its_sides(surface: f32, sky: f32) {
     let Some(mut set) = set() else { return };
-    for [surface, sky] in [[0.05, 0.5], [0.005, 0.3], [0.2, 0.4], [3.0, 0.1]] {
-        for (what, look, frames) in blends() {
-            let mut scene = unlit(sky, &[]);
-            cliff(&mut set, &mut scene, surface);
-            let mut plain = unlit(sky, &[]);
-            cliff(&mut set, &mut plain, surface);
-            scene.look(look);
-            expose(&mut set.gpu, 1.0);
-            for _ in 0..frames {
-                set.gpu.render(&scene).unwrap();
-            }
-            let blended = GAINS.map(|gain| {
-                expose(&mut set.gpu, gain);
-                green(&mut set.gpu, &scene)
-            });
-            for (gain, image) in GAINS.into_iter().zip(blended) {
-                expose(&mut set.gpu, gain);
-                let sides = ends(&green(&mut set.gpu, &plain));
-                let (low, high) = (sides[0].min(sides[1]), sides[0].max(sides[1]));
-                let (least, most) = (image.iter().min().unwrap(), image.iter().max().unwrap());
-                assert!(
-                    *least + 1 >= low && *most <= high.saturating_add(1),
-                    "{what}, {surface} before {sky}, gain {gain}: {least} to {most}, sides {sides:?}"
-                );
-            }
+    for (what, look, frames) in blends() {
+        let mut scene = unlit(sky, &[]);
+        cliff(&mut set, &mut scene, surface);
+        let mut plain = unlit(sky, &[]);
+        cliff(&mut set, &mut plain, surface);
+        scene.look(look);
+        expose(&mut set.gpu, 1.0);
+        for _ in 0..frames {
+            set.gpu.render(&scene).unwrap();
+        }
+        let blended = GAINS.map(|gain| {
+            expose(&mut set.gpu, gain);
+            green(&mut set.gpu, &scene)
+        });
+        for (gain, image) in GAINS.into_iter().zip(blended) {
+            expose(&mut set.gpu, gain);
+            let sides = ends(&green(&mut set.gpu, &plain));
+            let (low, high) = (sides[0].min(sides[1]), sides[0].max(sides[1]));
+            let (least, most) = (image.iter().min().unwrap(), image.iter().max().unwrap());
+            assert!(
+                *least + 1 >= low && *most <= high.saturating_add(1),
+                "{what}, {surface} before {sky}, gain {gain}: {least} to {most}, sides {sides:?}"
+            );
         }
     }
+}
+
+#[test]
+fn a_dim_silhouette_is_never_brighter_or_darker_than_both_its_sides() {
+    a_silhouette_stays_between_its_sides(0.05, 0.5);
+}
+
+#[test]
+fn a_black_silhouette_is_never_brighter_or_darker_than_both_its_sides() {
+    a_silhouette_stays_between_its_sides(0.005, 0.3);
+}
+
+#[test]
+fn a_grey_silhouette_is_never_brighter_or_darker_than_both_its_sides() {
+    a_silhouette_stays_between_its_sides(0.2, 0.4);
+}
+
+#[test]
+fn a_glowing_silhouette_is_never_brighter_or_darker_than_both_its_sides() {
+    a_silhouette_stays_between_its_sides(3.0, 0.1);
 }
 
 #[test]
@@ -124,34 +141,46 @@ fn a_bright_silhouette_glows_over_the_sky_as_it_does_unblended() {
     }
 }
 
-#[test]
-fn shafts_cross_a_blended_skyline_unbroken() {
+fn shafts_cross_a_blended_skyline_unbroken(gain: f32) {
     let Some(mut set) = set() else { return };
     for (what, mut look, frames) in blends() {
         look.shafts = Some(AIR);
         let mut scene = under(9.0, 0.0, &[]);
         cliff(&mut set, &mut scene, 0.0);
         scene.look(look);
-        for gain in [0.25, 1.0, 8.0] {
-            expose(&mut set.gpu, gain);
-            for _ in 1..frames {
-                set.gpu.render(&scene).unwrap();
-            }
-            let image = green(&mut set.gpu, &scene);
-            let mut open = under(9.0, 0.0, &[]);
-            open.look(look);
-            for _ in 1..frames {
-                set.gpu.render(&open).unwrap();
-            }
-            let sky = green(&mut set.gpu, &open);
-            assert!(
-                sky.iter().all(|lit| *lit > 20),
-                "{what} shows at gain {gain}"
-            );
-            let apart = image.iter().zip(&sky).map(|(a, b)| a.abs_diff(*b)).max();
-            assert!(apart <= Some(3), "{what}, gain {gain}: {apart:?} apart");
+        expose(&mut set.gpu, gain);
+        for _ in 1..frames {
+            set.gpu.render(&scene).unwrap();
         }
+        let image = green(&mut set.gpu, &scene);
+        let mut open = under(9.0, 0.0, &[]);
+        open.look(look);
+        for _ in 1..frames {
+            set.gpu.render(&open).unwrap();
+        }
+        let sky = green(&mut set.gpu, &open);
+        assert!(
+            sky.iter().all(|lit| *lit > 20),
+            "{what} shows at gain {gain}"
+        );
+        let apart = image.iter().zip(&sky).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(apart <= Some(3), "{what}, gain {gain}: {apart:?} apart");
     }
+}
+
+#[test]
+fn faint_shafts_cross_a_blended_skyline_unbroken() {
+    shafts_cross_a_blended_skyline_unbroken(0.25);
+}
+
+#[test]
+fn plain_shafts_cross_a_blended_skyline_unbroken() {
+    shafts_cross_a_blended_skyline_unbroken(1.0);
+}
+
+#[test]
+fn bright_shafts_cross_a_blended_skyline_unbroken() {
+    shafts_cross_a_blended_skyline_unbroken(8.0);
 }
 
 #[test]

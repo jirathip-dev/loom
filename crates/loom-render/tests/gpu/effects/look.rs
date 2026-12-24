@@ -1,5 +1,6 @@
 use super::{ABOVE, Set, expose, exposed, floor_at, puff, set, unlit};
-use crate::{DEFAULT_LIST, Line, SIZE, ran, stage, two_draws};
+use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
+use crate::stage;
 use loom_render::{
     Blend, ContactShadows, DepthOfField, Emitter, EnvironmentLight, Gpu, Hemisphere, Instance,
     Light, LightBounce, Look, Mat4, PbrSurface, Scene, SmoothEdges, SunShafts, Vec3,

@@ -1,7 +1,5 @@
-#[path = "../../loom-procgen/tests/shape/mod.rs"]
-mod shape;
-mod stage;
-
+use crate::shape::{BAKE, shape};
+use crate::stage;
 use loom_core::Seed;
 use loom_procgen::fibre_map;
 use loom_render::{
@@ -9,7 +7,6 @@ use loom_render::{
     LampShadows, Light, LightBounce, Look, Mat4, Material, MaterialId, PointLight, Scene,
     SmoothEdges, Stylised, SunShafts, Triplanar, Vec2, Vec3, Vertex, Visibility,
 };
-use shape::{BAKE, shape};
 
 const SIZE: (u32, u32) = (1920, 1080);
 const WARM: usize = 30;
@@ -17,7 +14,7 @@ const FRAMES: usize = 600;
 const BUDGET_MS: f32 = 16.6;
 
 #[test]
-#[ignore = "a timing for the Mini: cargo test -p loom-render --test perf -- --ignored"]
+#[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf::"]
 fn two_hundred_baked_shapes_draw_at_60_fps_at_1080p() {
     let Some(mut gpu) = stage::gpu(SIZE) else {
         return;
@@ -190,7 +187,7 @@ fn fires(scene: &mut Scene) {
 }
 
 #[test]
-#[ignore = "a timing for the Mini: cargo test -p loom-render --test perf -- --ignored --nocapture"]
+#[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf:: --nocapture"]
 fn each_effect_costs_this_much_at_1080p() {
     let Some(mut gpu) = stage::gpu(SIZE) else {
         return;
@@ -220,7 +217,7 @@ fn each_effect_costs_this_much_at_1080p() {
 const DESK: (u32, u32) = (1440, 900);
 
 #[test]
-#[ignore = "a timing for the Mini: cargo test -p loom-render --test perf -- --ignored --nocapture"]
+#[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf:: --nocapture"]
 fn a_coat_costs_this_much_at_1440_by_900() {
     let Some(mut gpu) = stage::gpu(DESK) else {
         return;

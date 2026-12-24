@@ -318,10 +318,12 @@ pub fn read_texture(
     encoder.copy_texture_to_buffer(texture.as_image_copy(), into, size);
     queue.submit([encoder.finish()]);
     let [row, padded] = [row, padded].map(|n| usize::try_from(n).unwrap_or(0));
-    Ok(readback::<u8>(device, &copy)?
-        .chunks(padded)
-        .flat_map(|line| line.iter().take(row).copied())
-        .collect())
+    let lines = readback::<u8>(device, &copy)?;
+    let mut pixels = Vec::with_capacity(lines.len());
+    for line in lines.chunks(padded) {
+        pixels.extend_from_slice(line.get(..row).unwrap_or(line));
+    }
+    Ok(pixels)
 }
 
 #[must_use]

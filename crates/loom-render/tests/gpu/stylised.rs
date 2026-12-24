@@ -1,5 +1,4 @@
-mod stage;
-
+use crate::stage;
 use loom_core::Seed;
 use loom_procgen::fibre_map;
 use loom_render::recipe::{Binding, Recipe, depth, group, layout, pipeline, shadow_sampler};

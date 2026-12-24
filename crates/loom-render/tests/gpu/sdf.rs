@@ -1,10 +1,7 @@
-#[path = "../../loom-procgen/tests/shape/mod.rs"]
-mod shape;
-mod stage;
-
+use crate::shape::{BAKE, WGSL, shape};
+use crate::stage;
 use loom_procgen::Samples;
 use loom_render::{SdfError, SdfModule};
-use shape::{BAKE, WGSL, shape};
 
 const TOLERANCE: f32 = 0.25;
 

@@ -137,7 +137,7 @@ pass. Their functions are `recipe::STYLE` (`src/shaders/shared/style.wgsl`):
 | rim | `(1 - max(n·v, 0))^2.5` | a soft Fresnel edge of `strength`, half the base and half `colour`, lit by the ambient |
 | triplanar fuzz | `0.93 + 0.12 fuzz` | the fibre read on the mesh's three planes, `tiles` a metre, its shade brightened by itself |
 
-Cloth sheen and the fibre normal map stay in both. `tests/vectors.rs` holds loom's own vectors for the four
+Cloth sheen and the fibre normal map stay in both. `tests/gpu/vectors.rs` holds loom's own vectors for the four
 functions, met to 1e-5.
 
 An instance's `wobble` is a phase and `sway` an amplitude: each vertex moves along x by `sway sin(wobble) y²`,
@@ -196,7 +196,7 @@ finite is not drawn. A coat whose roots lie past its figure's mesh draws nothing
 pass the device's `max_storage_buffer_binding_size`: 128 MiB, or 3,728,270 vertices, on loom's own devices. The body
 still draws.
 
-GPU time on an Apple M4 at 1440x900, the median of 300 frames from submit to idle in `tests/perf.rs`, over an empty
+GPU time on an Apple M4 at 1440x900, the median of 300 frames from submit to idle in `tests/gpu/perf.rs`, over an empty
 scene at 3.3 ms, for a two-bone body of 4,160 vertices:
 
 | Figures | Bent bodies | Coats | Fibre triangles |
@@ -363,7 +363,7 @@ pub struct DepthOfField { pub distance: f32, pub range: f32, pub blur: f32 }
   far surface does not bleed over a sharp near one.
 
 What each adds to a frame on an Apple M4 at 1920x1080, over 200 baked shapes at 8 ms, as the median of
-`tests/perf.rs` on a quiet machine:
+`tests/gpu/perf.rs` on a quiet machine:
 
 | Effect | ms | Effect | ms |
 |---|---|---|---|
@@ -457,16 +457,16 @@ it is dropped (`gone`, where a game frees its meshes). `build` runs on worker th
 function of the tile: a game passes `Terrain::chunk`, whose bytes are the same on any thread. `update` takes the
 tiles built since the last frame (`made`, where a game uploads them) and never waits; every cell's coarsest level
 is asked for first, and `drawn` gives a cell's own level once built, else its coarsest. `settle` waits for every
-tile asked for, as a loading screen does. `tests/stream/mod.rs` (in the `modules` binary) holds the loading, dropping, byte-identical builds and
+tile asked for, as a loading screen does. `tests/gpu/stream/mod.rs` holds the loading, dropping, byte-identical builds and
 the coarsest fallback.
 
 ## Tests
 
-`tests/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
+`tests/gpu/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
 and draw counts in order, a test's own module between sky and tone, a list without bloom, exposure and grade, a resize then a second frame, and a
-miswired module failing with `wgpu`'s message. `tests/effects/mod.rs` (in the same binary) holds each effect's passes,
-bounds and pixels, `tests/effects/look.rs` those of each `Look` field, `tests/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same bytes before and after one with them. `tests/figures/` holds skinning, coats and the picking box. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
-byte-identical; `tests/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
+miswired module failing with `wgpu`'s message. `tests/gpu/effects/mod.rs` holds each effect's passes,
+bounds and pixels, `tests/gpu/effects/look.rs` those of each `Look` field, `tests/gpu/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same bytes before and after one with them. `tests/gpu/figures/` holds skinning, coats and the picking box. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
+byte-identical; `tests/gpu/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
 bright ground to a similar mean and adapts over frames, an identity table leaves the frame and a swapping one
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,
@@ -476,9 +476,9 @@ Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`,
 `Visibility`, `LampShadows` and an `Emitter`'s numbers (a `proofs.rs` under each module), and the laws in
 `src/invariant_proofs.rs` and `src/kani_proofs.rs`. The nightly `kani` gate runs them.
 
-`tests/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/stylised.rs`
-draws each term alone and all off against a copy of the plain lit shader (`tests/today/lit.wgsl`).
-`tests/perf.rs`, run by hand with `--ignored`, draws 200 baked test shapes at 1080p and fails a frame p99 over
+`tests/gpu/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/gpu/stylised.rs`
+draws each term alone and all off against a copy of the plain lit shader (`tests/gpu/today/lit.wgsl`).
+`tests/gpu/perf.rs`, run by hand with `--ignored`, draws 200 baked test shapes at 1080p and fails a frame p99 over
 16.6 ms, and prints what each effect adds.
 
 Target: 60 frames a second at 1920x1080 on an Apple Silicon Mac and on a mid-range desktop GPU

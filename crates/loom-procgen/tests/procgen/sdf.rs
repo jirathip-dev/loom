@@ -1,8 +1,6 @@
-mod shape;
-
+use crate::shape::{BAKE, shape};
 use glam::Vec3;
 use loom_procgen::{Bake, BakeError, MeshData, Samples, Sdf};
-use shape::{BAKE, shape};
 
 fn bytes(mesh: &MeshData) -> Vec<u8> {
     let floats = mesh

@@ -84,7 +84,7 @@ fn the_same_seed_and_recipe_give_the_same_heights_in_two_processes()
     let out = Command::new(std::env::current_exe()?)
         .args([
             "--exact",
-            "grid_hash_child",
+            "terrain::grid_hash_child",
             "--nocapture",
             "--test-threads",
             "1",

@@ -1,5 +1,6 @@
 use super::{towards_the_sky, unlit};
-use crate::{SIZE, stage};
+use crate::modules::SIZE;
+use crate::stage;
 use loom_render::recipe::{EFFECTS, Recipe, pipeline, wgsl};
 use loom_render::{
     Ao, Attach, Cutaway, Device, Frame, Instance, Light, Lit, Mat4, Material, Module, Prepass,

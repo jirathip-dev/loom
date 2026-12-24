@@ -39,7 +39,7 @@ Rule numbers are given once and never reused; a gap is a rule that does not appl
 | R7 | A source file is at most 600 lines | `.drover/arch.toml` `[[size]]` on `crates/*/src/**/*.rs` and `xtask/src/**/*.rs` |
 | R10 | Only binaries touch files: no `std::fs` in a library | `.drover/arch.toml` `[[ban]]` of `std::fs` in `crates/*/src/**` |
 
-**The graph test** is `xtask/tests/crate_rules.rs`. It reads `cargo metadata --locked`, walks the resolved
+**The graph test** is `xtask/tests/xtask/crate_rules.rs`. It reads `cargo metadata --locked`, walks the resolved
 graph and checks R4, R5 and R6. Each rule is proven by a tiny workspace under
 `xtask/tests/fixtures/crate-rules/` that must fail it and nothing else, and `clean` must pass. It runs in
 `local/test` on every pull request. A text search cannot see a dependency or a feature that arrives through

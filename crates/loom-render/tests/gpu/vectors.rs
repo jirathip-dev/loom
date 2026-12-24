@@ -1,5 +1,4 @@
-mod stage;
-
+use crate::stage;
 use loom_render::recipe::{STYLE, wgsl};
 use loom_render::wgpu::{self, util::DeviceExt};
 

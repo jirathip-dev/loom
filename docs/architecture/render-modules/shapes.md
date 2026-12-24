@@ -235,7 +235,7 @@ flowchart TD
 | `device/` names no module | `arch.toml` layer `render-device`, `may_use = []` |
 | nothing in `device/` is `pub(crate)`: a module of this crate has the API a game's module has, no more | `arch.toml` ban of `pub(crate)` in `device/**` |
 | a module names no other module; they meet through targets | `arch.toml` bans of `modules::` and `super::` in `modules/**` |
-| a caller's module can sit anywhere in the list | `tests/modules.rs` records a module written in the test between sky and tone |
+| a caller's module can sit anywhere in the list | `tests/gpu/modules.rs` records a module written in the test between sky and tone |
 
 Only `gpu.rs` names all six, to build the default list.
 

@@ -141,7 +141,7 @@ One pull request, four commits, the current render tests green after each.
    `Module` and take their targets in `new`. The sky gets a pass of its own. `DefaultModules` builds the six
    and records them in order.
 3. **The recording device.** wgpu's `noop` feature, `Device::recording`, the pass log, and
-   `tests/modules.rs`: the default list's order, targets and draw counts; a test's own module between sky and
+   `tests/gpu/modules.rs`: the default list's order, targets and draw counts; a test's own module between sky and
    tone; a resize then a second frame; `pixels` on a recording device is an error. A decision record,
    number 004 in `docs/decisions/`, for the feature, and its reason on the `wgpu` line of
    `.gatekeeper/deps.toml`.
