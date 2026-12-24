@@ -4,7 +4,7 @@ use winit::keyboard::KeyCode;
 
 const DEAD_ZONE: f32 = 0.15;
 
-/// One direction of a mouse drag.
+/// One direction of the mouse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Axis {
     X,
@@ -48,6 +48,7 @@ pub enum Source {
     Mouse(MouseButton),
     Wheel,
     Drag(MouseButton, Axis),
+    Look(Axis),
     Pad(PadButton),
     Stick(PadAxis),
 }
@@ -70,6 +71,7 @@ pub enum Input {
     Mouse(MouseButton, bool),
     Wheel(f32),
     Moved(f32, f32),
+    Looked(f32, f32),
     Pad(PadButton, f32),
     Stick(PadAxis, f32),
 }
@@ -81,6 +83,7 @@ pub struct Actions<A> {
     levels: BTreeMap<Source, f32>,
     wheel: f32,
     moved: (f32, f32),
+    looked: (f32, f32),
     now: BTreeMap<A, f32>,
     before: BTreeMap<A, f32>,
 }
@@ -109,6 +112,7 @@ impl<A: Copy + Ord> Actions<A> {
             levels: BTreeMap::new(),
             wheel: 0.0,
             moved: (0.0, 0.0),
+            looked: (0.0, 0.0),
             now: BTreeMap::new(),
             before: BTreeMap::new(),
         }
@@ -123,6 +127,7 @@ impl<A: Copy + Ord> Actions<A> {
             Input::Stick(axis, value) => (Source::Stick(axis), value),
             Input::Wheel(lines) => return self.wheel += lines,
             Input::Moved(x, y) => return self.moved = (self.moved.0 + x, self.moved.1 + y),
+            Input::Looked(x, y) => return self.looked = (self.looked.0 + x, self.looked.1 + y),
         };
         self.levels.insert(source, level);
     }
@@ -142,6 +147,7 @@ impl<A: Copy + Ord> Actions<A> {
         self.now = now;
         self.wheel = 0.0;
         self.moved = (0.0, 0.0);
+        self.looked = (0.0, 0.0);
     }
 
     fn level(&self, source: Source) -> f32 {
@@ -156,6 +162,8 @@ impl<A: Copy + Ord> Actions<A> {
                 Axis::Y => self.moved.1,
             },
             Source::Drag(..) => 0.0,
+            Source::Look(Axis::X) => self.looked.0,
+            Source::Look(Axis::Y) => self.looked.1,
             Source::Stick(_) => dead_zone(self.level(source)),
             Source::Key(_) | Source::Mouse(_) | Source::Pad(_) => self.level(source),
         }

@@ -1,8 +1,8 @@
 # loom-core
 
 The engine's deterministic core: ticks and ids, seeded random streams, the canonical state hash, the state
-registry, the input log and save header, and the single-threaded schedule runner. Beside them, four sets of
-neutral simulation primitives: a cost grid and its paths, local crowd steering, a transport graph with a
+registry, the input log and save header, and the single-threaded schedule runner. Beside them, five sets of
+neutral simulation primitives: a body that walks, jumps and swims, a cost grid and its paths, local crowd steering, a transport graph with a
 queue of haul orders, and inventories with reservations and a workstation. It knows no game and depends on no
 other loom crate (R4). Its rules are in `../determinism.md`.
 
@@ -22,6 +22,33 @@ no timer, no thread, no world loop. Each is a value the caller keeps in its own 
 A minimal caller is `crates/loom-core/tests/core/caller.rs`: a `Runner` of four caller systems that route,
 steer, haul and produce, checked for unit conservation every tick and for the same hash straight through
 and after a save and resume.
+
+## A walking body: `body`
+
+`Body` is one upright character moved directly, by a player or a script. `step(wish, gait, around, dt)` takes a
+`Wish` (a velocity over the ground and whether to jump), a `Gait` (its size, step height, jump, gravity and grip)
+and what is `Around` it: the ground's height and the water's surface as functions of a place, and a list of
+`Solid`s, each a post or a turned box from `low` to `high`. The caller picks the solids nearby and the tick length.
+
+- It walks up a ledge no higher than `Gait::step`, and slides along a higher one, whatever way the edge runs. In the
+  air it steps half as high. A jump begun just before a ledge goes on from the ledge.
+- It follows the ground down by up to a step and falls beyond that. `Footing` says whether it stands, falls or swims.
+- `Body::stood` keeps the height of the ground it last stood clear on. While the edge of a ledge still holds its feet it
+  can walk back up to that height, and no higher than a step above it. Once it has come down, it needs a jump.
+- Water deeper over the floor than `Gait::wade` carries it, whether it walked, fell or swam there, and it moves at the
+  share `Gait::swim` of its wish.
+- A solid's top is ground for as long as any of the body is over it, so it can stand on a crate or a wall, and it falls
+  past one only when it is clear of its side. No push out of one solid takes it into another. A solid's underside stops
+  a jump or a rise in water, and one it is already under never pushes it aside. It does not step up where its head
+  has no room, nor is it lifted there when it rises beside a ledge; it can still move away from that ledge.
+- A move is made in parts no longer than half its radius, so it passes through no solid, however thin. There are at
+  most 64 parts in a step; a wish too fast for them falls short.
+- A place whose ground is not finite is a wall. When the ground under the body itself is not finite, it keeps its
+  height. A wish or a tick that is not finite counts as none, and a broken solid is left out, so a body never holds a
+  number that is not finite.
+- Ground raised round its feet does not hold it: it can always leave towards lower ground, and never into another wall.
+
+It uses no trigonometry, so D4 holds as it is.
 
 ## Navigation: `nav`
 

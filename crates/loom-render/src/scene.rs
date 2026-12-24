@@ -68,6 +68,23 @@ pub struct Eye {
     pub proj: Mat4,
 }
 
+impl Eye {
+    /// Whether any of a ball may be inside the view. It never says no to one that shows, and says yes when a number is broken. A ball out of view may still cast a shadow into it.
+    #[must_use]
+    pub fn sees(&self, centre: Vec3, radius: f32) -> bool {
+        let clip = self.proj * self.view;
+        if !(clip.is_finite() && centre.is_finite() && radius.is_finite()) {
+            return true;
+        }
+        let rows = clip.transpose();
+        let (x, y, z, w) = (rows.x_axis, rows.y_axis, rows.z_axis, rows.w_axis);
+        let radius = radius.max(0.0);
+        ![w + x, w - x, w + y, w - y, z, w - z]
+            .iter()
+            .any(|side| side.dot(centre.extend(1.0)) < -radius * side.truncate().length())
+    }
+}
+
 /// The sun: the direction towards it and its colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Light {

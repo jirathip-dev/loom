@@ -4,6 +4,7 @@ mod actions;
 mod camera;
 #[cfg(any(kani, test))]
 mod curves;
+mod follow;
 #[cfg(kani)]
 mod invariant_proofs;
 mod pacer;
@@ -11,6 +12,7 @@ mod run;
 
 pub use actions::{Actions, Axis, Bind, Binds, Input, PadAxis, PadButton, Source};
 pub use camera::{CameraRig, RigActions};
+pub use follow::FollowCamera;
 pub use loom_render::Gpu;
 pub use pacer::Pacer;
 pub use run::run;
@@ -26,6 +28,18 @@ pub trait App {
     fn window_event(&mut self, _window: &Window, _event: &WindowEvent) -> Handled {
         Handled::No
     }
+
+    fn pointer(&self) -> Pointer {
+        Pointer::Free
+    }
+}
+
+/// Who has the mouse: the desktop, or the app alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pointer {
+    #[default]
+    Free,
+    Held,
 }
 
 /// Whether the app took a window event for itself, keeping it from the actions.

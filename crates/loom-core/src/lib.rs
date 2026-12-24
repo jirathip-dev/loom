@@ -4,6 +4,7 @@
     reason = "one doc line a public item; each error type names its failures"
 )]
 
+pub mod body;
 mod canonical;
 pub mod economy;
 mod ids;
@@ -22,6 +23,7 @@ pub mod steer;
 mod streams;
 pub mod transport;
 
+pub use body::{Around, Body, Footing, Gait, Solid, Wish};
 pub use canonical::{CanonicalError, canonical};
 pub use economy::{
     Inventory, Recipe, Reservation, ReservationId, ReservationKind, ReservationLedger, ResourceId,

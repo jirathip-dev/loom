@@ -13,13 +13,14 @@ May use: `winit`, `gilrs`, `glam`, `loom-render`. Never: any type of a game; the
 pub trait App {
     type Action: Copy + Ord;
     fn frame(&mut self, turn: &Turn<Self::Action>, gpu: &mut Gpu) -> Next;
+    fn pointer(&self) -> Pointer { Pointer::Free }
 }
 pub struct Turn<'a, A> { pub actions: &'a Actions<A>, pub dt: f32, pub size: (u32, u32) }
 pub enum Next { Go, Quit }
 pub fn run<G: App>(window: WindowSpec, binds: Binds<G::Action>, start: impl FnOnce(&mut Gpu) -> G) -> ExitCode;
 
 pub enum Source {
-    Key(KeyCode), Mouse(MouseButton), Wheel, Drag(MouseButton, Axis),
+    Key(KeyCode), Mouse(MouseButton), Wheel, Drag(MouseButton, Axis), Look(Axis),
     Pad(PadButton), Stick(PadAxis),
 }
 pub struct Bind { pub from: Source, pub scale: f32 }
@@ -45,6 +46,14 @@ impl CameraRig {
     pub fn frame_sphere(&mut self, centre: Vec3, radius: f32, aspect: f32) -> Option<f32>;
     pub fn transition(self, end: Self, progress: f32) -> Self;
     pub fn drive<A: Copy + Ord>(&mut self, actions: &Actions<A>, steer: &RigActions<A>, dt: f32, size: Vec2);
+}
+
+impl FollowCamera {
+    pub fn new(target: Vec3, yaw: f32, distance: f32) -> Self;
+    pub fn turn(&mut self, yaw: f32, pitch: f32);
+    pub fn steer(&self, stick: Vec2) -> Vec2;
+    pub fn follow(&mut self, target: Vec3, dt: f32, clear: impl Fn(Vec3, Vec3, f32) -> f32);
+    pub fn eye(&self, aspect: f32) -> Eye;
 }
 
 impl Pacer {
@@ -82,6 +91,13 @@ impl Pacer {
     `transition` never turns more than half a circle, that `distance` stays from 6 to 360 m and that a framed sphere
     leaves a zoom from 0 to 1, over contracts for the platform's `sin`, `cos`, `atan`, `atan2`, `ln` and `powf`
     (`src/curves.rs`); a test holds the real functions to them.
+- An app that returns `Pointer::Held` from `pointer` has the mouse to itself: the cursor is hidden and stays put, and
+  `Source::Look` reads the mouse's own motion. The loop asks each frame, lets go while the window has no focus, and
+  takes hold again after. An action is still clamped to -1 to 1 a frame, so pick a scale small enough for a fast flick.
+- `FollowCamera` stays behind one moving target, for a game played through a character. `turn` adds to its yaw and
+  pitch; `steer` turns a stick into a direction over the ground as the screen shows it. `follow` moves it after the
+  target, softer up and down so that steps do not jolt. The caller's `clear` tells how far the eye may go back before
+  it meets something: the eye comes in at once and goes back slowly. It names no terrain and no collision.
 
 ## The loop
 

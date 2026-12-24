@@ -95,6 +95,7 @@ impl SdfModule {
     pub fn sample(&self, device: &Device, origin: Vec3, cell: f32, size: [u32; 3]) -> Result<Vec<f32>, GpuError>;
 }
 pub struct Eye { pub view: Mat4, pub proj: Mat4 }
+impl Eye { pub fn sees(&self, centre: Vec3, radius: f32) -> bool; }   // false: a ball surely out of view
 
 pub struct Ray { pub from: Vec3, pub along: Vec3 }
 impl Ray {

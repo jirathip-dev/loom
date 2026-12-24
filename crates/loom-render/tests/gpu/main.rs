@@ -13,3 +13,4 @@ mod stage;
 mod stream;
 mod stylised;
 mod vectors;
+mod view;

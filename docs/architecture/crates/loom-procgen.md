@@ -51,6 +51,26 @@ pub struct Pixels { pub size: (u32, u32), pub rgba: Vec<u8> }
 - `Terrain::flat` is height 0, one biome, no water.
 - A `Terrain` is made once from the seed and the recipe and never saved: a load makes it again.
 
+## Ground that can be raised: `Steps`
+
+```rust
+pub struct Steps { pub tile: f32, pub soft: f32 }
+impl Steps {
+    pub fn tile_at(self, at: Vec2) -> [i32; 2];
+    pub fn centre(self, tile: [i32; 2]) -> Vec2;
+    pub fn height(self, level: impl Fn([i32; 2]) -> f32, at: Vec2) -> f32;
+    pub fn normal(self, level: impl Fn([i32; 2]) -> f32, at: Vec2) -> Vec3;
+    pub fn mesh(self, low: [i32; 2], count: [u16; 2], level: .., paint: ..) -> MeshData;
+}
+```
+
+- Square tiles, each flat at its own height, that meet in soft slopes `soft` of a tile wide on each side of an edge.
+  It holds no heights: the caller keeps them, hands them in as `level`, and may change one at any time.
+- `height` is what the mesh is made from, so what a body stands on (`loom-core`'s `Body`) is what is drawn. A changed
+  tile moves the ground up to half a tile beyond its own edges: mesh the pieces that hold it and its neighbours again.
+- `mesh` puts its rows where the slopes are and only one across the flat. Two pieces side by side share their edge
+  and its normals exactly. `paint` gives each vertex its colour from its place and normal.
+
 ## Recipes
 
 `Map`, `Biome`, `Model`, `Sky` and `fibre_map` are built.

@@ -13,6 +13,7 @@ mod noise;
 mod recipe;
 mod sdf;
 mod sky;
+mod steps;
 mod terrain;
 
 pub use fibre::{Pixels, fibre_map, height_normal_map};
@@ -25,4 +26,5 @@ pub use sdf::{
     sdf_sphere, sdf_subtract, sdf_union,
 };
 pub use sky::{Sky, SkyKey, SkyNow};
+pub use steps::Steps;
 pub use terrain::{BiomeMix, Terrain};
