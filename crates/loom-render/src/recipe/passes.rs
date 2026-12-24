@@ -1,6 +1,6 @@
 use super::{
-    Binding, DEPTH, PLACE, Recipe, depth, group, layout, pipeline, pipeline_into, sampler, uniform,
-    wgsl,
+    Binding, DEPTH, PLACE, Recipe, depth, group, layout, pipeline, pipeline_into, sampler,
+    shadow_sampler, uniform, wgsl,
 };
 use crate::{Attach, Face, Frame, Target};
 use glam::Mat4;
@@ -18,15 +18,53 @@ pub enum Shared {
     Effects,
 }
 
-/// A pass of one triangle over its targets: a pipeline for each number of them, and at group 0 what it reads, a linear sampler and settings of its own among them.
-pub struct FullscreenPass {
-    recipe: Recipe<'static>,
+pub(super) struct Reads {
     bindings: Vec<Binding>,
-    shared: Shared,
-    layout: BindGroupLayout,
-    pipelines: BTreeMap<usize, RenderPipeline>,
+    pub(super) layout: BindGroupLayout,
     settings: Buffer,
     sampler: Sampler,
+    compare: Sampler,
+}
+
+impl Reads {
+    pub(super) fn new(gpu: &Device, label: &str, bindings: &[Binding]) -> Self {
+        Self {
+            bindings: bindings.to_vec(),
+            layout: layout(gpu, label, bindings),
+            settings: uniform::<[f32; 4]>(gpu, label),
+            sampler: sampler(gpu, AddressMode::ClampToEdge),
+            compare: shadow_sampler(gpu),
+        }
+    }
+
+    pub(super) fn bind(
+        &self,
+        frame: &Frame<'_>,
+        targets: &[Target],
+        settings: [f32; 4],
+    ) -> BindGroup {
+        let mut targets = targets.iter();
+        let read = |binding: &Binding| match binding {
+            Binding::Uniform => {
+                let bytes = bytemuck::bytes_of(&settings);
+                frame.queue().write_buffer(&self.settings, 0, bytes);
+                Some(self.settings.as_entire_binding())
+            }
+            Binding::Sampler => Some(BindingResource::Sampler(&self.sampler)),
+            Binding::Compare => Some(BindingResource::Sampler(&self.compare)),
+            _ => targets.next().map(|&target| frame.read(target)),
+        };
+        let reads: Vec<_> = self.bindings.iter().filter_map(read).collect();
+        group(frame.wgpu(), &self.layout, &reads)
+    }
+}
+
+/// A pass of one triangle over its targets: a pipeline for each number of them, and at group 0 what it reads, a linear sampler and settings of its own among them.
+pub struct FullscreenPass {
+    pub(super) recipe: Recipe<'static>,
+    shared: Shared,
+    reads: Reads,
+    pipelines: BTreeMap<usize, RenderPipeline>,
 }
 
 impl FullscreenPass {
@@ -51,22 +89,21 @@ impl FullscreenPass {
         shared: Shared,
         recipe: Recipe<'static>,
     ) -> Self {
-        let gpu = device.wgpu();
-        let label = recipe.label;
         Self {
+            reads: Reads::new(device.wgpu(), recipe.label, bindings),
             recipe,
-            bindings: bindings.to_vec(),
             shared,
-            layout: layout(gpu, label, bindings),
             pipelines: BTreeMap::new(),
-            settings: uniform::<[f32; 4]>(gpu, label),
-            sampler: sampler(gpu, AddressMode::ClampToEdge),
         }
     }
 
     fn pipeline(&mut self, device: &crate::Device, targets: usize) -> RenderPipeline {
         let make = || {
-            let all = [&self.layout, device.scene_layout(), device.effects_layout()];
+            let all = [
+                &self.reads.layout,
+                device.scene_layout(),
+                device.effects_layout(),
+            ];
             let layouts = match self.shared {
                 Shared::Nothing => &all[..1],
                 Shared::Scene => &all[..2],
@@ -104,7 +141,7 @@ impl FullscreenPass {
         self.draw(frame, &[to], targets, settings, weight);
     }
 
-    fn draw(
+    pub(super) fn draw(
         &mut self,
         frame: &mut Frame<'_>,
         to: &[Attach],
@@ -113,21 +150,7 @@ impl FullscreenPass {
         weight: f32,
     ) {
         let pipeline = self.pipeline(frame, to.len());
-        if self.bindings.contains(&Binding::Uniform) {
-            let bytes = bytemuck::bytes_of(&settings);
-            frame.queue().write_buffer(&self.settings, 0, bytes);
-        }
-        let mut targets = targets.iter();
-        let reads: Vec<BindingResource> = self
-            .bindings
-            .iter()
-            .filter_map(|binding| match binding {
-                Binding::Uniform => Some(self.settings.as_entire_binding()),
-                Binding::Sampler => Some(BindingResource::Sampler(&self.sampler)),
-                _ => targets.next().map(|&target| frame.read(target)),
-            })
-            .collect();
-        let own = group(frame.wgpu(), &self.layout, &reads);
+        let own = self.reads.bind(frame, targets, settings);
         let mut pass = frame.pass_into(self.recipe.label, to, None);
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &own, &[]);

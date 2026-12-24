@@ -2,8 +2,9 @@ use super::{ABOVE, Set, expose, exposed, floor_at, puff, set, unlit};
 use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
 use crate::stage;
 use loom_render::{
-    Blend, ContactShadows, DepthOfField, Emitter, EnvironmentLight, Gpu, Hemisphere, Instance,
-    Light, LightBounce, Look, Mat4, PbrSurface, Scene, SmoothEdges, SunShafts, Vec3,
+    Blend, ContactShadows, DefaultModules, DepthOfField, Emitter, EnvironmentLight, Gpu,
+    Hemisphere, Instance, Light, LightBounce, Look, Mat4, PbrSurface, Scene, SmoothEdges,
+    SunShafts, Vec2, Vec3, Visibility,
 };
 
 fn whole() -> Look {
@@ -66,6 +67,31 @@ fn every_finish_records_its_passes_in_order_and_none_when_it_is_off() {
     scene.look(Look::default());
     gpu.render(&scene).unwrap();
     assert_eq!(ran(&gpu.device), DEFAULT_LIST);
+}
+
+#[test]
+fn a_module_given_its_effects_targets_twice_draws_once() {
+    let mut gpu = Gpu::recording(SIZE).unwrap();
+    let mut scene = two_draws(&mut gpu);
+    scene.look(whole());
+    let unseen = vec![Visibility::UNSEEN];
+    scene.visibility(Visibility::new(unseen, (1, 1), Vec2::ZERO, Vec2::ONE).unwrap());
+    gpu.render(&scene).unwrap();
+    let once = ran(&gpu.device);
+    let (device, modules) = (&mut gpu.device, gpu.modules);
+    let (depth, share) = (modules.prepass.depth, modules.sky.share);
+    let light = modules.transparent.light;
+    gpu.modules = DefaultModules {
+        shafts: modules.shafts.with_effects(light),
+        settle: modules.settle.with_effects(device, light),
+        focus: modules.focus.with_effects(device, light),
+        bloom: modules.bloom.with_effects(share),
+        exposure: modules.exposure.with_effects(depth),
+        tone: modules.tone.with_effects(light, share),
+        ..modules
+    };
+    gpu.render(&scene).unwrap();
+    assert_eq!(ran(&gpu.device), once);
 }
 
 #[test]

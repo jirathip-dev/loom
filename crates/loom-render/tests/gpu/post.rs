@@ -1,3 +1,4 @@
+use crate::stage::required;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{
     Eye, Gpu, Instance, Light, Mat4, Material, MaterialId, MeshId, Module, Scene, Stylised, Tone,
@@ -8,18 +9,9 @@ use std::f32::consts::PI;
 const SIZE: (u32, u32) = (320, 180);
 
 fn gpu() -> Option<Gpu> {
-    match Gpu::offscreen(SIZE) {
-        Ok(gpu) => Some(gpu),
-        Err(e) => {
-            assert_ne!(
-                std::env::var("LOOM_GPU").as_deref(),
-                Ok("required"),
-                "LOOM_GPU=required, but: {e}"
-            );
-            eprintln!("skipped: {e}; set LOOM_GPU=required to fail instead");
-            None
-        }
-    }
+    Gpu::offscreen(SIZE)
+        .inspect_err(|e| required("GPU test", e))
+        .ok()
 }
 
 fn square(gpu: &mut Gpu, half: f32, normal: Vec3, along: [Vec3; 2]) -> MeshId {

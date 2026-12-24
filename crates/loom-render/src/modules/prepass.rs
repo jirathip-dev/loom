@@ -1,48 +1,45 @@
-use crate::recipe::{COAT, DEPTH, EFFECTS, PLACE, Recipe, coated, depth, pipeline, wgsl};
+use crate::recipe::{COAT, DEPTH, EFFECTS, PLACE, Surface, SurfacePass};
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
-use wgpu::{BindGroupLayout, CompareFunction, RenderPipeline, TextureFormat};
+use wgpu::{CompareFunction, TextureFormat};
 
-const NORMAL: TextureFormat = TextureFormat::Rgba16Float;
+const SOLID: &str = include_str!("../shaders/prepass.wgsl");
+const SOLID_CUT: &str = include_str!("../shaders/prepass_cut.wgsl");
+const FIBRES: &str = include_str!("../shaders/figures/depth.wgsl");
+const KEPT: &str = include_str!("../shaders/figures/depth_whole.wgsl");
+const DITHERED: &str = include_str!("../shaders/figures/depth_cut.wgsl");
+const WHOLE: Surface = Surface {
+    label: "prepass",
+    target: TextureFormat::Rgba16Float,
+    depth: CompareFunction::Less,
+    reads: None,
+    effects: false,
+    solid: &[PLACE, SOLID],
+    coat: &[KEPT, COAT, FIBRES],
+};
+const CUT: Surface = Surface {
+    effects: true,
+    solid: &[PLACE, EFFECTS, SOLID_CUT],
+    coat: &[EFFECTS, DITHERED, COAT, FIBRES],
+    ..WHOLE
+};
 
 /// The scene's depth and normals, drawn before anything is lit.
 pub struct Prepass {
     pub depth: Target,
     pub normal: Target,
-    pipeline: RenderPipeline,
-    coat: Option<RenderPipeline>,
     cuts: bool,
-    cut: Option<RenderPipeline>,
-    cut_coat: Option<RenderPipeline>,
-}
-
-fn recipe<'a>(parts: &[&str], layouts: &'a [&'a BindGroupLayout]) -> Recipe<'a> {
-    let depth = depth(true, CompareFunction::Less);
-    Recipe {
-        layouts,
-        ..Recipe::mesh("prepass", wgsl("prepass", parts), NORMAL, depth)
-    }
-}
-
-fn furry(gpu: &wgpu::Device, parts: &[&str], layouts: &[&BindGroupLayout]) -> RenderPipeline {
-    let shader = include_str!("../shaders/figures/depth.wgsl");
-    let both_sides = Recipe {
-        cull: None,
-        ..recipe(&[parts, &[COAT, shader]].concat(), layouts)
-    };
-    coated(gpu, both_sides)
+    whole: SurfacePass,
+    cut: SurfacePass,
 }
 
 impl Prepass {
     pub fn new(device: &mut Device) -> Self {
-        let parts = [PLACE, include_str!("../shaders/prepass.wgsl")];
         Self {
             depth: device.target(TargetSpec::screen("depth", DEPTH)),
-            normal: device.target(TargetSpec::screen("normal", NORMAL)),
-            pipeline: pipeline(device.wgpu(), recipe(&parts, &[device.scene_layout()])),
-            coat: None,
+            normal: device.target(TargetSpec::screen("normal", WHOLE.target)),
             cuts: false,
-            cut: None,
-            cut_coat: None,
+            whole: SurfacePass::new(device, WHOLE),
+            cut: SurfacePass::new(device, CUT),
         }
     }
 
@@ -56,35 +53,7 @@ impl Prepass {
 impl Module for Prepass {
     fn record(&mut self, frame: &mut Frame<'_>) {
         let cuts = self.cuts && frame.features().cutaway;
-        let (_, fibres) = frame.figures();
-        let gpu = frame.wgpu();
-        let layouts = [frame.scene_layout(), frame.effects_layout()];
-        let (solid, coat) = if cuts {
-            let solid = self.cut.get_or_insert_with(|| {
-                let shader = include_str!("../shaders/prepass_cut.wgsl");
-                pipeline(gpu, recipe(&[PLACE, EFFECTS, shader], &layouts))
-            });
-            let hook = include_str!("../shaders/figures/depth_cut.wgsl");
-            let made = || furry(gpu, &[EFFECTS, hook], &layouts);
-            let coat = fibres.then(|| &*self.cut_coat.get_or_insert_with(made));
-            (&*solid, coat)
-        } else {
-            let hook = include_str!("../shaders/figures/depth_whole.wgsl");
-            let made = || furry(gpu, &[hook], &layouts[..1]);
-            let coat = fibres.then(|| &*self.coat.get_or_insert_with(made));
-            (&self.pipeline, coat)
-        };
-        let [normal, depth] = [self.normal, self.depth].map(|to| Some(Attach::clear(to)));
-        let mut pass = frame.pass("prepass", normal, depth);
-        pass.set_pipeline(solid);
-        pass.bind_scene(0);
-        if cuts {
-            pass.bind_effects(1);
-        }
-        pass.draw_scene(None);
-        if let Some(coat) = coat {
-            pass.set_pipeline(coat);
-            pass.draw_coats(None);
-        }
+        let pass = if cuts { &mut self.cut } else { &mut self.whole };
+        pass.record(frame, [self.normal, self.depth].map(Attach::clear), &[]);
     }
 }

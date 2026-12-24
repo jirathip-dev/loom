@@ -31,6 +31,7 @@ impl Device {
     pub fn material_layout(&self) -> &wgpu::BindGroupLayout;
     pub fn target(&mut self, spec: TargetSpec) -> Target;
     pub fn output(&self) -> Target;
+    pub fn blank(&self) -> Target;
     pub fn format(&self, target: Target) -> wgpu::TextureFormat;
     pub fn resize(&mut self, size: (u32, u32));
     pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId;
@@ -231,11 +232,18 @@ modules and is written by `ci/gen` from that folder, never by hand: a new module
 `recipe` describes a pass as data. A `Binding` is what a shader reads at one binding, a list of them a bind group's
 layout. A `Recipe` is a pipeline: `Recipe::fullscreen` and `Recipe::mesh` fill in all that a pass does not change.
 `FullscreenPass` is a whole post pass: its own reads at group 0, the scene at group 1 and the effects at group 2
-when it asks for them (`Shared`), and one `record` with the targets to read; a `Uniform` binding is its settings
-and a `Sampler` binding a linear sampler, both its own. `record_into` draws into several targets of one format at
-once. `FullscreenPass::on_use` makes the pass of an effect a scene may leave off, with no pipeline before its first
-record, and `Recipe::screen` its recipe from a fragment shader over `EFFECTS` and `SCREEN`, the triangle and the
-helpers such shaders share. `Casters` is the depth-only passes of a shadow map.
+when it asks for them (`Shared`), and one `record` with the targets to read; a `Uniform` binding is its settings, a
+`Sampler` binding a linear sampler and a `Compare` binding a shadow map's, all its own. `record_into` draws into
+several targets of one format at once. `FullscreenPass::on_use` makes the pass of an effect a scene may leave off, with
+no pipeline before its first record, and `Recipe::screen` its recipe from a fragment shader over `EFFECTS` and
+`SCREEN`, the triangle and the helpers such shaders share. `Casters` is the depth-only passes of a shadow map.
+A `Step` is one step of a fullscreen effect as data: its pass, the `Features` it is `on` for, and its `draws`, each
+what it reads and what it writes. A `Read` of a target nothing wrote (`Read::wrote`, `Read::last_wrote`) is
+`Device::blank`, one texel of zeros. A `Write` may be copied over other targets after the draw, so a step can replace
+what it reads, and may be left out of a frame that has not written a target. A module of such effects holds its steps
+and its `record` runs them.
+A `Surface` is a pass over the scene's surfaces as data, and a `SurfacePass` its pipelines for meshes, bent meshes and
+fibres, each made on its first use. `Lit` and `Prepass` each hold two, for a scene without their effects and with them.
 `shaped` is the one builder under every render pipeline, the HUD's in `loom-ui` too: a `Shape` names the vertex entry
 point, the topology and the vertex buffers, each made by `rows`. `compute` is the one builder of a compute pipeline.
 

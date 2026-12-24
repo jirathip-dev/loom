@@ -1,8 +1,12 @@
 mod figures;
 mod passes;
+mod step;
+mod surface;
 
 pub use figures::{COAT, STRAND_BYTES, coated, skinned};
 pub use passes::*;
+pub use step::*;
+pub use surface::*;
 
 use crate::{GpuError, Instance, Vertex};
 use std::fmt::Display;

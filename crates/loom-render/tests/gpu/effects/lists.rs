@@ -33,19 +33,12 @@ struct Veil {
 impl Veil {
     fn new(device: &Device) -> Self {
         let output = device.output();
-        let pipeline = pipeline(
-            device.wgpu(),
-            Recipe {
-                label: "veil",
-                shader: wgsl("veil", &[EFFECTS, VEIL]),
-                layouts: &[device.scene_layout(), device.effects_layout()],
-                mesh: false,
-                cull: None,
-                target: Some(device.format(output)),
-                blend: None,
-                depth: None,
-            },
-        );
+        let shader = wgsl("veil", &[EFFECTS, VEIL]);
+        let recipe = Recipe {
+            layouts: &[device.scene_layout(), device.effects_layout()],
+            ..Recipe::fullscreen("veil", shader, device.format(output))
+        };
+        let pipeline = pipeline(device.wgpu(), recipe);
         Self { output, pipeline }
     }
 }

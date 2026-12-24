@@ -49,6 +49,7 @@ pub struct Device {
     effects: effects::Shared,
     targets: Table,
     output: Target,
+    blank: Target,
     meshes: Vec<Option<Mesh>>,
     coats: Vec<Option<figures::Fur>>,
     skinning: skinning::Skinning,
@@ -196,6 +197,7 @@ impl Device {
             Some((_, config)) => TargetSpec::fixed("output", config.format, (1, 1), 1),
             None => TargetSpec::screen("output", TextureFormat::Rgba8UnormSrgb),
         });
+        let blank = targets.add(TargetSpec::blank());
         let white = upload(&gpu, &queue, &[255; 4], (1, 1));
         Ok(Self {
             effects: effects::Shared::new(&gpu, &white),
@@ -209,6 +211,7 @@ impl Device {
             sampler: sampler(&gpu, wgpu::AddressMode::Repeat),
             targets,
             output,
+            blank,
             meshes: Vec::new(),
             coats: Vec::new(),
             skinning: skinning::Skinning::default(),
@@ -255,6 +258,11 @@ impl Device {
     /// The frame's last image: the window's, or the one `pixels` reads.
     pub fn output(&self) -> Target {
         self.output
+    }
+
+    /// The one texel of zeros a pass reads in place of a target it was given none of.
+    pub fn blank(&self) -> Target {
+        self.blank
     }
 
     pub fn format(&self, target: Target) -> wgpu::TextureFormat {

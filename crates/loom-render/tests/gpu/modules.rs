@@ -1,6 +1,6 @@
 use crate::stage;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
-use loom_render::recipe::{Recipe, pipeline};
+use loom_render::recipe::{Recipe, pipeline, wgsl};
 use loom_render::{
     Attach, Device, Eye, Frame, Gpu, GpuError, Instance, Light, Mat4, Material, Module, Scene,
     Stylised, Target, Tone, Vec3, Vertex, wgpu,
@@ -98,31 +98,17 @@ struct Haze {
 
 impl Haze {
     fn new(device: &mut Device, hdr: Target) -> Self {
-        let pipeline = pipeline(
-            device.wgpu(),
-            Recipe {
-                label: "haze",
-                shader: wgpu::ShaderModuleDescriptor {
-                    label: Some("haze"),
-                    source: wgpu::ShaderSource::Wgsl(
-                        "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-                            let uv = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
-                            return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
-                        }
-                        @fragment fn fs_main() -> @location(0) vec4<f32> {
-                            return vec4<f32>(0.0);
-                        }"
-                        .into(),
-                    ),
-                },
-                layouts: &[],
-                mesh: false,
-                cull: None,
-                target: Some(device.format(hdr)),
-                blend: None,
-                depth: None,
-            },
-        );
+        let shader =
+            "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+                let uv = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+                return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+            }
+            @fragment fn fs_main() -> @location(0) vec4<f32> {
+                return vec4<f32>(0.0);
+            }";
+        let shader = wgsl("haze", &[shader]);
+        let recipe = Recipe::fullscreen("haze", shader, device.format(hdr));
+        let pipeline = pipeline(device.wgpu(), recipe);
         Self { hdr, pipeline }
     }
 }
@@ -244,31 +230,16 @@ struct Overlay {
 
 impl Overlay {
     fn new(device: &Device) -> Self {
-        let pipeline = pipeline(
-            device.wgpu(),
-            Recipe {
-                label: "overlay",
-                shader: wgpu::ShaderModuleDescriptor {
-                    label: Some("overlay"),
-                    source: wgpu::ShaderSource::Wgsl(
-                        "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-                            let corners = array(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
-                            return vec4<f32>(corners[i] * 0.5 - 0.25, 0.0, 1.0);
-                        }
-                        @fragment fn fs_main() -> @location(0) vec4<f32> {
-                            return vec4<f32>(1.0, 0.0, 1.0, 1.0);
-                        }"
-                        .into(),
-                    ),
-                },
-                layouts: &[],
-                mesh: false,
-                cull: None,
-                target: Some(device.format(device.output())),
-                blend: None,
-                depth: None,
-            },
-        );
+        let shader = "@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+                let corners = array(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
+                return vec4<f32>(corners[i] * 0.5 - 0.25, 0.0, 1.0);
+            }
+            @fragment fn fs_main() -> @location(0) vec4<f32> {
+                return vec4<f32>(1.0, 0.0, 1.0, 1.0);
+            }";
+        let shader = wgsl("overlay", &[shader]);
+        let recipe = Recipe::fullscreen("overlay", shader, device.format(device.output()));
+        let pipeline = pipeline(device.wgpu(), recipe);
         Self { pipeline }
     }
 }
