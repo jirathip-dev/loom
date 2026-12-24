@@ -1,3 +1,5 @@
+#[cfg(any(kani, test))]
+mod length;
 mod neighbors;
 #[cfg(kani)]
 mod proofs;

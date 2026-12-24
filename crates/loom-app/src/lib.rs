@@ -2,6 +2,8 @@
 
 mod actions;
 mod camera;
+#[cfg(any(kani, test))]
+mod curves;
 #[cfg(kani)]
 mod invariant_proofs;
 mod pacer;

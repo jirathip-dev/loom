@@ -1,0 +1,10 @@
+about = "every Kani proof of loom-app (camera zoom, tilt and pan bounds, easing, framing and distance over the curve contracts, input, the pacer)"
+fix = "fix the violated invariant or proof harness reported by Kani; rerun with -Z concrete-playback --concrete-playback=print for counterexamples"
+budget_secs = 600
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/loom-app/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-app -j 4 --output-format terse"
+
+[law]
+holds = ["crates/loom-app/src/camera.rs"]

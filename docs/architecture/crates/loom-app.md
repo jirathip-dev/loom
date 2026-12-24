@@ -78,7 +78,10 @@ impl Pacer {
   - The rig names no terrain: the caller hands in the map's bounds and the ground's height at the focus
     (`Terrain::size`, `Terrain::height`). `drive` steers it from the caller's own actions, so keys, the mouse
     and a pad steer it alike; Kani proves both the automatic 35–70 degree and manual 0–89.9 degree tilt laws
-    and both unsigned and signed pan bounds (`law-camera-bounds`, `law-camera-pan`).
+    and both unsigned and signed pan bounds (`law-camera-bounds`, `law-camera-pan`). It also proves that
+    `transition` never turns more than half a circle, that `distance` stays from 6 to 360 m and that a framed sphere
+    leaves a zoom from 0 to 1, over contracts for the platform's `sin`, `cos`, `atan`, `atan2`, `ln` and `powf`
+    (`src/curves.rs`); a test holds the real functions to them.
 
 ## The loop
 

@@ -1,0 +1,9 @@
+about = "stock is never made, lost or promised twice, a claim is committed at most once, and a haul order goes to the highest priority, oldest first, and never leaves an ended state"
+fix = "fix the step in crates/loom-core/src/economy.rs or transport.rs that breaks the count or the order of states"
+budget_secs = 300
+setup = ["rust"]
+paths = ["crates/loom-core/src/economy.rs", "crates/loom-core/src/transport.rs", "crates/loom-core/src/small_map.rs", "crates/loom-core/src/invariant_proofs.rs", "crates/loom-core/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-core -j 4 --output-format terse --exact --harness invariant_proofs::inventory_add_accepts_only_what_fits --harness invariant_proofs::inventory_take_gives_at_most_the_stock --harness invariant_proofs::ledger_grants_never_promise_more_than_there_is --harness invariant_proofs::ledger_commits_a_reservation_exactly_once --harness invariant_proofs::dispatch_claims_the_highest_priority_oldest_first --harness invariant_proofs::dispatch_terminal_states_are_irreversible --harness invariant_proofs::dispatch_release_opens_only_that_carriers_orders"
+
+[law]
+holds = ["crates/loom-core/src/invariant_proofs.rs"]

@@ -1,0 +1,10 @@
+about = "every Kani proof of loom-procgen (SDF ops, lattice containment, Surface Nets index bounds, noise, recipes, sky)"
+fix = "fix the violated invariant or proof harness reported by Kani; rerun with -Z concrete-playback --concrete-playback=print for counterexamples"
+budget_secs = 900
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/loom-procgen/**", "crates/loom-core/**", "Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-procgen -j 4 --output-format terse"
+
+[law]
+holds = ["crates/loom-procgen/src/sdf/kani_proofs.rs"]

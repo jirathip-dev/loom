@@ -1,0 +1,9 @@
+about = "a click counts only on release over the widget that was pressed, at most once a press, and a pointer off the HUD never clicks"
+fix = "fix the pointer states in crates/loom-ui/src/hit.rs"
+budget_secs = 600
+setup = ["rust"]
+paths = ["crates/loom-ui/src/hit.rs", "crates/loom-ui/src/invariant_proofs.rs", "crates/loom-ui/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-ui -j 4 --output-format terse --exact --harness invariant_proofs::pointer_clicks_only_on_release_over_the_held_widget --harness invariant_proofs::pointer_clicks_at_most_once_per_press --harness invariant_proofs::pointer_update_without_a_position_misses_the_hud --harness invariant_proofs::pointer_hot_and_over_hud_follow_the_hit"
+
+[law]
+holds = ["crates/loom-ui/src/invariant_proofs.rs"]

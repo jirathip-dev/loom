@@ -46,3 +46,4 @@ let_underscore_must_use = "deny"
 [dev-dependencies]
 loom-core = { path = "../loom-core", version = "0.0.0" }
 loom-procgen = { path = "../loom-procgen", version = "0.0.0" }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }

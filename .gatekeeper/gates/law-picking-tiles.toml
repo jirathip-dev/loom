@@ -1,0 +1,9 @@
+about = "a pick is the nearest thing within reach, the lower id on a tie, and never a thing that is not pickable; the tiles asked for never leave the grid"
+fix = "fix the choice in crates/loom-render/src/pick.rs or the cell range in crates/loom-render/src/stream.rs"
+budget_secs = 600
+setup = ["rust"]
+paths = ["crates/loom-render/src/pick.rs", "crates/loom-render/src/stream.rs", "crates/loom-render/src/invariant_proofs.rs", "crates/loom-render/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-render -j 4 --output-format terse --exact --harness invariant_proofs::pick_takes_the_nearest_within_reach_and_the_lower_id_on_a_tie --harness invariant_proofs::pick_passes_through_a_thing_that_is_not_pickable --harness invariant_proofs::streamer_cells_stay_on_the_grid"
+
+[law]
+holds = ["crates/loom-render/src/invariant_proofs.rs"]

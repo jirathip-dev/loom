@@ -5,6 +5,7 @@ use loom_core::{
     DispatchQueue, HaulOrder, HaulOrderId, HaulState, LinkKind, NodeId, ReservationId, ResourceId,
     Route, SiteId, TransportNetwork,
 };
+use proptest::prelude::*;
 
 use crate::cases::Cases;
 
@@ -79,30 +80,33 @@ fn first_way(
     nodes
 }
 
-#[test]
-fn a_route_is_a_cheapest_one_and_ties_go_to_the_nearest_then_lowest_node() {
+fn routes_are_cheapest(seed: u64) -> usize {
+    let mut cases = Cases::new(seed);
+    let map = map(&mut cases);
+    let allowed = cases.pick(&[&KINDS[..], &KINDS[..1], &KINDS[1..], &[]]);
     let mut found = 0;
-    for seed in 0..400 {
-        let mut cases = Cases::new(seed);
-        let map = map(&mut cases);
-        let allowed = cases.pick(&[&KINDS[..], &KINDS[..1], &KINDS[1..], &[]]);
-        for &start in &map.ids {
-            let best = cheapest(&map, start, allowed);
-            for &goal in &map.ids {
-                let route = map.net.route(start, goal, |k| allowed.contains(&k));
-                let Some(route) = route else {
-                    assert!(!best.contains_key(&goal), "seed {seed}: a way was missed");
-                    continue;
-                };
-                assert_eq!(Some(&route.total_cost), best.get(&goal), "seed {seed}");
-                assert_eq!(route.nodes, first_way(&map, &best, goal, allowed));
-                let place = |node| Vec2::new(f32::from(map.at[node]), 2.0);
-                let places: Vec<Vec2> = route.nodes.iter().map(place).collect();
-                assert_eq!(map.net.waypoints(&route), places);
-                found += usize::from(route.nodes.len() > 2);
-            }
+    for &start in &map.ids {
+        let best = cheapest(&map, start, allowed);
+        for &goal in &map.ids {
+            let route = map.net.route(start, goal, |k| allowed.contains(&k));
+            let Some(route) = route else {
+                assert!(!best.contains_key(&goal), "seed {seed}: a way was missed");
+                continue;
+            };
+            assert_eq!(Some(&route.total_cost), best.get(&goal), "seed {seed}");
+            assert_eq!(route.nodes, first_way(&map, &best, goal, allowed));
+            let place = |node| Vec2::new(f32::from(map.at[node]), 2.0);
+            let places: Vec<Vec2> = route.nodes.iter().map(place).collect();
+            assert_eq!(map.net.waypoints(&route), places);
+            found += usize::from(route.nodes.len() > 2);
         }
     }
+    found
+}
+
+#[test]
+fn a_route_is_a_cheapest_one_and_ties_go_to_the_nearest_then_lowest_node() {
+    let found: usize = (0..400).map(routes_are_cheapest).sum();
     assert!(found > 1000, "{found} routes of three nodes or more");
 }
 
@@ -306,13 +310,18 @@ impl Orders {
     }
 }
 
-#[test]
-fn a_dispatch_queue_agrees_with_its_model_after_every_call() {
-    for seed in 0..96 {
+proptest! {
+    #[test]
+    fn prop_a_dispatch_queue_agrees_with_its_model_after_every_call(seed: u64, calls in 0..96) {
         let mut cases = Cases::new(seed);
         let mut orders = Orders::default();
-        for _ in 0..96 {
+        for _ in 0..calls {
             orders.step(&mut cases);
         }
+    }
+
+    #[test]
+    fn prop_a_route_is_a_cheapest_one_and_ties_go_to_the_nearest_then_lowest_node(seed: u64) {
+        routes_are_cheapest(seed);
     }
 }

@@ -1462,6 +1462,7 @@ version = "0.0.0"
 dependencies = [
  "cpal",
  "loom-core",
+ "proptest",
 ]
 
 [[package]]
@@ -1495,6 +1496,7 @@ dependencies = [
  "glam",
  "loom-core",
  "loom-procgen",
+ "proptest",
  "wgpu",
 ]
 

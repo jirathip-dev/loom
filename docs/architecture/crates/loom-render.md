@@ -442,6 +442,10 @@ a `Pickable`, its mesh's bounds box placed by `place`. A thing with `pickable` f
 thing costs one box test. The ground is sampled every 25 cm along the ray, up to the reach or the nearest box,
 then refined 20 times, so a few hundred things stay well under a millisecond a pick.
 
+Kani proves that a ray has a start and a direction with no side over one, for near and far points up to 1e17 metres
+off, over a contract for glam's `try_normalize` that a test holds the real one to (`src/pick/direction.rs`). A property
+test moves an eye about and checks that a `Streamer` draws exactly the tiles in reach and gives back all it made.
+
 ## Streaming
 
 ```rust

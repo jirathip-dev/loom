@@ -4,6 +4,8 @@ use glam::{Mat4, Vec2, Vec3};
 const STEP: f32 = 0.25;
 const REFINE: u32 = 20;
 
+#[cfg(any(kani, test))]
+mod direction;
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +24,10 @@ impl Ray {
         let back = (eye.proj * eye.view).inverse();
         let near = back.project_point3(ndc.extend(0.0));
         let far = back.project_point3(ndc.extend(1.0));
+        Self::between(near, far)
+    }
+
+    fn between(near: Vec3, far: Vec3) -> Option<Self> {
         let along = (far - near).try_normalize()?;
         near.is_finite().then_some(Self { from: near, along })
     }

@@ -1,0 +1,9 @@
+about = "every cell of a navigation grid has its own slot and none outside it has one, setting a cost changes that cell alone, and the path estimate never exceeds a step it leaves out"
+fix = "fix the grid index or the octile estimate in crates/loom-core/src/nav.rs"
+budget_secs = 600
+setup = ["rust"]
+paths = ["crates/loom-core/src/nav.rs", "crates/loom-core/src/invariant_proofs.rs", "crates/loom-core/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-core -j 4 --output-format terse --exact --harness invariant_proofs::nav_index_is_a_bijection_onto_the_grid --harness invariant_proofs::nav_set_cost_writes_only_its_cell --harness invariant_proofs::octile_is_symmetric_and_zero_only_at_the_goal --harness invariant_proofs::octile_never_overestimates_a_step"
+
+[law]
+holds = ["crates/loom-core/src/invariant_proofs.rs"]

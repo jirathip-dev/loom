@@ -1,0 +1,9 @@
+about = "every sample the device plays is a number from -1 to 1, and the device takes only frames the mixer has written and counts the ones it missed"
+fix = "fix the limiter in crates/loom-audio/src/level.rs or the queue in crates/loom-audio/src/output/queue.rs"
+budget_secs = 300
+setup = ["rust"]
+paths = ["crates/loom-audio/src/level.rs", "crates/loom-audio/src/level/proofs.rs", "crates/loom-audio/src/output/queue.rs", "crates/loom-audio/src/output/queue/proofs.rs", "crates/loom-audio/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-audio -j 4 --output-format terse --exact --harness level::proofs::a_limited_sample_is_a_number_from_minus_one_to_one --harness output::queue::proofs::what_the_device_plays_is_always_in_range --harness output::queue::proofs::the_device_reads_only_what_was_written_and_counts_the_rest"
+
+[law]
+holds = ["crates/loom-audio/src/level/proofs.rs", "crates/loom-audio/src/output/queue/proofs.rs"]

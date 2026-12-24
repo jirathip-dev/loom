@@ -97,6 +97,12 @@ CPU measurement. It times a single step including grid construction on a 100-col
 units apart with no obstacles. The timing excludes rendering and all other simulation work.
 The nightly `bench` gate runs it in release with no limit; its job prints the times, green or red.
 
+Kani proves the steering rules over a contract for `Vec2::length` (`src/steer/length.rs`): a push has no side over
+one, two things push only when they touch, a capped velocity is never faster nor turned round, and no sum of pushes
+wants more than `max_speed`. A test holds glam's own `length` to that contract, since Kani cannot read the `sqrt`
+instruction behind it. The proofs take lengths that fit an `f32` (the sum of pushes in quarter steps up to 32) and
+check the x side, whose code y shares. The grid against a full scan is a property test.
+
 ## Transport: `transport`
 
 `TransportNetwork` is nodes at points and directed links of a `LinkKind` with a speed factor.
@@ -136,11 +142,13 @@ whole grid, `Explored` to the cells in sight of each viewer, `Arc::first_hit` to
 in reach. The cases come from the tests' own generator, `cases.rs`, so a broken `Stream`
 cannot hide itself.
 
-`props.rs` beside them holds the properties `proptest` generates cases for and shrinks: `step_crowd` to finite, capped
-results under any `SteerParams`, a log of any text, a stream saved between any draws, and `canonical` to different bytes
-for different values. `rust/proptest` runs every test with `prop` in its name on a fixed seed when loom-core changes, and
-`rust/proptest-nightly` runs more cases. A failure is saved in `crates/loom-core/tests/proptest-regressions/`: commit it
-with the fix, and every run replays it.
+Tests named `prop_`, and all of `props.rs`, hold a law over cases `proptest` makes up, and print the shortest one that
+breaks it: grid and layered routes against relaxation over every step, `DispatchQueue` and `TransportNetwork::route`
+against the models above, `Streams` against each stream drawn alone, a binned crowd against a full scan, `step_crowd`
+to finite, capped results under any `SteerParams`, a log of any text, a stream saved between any draws, and `canonical`
+to different bytes for different values. `rust/proptest` runs every test with `prop` in its name on a fixed seed when
+loom-core changes, and `rust/proptest-nightly` runs 10,000 cases. A failure is saved in
+`crates/loom-core/tests/proptest-regressions/`: commit it with the fix, and every run replays it.
 
 The files under `[rust.mutants]` in `.gatekeeper/config.toml` have no surviving mutant, and
 `.gatekeeper/baseline/rust-mutants.txt` is empty to keep it so: `rust/mutants` fails on the first one. No pull request
@@ -148,4 +156,5 @@ runs it. The `mutants` job of `.github/workflows/nightly.yml` does, when that wo
 or, on any day, with its `mutants` input on. The workflow has no schedule of its own, so until drover dispatches it every
 Sunday the gate is manual; by hand it is `./.gatekeeper/run check --nightly --gate rust/mutants`.
 Code whose mutant no test can tell apart is redundant, so it is simplified and not listed. Every source file of the crate
-is under it but `lib.rs`, which has no code to mutate, and the files only Kani compiles (`small_map.rs` and the proofs).
+is under it but `lib.rs`, which has no code to mutate, and the files no build ships (`small_map.rs`, `steer/length.rs` and the
+proofs).

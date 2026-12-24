@@ -1,4 +1,6 @@
 use glam::Vec2;
+use proptest::collection::vec;
+use proptest::prelude::*;
 
 use super::{Obstacle, SteerAgent, SteerParams, advance, neighbors, step_crowd};
 
@@ -211,5 +213,32 @@ fn the_last_cells_of_the_index_range_fall_back_to_a_full_scan() {
         assert!(scans_everyone(&crowd, reach));
         crowd[0].pos.x = sign * x * 0.99;
         assert!(!scans_everyone(&crowd, reach));
+    }
+}
+
+fn stands() -> impl Strategy<Value = SteerAgent> {
+    let spot = || prop_oneof![-20.0..20.0_f32, (-8..8_i8).prop_map(f32::from)];
+    let point = move || (spot(), spot()).prop_map(Vec2::from);
+    let own = (0..40_u64, 0.0..0.8_f32, 0.0..3.0_f32);
+    (own, point(), point(), point()).prop_map(|((id, radius, max_speed), pos, vel, goal)| {
+        SteerAgent {
+            id,
+            pos,
+            vel,
+            goal,
+            radius,
+            max_speed,
+        }
+    })
+}
+
+proptest! {
+    #[test]
+    fn prop_any_binned_crowd_steps_exactly_like_a_full_scan(
+        mut crowd in vec(stands(), 128..180),
+        margin in -0.5..3.0_f32,
+    ) {
+        compare(&mut crowd, margin);
+        compare(&mut crowd, margin);
     }
 }

@@ -3,6 +3,7 @@ mod figures;
 mod modules;
 mod perf;
 mod post;
+mod props;
 mod render;
 mod sdf;
 mod shaders;

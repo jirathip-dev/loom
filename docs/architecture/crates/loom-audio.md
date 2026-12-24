@@ -78,3 +78,9 @@ ends share only atomics, so neither waits for the other, and the callback alloca
 - **Closing.** Dropping the `Output` stops the device at once. Fade the master bus out first to end without a click.
 
 `cargo run -p loom-audio --example tone` plays a quiet half-second tone and prints the status.
+
+## Laws under test
+
+`tests/props/` plays histories of calls that `proptest` makes up, broken numbers among them. Every sample is from -1 to
+1, the voices in use stay within the limit, an ended voice never plays again, and the same calls give the same samples
+however many `fill` calls they are pulled in.

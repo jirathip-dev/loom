@@ -104,43 +104,6 @@ fn one_layer_without_links_routes_and_reaches_exactly_like_its_grid() {
 }
 
 #[test]
-fn random_storeys_and_links_give_cheapest_routes_inside_any_budget() {
-    let mut streams = Streams::new(Seed(177));
-    let stream = streams.of(StreamName("storeys"));
-    let mut climbed = 0;
-    for _ in 0..60 {
-        let mut nav = LayeredNav::default();
-        for height in [0.0, 3.0] {
-            nav.add_layer(rough(stream, 6), height).unwrap();
-        }
-        let mut anywhere = || {
-            let layer = if stream.chance(0.5) { GROUND } else { UPPER };
-            at(layer, draw(stream, 6), draw(stream, 6))
-        };
-        let start = anywhere();
-        for i in 0..8 {
-            nav.add_link(link(anywhere(), anywhere(), i * 9, i % 2 == 0))
-                .unwrap();
-        }
-        let all = nav.reachable(start, u32::MAX);
-        let near = nav.reachable(start, 40);
-        assert_eq!(near, nav.reachable(start, 40));
-        for layer in [GROUND, UPPER] {
-            for i in 0..36 {
-                let goal = at(layer, i % 6, i / 6);
-                let cost = all.cost(goal);
-                assert_eq!(near.cost(goal), cost.filter(|&c| c <= 40));
-                for path in [nav.find_path(start, goal), all.path_to(goal)] {
-                    assert_eq!(path.as_ref().map(|p| price(&nav, p)), cost);
-                    climbed += u32::from(path.is_some() && layer != start.layer);
-                }
-            }
-        }
-    }
-    assert!(climbed > 200, "too few routes changed layer");
-}
-
-#[test]
 fn a_link_is_one_way_unless_told_and_carries_nobody_while_closed() {
     let mut nav = storeys(4);
     let (foot, head) = (at(GROUND, 3, 0), at(UPPER, 3, 0));

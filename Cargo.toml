@@ -28,6 +28,9 @@ print_stderr = "deny"
 allow_attributes_without_reason = "deny"
 let_underscore_must_use = "deny"
 
+[workspace.metadata.kani]
+unstable = { stubbing = true }
+
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"
