@@ -28,8 +28,18 @@ pub struct Relief {
     pub octaves: u32,
 }
 
+impl Default for Relief {
+    fn default() -> Self {
+        Self {
+            height: 0.0,
+            span: 1.0,
+            octaves: 1,
+        }
+    }
+}
+
 /// The one river, edge to edge: its width, its depth and how far it bends either side.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct River {
     pub width: f32,
     pub depth: f32,
@@ -37,7 +47,7 @@ pub struct River {
 }
 
 /// The rim that rises at every edge: its width and how high it rises.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hem {
     pub width: f32,
     pub rise: f32,
@@ -92,27 +102,22 @@ impl Map {
             return Err(RecipeError::Bad("size"));
         };
         let half = f32::from(x.min(z)) / 2.0;
+        let (relief, river, hem) = (self.relief, self.river, self.hem);
         let rules = [
             (x > 0 && z > 0, "size"),
-            (finite_at_least(self.relief.height, 0.0), "relief.height"),
+            (at_least(relief.height, 0.0), "relief.height"),
+            (at_least(relief.span, f32::MIN_POSITIVE), "relief.span"),
+            ((1..=12).contains(&relief.octaves), "relief.octaves"),
+            (at_least(river.width, 0.0), "river.width"),
+            (at_least(river.depth, 0.0), "river.depth"),
             (
-                finite_at_least(self.relief.span, f32::MIN_POSITIVE),
-                "relief.span",
-            ),
-            ((1..=12).contains(&self.relief.octaves), "relief.octaves"),
-            (finite_at_least(self.river.width, 0.0), "river.width"),
-            (finite_at_least(self.river.depth, 0.0), "river.depth"),
-            (
-                self.river.bend.is_finite() && self.river.bend.abs() + self.river.width < half,
+                river.bend.is_finite() && river.bend.abs() + river.width < half,
                 "river.bend",
             ),
+            (at_least(hem.width, 0.0) && hem.width < half, "hem.width"),
+            (at_least(hem.rise, 0.0), "hem.rise"),
             (
-                finite_at_least(self.hem.width, 0.0) && self.hem.width < half,
-                "hem.width",
-            ),
-            (finite_at_least(self.hem.rise, 0.0), "hem.rise"),
-            (
-                finite_at_least(self.moisture_span, f32::MIN_POSITIVE),
+                at_least(self.moisture_span, f32::MIN_POSITIVE),
                 "moisture_span",
             ),
         ];
@@ -129,6 +134,6 @@ impl Map {
     }
 }
 
-fn finite_at_least(value: f32, least: f32) -> bool {
+fn at_least(value: f32, least: f32) -> bool {
     value.is_finite() && value >= least
 }

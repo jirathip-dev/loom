@@ -24,16 +24,9 @@ impl Pacer {
             .unwrap_or_default()
             .saturating_mul(speed);
         self.owed = self.owed.saturating_add(gained);
-        let mut ticks = 0;
-        while ticks < MOST_A_FRAME && self.owed >= self.tick {
-            self.owed -= self.tick;
-            ticks += 1;
-        }
-        if self.owed >= self.tick {
-            let left = self.owed.as_nanos() % self.tick.as_nanos();
-            self.owed = Duration::from_nanos(u64::try_from(left).unwrap_or(0));
-        }
-        ticks
+        let (owed, tick) = (self.owed.as_nanos(), self.tick.as_nanos());
+        self.owed = Duration::from_nanos(u64::try_from(owed % tick).unwrap_or(0));
+        u32::try_from(owed / tick).map_or(MOST_A_FRAME, |ticks| ticks.min(MOST_A_FRAME))
     }
 
     /// How far the clock is into the next tick, 0 to 1.

@@ -2,7 +2,7 @@ about = "SDF smooth-min satisfies exact bounds, commutativity, fallback, and mon
 fix = "fix sdf_smooth_min so it stays finite, symmetric, monotonic, and within [min(a,b)-k/4, min(a,b)]"
 budget_secs = 120
 setup = ["rust"]
-paths = ["crates/loom-procgen/src/sdf/ops.rs", "crates/loom-procgen/src/sdf/kani_proofs.rs", "crates/loom-procgen/Cargo.toml", "Cargo.lock"]
+paths = ["crates/loom-procgen/src/sdf.rs", "crates/loom-procgen/src/sdf/kani_proofs.rs", "crates/loom-procgen/Cargo.toml", "Cargo.lock"]
 run = "{tool:kani} kani -p loom-procgen --exact --harness sdf::kani_proofs::sdf_smooth_min_bounds_and_fallback"
 
 [law]

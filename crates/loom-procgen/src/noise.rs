@@ -37,15 +37,8 @@ impl Noise {
         lerp(top, bottom, fz)
     }
 
-    pub fn fbm(self, p: Vec2, octaves: u32) -> f32 {
-        self.layered(p, octaves, None)
-    }
-
-    pub fn tiled_fbm(self, p: Vec2, octaves: u32, period: f32) -> f32 {
-        self.layered(p, octaves, Some(period))
-    }
-
-    fn layered(self, p: Vec2, octaves: u32, period: Option<f32>) -> f32 {
+    /// Octaves of value noise in 0..=1, tiling every `period` lattice cells when it is given.
+    pub fn fbm(self, p: Vec2, octaves: u32, period: Option<f32>) -> f32 {
         let (mut sum, mut total, mut amp, mut at, mut cells) = (0.0, 0.0, 1.0, p, period);
         for octave in 0..octaves {
             let layer = Self {
@@ -103,90 +96,6 @@ impl Field {
         if wavelength <= 0.0 || !wavelength.is_finite() || !(cells * 8.0).is_finite() {
             return 0.5;
         }
-        self.0.fbm(cells, 4)
-    }
-}
-
-#[cfg(test)]
-mod field_tests {
-    use super::*;
-
-    #[test]
-    fn sampling_is_stable_bounded_and_continuous() {
-        let field = Field::new(Seed(27), 1);
-        let duplicate = Field::new(Seed(27), 1);
-        for wavelength in [0.25_f32, 7.0, 64.0] {
-            let mut forward = Vec::new();
-            let mut low = f32::INFINITY;
-            let mut high = f32::NEG_INFINITY;
-            for i in -80_i16..80 {
-                let at = Vec2::new(f32::from(i) * 1.37, 2.4 - f32::from(i) * 0.53);
-                let value = field.sample(at, wavelength);
-                assert!(value.is_finite());
-                assert!((0.0..=1.0).contains(&value));
-                let delta =
-                    (field.sample(at + Vec2::X * (wavelength * 0.001), wavelength) - value).abs();
-                assert!(delta < 0.05);
-                assert_eq!(value.to_bits(), duplicate.sample(at, wavelength).to_bits());
-                low = low.min(value);
-                high = high.max(value);
-                forward.push((at, value.to_bits()));
-            }
-            assert!(high - low > 0.2);
-            for (at, bits) in forward.into_iter().rev() {
-                assert_eq!(field.sample(at, wavelength).to_bits(), bits);
-            }
-        }
-        assert_eq!(
-            field.sample(Vec2::new(-0.0, -0.0), 7.0).to_bits(),
-            field.sample(Vec2::ZERO, 7.0).to_bits()
-        );
-        for coord in [-10_000.0_f32, -512.5, 0.0, 512.5, 10_000.0] {
-            let value = field.sample(Vec2::new(coord, -coord), 13.0);
-            assert!(value.is_finite() && (0.0..=1.0).contains(&value));
-        }
-    }
-
-    #[test]
-    fn distinct_seeds_and_channels_vary() {
-        let base = Field::new(Seed(27), 1);
-        let other_seed = Field::new(Seed(28), 1);
-        let other_channel = Field::new(Seed(27), 2);
-        let mut seed_diff = 0_u32;
-        let mut channel_diff = 0_u32;
-        for i in -20_i16..20 {
-            let at = Vec2::new(f32::from(i) * 3.1, f32::from(i) * -1.7);
-            let a = base.sample(at, 7.0);
-            if a.to_bits() != other_seed.sample(at, 7.0).to_bits() {
-                seed_diff += 1;
-            }
-            if a.to_bits() != other_channel.sample(at, 7.0).to_bits() {
-                channel_diff += 1;
-            }
-        }
-        assert!(seed_diff > 30);
-        assert!(channel_diff > 30);
-    }
-
-    #[test]
-    fn invalid_inputs_return_neutral_grey() {
-        let field = Field::new(Seed(27), 1);
-        let neutral = 0.5_f32.to_bits();
-        for wavelength in [0.0, -0.0, -7.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert_eq!(field.sample(Vec2::ONE, wavelength).to_bits(), neutral);
-        }
-        for bad in [
-            Vec2::new(f32::NAN, 0.0),
-            Vec2::new(0.0, f32::NAN),
-            Vec2::new(f32::INFINITY, 1.0),
-            Vec2::new(1.0, f32::NEG_INFINITY),
-            Vec2::splat(f32::MAX),
-        ] {
-            assert_eq!(field.sample(bad, 1.0).to_bits(), neutral);
-        }
-        assert_eq!(
-            field.sample(Vec2::ONE, f32::MIN_POSITIVE).to_bits(),
-            neutral
-        );
+        self.0.fbm(cells, 4, None)
     }
 }

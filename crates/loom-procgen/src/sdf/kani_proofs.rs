@@ -1,11 +1,10 @@
 use glam::Vec3;
 
 use crate::mesh::{MeshData, byte};
-use crate::sdf::nets::Grid;
-use crate::sdf::ops::{
-    sdf_box, sdf_capsule, sdf_intersect, sdf_smooth_min, sdf_sphere, sdf_subtract, sdf_union,
+use crate::sdf::{
+    Bake, BakeError, DARKEST, Lattice, MOST_SAMPLES, Samples, Sdf, crevice, sdf_box, sdf_capsule,
+    sdf_intersect, sdf_smooth_min, sdf_sphere, sdf_subtract, sdf_union,
 };
-use crate::sdf::{Bake, BakeError, DARKEST, Lattice, MOST_SAMPLES, Samples, Sdf, crevice};
 
 fn any_bounded(limit: f32) -> f32 {
     let v: f32 = kani::any();
@@ -13,17 +12,25 @@ fn any_bounded(limit: f32) -> f32 {
     v
 }
 
-fn any_quantized(step: f32) -> f32 {
+pub(crate) fn any_quantized(step: f32) -> f32 {
     let q: i8 = kani::any();
     f32::from(q) * step
 }
 
-fn any_quantized_vec3(step: f32) -> Vec3 {
-    Vec3::new(
-        any_quantized(step),
-        any_quantized(step),
-        any_quantized(step),
-    )
+fn any_small(low: i8, high: i8, step: f32) -> f32 {
+    let q: i8 = kani::any();
+    kani::assume((low..=high).contains(&q));
+    f32::from(q) * step
+}
+
+fn any_vec3(each: impl Fn() -> f32) -> Vec3 {
+    Vec3::new(each(), each(), each())
+}
+
+fn samples(cell: f32, size: [u16; 3], d: Vec<f32>) -> Samples {
+    let origin = Vec3::ZERO;
+    let lattice = Lattice { origin, cell, size };
+    Samples { lattice, d }
 }
 
 #[kani::proof]
@@ -94,19 +101,9 @@ fn sdf_smooth_min_is_monotone() {
     assert!(s1 <= s2 + 1e-5);
 }
 
-fn any_small(low: i8, high: i8, step: f32) -> f32 {
-    let q: i8 = kani::any();
-    kani::assume((low..=high).contains(&q));
-    f32::from(q) * step
-}
-
 #[kani::proof]
 fn sdf_primitives_bounds_and_nan_freedom() {
-    let p = Vec3::new(
-        any_small(-8, 8, 0.25),
-        any_small(-8, 8, 0.25),
-        any_small(-8, 8, 0.25),
-    );
+    let p = any_vec3(|| any_small(-8, 8, 0.25));
     let r = any_small(0, 16, 0.25);
 
     let ds = sdf_sphere(p, Vec3::ZERO, r);
@@ -122,11 +119,7 @@ fn sdf_primitives_bounds_and_nan_freedom() {
     assert!(dc_seg.is_finite());
     assert!(dc_seg >= -r);
 
-    let h = Vec3::new(
-        any_small(0, 8, 0.25),
-        any_small(0, 8, 0.25),
-        any_small(0, 8, 0.25),
-    );
+    let h = any_vec3(|| any_small(0, 8, 0.25));
     let db = sdf_box(p, Vec3::ZERO, h);
     assert!(db.is_finite());
     assert_eq!(sdf_box(Vec3::ZERO, Vec3::ZERO, h), -h.min_element());
@@ -152,16 +145,10 @@ fn bake_lattice_containment_and_budget() {
     let total = lattice.count();
     assert!(total > 0);
     assert!(total <= MOST_SAMPLES);
-    assert!(lattice.size[0] >= 5 && lattice.size[1] >= 5 && lattice.size[2] >= 5);
-    assert!(lattice.origin.x <= low.x);
-    assert!(lattice.origin.y <= low.y);
-    assert!(lattice.origin.z <= low.z);
-    let top_x = lattice.origin.x + f32::from(lattice.size[0] - 1) * lattice.cell;
-    let top_y = lattice.origin.y + f32::from(lattice.size[1] - 1) * lattice.cell;
-    let top_z = lattice.origin.z + f32::from(lattice.size[2] - 1) * lattice.cell;
-    assert!(top_x >= high.x - 1e-4);
-    assert!(top_y >= high.y - 1e-4);
-    assert!(top_z >= high.z - 1e-4);
+    assert!(lattice.size.iter().all(|n| *n >= 5));
+    assert!(lattice.origin.cmple(low).all());
+    let top = lattice.at(lattice.size.map(|n| n - 1));
+    assert!(top.cmpge(high - 1e-4).all());
 
     let valid = Bake {
         low: Vec3::ZERO,
@@ -169,37 +156,20 @@ fn bake_lattice_containment_and_budget() {
         cell: 0.5,
         crevice: 0.25,
     };
-    let bad_cell: f32 = kani::any();
-    kani::assume(!bad_cell.is_finite() || bad_cell <= 0.0);
-    assert!(matches!(
-        Bake {
-            cell: bad_cell,
-            ..valid
-        }
-        .lattice(),
-        Err(BakeError::Bad("cell"))
-    ));
+    let cell: f32 = kani::any();
+    kani::assume(!cell.is_finite() || cell <= 0.0);
+    assert_refused(Bake { cell, ..valid }, "cell");
 
-    let bad_crevice: f32 = kani::any();
-    kani::assume(!bad_crevice.is_finite() || bad_crevice < 0.0);
-    assert!(matches!(
-        Bake {
-            crevice: bad_crevice,
-            ..valid
-        }
-        .lattice(),
-        Err(BakeError::Bad("crevice"))
-    ));
+    let crevice: f32 = kani::any();
+    kani::assume(!crevice.is_finite() || crevice < 0.0);
+    assert_refused(Bake { crevice, ..valid }, "crevice");
 
-    let reversed = Bake {
-        low: Vec3::ONE,
-        high: Vec3::ZERO,
-        ..valid
-    };
-    assert!(matches!(
-        reversed.lattice(),
-        Err(BakeError::Bad("low, high"))
-    ));
+    let (low, high) = (Vec3::ONE, Vec3::ZERO);
+    assert_refused(Bake { low, high, ..valid }, "low, high");
+}
+
+fn assert_refused(bake: Bake, field: &'static str) {
+    assert!(matches!(bake.lattice(), Err(BakeError::Bad(bad)) if bad == field));
 }
 
 #[kani::proof]
@@ -223,8 +193,8 @@ fn byte_clamping_and_monotonicity() {
 #[kani::proof]
 #[kani::unwind(8)]
 fn crevice_clamping_and_nan_freedom() {
-    let p = any_quantized_vec3(0.25);
-    let n = any_quantized_vec3(0.125);
+    let p = any_vec3(|| any_quantized(0.25));
+    let n = any_vec3(|| any_quantized(0.125));
     let d0 = any_quantized(0.25);
 
     let shade = crevice(&|_| d0, p, n, 0.5);
@@ -239,35 +209,31 @@ fn crevice_clamping_and_nan_freedom() {
 
 #[kani::proof]
 fn grid_slot_in_bounds_and_bijective() {
-    let nx: u16 = kani::any();
-    let ny: u16 = kani::any();
-    let nz: u16 = kani::any();
-    kani::assume((1..=16).contains(&nx) && (1..=16).contains(&ny) && (1..=16).contains(&nz));
-    let total = usize::from(nx) * usize::from(ny) * usize::from(nz);
-    let grid = Grid::from_samples(Vec3::ZERO, 1.0, [nx, ny, nz], Vec::new());
-
-    let i1: u16 = kani::any();
-    let j1: u16 = kani::any();
-    let k1: u16 = kani::any();
-    kani::assume(i1 < nx && j1 < ny && k1 < nz);
-    let s1 = grid.slot(i1, j1, k1);
-    assert!(s1 < total);
-
-    let i2: u16 = kani::any();
-    let j2: u16 = kani::any();
-    let k2: u16 = kani::any();
-    kani::assume(i2 < nx && j2 < ny && k2 < nz);
-    let s2 = grid.slot(i2, j2, k2);
-    assert!(s2 < total);
-    if (i1, j1, k1) != (i2, j2, k2) {
-        assert_ne!(s1, s2);
+    let size: [u16; 3] = [kani::any(), kani::any(), kani::any()];
+    kani::assume(size.iter().all(|n| (1..=16).contains(n)));
+    let lattice = samples(1.0, size, Vec::new()).lattice;
+    let any_slot = || {
+        let point: [u16; 3] = [kani::any(), kani::any(), kani::any()];
+        kani::assume(point[0] < size[0] && point[1] < size[1] && point[2] < size[2]);
+        let slot = lattice.slot(point);
+        assert!(slot < lattice.count());
+        (point, slot)
+    };
+    let (first, second) = (any_slot(), any_slot());
+    if first.0 != second.0 {
+        assert_ne!(first.1, second.1);
     }
+}
+
+fn assert_in_cell(at: Vec3, cell: f32) {
+    assert!(at.is_finite());
+    assert!(at.cmpge(Vec3::splat(-1e-5)).all());
+    assert!(at.cmple(Vec3::splat(cell + 1e-5)).all());
 }
 
 #[kani::proof]
 #[kani::unwind(14)]
 fn surface_nets_crossing_contained_in_cell() {
-    let origin = Vec3::ZERO;
     let cell = 0.5;
     let c0_kind: u8 = kani::any();
     kani::assume(c0_kind < 4);
@@ -277,37 +243,17 @@ fn surface_nets_crossing_contained_in_cell() {
         2 => f32::NAN,
         _ => f32::INFINITY,
     };
-    let d = vec![
-        c0,
-        if kani::any::<bool>() { -1.0 } else { 1.0 },
-        if kani::any::<bool>() { -1.0 } else { 1.0 },
-        if kani::any::<bool>() { -1.0 } else { 1.0 },
-        if kani::any::<bool>() { -1.0 } else { 1.0 },
-        if kani::any::<bool>() { -1.0 } else { 1.0 },
-        if kani::any::<bool>() { -1.0 } else { 1.0 },
-        if kani::any::<bool>() { -1.0 } else { 1.0 },
-    ];
-    let grid = Grid::from_samples(origin, cell, [2, 2, 2], d);
-    if let Some(at) = grid.crossing(0, 0, 0) {
-        assert!(at.is_finite());
-        assert!(at.x >= origin.x - 1e-5 && at.x <= origin.x + cell + 1e-5);
-        assert!(at.y >= origin.y - 1e-5 && at.y <= origin.y + cell + 1e-5);
-        assert!(at.z >= origin.z - 1e-5 && at.z <= origin.z + cell + 1e-5);
+    let side = || if kani::any::<bool>() { -1.0 } else { 1.0 };
+    let d = vec![c0, side(), side(), side(), side(), side(), side(), side()];
+    if let Some(at) = samples(cell, [2; 3], d).crossing([0; 3]) {
+        assert_in_cell(at, cell);
     }
 
     let neg = any_small(-4, -1, 0.25);
     let pos = any_small(1, 4, 0.25);
-    let asym = Grid::from_samples(
-        origin,
-        cell,
-        [2, 2, 2],
-        vec![neg, pos, pos, pos, pos, pos, pos, pos],
-    );
-    let at = asym.crossing(0, 0, 0).unwrap_or_else(|| unreachable!());
-    assert!(at.is_finite());
-    assert!(at.x >= origin.x - 1e-5 && at.x <= origin.x + cell + 1e-5);
-    assert!(at.y >= origin.y - 1e-5 && at.y <= origin.y + cell + 1e-5);
-    assert!(at.z >= origin.z - 1e-5 && at.z <= origin.z + cell + 1e-5);
+    let asym = samples(cell, [2; 3], vec![neg, pos, pos, pos, pos, pos, pos, pos]);
+    let at = asym.crossing([0; 3]).unwrap_or_else(|| unreachable!());
+    assert_in_cell(at, cell);
 }
 
 #[kani::proof]
@@ -326,7 +272,7 @@ fn surface_nets_index_bounds_all_topologies() {
     };
     let cells = [pick_vertex(), pick_vertex(), pick_vertex(), pick_vertex()];
     let outward: bool = kani::any();
-    match Grid::quad_triangles(cells, outward) {
+    match Samples::quad_triangles(cells, outward) {
         Some([[a0, b0, c0], [a1, b1, c1]]) => {
             assert!(a0 < vert_count && b0 < vert_count && c0 < vert_count);
             assert!(a1 < vert_count && b1 < vert_count && c1 < vert_count);
@@ -337,7 +283,6 @@ fn surface_nets_index_bounds_all_topologies() {
         }
     }
 
-    let size = [3u16, 3u16, 3u16];
     let flip: bool = kani::any();
     let outside = if flip { -1.0_f32 } else { 1.0_f32 };
     let mut d = Vec::from([outside; 27]);
@@ -354,8 +299,7 @@ fn surface_nets_index_bounds_all_topologies() {
     slots[12] = 6;
     slots[13] = 7;
     let count: u32 = 8;
-    let grid = Grid::from_samples(Vec3::ZERO, 0.5, size, d);
-    let tris = grid.emit_quads(&slots);
+    let tris = samples(0.5, [3; 3], d).emit_quads(&slots);
     assert!(tris.len() <= 6);
     for idx in 0..6 {
         if let Some(&[a, b, c]) = tris.get(idx) {
@@ -378,23 +322,15 @@ fn mesh_data_push_keeps_buffers_aligned() {
 #[kani::proof]
 #[kani::unwind(10)]
 fn samples_trilinear_index_bounds_and_nan_freedom() {
-    let lattice = Lattice {
-        origin: Vec3::ZERO,
-        cell: 0.5,
-        size: [2, 2, 2],
-    };
     let table = [-1.0_f32, -0.5, 0.5, 1.0];
     let mut d = Vec::with_capacity(8);
     for _ in 0..8 {
         let pick: u8 = kani::any();
         d.push(table[usize::from(pick & 3)]);
     }
-    let samples = Samples::new(lattice, d).unwrap_or_else(|_| unreachable!());
-    let query = Vec3::new(
-        any_small(-2, 4, 0.25),
-        any_small(-2, 4, 0.25),
-        any_small(-2, 4, 0.25),
-    );
+    let samples = Samples::new(samples(0.5, [2; 3], Vec::new()).lattice, d);
+    let samples = samples.unwrap_or_else(|_| unreachable!());
+    let query = any_vec3(|| any_small(-2, 4, 0.25));
     let dist = samples.distance(query);
     assert!(dist.is_finite());
 }

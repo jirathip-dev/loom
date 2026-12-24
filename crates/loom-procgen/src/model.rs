@@ -3,7 +3,7 @@ use std::f32::consts::{PI, TAU};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-use crate::mesh::MeshData;
+use crate::mesh::{MeshData, around};
 use crate::recipe::Felt;
 
 const BANDS: u16 = 9;
@@ -76,43 +76,33 @@ fn hull(centre: Vec3, radius: Vec3, stretch: f32) -> MeshData {
         )
     };
     let first = point(Vec3::X);
-    let rings: Vec<Vec<u32>> = (1..BANDS)
-        .map(|band| {
-            let theta = PI * f32::from(band) / f32::from(BANDS);
-            (0..SEGMENTS)
-                .map(|segment| {
-                    let phi = TAU * f32::from(segment) / f32::from(SEGMENTS);
-                    let ring = libm::sinf(theta);
-                    point(Vec3::new(
-                        libm::cosf(theta),
-                        ring * libm::cosf(phi),
-                        ring * libm::sinf(phi),
-                    ))
-                })
-                .collect()
-        })
-        .collect();
-    let last = point(Vec3::NEG_X);
-    if let (Some(top), Some(bottom)) = (rings.first(), rings.last()) {
-        for (a, b) in around(top) {
-            mesh.index.extend([first, a, b]);
-        }
-        for (a, b) in around(bottom) {
-            mesh.index.extend([a, last, b]);
+    for band in 1..BANDS {
+        let theta = PI * f32::from(band) / f32::from(BANDS);
+        let (along, ring) = (libm::cosf(theta), libm::sinf(theta));
+        for segment in 0..SEGMENTS {
+            let phi = TAU * f32::from(segment) / f32::from(SEGMENTS);
+            point(Vec3::new(
+                along,
+                ring * libm::cosf(phi),
+                ring * libm::sinf(phi),
+            ));
         }
     }
-    for pair in rings.windows(2) {
-        if let [upper, lower] = pair {
-            for ((a, b), (c, d)) in around(upper).zip(around(lower)) {
-                mesh.quad(a, b, c, d);
-            }
+    let last = point(Vec3::NEG_X);
+    let ring = |band: u16| {
+        let start = first + 1 + u32::from((band - 1) * SEGMENTS);
+        around(start..start + u32::from(SEGMENTS))
+    };
+    for (a, b) in ring(1) {
+        mesh.index.extend([first, a, b]);
+    }
+    for (a, b) in ring(BANDS - 1) {
+        mesh.index.extend([a, last, b]);
+    }
+    for band in 2..BANDS {
+        for ((a, b), (c, d)) in ring(band - 1).zip(ring(band)) {
+            mesh.quad(a, b, c, d);
         }
     }
     mesh
-}
-
-fn around(ring: &[u32]) -> impl Iterator<Item = (u32, u32)> + '_ {
-    ring.iter()
-        .copied()
-        .zip(ring.iter().copied().cycle().skip(1))
 }

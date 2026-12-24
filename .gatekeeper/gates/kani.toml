@@ -12,5 +12,4 @@ holds = [
   "crates/loom-procgen/src/sdf/kani_proofs.rs",
   "crates/loom-render/src/kani_proofs.rs",
   "crates/loom-app/src/camera.rs",
-  "crates/loom-app/src/orbit.rs",
 ]

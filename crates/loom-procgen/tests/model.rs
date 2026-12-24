@@ -194,3 +194,84 @@ fn height_normal_map_is_deterministic_bounded_and_sanitizes_inputs() {
     assert_eq!(capped.size, (2048, 2048));
     assert_eq!(capped.rgba.len(), 2048 * 2048 * 4);
 }
+
+fn assert_vertices_in_bounds(mesh: &MeshData, radius: f32) {
+    assert!(mesh.at.len() >= 24);
+    assert_eq!(mesh.at.len(), mesh.normal.len());
+    assert_eq!(mesh.at.len(), mesh.uv.len());
+    assert_eq!(mesh.at.len(), mesh.colour.len());
+    assert!(mesh.index.len() >= 36);
+    assert_eq!(mesh.index.len() % 3, 0);
+
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    let core = Vec3::splat(0.5 - radius);
+    for (&v, (&n, &uv)) in mesh.at.iter().zip(mesh.normal.iter().zip(&mesh.uv)) {
+        assert!(v.is_finite() && n.is_finite() && uv.is_finite());
+        assert!(v.abs().max_element() <= 0.500_001);
+        assert!((0.0..=1.0).contains(&uv.x) && (0.0..=1.0).contains(&uv.y));
+        assert!((n.length() - 1.0).abs() < 1e-5);
+        assert!(n.dot(v) > 0.0);
+        let shell = (v - v.clamp(-core, core)).length();
+        assert!((shell - radius).abs() < 1e-4);
+        min = min.min(v);
+        max = max.max(v);
+    }
+    assert!((min - Vec3::splat(-0.5)).abs().max_element() < 1e-5);
+    assert!((max - Vec3::splat(0.5)).abs().max_element() < 1e-5);
+}
+
+fn outward_winding_volume(mesh: &MeshData) -> f32 {
+    let mut signed_volume_6 = 0.0_f32;
+    for corners in mesh.index.as_chunks::<3>().0 {
+        let slots = corners.map(|i| usize::try_from(i).unwrap());
+        let [a, b, c] = slots.map(|i| mesh.at[i]);
+        let cross = (b - a).cross(c - a);
+        assert!(cross.length_squared() > 0.0);
+        assert!(cross.dot(a + b + c) > 0.0);
+        assert!(slots.iter().all(|i| cross.dot(mesh.normal[*i]) > 0.0));
+        signed_volume_6 += a.dot(b.cross(c));
+    }
+    signed_volume_6 / 6.0
+}
+
+#[test]
+fn a_rounded_cubes_faces_point_out_and_stay_in_bounds() {
+    for radius in [0.0_f32, 1e-9, 0.05, 0.12, 0.25, 0.49, 0.499_999, 0.5] {
+        let mesh = MeshData::rounded_cube(radius).unwrap();
+        assert_vertices_in_bounds(&mesh, radius);
+        let volume = outward_winding_volume(&mesh);
+        assert!(
+            volume > 0.35 && volume <= 1.0001,
+            "radius={radius} volume={volume}"
+        );
+        if radius == 0.0 {
+            assert!((volume - 1.0).abs() < 1e-5);
+        }
+        if radius >= 0.5 {
+            let sphere_volume = 4.0 / 3.0 * std::f32::consts::PI * 0.125;
+            assert!((volume - sphere_volume).abs() < 0.03);
+        }
+    }
+}
+
+#[test]
+fn a_rounded_cube_repeats_and_refuses_invalid_radii() {
+    for radius in [0.0_f32, 0.12, 0.5] {
+        assert_eq!(
+            MeshData::rounded_cube(radius),
+            MeshData::rounded_cube(radius)
+        );
+    }
+    for invalid in [
+        -1.0_f32,
+        -0.0001,
+        0.5001,
+        1.0,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+    ] {
+        assert!(MeshData::rounded_cube(invalid).is_none());
+    }
+}

@@ -48,20 +48,9 @@ impl Terrain {
     pub fn flat(size: (u32, u32)) -> Self {
         let map = Map {
             size,
-            relief: Relief {
-                height: 0.0,
-                span: 1.0,
-                octaves: 1,
-            },
-            river: River {
-                width: 0.0,
-                depth: 0.0,
-                bend: 0.0,
-            },
-            hem: Hem {
-                width: 0.0,
-                rise: 0.0,
-            },
+            relief: Relief::default(),
+            river: River::default(),
+            hem: Hem::default(),
             moisture_span: 1.0,
             biomes: vec![BiomeId::default()],
         };
@@ -127,17 +116,19 @@ impl Terrain {
     #[must_use]
     pub fn biome(&self, at: Vec2) -> BiomeMix {
         let here = Vec2::new(self.lift(at), self.wet(at));
-        let mut near: Vec<(f32, BiomeId)> = self
-            .biomes
-            .iter()
-            .map(|(id, biome)| (here.distance(climate(biome.at)), *id))
-            .collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let (main, other) = match near.as_slice() {
-            [main, other, ..] => (*main, *other),
-            [main] => (*main, *main),
-            [] => ((0.0, BiomeId::default()), (0.0, BiomeId::default())),
-        };
+        let closer =
+            |a: (f32, BiomeId), b: (f32, BiomeId)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).is_lt();
+        let (mut main, mut other) = (None, None);
+        for (id, biome) in &self.biomes {
+            let each = (here.distance(climate(biome.at)), *id);
+            if main.is_none_or(|main| closer(each, main)) {
+                other = main.replace(each);
+            } else if other.is_none_or(|other| closer(each, other)) {
+                other = Some(each);
+            }
+        }
+        let main = main.unwrap_or_default();
+        let other = other.unwrap_or(main);
         let total = main.0 + other.0;
         BiomeMix {
             main: main.1,
@@ -155,11 +146,11 @@ impl Terrain {
 
     fn lift(&self, at: Vec2) -> f32 {
         let relief = self.map.relief;
-        self.relief.fbm(at / relief.span, relief.octaves)
+        self.relief.fbm(at / relief.span, relief.octaves, None)
     }
 
     fn wet(&self, at: Vec2) -> f32 {
-        self.moisture.fbm(at / self.map.moisture_span, 3)
+        self.moisture.fbm(at / self.map.moisture_span, 3, None)
     }
 
     fn shape(&self, at: Vec2) -> (f32, Option<f32>) {

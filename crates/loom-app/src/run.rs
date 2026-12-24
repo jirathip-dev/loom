@@ -1,4 +1,4 @@
-use crate::pad::Pads;
+use crate::actions::Pads;
 use crate::{Actions, App, Binds, Gpu, Handled, Input, Next, Turn, WindowSpec};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -43,15 +43,10 @@ pub fn run<G: App>(
         pads: Pads::new(),
         failed: false,
     };
-    let ran = EventLoop::new().and_then(|events| events.run_app(&mut runner));
-    if let Err(e) = ran {
+    if let Err(e) = EventLoop::new().and_then(|events| events.run_app(&mut runner)) {
         runner.fail(&e);
     }
-    if runner.failed {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
-    }
+    ExitCode::from(u8::from(runner.failed))
 }
 
 impl<G: App, S: FnOnce(&mut Gpu) -> G> Runner<G, S> {
@@ -168,9 +163,7 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> ApplicationHandler for Runner<G, S> {
     }
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let Some(live) = &self.live
-            && live.shown()
-        {
+        if let Some(live) = self.live.as_ref().filter(|live| live.shown()) {
             live.window.request_redraw();
         }
     }

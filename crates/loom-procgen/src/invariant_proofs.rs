@@ -7,12 +7,8 @@ use crate::fibre::shade;
 use crate::mesh::byte;
 use crate::noise::{Field, Noise, canonical_bits, fade, lerp, smoothstep};
 use crate::recipe::{Biome, BiomeId, Hem, Map, RecipeError, Relief, River};
+use crate::sdf::kani_proofs::any_quantized;
 use crate::sky::{Sky, SkyKey, towards};
-
-fn any_quantized(step: f32) -> f32 {
-    let q: i8 = kani::any();
-    f32::from(q) * step
-}
 
 fn any_hour() -> f32 {
     let eighths: u8 = kani::any();

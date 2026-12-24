@@ -2,12 +2,9 @@
 
 mod actions;
 mod camera;
-mod framing;
 #[cfg(kani)]
 mod invariant_proofs;
-mod orbit;
 mod pacer;
-mod pad;
 mod run;
 
 pub use actions::{Actions, Axis, Bind, Binds, Input, PadAxis, PadButton, Source};

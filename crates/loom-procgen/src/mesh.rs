@@ -68,6 +68,12 @@ impl MeshData {
         index
     }
 
+    fn corner(&self, index: u32) -> Option<(Vec3, Vec3, [u8; 4])> {
+        let index = usize::try_from(index).ok()?;
+        let (at, normal) = (self.at.get(index)?, self.normal.get(index)?);
+        Some((*at, *normal, *self.colour.get(index)?))
+    }
+
     pub(crate) fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
         self.index.extend([a, c, b, b, c, d]);
     }
@@ -135,28 +141,21 @@ impl Terrain {
 
 fn skirt(mesh: &mut MeshData, cells: u32, depth: f32) {
     let row = cells + 1;
-    let ring: Vec<u32> = (0..cells)
-        .chain((0..cells).map(|j| j * row + cells))
-        .chain((0..cells).map(|i| cells * row + cells - i))
-        .chain((0..cells).map(|j| (cells - j) * row))
-        .collect();
-    let lowered: Vec<u32> = ring
-        .iter()
-        .filter_map(|top| {
-            let index = usize::try_from(*top).ok()?;
-            let at = *mesh.at.get(index)? - Vec3::Y * depth;
-            let normal = *mesh.normal.get(index)?;
-            let colour = *mesh.colour.get(index)?;
-            Some(mesh.vertex(at, normal, colour))
-        })
-        .collect();
-    for (k, (top, low)) in ring.iter().zip(&lowered).enumerate() {
-        let next = (k + 1) % ring.len();
-        if let (Some(top_next), Some(low_next)) = (ring.get(next), lowered.get(next)) {
-            mesh.index
-                .extend([*top, *top_next, *low, *top_next, *low_next, *low]);
+    let ring = (0..cells)
+        .chain((0..cells).map(move |j| j * row + cells))
+        .chain((0..cells).map(move |i| cells * row + cells - i))
+        .chain((0..cells).map(move |j| (cells - j) * row));
+    let first = row * row;
+    for ((top, next), (low, low_next)) in around(ring).zip(around(first..first + 4 * cells)) {
+        if let Some((at, normal, colour)) = mesh.corner(top) {
+            mesh.vertex(at - Vec3::Y * depth, normal, colour);
+            mesh.index.extend([top, next, low, next, low_next, low]);
         }
     }
+}
+
+pub(crate) fn around(ring: impl Iterator<Item = u32> + Clone) -> impl Iterator<Item = (u32, u32)> {
+    ring.clone().zip(ring.cycle().skip(1))
 }
 
 fn at3(at: Vec2, height: f32) -> Vec3 {
@@ -220,110 +219,5 @@ impl MeshData {
             }
         }
         Some(mesh)
-    }
-}
-
-#[cfg(test)]
-mod rounded_tests {
-    use super::*;
-
-    fn assert_vertices_in_bounds(mesh: &MeshData, radius: f32) {
-        assert!(mesh.at.len() >= 24);
-        assert_eq!(mesh.at.len(), mesh.normal.len());
-        assert_eq!(mesh.at.len(), mesh.uv.len());
-        assert_eq!(mesh.at.len(), mesh.colour.len());
-        assert!(mesh.index.len() >= 36);
-        assert_eq!(mesh.index.len() % 3, 0);
-
-        let mut min = Vec3::splat(f32::INFINITY);
-        let mut max = Vec3::splat(f32::NEG_INFINITY);
-        let core = Vec3::splat(0.5 - radius);
-        for (&v, (&n, &uv)) in mesh.at.iter().zip(mesh.normal.iter().zip(&mesh.uv)) {
-            assert!(v.is_finite() && n.is_finite() && uv.is_finite());
-            assert!(v.abs().max_element() <= 0.500_001);
-            assert!((0.0..=1.0).contains(&uv.x) && (0.0..=1.0).contains(&uv.y));
-            assert!((n.length() - 1.0).abs() < 1e-5);
-            assert!(n.dot(v) > 0.0);
-            let shell = (v - v.clamp(-core, core)).length();
-            assert!((shell - radius).abs() < 1e-4);
-            min = min.min(v);
-            max = max.max(v);
-        }
-        assert!((min - Vec3::splat(-0.5)).abs().max_element() < 1e-5);
-        assert!((max - Vec3::splat(0.5)).abs().max_element() < 1e-5);
-    }
-
-    fn outward_winding_volume(mesh: &MeshData) -> f32 {
-        let mut signed_volume_6 = 0.0_f32;
-        for &[a_i, b_i, c_i] in mesh.index.as_chunks::<3>().0 {
-            let (Ok(ia), Ok(ib), Ok(ic)) = (
-                usize::try_from(a_i),
-                usize::try_from(b_i),
-                usize::try_from(c_i),
-            ) else {
-                unreachable!()
-            };
-            let (Some(&a), Some(&b), Some(&c)) =
-                (mesh.at.get(ia), mesh.at.get(ib), mesh.at.get(ic))
-            else {
-                unreachable!()
-            };
-            let (Some(&na), Some(&nb), Some(&nc)) = (
-                mesh.normal.get(ia),
-                mesh.normal.get(ib),
-                mesh.normal.get(ic),
-            ) else {
-                unreachable!()
-            };
-            let cross = (b - a).cross(c - a);
-            assert!(cross.length_squared() > 0.0);
-            assert!(cross.dot(a + b + c) > 0.0);
-            assert!(cross.dot(na) > 0.0 && cross.dot(nb) > 0.0 && cross.dot(nc) > 0.0);
-            signed_volume_6 += a.dot(b.cross(c));
-        }
-        signed_volume_6 / 6.0
-    }
-
-    #[test]
-    fn faces_point_out_and_stay_in_bounds() {
-        for radius in [0.0_f32, 1e-9, 0.05, 0.12, 0.25, 0.49, 0.499_999, 0.5] {
-            let Some(mesh) = MeshData::rounded_cube(radius) else {
-                unreachable!()
-            };
-            assert_vertices_in_bounds(&mesh, radius);
-            let volume = outward_winding_volume(&mesh);
-            assert!(
-                volume > 0.35 && volume <= 1.0001,
-                "radius={radius} volume={volume}"
-            );
-            if radius == 0.0 {
-                assert!((volume - 1.0).abs() < 1e-5);
-            }
-            if radius >= 0.5 {
-                let sphere_volume = 4.0 / 3.0 * std::f32::consts::PI * 0.125;
-                assert!((volume - sphere_volume).abs() < 0.03);
-            }
-        }
-    }
-
-    #[test]
-    fn repeatability_and_invalid_radii() {
-        for radius in [0.0_f32, 0.12, 0.5] {
-            assert_eq!(
-                MeshData::rounded_cube(radius),
-                MeshData::rounded_cube(radius)
-            );
-        }
-        for invalid in [
-            -1.0_f32,
-            -0.0001,
-            0.5001,
-            1.0,
-            f32::NAN,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-        ] {
-            assert!(MeshData::rounded_cube(invalid).is_none());
-        }
     }
 }

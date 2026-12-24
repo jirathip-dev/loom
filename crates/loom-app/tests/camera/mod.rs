@@ -1,3 +1,4 @@
+mod framing;
 mod orbit;
 
 use glam::{Vec2, Vec3};

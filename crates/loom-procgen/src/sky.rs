@@ -33,24 +33,25 @@ pub struct SkyNow {
 
 impl Default for Sky {
     fn default() -> Self {
-        let key = |at, light, sky, ambient| SkyKey {
+        let keys = [
+            (
+                0.0,
+                [0.08, 0.1, 0.2],
+                [0.01, 0.015, 0.04],
+                [0.02, 0.025, 0.05],
+            ),
+            (6.0, [1.2, 0.6, 0.35], [0.6, 0.4, 0.35], [0.15, 0.12, 0.12]),
+            (12.0, [3.0, 2.9, 2.7], [0.4, 0.6, 0.9], [0.25, 0.28, 0.32]),
+            (18.0, [1.2, 0.5, 0.3], [0.55, 0.35, 0.35], [0.14, 0.1, 0.11]),
+        ];
+        let key = |(at, light, sky, ambient)| SkyKey {
             at,
             light,
             sky,
             ambient,
         };
         Self {
-            keys: vec![
-                key(
-                    0.0,
-                    [0.08, 0.1, 0.2],
-                    [0.01, 0.015, 0.04],
-                    [0.02, 0.025, 0.05],
-                ),
-                key(6.0, [1.2, 0.6, 0.35], [0.6, 0.4, 0.35], [0.15, 0.12, 0.12]),
-                key(12.0, [3.0, 2.9, 2.7], [0.4, 0.6, 0.9], [0.25, 0.28, 0.32]),
-                key(18.0, [1.2, 0.5, 0.3], [0.55, 0.35, 0.35], [0.14, 0.1, 0.11]),
-            ],
+            keys: keys.map(key).into(),
         }
     }
 }
@@ -70,19 +71,14 @@ impl Sky {
     }
 
     pub(crate) fn colours(&self, hour: f32) -> [[f32; 3]; 3] {
-        let mut before: Option<(f32, &SkyKey)> = None;
-        let mut after: Option<(f32, &SkyKey)> = None;
-        for key in &self.keys {
-            let back = (hour - key.at).rem_euclid(DAY);
-            let ahead = (key.at - hour).rem_euclid(DAY);
-            if before.is_none_or(|(least, _)| back < least) {
-                before = Some((back, key));
-            }
-            if after.is_none_or(|(least, _)| ahead < least) {
-                after = Some((ahead, key));
-            }
-        }
-        let (Some((back, from)), Some((ahead, to))) = (before, after) else {
+        let nearest = |way: f32| {
+            let gaps = self
+                .keys
+                .iter()
+                .map(|key| ((way * (hour - key.at)).rem_euclid(DAY), key));
+            gaps.reduce(|best, each| if each.0 < best.0 { each } else { best })
+        };
+        let (Some((back, from)), Some((ahead, to))) = (nearest(1.0), nearest(-1.0)) else {
             return [[0.0; 3]; 3];
         };
         let t = if back + ahead > 0.0 {
