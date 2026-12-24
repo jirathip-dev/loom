@@ -12,6 +12,8 @@ flowchart TD
     game[a game] -.-> app
     game -.-> render
     game -.-> procgen
+    game -.-> audio
+    game -.-> ui
     game -.-> core
 ```
 
@@ -20,8 +22,8 @@ no GPU: only a game, or a test, names both (`.drover/arch.toml` bans `loom_procg
 source). No arrow points from loom to a game: `deny.toml` allows no git source.
 `xtask` links no workspace crate; it starts `cargo` and gatekeeper as processes.
 
-`loom-audio` has no folder yet: sound waits for the first game that needs it. `loom-ui`, the in-game UI, came
-with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change
+`loom-audio` mixes sound and opens no device: a speaker needs a dependency, and that decision is still to come.
+`loom-ui`, the in-game UI, came with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change
 that needs it, and its doc file with it, never before. Its rules below hold from the day it exists.
 
 ## The rules and their enforcers

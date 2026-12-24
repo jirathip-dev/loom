@@ -1358,6 +1358,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-audio"
+version = "0.0.0"
+dependencies = [
+ "loom-core",
+]
+
+[[package]]
 name = "loom-core"
 version = "0.0.0"
 dependencies = [
