@@ -1,0 +1,13 @@
+about = "line coverage of the workspace's tests, the render tests on lavapipe, by cargo-llvm-cov"
+fix = "fix the failing test the log names; for a drop, cover the lines the change added, or delete the dead code"
+budget_secs = 900
+when = "nightly"
+needs = ["coverage"]
+leg = "coverage"
+setup = ["rust"]
+paths = ["crates/**", "xtask/**", "Cargo.toml", "Cargo.lock", "ci/lock", "ci/lavapipe"]
+run = 'PATH="$(dirname {tool:cargo-nextest}):$PATH" ci/lavapipe {tool:cargo-llvm-cov} llvm-cov nextest --workspace --locked --json --summary-only --output-path target/cov.json'
+
+[coverage]
+tool = "llvm-cov"
+summary = "target/cov.json"
