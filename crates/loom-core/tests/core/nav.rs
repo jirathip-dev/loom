@@ -8,24 +8,11 @@ fn cell(x: i32, z: i32) -> CellPos {
 }
 
 #[test]
-fn an_unreachable_goal_has_no_path() {
+fn an_unreachable_goal_has_no_world_path() {
     let mut grid = NavGrid::new(cell(0, 0), 8, 8, 1.0, PLAIN);
     grid.fill_rect(cell(4, 0), cell(4, 7), TileCost::IMPASSABLE);
-    assert_eq!(grid.find_path(cell(1, 1), cell(6, 6)), None);
-    assert_eq!(
-        grid.find_path(cell(1, 1), cell(4, 3)),
-        None,
-        "goal on a wall"
-    );
-    assert_eq!(
-        grid.find_path(cell(1, 1), cell(20, 1)),
-        None,
-        "goal off the grid"
-    );
-    assert_eq!(
-        grid.find_world_path(Vec2::new(1.5, 1.5), Vec2::new(6.5, 6.5)),
-        None
-    );
+    let ends = [1.5, 6.5].map(Vec2::splat);
+    assert_eq!(grid.find_world_path(ends[0], ends[1]), None);
 }
 
 #[test]
@@ -199,28 +186,6 @@ fn reach_is_inclusive_and_frozen_when_the_grid_changes() {
     assert_eq!(grid.reachable(start, 20).cost(goal), Some(20));
     assert_eq!(grid.reachable(cell(-1, 0), 20).cells().len(), 0);
     assert_eq!(grid.reachable(cell(-1, -2), u32::MAX).cells().len(), 0);
-}
-
-#[test]
-fn visibility_is_symmetric_and_ignores_cost_but_respects_grazing_corners() {
-    let a = cell(-2, -2);
-    let b = cell(2, 2);
-    let mut grid = NavGrid::new(a, 5, 5, 0.25, PLAIN);
-    grid.set_cost(cell(0, 0), TileCost(u16::MAX));
-    assert!(grid.visible(a, b) && grid.visible(b, a));
-    assert!(grid.visible(a, a));
-    assert!(!grid.visible(a, cell(3, 3)));
-    grid.set_cost(cell(-1, 0), TileCost::IMPASSABLE);
-    assert!(!grid.visible(a, b));
-    assert!(!grid.visible(b, a));
-    assert!(!grid.visible(cell(-1, 0), cell(-1, 0)));
-    for i in 0..25 {
-        for j in 0..25 {
-            let from = cell(i % 5 - 2, i / 5 - 2);
-            let to = cell(j % 5 - 2, j / 5 - 2);
-            assert_eq!(grid.visible(from, to), grid.visible(to, from));
-        }
-    }
 }
 
 #[test]

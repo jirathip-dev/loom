@@ -16,7 +16,7 @@ mod log;
 pub mod nav;
 mod registry;
 mod schedule;
-mod search;
+pub mod search;
 #[cfg(kani)]
 mod small_map;
 pub mod steer;
@@ -37,6 +37,7 @@ pub use nav::{
 };
 pub use registry::{HashReport, Registry, RegistryError, SectionName, State};
 pub use schedule::{Runner, in_order};
+pub use search::{LimitReached, cheapest_route, reach_within};
 pub use steer::{Obstacle, SteerAgent, SteerParams, step_crowd};
 pub use transport::{
     DispatchQueue, HaulOrder, HaulOrderId, HaulState, LinkKind, NodeId, Route, TransportLink,

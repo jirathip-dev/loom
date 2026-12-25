@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{CellPos, NavGrid, Reach, TileCost, octile, shortest_path};
+use super::{CellPos, NavGrid, Reach, TileCost, cheapest_route, octile, reach_within};
 use crate::ids::id_type;
 
 id_type! {
@@ -147,7 +147,9 @@ impl LayeredNav {
                 0
             }
         };
-        shortest_path(start, goal, estimate, |at| self.steps(&exits, at)).map(|(path, _)| path)
+        let steps = |at| self.steps(&exits, at);
+        let (path, _) = cheapest_route(start, goal, usize::MAX, estimate, steps).ok()??;
+        Some(path)
     }
 
     /// Floods across layers through cells costing at most `budget`.
@@ -157,7 +159,7 @@ impl LayeredNav {
             return Reach::default();
         }
         let exits = self.exits();
-        Reach::flood(start, budget, |at| self.steps(&exits, at))
+        reach_within(start, budget, usize::MAX, |at| self.steps(&exits, at)).unwrap_or_default()
     }
 
     /// One layer's own sight, or a flat line clear of the walls of every layer from one height to the other.

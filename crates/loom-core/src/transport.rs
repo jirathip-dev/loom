@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::economy::{ReservationId, ResourceId, SiteId};
 use crate::ids::id_type;
-use crate::search::shortest_path;
+use crate::search::cheapest_route;
 
 pub(crate) const MIN_SPEED: f32 = 0.05;
 pub(crate) const MAX_EDGE_COST: f32 = 4_294_967_040.0;
@@ -83,7 +83,7 @@ impl TransportNetwork {
                 Some((link.to, edge_cost(a.distance(*b), link.speed_factor)))
             })
         };
-        let (nodes, total_cost) = shortest_path(start, goal, |_| 0, steps)?;
+        let (nodes, total_cost) = cheapest_route(start, goal, usize::MAX, |_| 0, steps).ok()??;
         Some(Route { nodes, total_cost })
     }
 

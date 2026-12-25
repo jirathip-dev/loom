@@ -1,6 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use crate::nav::CellPos;
+
+/// The search had more nodes to open than its limit allows, so its answer is not known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LimitReached;
+
+impl fmt::Display for LimitReached {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the search reached its limit of opened nodes before it had an answer")
+    }
+}
+
+impl std::error::Error for LimitReached {}
 
 /// A bounded cost field and one shortest path to each cell, frozen at query time.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,22 +44,14 @@ impl<N: Copy + Ord> Reach<N> {
         Some(path)
     }
 
-    pub(crate) fn flood<S: IntoIterator<Item = (N, u32)>>(
-        start: N,
-        budget: u32,
-        steps: impl Fn(N) -> S,
-    ) -> Self {
-        let add = |base: u32, step| base.checked_add(step).filter(|&sum| sum <= budget);
-        Self::explore(start, None, |_| 0, add, steps)
-    }
-
     fn explore<S: IntoIterator<Item = (N, u32)>>(
         start: N,
         goal: Option<N>,
+        mut limit: usize,
         estimate: impl Fn(N) -> u32,
         add: impl Fn(u32, u32) -> Option<u32>,
         steps: impl Fn(N) -> S,
-    ) -> Self {
+    ) -> Result<Self, LimitReached> {
         let mut reach = Self {
             costs: BTreeMap::from([(start, 0)]),
             parents: BTreeMap::new(),
@@ -56,30 +61,49 @@ impl<N: Copy + Ord> Reach<N> {
             if goal == Some(at) {
                 break;
             }
+            limit = limit.checked_sub(1).ok_or(LimitReached)?;
             let base = reach.cost(at).unwrap_or(u32::MAX);
             for (next, step) in steps(at) {
                 let Some(cost) = add(base, step) else {
                     continue;
                 };
-                if reach.cost(next).is_none_or(|seen| cost < seen) {
+                let seen = reach.cost(next);
+                if seen.is_none_or(|seen| cost < seen) {
                     reach.costs.insert(next, cost);
                     reach.parents.insert(next, at);
                     let left = estimate(next);
-                    open.insert((cost.saturating_add(left), left, next));
+                    let entry = |cost: u32| (cost.saturating_add(left), left, next);
+                    if let Some(seen) = seen {
+                        open.remove(&entry(seen));
+                    }
+                    open.insert(entry(cost));
                 }
             }
         }
-        reach
+        Ok(reach)
     }
 }
 
-pub(crate) fn shortest_path<N: Copy + Ord, S: IntoIterator<Item = (N, u32)>>(
+/// A cheapest route with both ends and its cost, `None` if there is none; opens at most `limit` nodes.
+pub fn cheapest_route<N: Copy + Ord, S: IntoIterator<Item = (N, u32)>>(
     start: N,
     goal: N,
+    limit: usize,
     estimate: impl Fn(N) -> u32,
     steps: impl Fn(N) -> S,
-) -> Option<(Vec<N>, u32)> {
+) -> Result<Option<(Vec<N>, u32)>, LimitReached> {
     let add = |base: u32, step| Some(base.saturating_add(step));
-    let reach = Reach::explore(start, Some(goal), estimate, add, steps);
-    Some((reach.path_to(goal)?, reach.cost(goal)?))
+    let reach = Reach::explore(start, Some(goal), limit, estimate, add, steps)?;
+    Ok(reach.path_to(goal).zip(reach.cost(goal)))
+}
+
+/// Everything that costs at most `budget` to reach from `start`; opens at most `limit` nodes.
+pub fn reach_within<N: Copy + Ord, S: IntoIterator<Item = (N, u32)>>(
+    start: N,
+    budget: u32,
+    limit: usize,
+    steps: impl Fn(N) -> S,
+) -> Result<Reach<N>, LimitReached> {
+    let add = |base: u32, step| base.checked_add(step).filter(|&sum| sum <= budget);
+    Reach::explore(start, None, limit, |_| 0, add, steps)
 }

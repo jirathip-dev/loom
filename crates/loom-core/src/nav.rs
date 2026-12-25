@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ids::id_type;
 pub use crate::search::Reach;
-use crate::search::shortest_path;
+use crate::search::{cheapest_route, reach_within};
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -151,7 +151,9 @@ impl NavGrid {
         }
         let floor = self.cheapest_walkable();
         let estimate = |cell| octile(cell, goal, floor);
-        shortest_path(start, goal, estimate, |cell| self.steps(cell)).map(|(path, _)| path)
+        let steps = |cell| self.steps(cell);
+        let (path, _) = cheapest_route(start, goal, usize::MAX, estimate, steps).ok()??;
+        Some(path)
     }
 
     /// Floods once through cells costing at most `budget`. A blocked start reaches nothing.
@@ -160,7 +162,7 @@ impl NavGrid {
         if !self.cost(start).walkable() {
             return Reach::default();
         }
-        Reach::flood(start, budget, |cell| self.steps(cell))
+        reach_within(start, budget, usize::MAX, |cell| self.steps(cell)).unwrap_or_default()
     }
 
     /// Finds a string-pulled world XZ route between `from` and `to`.

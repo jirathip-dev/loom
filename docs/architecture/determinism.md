@@ -46,3 +46,4 @@ one list and it lives here. A new banned call is a new list entry and a fixture 
 | `Registry`, `State`, `HashReport` | the world's state captured by name, entities in `SimId` order; restored into a new world; hashed per section and in total |
 | `InputLog`, `Stamped`, `LogHeader`, `SaveHeader` | commands stamped `(tick, seq)`; a log out of order, a wrong `format` or a wrong `sim` version is `Refused` |
 | `NavGrid`, `LayeredNav`, `Explored`, `step_crowd`, `TransportNetwork`, `DispatchQueue`, `ReservationLedger`, `Workstation` | plain values in the caller's state: ordered collections only, ties broken by id, no clock or randomness of their own; the same inputs and calls give the same bits |
+| `cheapest_route`, `reach_within` | the same answer whatever order a node's steps come in, as long as the caller's steps and estimate are the same for the same node: ties go by cost, estimate and the node's own order |

@@ -2,7 +2,7 @@
 
 The engine's deterministic core: ticks and ids, the canonical state hash, the state registry, the input log and save
 header, and the single-threaded schedule runner. Beside them, five sets of neutral simulation primitives: a body that
-walks, jumps and swims, a cost grid and its paths, local crowd steering, a transport graph with a
+walks, jumps and swims, a cost grid and its paths with the search behind them, local crowd steering, a transport graph with a
 queue of haul orders, and inventories with reservations and a workstation. It knows no game and depends on no
 other loom crate but `loom-streams` (R4), whose `Seed` and streams it re-exports. Its rules are in `../determinism.md`.
 
@@ -99,6 +99,26 @@ is hit before it. A `Ground` hit names the cell that `NavGrid::world_to_cell` gi
 that reaches a point in a given time. Negative gravity counts as 0 in all three of `landing`, `at` and
 `first_hit`.
 
+## Any other graph: `search`
+
+A world that is not flat grids, such as one of blocks with tunnels, is searched as it stands. The caller picks a node
+type that is `Copy` and `Ord`, and gives `steps`: the nodes one step from a node, each with its price. Nothing is copied
+into a grid first, and the graph may have no end. `NavGrid`, `LayeredNav` and `TransportNetwork` run the same two calls.
+
+- `cheapest_route(start, goal, limit, estimate, steps)` gives a cheapest route, both ends included, and its cost, or
+  `None` if there is none. `estimate` guesses the cost left from a node to the goal. A guess never above the true cost
+  gives a cheapest route; a higher one may give a dearer route, and `|_| 0` is always safe. Costs stop at `u32::MAX`.
+- `reach_within(start, budget, limit, steps)` gives the `Reach` of every node that costs at most `budget`.
+
+A search opens a node when it asks for its steps, and opens at most `limit` of them. When it would need one more, the
+answer is `LimitReached`, never a partial one, so "no route" and "gave up" stay apart. A reach opens each node it returns
+once. A route does not open its goal, and may open a node again if the estimate drops by more than the price of a step.
+`usize::MAX` is no limit: on a graph with no end, a search for a goal it cannot reach then never returns.
+
+Both take `start` as given: a caller whose start can be blocked checks it first. Ties go by estimated total, then
+estimate, then node order, so the order of a node's steps does not matter. `steps` and `estimate` must answer the same for the
+same node throughout a search. A grid described by its own steps and estimate gives `NavGrid`'s own routes.
+
 ## Steering: `steer`
 
 `step_crowd` takes the agents, circular obstacles, `SteerParams` and `dt`, and returns each agent's next
@@ -163,7 +183,7 @@ The `*_laws.rs` files in `crates/loom-core/tests/core/` hold a part to a second,
 seeded cases: `Inventory`, `ReservationLedger`, `Workstation` and `DispatchQueue` to a model checked after every call,
 `TransportNetwork::route` to relaxation over every link, `canonical` to bytes written out by hand for each serde type,
 `Registry::unregistered` to every mix of present and registered parts. `NavGrid` routes and reach are held to relaxation
-over every step and their ties to a plain best-first search, sight to whole-number geometry, `area` to a scan of the
+over every step and their ties to a plain best-first search, the same grid described to `search` to both, sight to whole-number geometry, `area` to a scan of the
 whole grid, `Explored` to the cells in sight of each viewer, `Arc::first_hit` to the flight solved cell by cell, and
 `step_crowd` to an `f64` account of its pushes. `src/steer/tests.rs` holds the crowd grid to the pairs a full scan finds
 in reach. The cases come from the tests' own generator, `cases.rs`, so a broken `Stream`

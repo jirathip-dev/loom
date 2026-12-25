@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
 use glam::Vec2;
-use loom_core::{AreaShape, CellPos, Explored, NavGrid, Seen, TileCost, Viewer};
+use loom_core::{
+    AreaShape, CellPos, Explored, LimitReached, NavGrid, Seen, TileCost, Viewer, cheapest_route,
+    reach_within,
+};
 
 use crate::cases::Cases;
 
@@ -48,6 +51,11 @@ impl Plan {
         let open = corners.iter().all(|&c| self.price(c) > 0);
         let tenths = [10, 14][usize::from(dx + dz == 2)];
         (open && dx.max(dz) == 1).then(|| (self.price(b) * tenths / 10).max(1))
+    }
+
+    fn steps(&self, at: CellPos) -> impl Iterator<Item = (CellPos, u32)> {
+        let step = move |&to| Some((to, self.step(at, to)?));
+        self.cells.keys().rev().filter_map(step)
     }
 
     fn cheapest(&self, start: CellPos) -> BTreeMap<CellPos, u32> {
@@ -142,6 +150,12 @@ fn routes_and_reach_cost_what_relaxing_every_step_costs() {
         let near = plan.grid.reachable(start, budget);
         let within = best.iter().map(|(&c, &cost)| (c, cost));
         assert!(near.cells().eq(within.filter(|&(_, cost)| cost <= budget)));
+        if plan.price(start) > 0 {
+            let described = |limit| reach_within(start, budget, limit, |at| plan.steps(at));
+            let opened = near.cells().len();
+            assert_eq!(described(opened), Ok(near.clone()));
+            assert_eq!(described(opened - 1), Err(LimitReached));
+        }
         for (at, cost) in near.cells() {
             let path = near.path_to(at).unwrap();
             assert_eq!((path[0], path[path.len() - 1]), (start, at));
@@ -177,6 +191,10 @@ fn equal_routes_are_settled_by_the_guess_and_then_by_cell_order() {
         if let Some(path) = plan.grid.find_path(start, goal) {
             assert_eq!(path, plan.best_first(start, goal), "{:?}", plan.cells);
             routed += u32::from(path.len() > 3);
+            let guess = |at| plan.guess(at, goal);
+            let described = cheapest_route(start, goal, usize::MAX, guess, |at| plan.steps(at));
+            let cost = plan.walked(&path);
+            assert_eq!(described, Ok(Some((path, cost))));
         }
     }
     assert!(routed > 60, "{routed}");

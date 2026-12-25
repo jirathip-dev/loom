@@ -17,6 +17,7 @@ mod nav_laws;
 mod props;
 mod registry_laws;
 mod schedule;
+mod search;
 mod steer;
 mod steer_laws;
 mod transport_laws;
