@@ -408,7 +408,9 @@ pub struct DepthOfField { pub distance: f32, pub range: f32, pub blur: f32 }
 - **Sun shafts** march each eye ray through the shadow cascades for `reach` metres.
 - **Soft occlusion** gathers the ambient occlusion at half the size and blurs it back up, among pixels at a like depth.
 - **Smooth edges** is temporal: the camera moves by a part of a pixel, 16 places in turn, and each frame is blended
-  into the last ones at the place the depth says a pixel was, held within its neighbours' colours. Multisampling
+  into the last ones at the place the depth says a pixel was, held within its neighbours' colours. The last image is read
+  with a Catmull-Rom filter, as a plain read would blur it again each frame the camera moves. The hdr, `share` and
+  `light` are sharpened by one factor, the largest that leaves no part of the light below 0. Multisampling
   would make every target and pipeline multisampled, a game's own modules too; a filter as SMAA needs lookup
   images and sees one frame only. This also averages the noise of the dithered passes. It takes some frames to
   settle, and a moving thing smooths less, as only the camera's motion is known. FXAA still runs after it. A pixel
@@ -479,7 +481,8 @@ toward `shallow` with bed caustics, and values above `0.79` (including the usual
 `tint[3] = 1.0`) enter the shoreline `foam` band; open-water meshes set vertex alpha (or `tint[3]`) below
 that band. The three shadow cascades cover 0 to 8, 8 to 30 and 30 to 120 metres along the eye's frustum at
 the default 120-metre reach, and both cascade bounds and their normal-offset bias scale proportionally with
-`Scene::with_shadow_range` (clamped to `12..=2000` metres, independent of world altitude); ambient occlusion
+`Scene::with_shadow_range` (clamped to `12..=2000` metres, independent of world altitude). Each cascade moves by whole
+texels of its map, so a still shadow's edge does not crawl as the eye moves along. Ambient occlusion
 darkens only the ambient light, the shadows only the direct light. Up to `MAX_POINT_LIGHTS` (16) nearest
 active `PointLight`s with finite positions illuminate surfaces each frame, `Scene::with_time` wraps the
 animation clock modulo 4096 seconds on the CPU with matching periodic water-wave and cloud-drift phases so

@@ -11,6 +11,8 @@ pub const MAX_POINT_LIGHTS: usize = 16;
 
 const BASE_SLICES: [(f32, f32); CASCADES] = [(0.0, 8.0), (8.0, 30.0), (30.0, DEFAULT_SHADOW_RANGE)];
 const BASE_BACKOFF: f32 = 60.0;
+/// The texels along each side of a cascade's map.
+pub const SHADOW_SIDE: u16 = 2048;
 
 /// The scene as every pass reads it: bind group 0, matching the shaders (`towards[3]` time, `light[3]` point count, `ambient[3]` shadow bias scale).
 #[repr(C)]
@@ -78,6 +80,14 @@ fn nearest(lights: &[PointLight], eye: Vec3) -> Vec<&PointLight> {
     lights
 }
 
+fn on_texel(centre: Vec3, radius: f32, facing: Mat4) -> Vec3 {
+    let texel = 2.0 * radius / f32::from(SHADOW_SIDE);
+    let at = facing.transform_vector3(centre);
+    let held = (at / texel).round() * texel;
+    let aside = (held - at).truncate().extend(0.0);
+    centre + facing.transpose().transform_vector3(aside)
+}
+
 /// The way to the sun that shadows are cast from: straight up for a direction of no length.
 pub fn sunward(towards: Vec3) -> Vec3 {
     towards.normalize_or(Vec3::Y)
@@ -100,6 +110,7 @@ fn cascades(
     } else {
         Vec3::Z
     };
+    let facing = look_at_mat4(Vec3::ZERO, -towards, up);
     let balls = slices.map(|(from, to)| {
         let corners: Vec<Vec3> = edges
             .iter()
@@ -114,7 +125,7 @@ fn cascades(
             .map(|corner| corner.distance(centre))
             .fold(0.0, f32::max)
             .ceil();
-        (centre, radius)
+        (on_texel(centre, radius, facing), radius)
     });
     let deepest = balls.map(|(centre, radius)| radius - centre.dot(towards));
     let deepest = deepest.into_iter().fold(f32::MIN, f32::max);

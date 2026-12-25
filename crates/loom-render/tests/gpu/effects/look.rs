@@ -2,7 +2,7 @@ use super::{ABOVE, AIR, Set, expose, exposed, floor_at, puff, set, unlit};
 use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
 use crate::stage::{self, alike, assert_alike, look};
 use loom_render::{
-    Blend, ContactShadows, DefaultModules, DepthOfField, EnvironmentLight, Gpu, Instance, Light,
+    Blend, ContactShadows, DefaultModules, DepthOfField, EnvironmentLight, Gpu, Instance,
     LightBounce, Look, Mat4, MaterialId, PbrSurface, Scene, SmoothEdges, SunShafts, Vec2, Vec3,
     Visibility,
 };
@@ -365,10 +365,7 @@ fn smooth_edges_keep_a_thing_in_its_place_while_the_camera_moves() {
     let small = Mat4::from_scale(Vec3::splat(0.4));
     let smooth = look(|look| look.edges = Some(SmoothEdges::default()));
     set.gpu.modules.bloom.intensity = 0.0;
-    let dark = Light {
-        towards: Vec3::Y,
-        colour: [0.0; 3],
-    };
+    let dark = stage::light(Vec3::Y, [0.0; 3]);
     let last = [Vec3::new(0.5, 0.3, 6.0), Vec3::new(0.5, 0.3, 0.0)];
     let mut seen_from = |[at, to]: [Vec3; 2], frames| {
         let eye = stage::eye(at, to, SIZE);

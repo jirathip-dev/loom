@@ -53,10 +53,7 @@ fn pixel(image: &[u8], x: usize, y: usize) -> [u8; 3] {
 }
 
 fn lamp(gpu: &mut Gpu, light: f32) -> Scene {
-    let towards_eye = Light {
-        towards: Vec3::Z,
-        colour: [light; 3],
-    };
+    let towards_eye = stage::light(Vec3::Z, [light; 3]);
     let mut scene = scene(Vec3::Z * 6.0, Vec3::ZERO, towards_eye, [0.0; 3], 0.1);
     let lamp = square(gpu, 0.25, Vec3::Z, [Vec3::X, Vec3::Y]);
     let white = felt(gpu, [0.9; 3], 0.0, 0.5);
@@ -183,10 +180,7 @@ fn the_occlusion_is_blurred_as_by_sixteen_reads() {
 }
 
 fn ground(gpu: &mut Gpu, ambient: f32) -> Scene {
-    let dark = Light {
-        towards: Vec3::Y,
-        colour: [0.0; 3],
-    };
+    let dark = stage::light(Vec3::Y, [0.0; 3]);
     let mut scene = scene(
         Vec3::new(0.0, 3.0, 0.01),
         Vec3::ZERO,
@@ -255,10 +249,7 @@ fn exposure_adapts_over_frames_after_the_scene_darkens() {
 }
 
 fn landscape(gpu: &mut Gpu) -> Scene {
-    let sun = Light {
-        towards: Vec3::new(-1.0, 1.0, 0.3),
-        colour: [3.0; 3],
-    };
+    let sun = stage::light(Vec3::new(-1.0, 1.0, 0.3), [3.0; 3]);
     let mut scene = scene(Vec3::new(0.0, 1.0, 6.0), Vec3::Y, sun, [0.4, 0.6, 0.9], 0.1);
     let floor = square(gpu, 10.0, Vec3::Y, [Vec3::Z, Vec3::X]);
     let warm = felt(gpu, [0.6, 0.3, 0.1], 0.0, 0.5);

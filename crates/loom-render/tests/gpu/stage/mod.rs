@@ -2,8 +2,8 @@ pub mod plush;
 
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{
-    Cutaway, DefaultModules, Device, Eye, Frame, Gpu, GpuError, Instance, Look, Mat4, Material,
-    MaterialId, MeshId, Module as _, Scene, Stylised, Vec3, Vertex,
+    Cutaway, DefaultModules, Device, Eye, Frame, Gpu, GpuError, Instance, Light, Look, Mat4,
+    Material, MaterialId, MeshId, Module as _, PointLight, Scene, Stylised, Vec3, Vertex,
 };
 use std::f32::consts::PI;
 
@@ -83,6 +83,18 @@ pub fn eye(from: Vec3, to: Vec3, size: (u32, u32)) -> Eye {
     Eye {
         view: look_at_mat4(from, to, Vec3::Y),
         proj: directx::perspective(PI / 4.0, float(size.0) / float(size.1), 0.1, 100.0),
+    }
+}
+
+pub fn light(towards: Vec3, colour: [f32; 3]) -> Light {
+    Light { towards, colour }
+}
+
+pub fn lamp(position: Vec3, colour: [f32; 3], radius: f32) -> PointLight {
+    PointLight {
+        position,
+        colour,
+        radius,
     }
 }
 

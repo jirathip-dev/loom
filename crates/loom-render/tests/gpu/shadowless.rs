@@ -2,8 +2,7 @@ use crate::modules::{DEFAULT_LIST, SIZE, ran, two_draws};
 use crate::stage::{self, once, sum};
 use loom_render::recipe::{Casters, DEPTH, Recipe, pipeline, wgsl};
 use loom_render::{
-    Attach, Gpu, Instance, LampShadows, Light, MaterialId, MeshId, PointLight, Scene, TargetSpec,
-    Vec3,
+    Attach, Gpu, Instance, LampShadows, MaterialId, MeshId, Scene, TargetSpec, Vec3,
 };
 
 type Put = fn(&mut Scene, MeshId, MaterialId, &[Instance]);
@@ -14,10 +13,7 @@ const ABOVE: Vec3 = Vec3::new(0.0, 7.0, 7.0);
 fn ball_over_floor(gpu: &mut Gpu, sun: f32, put: Put) -> Scene {
     let [floor, ball] = stage::meshes(gpu);
     let grey = stage::felt(gpu, [0.5; 3], 0.0, 0.0);
-    let light = Light {
-        towards: Vec3::new(-1.0, 1.0, 0.0),
-        colour: [sun; 3],
-    };
+    let light = stage::light(Vec3::new(-1.0, 1.0, 0.0), [sun; 3]);
     let eye = stage::eye(ABOVE, Vec3::ZERO, SIZE);
     let mut scene = Scene::new(eye, light, [0.1; 3], [0.2; 3]);
     scene.draw(floor, grey, &once(Vec3::ZERO));
@@ -26,11 +22,7 @@ fn ball_over_floor(gpu: &mut Gpu, sun: f32, put: Put) -> Scene {
 }
 
 fn lamp(scene: &mut Scene) {
-    scene.point_light(PointLight {
-        position: Vec3::new(-2.5, 2.0, 0.0),
-        colour: [12.0; 3],
-        radius: 12.0,
-    });
+    scene.point_light(stage::lamp(Vec3::new(-2.5, 2.0, 0.0), [12.0; 3], 12.0));
     scene.lamp_shadows(LampShadows::default());
 }
 

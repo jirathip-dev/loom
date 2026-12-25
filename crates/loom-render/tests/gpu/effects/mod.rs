@@ -5,8 +5,8 @@ pub mod look;
 use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
 use crate::stage::{self, alike, assert_alike, once, shot};
 use loom_render::{
-    Blend, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Light, Look, Mat4, MaterialId, MeshId,
-    PointLight, Scene, SunShafts, Translucent, Vec2, Vec3, Visibility,
+    Blend, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Look, Mat4, MaterialId, MeshId, Scene,
+    SunShafts, Translucent, Vec2, Vec3, Visibility,
 };
 
 const RED: [f32; 4] = [0.9, 0.05, 0.05, 1.0];
@@ -37,10 +37,7 @@ impl Set {
     }
 
     fn scene(&self, sun: f32, balls: &[Vec3]) -> Scene {
-        let light = Light {
-            towards: Vec3::new(-1.0, 1.0, 0.0),
-            colour: [sun; 3],
-        };
+        let light = stage::light(Vec3::new(-1.0, 1.0, 0.0), [sun; 3]);
         let mut scene = Scene::new(Self::eye(ABOVE), light, [0.1; 3], [0.2; 3]);
         scene.draw(self.floor, self.grey, &once(Vec3::ZERO));
         let balls: Vec<_> = balls.iter().flat_map(|&ball| once(ball)).collect();
@@ -95,11 +92,7 @@ fn dress(gpu: &mut Gpu, scene: &mut Scene, mesh: MeshId) {
     scene.cutaway(stage::cut(Vec3::ZERO));
     scene.visibility(Visibility::new(vec![255; 4], (2, 2), Vec2::ZERO, Vec2::ONE).unwrap());
     for x in [0.5, 50.0] {
-        scene.point_light(PointLight {
-            position: Vec3::new(x, 1.0, 1.0),
-            colour: [3.0; 3],
-            radius: 4.0,
-        });
+        scene.point_light(stage::lamp(Vec3::new(x, 1.0, 1.0), [3.0; 3], 4.0));
     }
     scene.lamp_shadows(LampShadows::default());
     scene.emitter(puff(Vec3::Z * 2.0, [1.0; 4], Blend::Alpha));
@@ -255,11 +248,7 @@ fn a_mask_hides_the_unseen_greys_the_remembered_and_leaves_the_seen() {
 fn the_nearest_lamps_cast_shadows_only_when_asked() {
     let Some(mut set) = set() else { return };
     let mut scene = set.scene(0.0, &[Vec3::new(0.0, 1.0, 0.0)]);
-    scene.point_light(PointLight {
-        position: Vec3::new(-2.5, 2.0, 0.0),
-        colour: [12.0; 3],
-        radius: 12.0,
-    });
+    scene.point_light(stage::lamp(Vec3::new(-2.5, 2.0, 0.0), [12.0; 3], 12.0));
     let without = set.shot(&scene);
     scene.lamp_shadows(LampShadows::default());
     let with = set.shot(&scene);
@@ -397,10 +386,7 @@ fn unlit(sky: f32, emitters: &[Emitter]) -> Scene {
 }
 
 fn under(sun: f32, sky: f32, emitters: &[Emitter]) -> Scene {
-    let light = Light {
-        towards: Vec3::new(0.0, 1.0, -0.01),
-        colour: [sun; 3],
-    };
+    let light = stage::light(Vec3::new(0.0, 1.0, -0.01), [sun; 3]);
     let mut scene = Scene::new(towards_the_sky(), light, [sky; 3], [0.0; 3]);
     for one in emitters {
         scene.emitter(*one);

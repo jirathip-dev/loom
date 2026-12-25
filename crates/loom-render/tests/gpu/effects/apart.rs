@@ -1,12 +1,14 @@
 use super::{AIR, Set, expose, puff, set, under, unlit};
 use crate::modules::{SIZE, ran};
+use crate::stage;
 use loom_render::{
     Blend, DepthOfField, Gpu, Hemisphere, Instance, Look, Mat4, PbrSurface, Scene, SmoothEdges,
     SunShafts, Vec3,
 };
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 
 const GAINS: [f32; 7] = [0.02, 0.25, 1.0, 2.0, 4.0, 8.0, 32.0];
+const STEPS: [f32; 5] = [0.0, 0.37, 0.5, 1.0, 1.3];
 
 fn blends() -> [(&'static str, Look, u8); 3] {
     let edges = Some(SmoothEdges::default());
@@ -15,19 +17,11 @@ fn blends() -> [(&'static str, Look, u8); 3] {
         range: 1.0,
         blur: 0.03,
     });
-    let bare = Look::default();
+    let look = |edges, focus| stage::look(|look| (look.edges, look.focus) = (edges, focus));
     [
-        ("smooth edges", Look { edges, ..bare }, 24),
-        ("depth of field", Look { focus, ..bare }, 1),
-        (
-            "both",
-            Look {
-                edges,
-                focus,
-                ..bare
-            },
-            24,
-        ),
+        ("smooth edges", look(edges, None), 24),
+        ("depth of field", look(None, focus), 1),
+        ("both", look(edges, focus), 24),
     ]
 }
 
@@ -63,30 +57,40 @@ fn ends(green: &[u8]) -> [u8; 2] {
     [row[2], row[width - 3]]
 }
 
+fn beside(across: f32, sky: f32) -> Scene {
+    let from = Vec3::new(across, 0.0, 6.0);
+    let sun = stage::light(Vec3::Y, [0.0; 3]);
+    let eye = stage::eye(from, from - Vec3::Z, SIZE);
+    Scene::new(eye, sun, [sky; 3], [0.0; 3])
+}
+
 fn a_silhouette_stays_between_its_sides(surface: f32, sky: f32) {
     let Some(mut set) = set() else { return };
-    for (what, look, frames) in blends() {
-        let mut scene = unlit(sky, &[]);
-        cliff(&mut set, &mut scene, surface);
-        let mut plain = unlit(sky, &[]);
-        cliff(&mut set, &mut plain, surface);
-        scene.look(look);
-        expose(&mut set.gpu, 1.0);
-        for _ in 0..frames {
-            set.gpu.render_ahead(&scene).unwrap();
-        }
-        let blended = GAINS.map(|gain| {
+    let mut plain = beside(0.0, sky);
+    cliff(&mut set, &mut plain, surface);
+    let sides = GAINS.map(|gain| {
+        expose(&mut set.gpu, gain);
+        let [a, b] = ends(&green(&mut set.gpu, &plain));
+        [a.min(b), a.max(b)]
+    });
+    let pixel = 32.0 * FRAC_PI_8.tan() / 180.0;
+    for ((what, look, frames), step) in blends().into_iter().flat_map(|b| STEPS.map(|s| (b, s))) {
+        let mut across = 0.0;
+        let mut next = |gain| {
+            let mut scene = beside(across, sky);
+            across += step * pixel;
+            cliff(&mut set, &mut scene, surface);
+            scene.look(look);
             expose(&mut set.gpu, gain);
             green(&mut set.gpu, &scene)
-        });
-        for (gain, image) in GAINS.into_iter().zip(blended) {
-            expose(&mut set.gpu, gain);
-            let sides = ends(&green(&mut set.gpu, &plain));
-            let (low, high) = (sides[0].min(sides[1]), sides[0].max(sides[1]));
+        };
+        (0..frames).for_each(|_| drop(next(1.0)));
+        for (gain, [low, high]) in GAINS.into_iter().zip(sides) {
+            let image = next(gain);
             let (least, most) = (image.iter().min().unwrap(), image.iter().max().unwrap());
             assert!(
                 *least + 1 >= low && *most <= high.saturating_add(1),
-                "{what}, {surface} before {sky}, gain {gain}: {least} to {most}, sides {sides:?}"
+                "{what}, {surface} before {sky}, gain {gain}, {step} pixels a frame: {least} to {most}, sides {low} and {high}"
             );
         }
     }
@@ -95,6 +99,11 @@ fn a_silhouette_stays_between_its_sides(surface: f32, sky: f32) {
 #[test]
 fn a_dim_silhouette_is_never_brighter_or_darker_than_both_its_sides() {
     a_silhouette_stays_between_its_sides(0.05, 0.5);
+}
+
+#[test]
+fn a_backlit_silhouette_is_never_brighter_or_darker_than_both_its_sides() {
+    a_silhouette_stays_between_its_sides(0.05, 5.0);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use crate::stage::{self, assert_alike, ball, eye, pixel, plane, sum};
 use loom_render::recipe::HDR;
 use loom_render::{
-    Cutaway, DefaultModules, Gpu, Instance, Light, Mat4, Material, MaterialId, MeshId, Module as _,
+    Cutaway, DefaultModules, Gpu, Instance, Mat4, Material, MaterialId, MeshId, Module as _,
     PbrSurface, Scene, Stylised, TargetSpec, Vec2, Vec3, Visibility,
 };
 
@@ -39,10 +39,7 @@ fn placed(
     towards: Vec3,
     balls: &[Vec3],
 ) -> Scene {
-    let sun = Light {
-        towards,
-        colour: [3.0; 3],
-    };
+    let sun = stage::light(towards, [3.0; 3]);
     let mut scene = Scene::new(eye(from, at, SIZE), sun, [0.4, 0.6, 0.9], [0.1; 3]);
     let at = |place: &Vec3| Instance::new(Mat4::from_translation(*place), [1.0; 4]);
     scene.draw(ground, matte, &[at(&Vec3::ZERO)]);

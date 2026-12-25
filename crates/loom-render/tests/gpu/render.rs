@@ -1,8 +1,6 @@
-use crate::stage::{self, assert_alike, felt, meshes, once, shot, sum};
+use crate::stage::{self, assert_alike, felt, lamp, meshes, once, shot, sum};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
-use loom_render::{
-    Atmosphere, Eye, Gpu, Instance, Light, Mat4, MaterialId, MeshId, PointLight, Scene, Vec3,
-};
+use loom_render::{Atmosphere, Eye, Gpu, Instance, Light, Mat4, MaterialId, MeshId, Scene, Vec3};
 use std::f32::consts::PI;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
@@ -37,10 +35,7 @@ fn render(gpu: &mut Gpu, sheen: f32) -> Vec<u8> {
     let [ground, ball] = meshes(gpu);
     let cloth = felt(gpu, [0.6, 0.15, 0.1], sheen, 0.4);
     let floor = felt(gpu, [0.4, 0.4, 0.35], 0.0, 0.5);
-    let light = Light {
-        towards: Vec3::new(-1.0, 1.0, 0.3),
-        colour: [3.0; 3],
-    };
+    let light = stage::light(Vec3::new(-1.0, 1.0, 0.3), [3.0; 3]);
     let mut scene = Scene::new(eye(), light, SKY, [0.1, 0.1, 0.12]);
     scene.draw(ball, cloth, &[LEFT_BALL, RIGHT_BALL].map(|at| once(at)[0]));
     scene.draw(ground, floor, &once(Vec3::ZERO));
@@ -234,14 +229,6 @@ fn matte_floor_scene(ground: MeshId, matte: MaterialId) -> Scene {
     scene
 }
 
-fn lamp(position: Vec3, colour: [f32; 3], radius: f32) -> PointLight {
-    PointLight {
-        position,
-        colour,
-        radius,
-    }
-}
-
 #[test]
 fn point_lights_illuminate_nearby_surfaces_and_cap_deterministically() {
     let Some(mut gpu) = gpu() else { return };
@@ -295,10 +282,7 @@ fn wide_atmosphere_eye() -> Eye {
 }
 
 fn atmosphere_scene(ground: MeshId, floor: MaterialId, atmo: Atmosphere, time: f32) -> Scene {
-    let light = Light {
-        towards: Vec3::new(0.1, 0.35, -0.9).normalize(),
-        colour: [3.0, 2.8, 2.5],
-    };
+    let light = stage::light(Vec3::new(0.1, 0.35, -0.9).normalize(), [3.0, 2.8, 2.5]);
     let mut scene = Scene::new(wide_atmosphere_eye(), light, [0.18, 0.38, 0.72], [0.15; 3])
         .with_atmosphere(atmo)
         .with_time(time);
@@ -416,10 +400,7 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
     let Some(mut gpu) = gpu() else { return };
     let [shore_mesh, mid_mesh, deep_mesh] = [255, 128, 0].map(|alpha| water_plane(&mut gpu, alpha));
     let water = gpu.water(&loom_render::Water::default());
-    let light = Light {
-        towards: Vec3::new(-0.4, 0.7, -0.6).normalize(),
-        colour: [3.0; 3],
-    };
+    let light = stage::light(Vec3::new(-0.4, 0.7, -0.6).normalize(), [3.0; 3]);
     let view = stage::eye(Vec3::new(0.0, 4.0, 9.0), Vec3::ZERO, SIZE);
     let draw_water = |mesh, time| {
         let mut s = Scene::new(view, light, SKY, [0.2; 3])

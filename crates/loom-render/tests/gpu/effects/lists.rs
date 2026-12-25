@@ -3,8 +3,8 @@ use crate::modules::SIZE;
 use crate::stage::{self, device};
 use loom_render::recipe::{FullscreenPass, Recipe, Shared};
 use loom_render::{
-    Ao, Attach, Device, Frame, Light, Lit, Module, Prepass, Scene, Shadow, Target, Tone, Vec2,
-    Vec3, Visibility,
+    Ao, Attach, Device, Frame, Lit, Module, Prepass, Scene, Shadow, Target, Tone, Vec2, Vec3,
+    Visibility,
 };
 
 const VEIL: &str = "@fragment fn fs_main() -> @location(0) vec4<f32> {
@@ -76,10 +76,7 @@ fn a_lit_pass_without_effects_never_shows_a_far_surface_through_a_near_one() {
     let [red, green] =
         [[0.9, 0.0, 0.0], [0.0, 0.9, 0.0]].map(|colour| stage::felt(&mut device, colour, 0.0, 0.0));
     let balls = |cut: Option<f32>| {
-        let light = Light {
-            towards: Vec3::Z,
-            colour: [3.0; 3],
-        };
+        let light = stage::light(Vec3::Z, [3.0; 3]);
         let mut scene = Scene::new(towards_the_sky(), light, [0.0; 3], [0.2; 3]);
         for (material, z) in [(red, 0.0), (green, -4.0)] {
             scene.draw(ball, material, &stage::once(Vec3::Z * z));

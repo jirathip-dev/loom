@@ -18,7 +18,7 @@ pub use face::Face;
 pub use frame::{Attach, FRAMES_IN_FLIGHT, Frame, FrameTarget, Load, Module, Recorded};
 pub use pass::Pass;
 pub use target::{Extent, Target, TargetSpec};
-pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SceneUniform};
+pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SHADOW_SIDE, SceneUniform};
 
 use crate::figure::Hull;
 use crate::recipe::{

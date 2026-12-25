@@ -5,8 +5,8 @@ use loom_core::Seed;
 use loom_procgen::fibre_map;
 use loom_render::{
     ContactShadows, Decal, DepthOfField, Emitter, EnvironmentLight, Gpu, Instance, LampShadows,
-    Light, LightBounce, Look, Mat4, Material, MaterialId, PointLight, Scene, SmoothEdges, Stylised,
-    SunShafts, Triplanar, Vec2, Vec3, Vertex, Visibility,
+    LightBounce, Look, Mat4, Material, MaterialId, Scene, SmoothEdges, Stylised, SunShafts,
+    Triplanar, Vec2, Vec3, Vertex, Visibility,
 };
 
 const SIZE: (u32, u32) = (1920, 1080);
@@ -65,10 +65,7 @@ fn crowd(gpu: &mut Gpu) -> Scene {
         })
         .collect();
     let eye = stage::eye(Vec3::new(0.0, 4.0, 8.0), Vec3::new(0.0, 0.0, -5.0), SIZE);
-    let light = Light {
-        towards: Vec3::new(-1.0, 1.0, 0.3),
-        colour: [3.0; 3],
-    };
+    let light = stage::light(Vec3::new(-1.0, 1.0, 0.3), [3.0; 3]);
     let mut scene = Scene::new(eye, light, [0.4, 0.6, 0.9], [0.3; 3]);
     scene.draw(body, cloth, &crowd);
     scene.draw(ground, floor, &stage::once(Vec3::ZERO));
@@ -154,11 +151,7 @@ fn whole(scene: &mut Scene) {
 
 fn lamps(scene: &mut Scene) {
     for x in [-6.0, -2.0, 2.0, 6.0] {
-        scene.point_light(PointLight {
-            position: Vec3::new(x, 2.0, -4.0),
-            colour: [4.0; 3],
-            radius: 5.0,
-        });
+        scene.point_light(stage::lamp(Vec3::new(x, 2.0, -4.0), [4.0; 3], 5.0));
     }
 }
 

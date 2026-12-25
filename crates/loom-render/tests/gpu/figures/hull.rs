@@ -1,15 +1,11 @@
 use super::{BEND, LYING, SIZE, TO, drawn, fibres, view};
 use crate::stage::{self, assert_alike, ball, gpu, plush};
-use loom_render::{Figure, Gpu, Instance, LampShadows, Mat4, PointLight, Scene, Vec3};
+use loom_render::{Figure, Gpu, Instance, LampShadows, Mat4, Scene, Vec3};
 use plush::Plush;
 
 fn lamplit(plush: &Plush, figure: Figure) -> Scene {
     let mut scene = view(plush, [figure]);
-    scene.point_light(PointLight {
-        position: TO + Vec3::new(-1.5, 1.0, 0.5),
-        colour: [20.0; 3],
-        radius: 8.0,
-    });
+    scene.point_light(stage::lamp(TO + Vec3::new(-1.5, 1.0, 0.5), [20.0; 3], 8.0));
     scene.lamp_shadows(LampShadows::default());
     scene
 }

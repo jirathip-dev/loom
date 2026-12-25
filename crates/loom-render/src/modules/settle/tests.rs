@@ -55,6 +55,12 @@ fn a_pixel_that_is_not_finite_is_gone_in_the_next_frame() {
         assert!(none.iter().all(|texel| *texel == [0; 4]), "{none:04x?}");
         let mut after = settled(&grey, None).into_iter().flatten();
         assert!(after.all(|half| half & 0x7c00 < 0x7c00), "{bad:04x?}");
+        let mut edge = grey;
+        edge[137] = [0, 0, 0, 0x3c00];
+        let mut past = edge;
+        past[136] = bad;
+        let image = settled(&edge, Some(&past));
+        assert!(near(&image[136]), "{bad:04x?} by an edge: {image:04x?}");
         settled(&grey, Some(&grey));
     }
 }

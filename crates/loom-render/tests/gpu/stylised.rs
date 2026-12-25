@@ -6,7 +6,7 @@ use loom_procgen::fibre_map;
 use loom_render::recipe::{Binding, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass, read_texture};
 use loom_render::wgpu::{CompareFunction, Texture, TextureFormat};
 use loom_render::{
-    Ao, Attach, Device, Eye, Hemisphere, Instance, Light, Lit, Mat4, Material, MaterialId, Module,
+    Ao, Attach, Device, Eye, Hemisphere, Instance, Lit, Mat4, Material, MaterialId, Module,
     Prepass, Rim, Scene, Shadow, Sky, Stylised, Target, TargetSpec, TextureId, Tone, Triplanar,
     Vec3,
 };
@@ -104,10 +104,7 @@ fn scene(device: &mut Device, fibre: TextureId, stylised: Stylised) -> Scene {
     let [ground, ball] = stage::meshes(device);
     let felt = cloth(device, fibre, stylised);
     let floor = stage::felt(device, [0.4, 0.4, 0.35], 0.0, 0.5);
-    let light = Light {
-        towards: Vec3::new(-1.0, 1.0, 0.3),
-        colour: [3.0; 3],
-    };
+    let light = stage::light(Vec3::new(-1.0, 1.0, 0.3), [3.0; 3]);
     let mut scene = Scene::new(view(), light, [0.4, 0.6, 0.9], [0.3; 3]);
     scene.draw(ball, felt, &once(CENTRE));
     scene.draw(ground, floor, &once(Vec3::ZERO));
@@ -269,10 +266,7 @@ fn a_wall_square_to_the_camera_is_finite_wherever_the_sun_is() {
                 view: look_at_mat4(along * 4.0, Vec3::ZERO, along.any_orthonormal_vector()),
                 proj: directx::perspective(0.001, 1.0, 0.1, 100.0),
             };
-            let light = Light {
-                towards: towards(along),
-                colour: [3.0; 3],
-            };
+            let light = stage::light(towards(along), [3.0; 3]);
             let mut scene = Scene::new(eye, light, [0.4, 0.6, 0.9], [0.3; 3]);
             let square = Mat4::from_quat(Quat::from_rotation_arc(Vec3::Y, along));
             scene.draw(wall, felt, &[Instance::new(square, [1.0; 4])]);

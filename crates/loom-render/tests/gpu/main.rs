@@ -14,6 +14,7 @@ mod shadowless;
 mod shape;
 mod speed;
 mod stage;
+mod steady;
 mod stream;
 mod stylised;
 mod vectors;

@@ -1,8 +1,6 @@
 use crate::stage::{self, gpu};
 use loom_render::recipe::{FullscreenPass, Recipe, Shared, pipeline, wgsl};
-use loom_render::{
-    Attach, Device, Frame, Gpu, GpuError, Light, Module, Scene, Target, Tone, Vec3, wgpu,
-};
+use loom_render::{Attach, Device, Frame, Gpu, GpuError, Module, Scene, Target, Tone, Vec3, wgpu};
 
 pub const SIZE: (u32, u32) = (320, 180);
 
@@ -14,10 +12,7 @@ pub fn two_draws(gpu: &mut Gpu) -> Scene {
     );
     let cloth = stage::felt(gpu, [0.6, 0.15, 0.1], 0.8, 0.4);
     let eye = stage::eye(Vec3::new(0.0, 1.0, 6.0), Vec3::ZERO, SIZE);
-    let light = Light {
-        towards: Vec3::new(-1.0, 1.0, 0.3),
-        colour: [3.0; 3],
-    };
+    let light = stage::light(Vec3::new(-1.0, 1.0, 0.3), [3.0; 3]);
     let mut scene = Scene::new(eye, light, [0.4, 0.6, 0.9], [0.1; 3]);
     let at = |x| stage::once(Vec3::X * x)[0];
     scene.draw(triangle, cloth, &[at(-1.0), at(1.0)]);
@@ -222,10 +217,7 @@ impl Module for Overlay {
 }
 
 fn green_ball(gpu: &mut Gpu) -> Scene {
-    let light = Light {
-        towards: Vec3::new(0.3, 1.0, 0.5).normalize(),
-        colour: [3.0; 3],
-    };
+    let light = stage::light(Vec3::new(0.3, 1.0, 0.5).normalize(), [3.0; 3]);
     let eye = stage::eye(Vec3::Z * 4.0, Vec3::ZERO, SIZE);
     let mut scene = Scene::new(eye, light, [0.2, 0.3, 0.5], [0.3; 3]);
     let [_, mesh] = stage::meshes(gpu);

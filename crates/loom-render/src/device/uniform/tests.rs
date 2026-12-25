@@ -1,7 +1,7 @@
 use glam::Vec3;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 
-use super::{CASCADES, SceneUniform};
+use super::{CASCADES, SHADOW_SIDE, SceneUniform};
 use crate::cases::Cases;
 use crate::{Eye, Light, Scene};
 
@@ -36,7 +36,7 @@ fn slice(eye: &Eye, from: f32, to: f32) -> Vec<Vec3> {
 }
 
 #[test]
-fn a_cascade_is_a_box_round_the_ball_of_its_slice_seen_from_the_sun() {
+fn a_cascade_is_a_box_round_its_slice_seen_from_the_sun_and_moves_by_whole_texels() {
     let mut cases = Cases::new(200);
     for (case, range) in [120.0, 240.0, 60.0, 1_200.0, 120.0].into_iter().enumerate() {
         let (scene, _) = any_scene(&mut cases);
@@ -61,7 +61,10 @@ fn a_cascade_is_a_box_round_the_ball_of_its_slice_seen_from_the_sun() {
             let long = radius + back + below;
             let [mid, top, low] = [0.0, radius + back, -below].map(deep);
             let wide = cast.transform_vector3(sun.any_orthonormal_vector());
-            let fits = mid.truncate().length() < 1e-3
+            let half = f32::from(SHADOW_SIDE) / 2.0;
+            let origin = cast.project_point3(Vec3::ZERO).truncate() * half;
+            assert!(origin.distance(origin.round()) < 0.05, "{name}: {origin}");
+            let fits = mid.truncate().abs().max_element() < 0.5 / half + 1e-4
                 && (mid.z - (radius + back) / long).abs() < 1e-3
                 && top.z.abs() < 1e-3
                 && (low.z - 1.0).abs() < 1e-3

@@ -1,6 +1,6 @@
 use super::{ball, eye, plane, vertex};
 use loom_render::{
-    Coat, CoatId, EnvironmentLight, Figure, Gpu, Hemisphere, Instance, Light, Look, Mat4, Material,
+    Coat, CoatId, EnvironmentLight, Figure, Gpu, Hemisphere, Instance, Look, Mat4, Material,
     MaterialId, MeshId, Rim, Scene, Skin, Stylised, Triplanar, Vec3, Vertex,
 };
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -131,10 +131,7 @@ pub fn plush(gpu: &mut Gpu) -> Plush {
 
 impl Plush {
     pub fn scene(&self, from: Vec3, to: Vec3, size: (u32, u32)) -> Scene {
-        let light = Light {
-            towards: Vec3::new(-0.9, 0.8, 0.45),
-            colour: [2.6, 2.4, 2.1],
-        };
+        let light = super::light(Vec3::new(-0.9, 0.8, 0.45), [2.6, 2.4, 2.1]);
         let mut scene = Scene::new(eye(from, to, size), light, [0.30, 0.36, 0.44], [0.13; 3])
             .with_shadow_range(40.0);
         let still = Instance::new(Mat4::IDENTITY, [1.0; 4]);

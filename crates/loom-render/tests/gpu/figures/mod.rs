@@ -4,7 +4,7 @@ mod scatter;
 use crate::stage::{self, assert_alike, ball, gpu, pixel, plush};
 use loom_render::{
     Coat, ContactShadows, Cutaway, Figure, Gpu, GpuError, Instance, LampShadows, Look, MAX_FIBRES,
-    MAX_FIGURES, Mat4, PointLight, Scene, Skin, SmoothEdges, Vec3,
+    MAX_FIGURES, Mat4, Scene, Skin, SmoothEdges, Vec3,
 };
 use plush::{BEND, Plush};
 
@@ -241,11 +241,7 @@ fn a_lamp_sees_the_bent_mesh() {
     let lamp = Vec3::new(-3.7, 1.6, 0.0);
     let mut lit = |angle: f32| {
         let mut scene = view(&plush, [plush.tube(LYING - Vec3::X * 1.5, angle, true)]);
-        scene.point_light(PointLight {
-            position: lamp,
-            colour: [60.0; 3],
-            radius: 12.0,
-        });
+        scene.point_light(stage::lamp(lamp, [60.0; 3], 12.0));
         scene.lamp_shadows(LampShadows::default());
         drawn(&mut gpu, &scene)
     };
