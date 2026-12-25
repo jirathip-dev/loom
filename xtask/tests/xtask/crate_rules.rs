@@ -13,6 +13,14 @@ fn r5_root_attribute(name: &str) -> &'static str {
         .map_or(FORBID_UNSAFE, |(_, attribute)| attribute)
 }
 
+fn items(list: &Value) -> impl Iterator<Item = &Value> {
+    list.as_array().unwrap().iter()
+}
+
+fn strings(list: &Value) -> impl Iterator<Item = &str> {
+    items(list).map(|s| s.as_str().unwrap())
+}
+
 struct Graph {
     members: BTreeSet<String>,
     packages: BTreeMap<String, Value>,
@@ -26,25 +34,17 @@ impl Graph {
             .current_dir(dir)
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
         let meta: Value = serde_json::from_slice(&out.stdout).unwrap();
         let by_id = |list: &Value| {
-            list.as_array()
-                .unwrap()
-                .iter()
+            items(list)
                 .map(|item| (item["id"].as_str().unwrap().to_owned(), item.clone()))
                 .collect()
         };
         Self {
-            members: meta["workspace_members"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|id| id.as_str().unwrap().to_owned())
+            members: strings(&meta["workspace_members"])
+                .map(str::to_owned)
                 .collect(),
             packages: by_id(&meta["packages"]),
             nodes: by_id(&meta["resolve"]["nodes"]),
@@ -55,32 +55,14 @@ impl Graph {
         self.packages[id]["name"].as_str().unwrap()
     }
 
-    fn deps(&self, id: &str) -> Vec<String> {
-        self.nodes[id]["dependencies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|dep| dep.as_str().unwrap().to_owned())
-            .collect()
-    }
-
-    fn features(&self, id: &str) -> Vec<&str> {
-        self.nodes[id]["features"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|f| f.as_str().unwrap())
-            .collect()
-    }
-
     fn violations(&self) -> Vec<String> {
         let mut found = Vec::new();
         for id in &self.members {
             let name = self.name(id);
             let r4 = ["loom-core", "loom-streams"].contains(&name);
-            for dep in self.deps(id) {
-                if r4 && self.members.contains(&dep) && self.name(&dep) != "loom-streams" {
-                    found.push(format!("R4: {name} depends on {}", self.name(&dep)));
+            for dep in strings(&self.nodes[id]["dependencies"]) {
+                if r4 && self.members.contains(dep) && self.name(dep) != "loom-streams" {
+                    found.push(format!("R4: {name} depends on {}", self.name(dep)));
                 }
             }
             if name.starts_with("loom-") {
@@ -94,7 +76,7 @@ impl Graph {
             }
         }
         for id in self.nodes.keys() {
-            let features = self.features(id);
+            let features: Vec<&str> = strings(&self.nodes[id]["features"]).collect();
             match self.name(id) {
                 "bevy_ecs" if features.contains(&"multi_threaded") => {
                     found.push("R6: bevy_ecs is built with multi_threaded".to_owned());
@@ -109,16 +91,9 @@ impl Graph {
     }
 
     fn crate_roots(&self, id: &str) -> Vec<PathBuf> {
-        self.packages[id]["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
+        items(&self.packages[id]["targets"])
             .filter(|target| {
-                target["kind"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|kind| ["lib", "bin", "proc-macro"].contains(&kind.as_str().unwrap()))
+                strings(&target["kind"]).any(|kind| ["lib", "bin", "proc-macro"].contains(&kind))
             })
             .map(|target| PathBuf::from(target["src_path"].as_str().unwrap()))
             .collect()
