@@ -134,8 +134,7 @@ impl Plush {
         let light = super::light(Vec3::new(-0.9, 0.8, 0.45), [2.6, 2.4, 2.1]);
         let mut scene = Scene::new(eye(from, to, size), light, [0.30, 0.36, 0.44], [0.13; 3])
             .with_shadow_range(40.0);
-        let still = Instance::new(Mat4::IDENTITY, [1.0; 4]);
-        scene.draw(self.ground, self.floor, &[still]);
+        scene.draw(self.ground, self.floor, &super::once(Vec3::ZERO));
         let light = Some(EnvironmentLight::default());
         scene.look(super::look(|look| look.environment = light));
         scene

@@ -1,6 +1,6 @@
 use crate::effects::Effects;
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
-use crate::{Figure, Look, MaterialId, MeshId, Wind};
+use crate::{Figure, Look, MaterialId, MeshId, Weather, Wind};
 use glam::{Mat4, Vec3};
 
 pub(crate) const BLINK_REACH: f32 = 0.25;
@@ -227,6 +227,7 @@ pub struct Scene {
     pub(crate) look: Look,
     pub(crate) wind: Wind,
     pub(crate) night: f32,
+    pub(crate) weather: Weather,
     pub(crate) moon: bool,
 }
 
@@ -248,6 +249,7 @@ impl Scene {
             look: Look::default(),
             wind: Wind::default(),
             night: 0.0,
+            weather: Weather::default(),
             moon: false,
         }
     }

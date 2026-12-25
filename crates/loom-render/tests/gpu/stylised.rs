@@ -3,7 +3,9 @@ use glam::Quat;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_core::Seed;
 use loom_procgen::fibre_map;
-use loom_render::recipe::{Binding, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass, read_texture};
+use loom_render::recipe::{
+    Binding, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass, WEATHER_NONE, read_texture,
+};
 use loom_render::wgpu::{CompareFunction, Texture, TextureFormat};
 use loom_render::{
     Ao, Attach, Device, Eye, Hemisphere, Instance, Lit, Mat4, Material, MaterialId, Module,
@@ -208,7 +210,7 @@ fn checked() -> Surface {
     let entry = "@fragment\nfn fs_main(o: Out) -> @location(0) vec4<f32>";
     let lit = include_str!("../../src/shaders/lit.wgsl");
     assert!(lit.contains(entry));
-    let lit = [PLACE, STYLE, LIT_PLAIN, lit]
+    let lit = [PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, lit]
         .join("\n")
         .replace(entry, "fn drawn(o: Out) -> vec4<f32>")
         .replace("pow(", "checked_pow(")

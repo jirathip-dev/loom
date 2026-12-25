@@ -3,11 +3,12 @@ mod lists;
 pub mod look;
 
 use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, recorded, two_draws};
-use crate::stage::{self, alike, assert_alike, once, shot};
+use crate::stage::{self, alike, assert_alike, once, pane, shot};
 use loom_render::{
     Blend, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Mat4, MaterialId, MeshId, Scene,
     SunShafts, Translucent, Vec2, Vec3, Visibility,
 };
+use std::f32::consts::FRAC_PI_2;
 
 const RED: [f32; 4] = [0.9, 0.05, 0.05, 1.0];
 const ABOVE: Vec3 = Vec3::new(0.0, 7.0, 7.0);
@@ -386,7 +387,7 @@ fn under(sun: f32, sky: f32, emitters: &[Emitter]) -> Scene {
     scene
 }
 
-fn expose(gpu: &mut Gpu, gain: f32) {
+pub fn expose(gpu: &mut Gpu, gain: f32) {
     gpu.modules.bloom.intensity = 0.0;
     gpu.modules.exposure.min = gain;
     gpu.modules.exposure.max = gain;
@@ -408,9 +409,7 @@ const AIR: SunShafts = SunShafts {
 fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
     let Some(mut set) = set() else { return };
     let ghost = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.2], [0.5, 0.2, 0.05]);
-    let facing = Mat4::from_translation(Vec3::Z * -10.0)
-        * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
-        * Mat4::from_scale(Vec3::splat(3.0));
+    let facing = pane(Vec3::Z * -10.0, FRAC_PI_2, Vec3::splat(3.0));
     let flame = puff(Vec3::ZERO, [2.0, 0.7, 0.2, 0.6], Blend::Additive);
     let smoke = puff(Vec3::Z, [0.2, 0.2, 0.2, 0.5], Blend::Alpha);
     let glows = [
@@ -435,7 +434,7 @@ fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
             let shafts = (*sun > 0.0).then_some(AIR);
             scene.look(stage::look(|look| look.shafts = shafts));
             if walled {
-                scene.draw(set.floor, set.grey, &[Instance::new(facing, [1.0; 4])]);
+                scene.draw(set.floor, set.grey, &[facing]);
             }
             if *haunted {
                 scene.translucent(set.ball, ghost, &once(Vec3::ZERO));

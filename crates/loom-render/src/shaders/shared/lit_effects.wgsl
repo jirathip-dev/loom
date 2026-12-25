@@ -55,11 +55,10 @@ fn around(along: vec3<f32>, rough: f32) -> vec3<f32> {
     return mix(below, above, smoothstep(-width, width, along.y));
 }
 
-fn surroundings(n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, f0: vec3<f32>, metallic: f32) -> vec3<f32> {
+fn surroundings(n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, f0: vec3<f32>, rough: f32, metallic: f32) -> vec3<f32> {
     if effects.ground.w + effects.near_light.x <= 0.0 {
         return vec3<f32>(0.0);
     }
-    let rough = clamp(surface.colour_roughness.w, 0.0, 1.0);
     let n_v = clamp(dot(n, v), 0.0, 1.0);
     let r = rough * vec4<f32>(-1.0, -0.0275, -0.572, 0.022) + vec4<f32>(1.0, 0.0425, 1.04, -0.04);
     let a = min(r.x * r.x, exp2(-9.28 * n_v)) * r.x + r.y;

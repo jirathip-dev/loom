@@ -52,6 +52,12 @@ pub const LIT_PLAIN: &str = include_str!("shaders/shared/lit_plain.wgsl");
 /// What the lit pass calls for a scene with effects, after `EFFECTS`: decals, lamp shadows and the mask.
 pub const LIT_EFFECTS: &str = include_str!("shaders/shared/lit_effects.wgsl");
 
+/// What the lit pass calls for a scene without weather: every hook returns what it was given.
+pub const WEATHER_NONE: &str = include_str!("shaders/shared/weather_none.wgsl");
+
+/// What the lit pass calls for a scene with weather, after `LIT_EFFECTS`: wet ground, puddles, rings and lying snow. `HOLDS`, declared before it, is how well the surface keeps them.
+pub const WEATHER: &str = include_str!("shaders/shared/weather.wgsl");
+
 /// What the transparent pass's two shaders share, after `EFFECTS`: the sun's shadow, the haze and the two targets.
 pub const SHEER: &str = include_str!("shaders/shared/sheer.wgsl");
 

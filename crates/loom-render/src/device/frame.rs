@@ -400,7 +400,9 @@ impl Frame<'_> {
             self.save(to.target);
         }
         self.log(label, colours.first().copied(), depth);
-        self.wrote.extend(colours.iter().map(|to| to.target));
+        let deep = depth.filter(|to| to.load != Load::Read);
+        let written = colours.iter().chain(&deep);
+        self.wrote.extend(written.map(|to| to.target));
         let colours: Vec<_> = colours.iter().map(|&to| self.attached(to)).collect();
         let depth = depth.map(|to| self.attached(to));
         let colours: Vec<_> = colours

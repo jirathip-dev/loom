@@ -1,9 +1,8 @@
+use super::look::focused;
 use super::{AIR, Set, expose, puff, set, under, unlit};
 use crate::modules::{SIZE, ran};
 use crate::stage;
-use loom_render::{
-    Blend, DepthOfField, Gpu, Instance, Look, Mat4, Scene, SmoothEdges, SunShafts, Vec3,
-};
+use loom_render::{Blend, Gpu, Instance, Look, Mat4, Scene, SmoothEdges, SunShafts, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 
 const GAINS: [f32; 7] = [0.02, 0.25, 1.0, 2.0, 4.0, 8.0, 32.0];
@@ -11,11 +10,7 @@ const STEPS: [f32; 5] = [0.0, 0.37, 0.5, 1.0, 1.3];
 
 fn blends() -> [(&'static str, Look, u8); 3] {
     let edges = Some(SmoothEdges::default());
-    let focus = Some(DepthOfField {
-        distance: 1.0,
-        range: 1.0,
-        blur: 0.03,
-    });
+    let focus = focused(1.0, 1.0, 0.03).focus;
     let look = |edges, focus| stage::look(|look| (look.edges, look.focus) = (edges, focus));
     [
         ("smooth edges", look(edges, None), 24),

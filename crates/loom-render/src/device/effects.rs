@@ -1,7 +1,9 @@
 use super::uniform::SceneUniform;
 use crate::material::four;
 use crate::recipe::{Binding, extent, group, image, layout, sampler, uniform, write};
-use crate::{Look, MAX_CUTAWAY_POINTS, MAX_LAMP_SHADOWS, Scene, Visibility};
+use crate::weather::from_above;
+use crate::wind::Air;
+use crate::{Look, MAX_CUTAWAY_POINTS, MAX_LAMP_SHADOWS, Scene, Visibility, Weather};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::FRAC_PI_2;
@@ -40,6 +42,9 @@ pub struct EffectsUniform {
     pub past: Mat4,
     pub settle: [f32; 4],
     pub mirror: [f32; 4],
+    pub weather: [f32; 4],
+    pub carried: [f32; 4],
+    pub above: Mat4,
 }
 
 /// Which effects a frame's scene uses, so a module records nothing for the rest.
@@ -51,6 +56,7 @@ pub struct Features {
     pub lamps: usize,
     pub transparent: bool,
     pub look: Look,
+    pub weather: Weather,
 }
 
 impl Features {
@@ -60,7 +66,11 @@ impl Features {
         let look = self.look.environment.is_some()
             || self.look.contact.is_some()
             || self.look.reflections.is_some();
-        self.decals + self.lamps > 0 || self.cutaway || self.visibility || look
+        self.decals + self.lamps > 0
+            || self.cutaway
+            || self.visibility
+            || look
+            || self.weather.any()
     }
 }
 
@@ -105,6 +115,9 @@ impl EffectsUniform {
             of(effects.decals.len()),
         ];
         made.finish(&scene.look);
+        if scene.weather.any() {
+            made.fall(scene);
+        }
         made
     }
 
@@ -134,6 +147,18 @@ impl EffectsUniform {
         }
     }
 
+    fn fall(&mut self, scene: &Scene) {
+        let Weather {
+            rain,
+            snow,
+            wet,
+            lying,
+        } = scene.weather;
+        self.weather = [rain, snow, wet, lying];
+        self.carried = Air::new(scene).carries().extend(0.0).to_array();
+        self.above = from_above(scene.eye.view);
+    }
+
     pub(super) fn settled(mut self, phase: u16, past: Option<Mat4>, smooth: bool) -> Self {
         self.settle[1] = f32::from(phase);
         self.settle[2] = if past.is_some() && smooth { 1.0 } else { 0.0 };
@@ -143,6 +168,7 @@ impl EffectsUniform {
 
     pub(super) fn features(&self, transparent: bool, look: Look) -> Features {
         let [points, lamps, mask, decals] = self.counts;
+        let [rain, snow, wet, lying] = self.weather;
         let of = |count| usize::try_from(count).unwrap_or(0);
         Features {
             decals: of(decals),
@@ -151,6 +177,12 @@ impl EffectsUniform {
             lamps: of(lamps),
             transparent,
             look,
+            weather: Weather {
+                rain,
+                snow,
+                wet,
+                lying,
+            },
         }
     }
 }

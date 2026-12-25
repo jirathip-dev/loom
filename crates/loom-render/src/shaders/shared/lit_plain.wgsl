@@ -10,7 +10,7 @@ fn contact_shade(at: vec2<f32>) -> f32 {
     return 1.0;
 }
 
-fn surroundings(n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, f0: vec3<f32>, metallic: f32) -> vec3<f32> {
+fn surroundings(n: vec3<f32>, v: vec3<f32>, base: vec3<f32>, f0: vec3<f32>, rough: f32, metallic: f32) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 

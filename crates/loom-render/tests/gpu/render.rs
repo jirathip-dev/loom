@@ -26,11 +26,10 @@ fn eye() -> Eye {
     stage::eye(EYE, EYE.with_z(0.0), SIZE)
 }
 
-fn aimed(from: Vec3, to: Vec3, far: f32) -> Eye {
-    Eye {
-        view: look_at_mat4(from, to, Vec3::Y),
-        proj: directx::perspective(PI / 4.0, 16.0 / 9.0, far / 1000.0, far),
-    }
+fn aimed(from: Vec3, to: Vec3, across: f32, far: f32) -> Eye {
+    let view = look_at_mat4(from, to, Vec3::Y);
+    let proj = directx::perspective(across, 16.0 / 9.0, far / 1000.0, far);
+    Eye { view, proj }
 }
 
 fn render(gpu: &mut Gpu, sheen: f32) -> Vec<u8> {
@@ -259,9 +258,7 @@ fn point_lights_illuminate_nearby_surfaces_and_cap_deterministically() {
 
 fn wide_atmosphere_eye() -> Eye {
     let (from, to) = (Vec3::new(0.0, 2.0, 12.0), Vec3::new(0.0, 8.0, -30.0));
-    let view = look_at_mat4(from, to, Vec3::Y);
-    let proj = directx::perspective(PI / 3.0, 16.0 / 9.0, 0.1, 200.0);
-    Eye { view, proj }
+    aimed(from, to, PI / 3.0, 200.0)
 }
 
 fn atmosphere_scene(ground: MeshId, floor: MaterialId, atmo: Atmosphere, time: f32) -> Scene {
@@ -269,9 +266,8 @@ fn atmosphere_scene(ground: MeshId, floor: MaterialId, atmo: Atmosphere, time: f
     let mut scene = Scene::new(wide_atmosphere_eye(), light, [0.18, 0.38, 0.72], [0.15; 3])
         .with_atmosphere(atmo)
         .with_time(time);
-    let far = Mat4::from_translation(Vec3::new(0.0, -1.0, -70.0));
-    let wide = far * Mat4::from_scale(Vec3::splat(6.0));
-    scene.draw(ground, floor, &[Instance::new(wide, [1.0; 4])]);
+    let far = Vec3::new(0.0, -1.0, -70.0);
+    scene.draw(ground, floor, &[stage::pane(far, 0.0, Vec3::splat(6.0))]);
     scene
 }
 
@@ -407,7 +403,7 @@ fn enlarged(floor: f32, ball: f32) -> (Mat4, Mat4) {
 #[test]
 fn high_altitude_eye_keeps_shadows_across_far_cascades() {
     let Some(mut gpu) = gpu() else { return };
-    let far_eye = aimed(Vec3::new(0.0, 110.0, 110.0), Vec3::ZERO, 400.0);
+    let far_eye = aimed(Vec3::new(0.0, 110.0, 110.0), Vec3::ZERO, PI / 4.0, 400.0);
     let towards = Vec3::new(-1.0, 1.0, 0.0).normalize();
     let scene = shadowed(&mut gpu, far_eye, towards, 0.4, enlarged(10.0, 10.0));
     let scene = scene.with_shadow_range(320.0);
@@ -422,7 +418,7 @@ fn high_altitude_eye_keeps_shadows_across_far_cascades() {
 #[test]
 fn wide_shadow_range_scales_bias_and_keeps_far_shadows_clean() {
     let Some(mut gpu) = gpu() else { return };
-    let wide_eye = aimed(Vec3::new(0.0, 350.0, 550.0), Vec3::ZERO, 2_000.0);
+    let wide_eye = aimed(Vec3::new(0.0, 350.0, 550.0), Vec3::ZERO, PI / 4.0, 2_000.0);
     let towards = Vec3::new(-1.0, 0.4, 0.0).normalize();
     let wide_scene = shadowed(&mut gpu, wide_eye, towards, 0.05, enlarged(40.0, 25.0));
     let wide_scene = wide_scene.with_shadow_range(1_200.0);

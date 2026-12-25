@@ -172,6 +172,12 @@ pub fn once(at: Vec3) -> [Instance; 1] {
     [Instance::new(Mat4::from_translation(at), [1.0; 4])]
 }
 
+/// One instance scaled, then turned by `turn` from facing up towards +z.
+pub fn pane(at: Vec3, turn: f32, size: Vec3) -> Instance {
+    let place = Mat4::from_translation(at) * Mat4::from_rotation_x(turn);
+    Instance::new(place * Mat4::from_scale(size), [1.0; 4])
+}
+
 pub fn look(set: impl FnOnce(&mut Look)) -> Look {
     let mut look = Look::default();
     set(&mut look);

@@ -20,7 +20,7 @@ pub fn whole() -> Look {
     }
 }
 
-fn focused(distance: f32, range: f32, blur: f32) -> Look {
+pub fn focused(distance: f32, range: f32, blur: f32) -> Look {
     let focus = DepthOfField {
         distance,
         range,
@@ -167,16 +167,15 @@ fn shafts_light_the_air_the_sun_reaches_and_not_the_air_in_shadow() {
     let mut open = set.scene(3.0, &[]);
     let mut roofed = set.scene(3.0, &[]);
     let at = Vec3::new(-7.0, 10.5, 3.5);
-    let roof = Mat4::from_translation(at) * Mat4::from_scale(Vec3::splat(3.3));
-    roofed.draw(set.ball, set.grey, &[Instance::new(roof, [1.0; 4])]);
+    let roof = stage::pane(at, 0.0, Vec3::splat(3.3));
+    roofed.draw(set.ball, set.grey, &[roof]);
     let shafts = SunShafts { reach: 40.0, ..AIR };
     let airy = look(|look| look.shafts = Some(shafts));
     let [bare, sun] = shots(&mut set, &mut open, [Look::default(), airy]);
     let [roofed_bare, shade] = shots(&mut set, &mut roofed, [Look::default(), airy]);
     let ground = Vec3::ZERO;
     assert_alike(&bare(ground), &roofed_bare(ground), "the ground stays lit");
-    let of = |rgb| stage::sum(rgb);
-    let (none, sun, shade) = (of(bare(ground)), of(sun(ground)), of(shade(ground)));
+    let [none, sun, shade] = [bare(ground), sun(ground), shade(ground)].map(stage::sum);
     assert!(sun > shade + 6 && shade >= none, "{none}, {shade}, {sun}");
 }
 
@@ -194,13 +193,11 @@ fn a_contact_shadow_falls_where_the_cascades_do_not_reach() {
 }
 
 fn steps(image: &[u8]) -> u32 {
-    let row = usize::try_from(SIZE.0).unwrap() * 4;
+    let width = usize::try_from(SIZE.0).unwrap();
     let green: Vec<i32> = image.iter().skip(1).step_by(4).map(|&c| c.into()).collect();
-    green
-        .chunks(row / 4)
-        .flat_map(|line| line.windows(3))
-        .map(|w| (w[0] - 2 * w[1] + w[2]).unsigned_abs())
-        .sum()
+    let threes = green.chunks(width).flat_map(|line| line.windows(3));
+    let bends = threes.map(|w| (w[0] - 2 * w[1] + w[2]).unsigned_abs());
+    bends.sum()
 }
 
 fn after(set: &mut Set, scene: &mut Scene, look: Look, frames: u32) -> Vec<u8> {
@@ -216,10 +213,7 @@ fn soft_occlusion_smooths_the_crease() {
     let Some(mut set) = set() else { return };
     let mut scene = set.scene(0.0, &[Vec3::Y * 0.8]);
     let soft = look(|look| look.soft_occlusion = true);
-    let (plain, soft) = (
-        after(&mut set, &mut scene, Look::default(), 1),
-        after(&mut set, &mut scene, soft, 1),
-    );
+    let [plain, soft] = [Look::default(), soft].map(|look| after(&mut set, &mut scene, look, 1));
     assert!(steps(&soft) < steps(&plain));
     let crease = |image: &[u8], z| stage::sum(above(image, floor_at(0.0, z)));
     assert!(crease(&soft, 0.9) + 10 < crease(&soft, 4.0), "still dark");
@@ -295,13 +289,12 @@ fn what_finishes_the_image_finishes_the_light_before_the_sky_only_when_there_is_
         .into_iter()
         .filter(|line| ["settle", "focus"].contains(&line.0))
         .collect();
-    let line = |pass, colour, draws| (pass, Some(colour), None, draws);
     let want = [
-        line("settle", "settled", 1),
-        line("focus", "soft", 1),
-        line("focus", "blurred", 1),
+        ("settle", "settled"),
+        ("focus", "soft"),
+        ("focus", "blurred"),
     ];
-    assert_eq!(finished, want);
+    assert_eq!(finished, want.map(|(pass, to)| (pass, Some(to), None, 1)));
 }
 
 #[test]

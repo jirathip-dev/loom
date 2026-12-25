@@ -25,6 +25,7 @@ pub mod recipe;
 mod scene;
 mod sdf;
 mod stream;
+mod weather;
 mod wind;
 
 pub use coat::*;
@@ -41,6 +42,7 @@ pub use pick::*;
 pub use scene::*;
 pub use sdf::*;
 pub use stream::*;
+pub use weather::Weather;
 pub use wgpu;
 pub use wind::*;
 

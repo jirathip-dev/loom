@@ -14,6 +14,9 @@ struct Effects {
     past: mat4x4<f32>,
     settle: vec4<f32>,
     mirror: vec4<f32>,
+    weather: vec4<f32>,
+    carried: vec4<f32>,
+    above: mat4x4<f32>,
 }
 
 const EXPONENT: vec4<u32> = vec4<u32>(0x7f800000u);

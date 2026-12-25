@@ -21,4 +21,5 @@ mod stylised;
 mod vectors;
 mod view;
 mod water;
+mod weather;
 mod wind;

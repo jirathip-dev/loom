@@ -104,6 +104,7 @@ pub struct Water { pub shallow: [f32; 3], pub deep: [f32; 3], pub foam: [f32; 3]
 pub struct Instance { pub place: Mat4, pub tint: [f32; 4], pub wobble: f32, pub sway: f32, pub blink: f32, pub pad: f32 }
 impl Instance { pub fn new(place: Mat4, tint: [f32; 4]) -> Self; }
 pub struct Wind { pub along: Vec2, pub speed: f32, pub gusts: f32 } // Scene::wind(Wind)
+pub struct Weather { pub rain: f32, pub snow: f32, pub wet: f32, pub lying: f32 } // Scene::weather(Weather)
 
 pub const SDF_SIGNATURE: &str = "fn sdf(p: vec3<f32>) -> f32";
 pub struct SdfModule { /* the caller's WGSL, checked */ }
@@ -309,6 +310,7 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 |---|---|---|---|
 | `Shadow` | | `map`: depth, 2048 x 2048, 3 layers | `shadow` three times, one a cascade, the casters whose shadow the eye may see there |
 | `Lamps` | | `map`: depth, 512 x 512, 6 layers a light | `lamps` six times a shadowed point light, the casters that face of its cube may see; nothing without `lamp_shadows` |
+| `Cover` | | `map`: depth, 1024 x 1024 | `cover`, the casters from straight above, 64 metres a side, every eighth frame and when the eye has moved on by a few metres; nothing without weather |
 | `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws, then its fibres; with a cutaway and `with_effects`, the instances it may open (`Pass::draw_cut`) and every fibre go through a shader that dithers, the rest (`Pass::draw_uncut`) do not |
 | `Contact` | depth, normal | `shade` | `contact`, one draw; nothing without `look.contact` |
 | `Decals` | depth, normal | `paint` | `decals`, one draw a run of decals that share a texture; nothing without a decal |
@@ -321,6 +323,7 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Reflections` | hdr | `seen`: the image as the frame leaves it here, for the water of the next frame's `Lit` (`Lit::with_reflections`) | no pass: `Frame::keep`; nothing without `look.reflections` |
 | `Settle` | hdr, depth, the sky's `share`, `light` when given | a settled image and the history of each | `settle`, one draw into all of them at once, each swapped with its image and kept as the next frame's history, `light` only when the frame has any; nothing without `look.edges` |
 | `Focus` | hdr, depth, the sky's `share`, `light` when given | four images of half the size, a blurred image of each | `focus` twice: the blur gathered at half the size, then joined to the sharp image along the depth, all drawn at once and each swapped with its image, `light` only when the frame has any; nothing without `look.focus` |
+| `Falling` | hdr, depth, the cover map, `light`, the sky's `share` | `open`: how much of each pixel is sky | `falling` twice, after the hdr is settled: `open` from the hdr's alpha, then one draw for drops and one for flakes, into hdr, `light` and, when a pass wrote it, `share` at once; nothing unless it rains or snows |
 | `Bloom` | hdr, the sky's `share` when given | its own five targets, the screen halved 1 to 5 times, and a glowing image of each | `bloom` ten times: the threshold, four downsamples, four upsamples, then hdr with the glow added by `intensity`, and `share` when a pass wrote it, swapped with their images |
 | `Exposure` | hdr, depth with a mask | `ev`: 1 x 1, the exposure in stops | `exposure` twice: 32 x 32 lit pixels are read, then their log mean luminance sets `key / mean`, clamped to `min` and `max`, moving `adapt` of the way each frame (the first frame at once); with `min` equal to `max` it stops once submitted frames have brought it there |
 | `Grade` | | `lut`: the table's offset from identity | no pass: writes the caller's lookup table (`Grade::new`, `mood`) by `strength` into `lut` when either changed |
@@ -328,14 +331,14 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 
 A list may leave bloom, exposure or grade out: bloom leaves its image in hdr, and a `Tone` given no `ev` or no
 `lut` reads a zero target, which is no exposure change and no grade. The sky's pixels (hdr alpha 0) are not
-measured, exposed or tone mapped; bloom and the grade reach them. What the transparent pass and the shafts put before
-the sky is exposed and tone mapped as it is before a surface, and the sky behind it is not. Exposure adapts per frame,
-not per second.
+measured, exposed or tone mapped; bloom and the grade reach them. What the transparent pass, the shafts and the
+weather put before the sky is exposed and tone mapped as it is before a surface, and the sky behind it is not. Exposure
+adapts per frame, not per second.
 
 ## Effects
 
 Every effect is off until the scene of the frame asks for it. A scene that asks for none records the default list
-above without `Lamps`, `Contact`, `Decals`, `Bounce`, `Shafts`, `Transparent`, `Reflections`, `Settle` and `Focus`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
+above without `Lamps`, `Cover`, `Contact`, `Decals`, `Bounce`, `Shafts`, `Transparent`, `Reflections`, `Settle`, `Focus` and `Falling`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
 no pass, no target and no pipeline is made for an effect before its first use, and its first frame pays for them.
 `Prepass::with_effects` lets a cutaway cut the depth; a list that leaves it out draws the scene whole.
 `Lit::with_effects` hands the lit pass the targets it then reads; a list that leaves it out draws no decal,
@@ -351,8 +354,10 @@ blend with the same weights: the hdr, `share` (the sky's part, its alpha how muc
 tone maps that part and `light`, each at the brightness it had before it was thinned by the blend, and adds the sky's
 as it is, so no silhouette is brighter or darker than both its sides. A pass of the caller's between `Settle` and
 `Tone` that blends the hdr must blend the other two alike, and one that adds to the hdr adds the same into `share`
-times its alpha, as `Bloom` does. A target holds this frame's image only when `Frame::wrote` says so, and a history is
-a frame old only when `Frame::last_wrote` does; after a frame with no light before the sky, `Settle` blends with black.
+times its alpha, as `Bloom` does. `Falling` blends its drops into all three: in `light` their colour times how much
+of the pixel is sky, in `share` no colour, so they only thin it. A target holds this frame's image only when `Frame::wrote` says so, and
+a history is a frame old only when `Frame::last_wrote` does; after a frame with no light before the sky, `Settle` blends
+with black.
 
 ```rust
 impl Scene {
@@ -507,7 +512,20 @@ however its axes are scaled, for its height as far as its `sway` times what the 
 field moves in bands. They follow `Scene::with_time`. The device works each lean out once a frame at the instance's origin,
 before anything is drawn, so the image, the shadows and the culling agree and a mesh of many plants leans as one. Particles
 drift with it by their `drag`, and water's waves grow steeper. Water breaks the light's own reflection into sparkles whose brightness levels off, so a low sun never whites it out. The waves' and the clouds' own direction does not follow the
-wind: turning it would swing the whole pattern round the world's origin. On a window, `device.frame` is `None` while the surface is lost or covered, and `render` skips
+wind: turning it would swing the whole pattern round the world's origin.
+
+`Scene::weather` lets it rain and snow and shows what has fallen. `rain` and `snow` are what is in the air: at most
+9,000 drops and 6,000 flakes in a box before the eye, carried by the wind, and rings where drops meet water. `wet` and
+`lying` are what is on the ground: darker, smoother surfaces with puddles where they are level, and snow on what faces
+up. The four are apart so that ground soaks, dries and thaws at the caller's pace. A depth map from above keeps dry what
+stands under something, up to 32 metres round a place before the eye and 80 below it; further off everything is open. What the caller
+does not draw, such as a roof it lifts off, shelters nothing. A wall is dry right up to a roof of any thickness, and what
+faces down is always dry, but what faces up less than 40 cm below something counts as open, so grass and other low things
+shelter nothing. Snow hides the polish, metal and sheen of what it lies on. The light and the sky stay the caller's: an overcast day is
+a dimmer, greyer `Light`. Bent meshes and fibres take less snow and fewer puddles. Water does not freeze. A frame
+without weather takes the same shaders as before; full rain or snow adds about 2 ms on a busy M4 at 1080p.
+
+On a window, `device.frame` is `None` while the surface is lost or covered, and `render` skips
 that frame; `pixels` reads offscreen images only.
 
 ### What is drawn, and how large

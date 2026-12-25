@@ -289,7 +289,9 @@ fn water_surface(o: Out) -> vec4<f32> {
     let rough = 1.0 + min(frame.sky.w * 0.15, 2.0);
 
     let base_n = normalize(o.normal);
-    let n = normalize(vec3<f32>(base_n.x - slope.x * rough, base_n.y, base_n.z - slope.y * rough));
+    let ring = dappled(o.world);
+    let bent = slope * rough + ring;
+    let n = normalize(vec3<f32>(base_n.x - bent.x, base_n.y, base_n.z - bent.y));
     let v = normalize(frame.eye.xyz - o.world);
     let l = safe_sun_dir();
     let h = safe_half(v, l, n);
@@ -337,7 +339,7 @@ fn water_surface(o: Out) -> vec4<f32> {
     let shown = in_water(o.clip.xy, o.world, base_n, refl);
     let open = mix(diffuse, sky_refl, fresnel * 0.62);
     var col = mix(open, mix(diffuse, shown.rgb, mirrored_share(fresnel)), shown.a);
-    col += frame.light.rgb * shine + local_water;
+    col += frame.light.rgb * shine + local_water + ring_light(ring) * 0.5;
     let foam_lit = surface.water_foam.rgb * (frame.ambient.rgb * 0.88 + frame.light.rgb * (0.35 + 0.65 * shade) / PI);
     col = mix(col, foam_lit, foam_mix);
     return vec4<f32>(veiled(apply_atmosphere(col, o.world), o.world), 1.0);
@@ -408,6 +410,9 @@ fn pbr_surface(o: Out) -> vec4<f32> {
         n = select(n, mixed * inverseSqrt(mixed_len2), mixed_len2 > 1e-8);
         detail_shade = texel.a;
     }
+    let paint = painted(surface.colour_roughness.rgb * o.colour.rgb * detail_shade, o.clip.xy);
+    let ground = weathered(o.world, normalize(o.normal), n, paint, clamp(surface.colour_roughness.w, 0.0, 1.0));
+    n = ground.n;
     let v = normalize(frame.eye.xyz - o.world);
     let l = safe_sun_dir();
     let h = safe_half(v, l, n);
@@ -416,10 +421,10 @@ fn pbr_surface(o: Out) -> vec4<f32> {
     let n_h = max(dot(n, h), 0.0);
     let v_h = clamp(dot(v, h), 0.0, 1.0);
 
-    let metallic = clamp(surface.water_deep.w, 0.0, 1.0);
-    let base = painted(surface.colour_roughness.rgb * o.colour.rgb * detail_shade, o.clip.xy);
+    let metallic = clamp(surface.water_deep.w, 0.0, 1.0) * (1.0 - ground.white);
+    let base = ground.base;
     let f0 = mix(vec3<f32>(0.04), base, metallic);
-    let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.004);
+    let alpha = max(ground.rough * ground.rough, 0.004);
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - v_h, 5.0);
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base * (1.0 - metallic) / PI * (vec3<f32>(1.0) - fresnel);
@@ -437,13 +442,16 @@ fn pbr_surface(o: Out) -> vec4<f32> {
     let env_spec = mix(vec3<f32>(0.0), base * ambient * 0.9, metallic);
     let emissive = surface.water_deep.rgb * o.colour.rgb;
     let colour = direct + local + (ambient * base * (1.0 - metallic * 0.65) + env_spec) * ao
-        + surroundings(n, v, base, f0, metallic) * ao + emissive;
-    return vec4<f32>(veiled(apply_atmosphere(colour, o.world), o.world), 1.0);
+        + surroundings(n, v, base, f0, ground.rough, metallic) * ao + emissive;
+    return vec4<f32>(veiled(apply_atmosphere(pooled(colour, o.clip.xy, o.world, v, ground), o.world), o.world), 1.0);
 }
 
 fn plain(o: Out) -> vec4<f32> {
     let texel = textureSample(fibre, fibre_sampler, o.uv);
-    let n = mapped_normal(normalize(o.normal), o.world, o.uv, texel.rgb);
+    let mapped = mapped_normal(normalize(o.normal), o.world, o.uv, texel.rgb);
+    let paint = painted(surface.colour_roughness.rgb * o.colour.rgb * texel.a, o.clip.xy);
+    let ground = weathered(o.world, normalize(o.normal), mapped, paint, clamp(surface.colour_roughness.w, 0.0, 1.0));
+    let n = ground.n;
     let v = normalize(frame.eye.xyz - o.world);
     let l = safe_sun_dir();
     let h = safe_half(v, l, n);
@@ -451,21 +459,21 @@ fn plain(o: Out) -> vec4<f32> {
     let n_v = max(dot(n, v), 1e-4);
     let n_h = max(dot(n, h), 0.0);
     let v_h = clamp(dot(v, h), 0.0, 1.0);
-    let base = painted(surface.colour_roughness.rgb * o.colour.rgb * texel.a, o.clip.xy);
-    let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.002);
+    let base = ground.base;
+    let alpha = max(ground.rough * ground.rough, 0.002);
     let fresnel = 0.04 + 0.96 * pow(1.0 - v_h, 5.0);
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base / PI * (1.0 - fresnel);
-    let sheen = surface.sheen_fuzz.rgb * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
+    let sheen = surface.sheen_fuzz.rgb * (1.0 - ground.white) * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
     let shade = shaded(o, n_l > 0.0);
     let direct = (diffuse + vec3<f32>(specular) + sheen) * frame.light.rgb * n_l * shade;
     let ao = textureLoad(occlusion, vec2<i32>(o.clip.xy), 0).r;
     var colour = direct + frame.ambient.rgb * base * ao
-        + surroundings(n, v, base, vec3<f32>(0.04), 0.0) * ao;
+        + surroundings(n, v, base, vec3<f32>(0.04), ground.rough, 0.0) * ao;
     if frame.light.w > 0.5 {
         colour += local_lights(o.world, n, v, base, vec3<f32>(0.04), alpha, 0.0);
     }
-    return vec4<f32>(veiled(apply_atmosphere(colour, o.world), o.world), 1.0);
+    return vec4<f32>(veiled(apply_atmosphere(pooled(colour, o.clip.xy, o.world, v, ground), o.world), o.world), 1.0);
 }
 
 fn stylised(o: Out) -> vec4<f32> {
@@ -477,6 +485,9 @@ fn stylised(o: Out) -> vec4<f32> {
         n = fleeced.normal;
         fibre_shade = fleeced.shade * fuzzed(fleeced.shade);
     }
+    let paint = painted(surface.colour_roughness.rgb * o.colour.rgb * fibre_shade, o.clip.xy);
+    let ground = weathered(o.world, normalize(o.normal), n, paint, clamp(surface.colour_roughness.w, 0.0, 1.0));
+    n = ground.n;
     let v = normalize(frame.eye.xyz - o.world);
     let l = safe_sun_dir();
     let h = safe_half(v, l, n);
@@ -484,12 +495,12 @@ fn stylised(o: Out) -> vec4<f32> {
     let n_v = max(dot(n, v), 1e-4);
     let n_h = max(dot(n, h), 0.0);
     let v_h = clamp(dot(v, h), 0.0, 1.0);
-    let base = painted(surface.colour_roughness.rgb * o.colour.rgb * fibre_shade, o.clip.xy);
-    let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.002);
+    let base = ground.base;
+    let alpha = max(ground.rough * ground.rough, 0.002);
     let fresnel = 0.04 + 0.96 * pow(1.0 - v_h, 5.0);
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base / PI * (1.0 - fresnel);
-    let sheen = surface.sheen_fuzz.rgb * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
+    let sheen = surface.sheen_fuzz.rgb * (1.0 - ground.white) * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
     let facing = dot(normalize(o.normal), l);
     let shade = shaded(o, select(n_l > 0.0, facing > FADE_FROM, on(WRAP)));
     var direct = (diffuse + vec3<f32>(specular) + sheen) * frame.light.rgb * n_l * shade;
@@ -505,14 +516,14 @@ fn stylised(o: Out) -> vec4<f32> {
         ambient *= mix(surface.cool_tiles.rgb, surface.warm_wrap.rgb, hemisphere(n.y));
     }
     var colour = direct + ambient * base * ao
-        + surroundings(n, v, base, vec3<f32>(0.04), 0.0) * ao;
+        + surroundings(n, v, base, vec3<f32>(0.04), ground.rough, 0.0) * ao;
     if frame.light.w > 0.5 {
         colour += local_lights(o.world, n, v, base, vec3<f32>(0.04), alpha, 0.0);
     }
     if on(RIM) {
         colour += mix(base, surface.rim.rgb, 0.5) * rim(dot(n, v)) * surface.rim.w * ambient * ao;
     }
-    return vec4<f32>(veiled(apply_atmosphere(colour, o.world), o.world), 1.0);
+    return vec4<f32>(veiled(apply_atmosphere(pooled(colour, o.clip.xy, o.world, v, ground), o.world), o.world), 1.0);
 }
 
 @fragment

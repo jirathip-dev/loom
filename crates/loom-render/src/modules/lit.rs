@@ -1,20 +1,23 @@
 use crate::recipe::Binding::{Compare, Depth, DepthLayers, Filtered, Texels};
 use crate::recipe::{
-    COAT, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass,
+    COAT, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass, WEATHER,
+    WEATHER_NONE,
 };
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::CompareFunction;
 
 const SHADER: &str = include_str!("../shaders/lit.wgsl");
 const FIGURES: &str = include_str!("../shaders/figures/lit_figures.wgsl");
+const ALL: &str = "const HOLDS: f32 = 1.0;";
+const DUSTED: &str = "const HOLDS: f32 = 0.45;";
 const PLAIN: Surface = Surface {
     label: "lit",
     target: HDR,
     depth: CompareFunction::Equal,
     reads: Some(&[DepthLayers, Compare, Texels]),
     effects: false,
-    solid: &[PLACE, STYLE, LIT_PLAIN, SHADER],
-    coat: &[PLACE, STYLE, LIT_PLAIN, SHADER, COAT, FIGURES],
+    solid: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER],
+    coat: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER, COAT, FIGURES],
 };
 const RELIT: Surface = Surface {
     reads: Some(&[
@@ -28,9 +31,44 @@ const RELIT: Surface = Surface {
         Filtered,
     ]),
     effects: true,
-    solid: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, SHADER],
-    coat: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, SHADER, COAT, FIGURES],
+    solid: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, WEATHER_NONE, SHADER],
+    coat: &[
+        PLACE,
+        STYLE,
+        EFFECTS,
+        LIT_EFFECTS,
+        WEATHER_NONE,
+        SHADER,
+        COAT,
+        FIGURES,
+    ],
     ..PLAIN
+};
+const WEATHERED: Surface = Surface {
+    reads: Some(&[
+        DepthLayers,
+        Compare,
+        Texels,
+        Texels,
+        DepthLayers,
+        Texels,
+        Depth,
+        Filtered,
+        Depth,
+    ]),
+    solid: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, ALL, WEATHER, SHADER],
+    coat: &[
+        PLACE,
+        STYLE,
+        EFFECTS,
+        LIT_EFFECTS,
+        DUSTED,
+        WEATHER,
+        SHADER,
+        COAT,
+        FIGURES,
+    ],
+    ..RELIT
 };
 
 /// The lit scene in HDR: the material model under the sun, its shadows and the ambient occlusion.
@@ -41,8 +79,10 @@ pub struct Lit {
     occlusion: Target,
     effects: Option<[Target; 3]>,
     seen: Option<Target>,
+    cover: Option<Target>,
     plain: SurfacePass,
     relit: SurfacePass,
+    weathered: SurfacePass,
 }
 
 impl Lit {
@@ -54,8 +94,10 @@ impl Lit {
             occlusion,
             effects: None,
             seen: None,
+            cover: None,
             plain: SurfacePass::new(device, PLAIN),
             relit: SurfacePass::new(device, RELIT),
+            weathered: SurfacePass::new(device, WEATHERED),
         }
     }
 
@@ -73,6 +115,15 @@ impl Lit {
     pub fn with_reflections(self, seen: Target) -> Self {
         Self {
             seen: Some(seen),
+            ..self
+        }
+    }
+
+    /// Lets rain and snow lie on the surfaces, except under what `cover` shows from above, with the effects it goes with.
+    #[must_use]
+    pub fn with_weather(self, cover: Target) -> Self {
+        Self {
+            cover: Some(cover),
             ..self
         }
     }
@@ -94,6 +145,10 @@ impl Module for Lit {
             let seen = self.seen.filter(|&seen| frame.last_wrote(seen));
             reads.extend([self.depth, seen.unwrap_or(frame.blank())]);
             pass = &mut self.relit;
+            if let Some(cover) = self.cover.filter(|_| features.weather.any()) {
+                reads.push(cover);
+                pass = &mut self.weathered;
+            }
         }
         let to = [Attach::clear(self.hdr), Attach::read(self.depth)];
         pass.record(frame, to, &reads);

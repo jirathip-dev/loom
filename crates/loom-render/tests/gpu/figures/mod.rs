@@ -254,11 +254,10 @@ fn a_cutaway_opens_a_wall_a_body_and_its_coat_but_nothing_drawn_whole() {
     let empty = shot(&mut gpu, &view(&plush, []));
     let mut shot = |thick: f32, whole: bool, radius: f32| {
         let mut scene = view(&plush, []);
-        let size = Mat4::from_scale(Vec3::new(1.0, 1.5, thick));
-        let slab = Instance::new(Mat4::from_translation(wall) * size, [1.0; 4]);
+        let slab = stage::pane(wall, 0.0, Vec3::new(1.0, 1.5, thick));
         scene.draw(plush.ball, plush.cloth, &[slab][..usize::from(thick > 0.0)]);
         let tube = plush.tube(LYING - Vec3::X * 0.7, BEND, true);
-        let balls = [Instance::new(Mat4::from_translation(ball), [1.0; 4])];
+        let balls = stage::once(ball);
         if whole {
             scene.figure_whole(tube);
             scene.draw_whole(plush.ball, plush.cloth, &balls);

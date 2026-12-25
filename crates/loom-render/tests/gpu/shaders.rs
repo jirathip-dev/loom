@@ -1,6 +1,7 @@
 use loom_render::SceneUniform;
 use loom_render::recipe::{
-    COAT, EFFECTS, LIT_EFFECTS, LIT_PLAIN, MEASURE, PLACE, SCREEN, SHEER, STYLE, TENT,
+    COAT, EFFECTS, LIT_EFFECTS, LIT_PLAIN, MEASURE, PLACE, SCREEN, SHEER, STYLE, TENT, WEATHER,
+    WEATHER_NONE,
 };
 use std::path::Path;
 use wgpu::naga;
@@ -35,14 +36,14 @@ fn every_shader_validates_without_a_gpu() {
     let shaders = shaders();
     for (name, own) in &shaders {
         let shared: &[&str] = match name.as_str() {
-            "lit" => &[LIT_PLAIN],
+            "lit" => &[LIT_PLAIN, WEATHER_NONE],
             "exposure" => &[GRID, MEASURE],
             "exposure_seen" => &[GRID, EFFECTS, MEASURE],
             "bloom_up" | "bloom_glow" => &[TENT],
-            "prepass_cut" => &[EFFECTS],
+            "prepass_cut" | "falling" => &[EFFECTS],
             "particles" | "translucent" => &[EFFECTS, SHEER],
             "add" | "ao_blur" | "bounce" | "bounce_spread" | "contact" | "focus" | "focus_join"
-            | "settle" | "shafts" | "shafts_add" => &[EFFECTS, SCREEN],
+            | "falling_open" | "settle" | "shafts" | "shafts_add" => &[EFFECTS, SCREEN],
             _ => &[],
         };
         let source = [&[PLACE, STYLE], shared, &[own]].concat().join("\n");
@@ -51,8 +52,8 @@ fn every_shader_validates_without_a_gpu() {
     let checked: Vec<_> = shaders.iter().map(|(name, _)| name).collect();
     assert_eq!(
         checked.len(),
-        29,
-        "add, ao's two, bloom's four, bounce's two, contact, decals, edges, enlarge, exposure's three, focus's two, lit, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
+        31,
+        "add, ao's two, bloom's four, bounce's two, contact, decals, edges, enlarge, exposure's three, falling's two, focus's two, lit, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
     );
 }
 
@@ -97,8 +98,8 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
         frame_shaders += 1;
     }
     assert_eq!(
-        frame_shaders, 9,
-        "lit, sky, ao, prepass's two, exposure_seen, decals, particles and translucent declare Frame"
+        frame_shaders, 10,
+        "lit, sky, ao, prepass's two, exposure_seen, decals, falling, particles and translucent declare Frame"
     );
 }
 
@@ -106,7 +107,7 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
 fn every_figure_shader_validates_with_the_parts_it_runs_with() {
     let own = |name: &str| read(&format!("figures/{name}.wgsl"));
     let lit = [read("lit.wgsl"), own("lit_figures")].join("\n");
-    let effects = [EFFECTS, LIT_EFFECTS].join("\n");
+    let effects = [EFFECTS, LIT_EFFECTS, "const HOLDS: f32 = 1.0;", WEATHER].join("\n");
     let sources = [
         vec![own("figure"), own("skin")],
         vec![own("figure"), PLACE.into(), own("comb")],
@@ -116,6 +117,7 @@ fn every_figure_shader_validates_with_the_parts_it_runs_with() {
             PLACE.into(),
             STYLE.into(),
             LIT_PLAIN.into(),
+            WEATHER_NONE.into(),
             COAT.into(),
             lit.clone(),
         ],

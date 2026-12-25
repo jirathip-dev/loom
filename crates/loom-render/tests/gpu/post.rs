@@ -172,26 +172,22 @@ fn the_occlusion_is_blurred_as_by_sixteen_reads() {
     assert_eq!(unlike, 0, "pixels unlike the sixteen");
 }
 
-fn ground(gpu: &mut Gpu, ambient: f32) -> Scene {
-    let dark = stage::light(Vec3::Y, [0.0; 3]);
-    let mut scene = scene(
-        Vec3::new(0.0, 3.0, 0.01),
-        Vec3::ZERO,
-        dark,
-        [0.0; 3],
-        ambient,
-    );
+fn floored(gpu: &mut Gpu, mut scene: Scene, colour: [f32; 3]) -> Scene {
     let floor = square(gpu, 10.0, Vec3::Y, [Vec3::Z, Vec3::X]);
-    let grey = felt(gpu, [0.4; 3], 0.0, 0.5);
-    scene.draw(floor, grey, &once(Vec3::ZERO));
+    let felt = felt(gpu, colour, 0.0, 0.5);
+    scene.draw(floor, felt, &once(Vec3::ZERO));
     scene
 }
 
+fn ground(gpu: &mut Gpu, ambient: f32) -> Scene {
+    let dark = stage::light(Vec3::Y, [0.0; 3]);
+    let from = Vec3::new(0.0, 3.0, 0.01);
+    let scene = scene(from, Vec3::ZERO, dark, [0.0; 3], ambient);
+    floored(gpu, scene, [0.4; 3])
+}
+
 fn mean(image: &[u8]) -> f32 {
-    let total: u32 = image
-        .chunks(4)
-        .map(|texel| sum([texel[0], texel[1], texel[2]]))
-        .sum();
+    let total: u32 = image.chunks(4).map(|t| sum([t[0], t[1], t[2]])).sum();
     let count = u32::try_from(image.len() / 4 * 3).unwrap();
     f32::from(u16::try_from(total / count).unwrap())
 }
@@ -204,13 +200,12 @@ fn first_frame(ambient: f32, auto: bool) -> Option<f32> {
 
 #[test]
 fn exposure_brings_a_dark_and_a_bright_scene_to_a_similar_mean() {
-    let (Some(dark), Some(bright)) = (first_frame(0.05, false), first_frame(4.0, false)) else {
+    let seen = |auto| Some([first_frame(0.05, auto)?, first_frame(4.0, auto)?]);
+    let (Some([dark, bright]), Some(adapted)) = (seen(false), seen(true)) else {
         return;
     };
     assert!(bright > dark + 100.0, "fixed: dark {dark}, bright {bright}");
-    let (Some(dark), Some(bright)) = (first_frame(0.05, true), first_frame(4.0, true)) else {
-        return;
-    };
+    let [dark, bright] = adapted;
     assert!(
         (bright - dark).abs() <= 6.0,
         "auto: dark {dark}, bright {bright}"
@@ -243,11 +238,8 @@ fn exposure_adapts_over_frames_after_the_scene_darkens() {
 
 fn landscape(gpu: &mut Gpu) -> Scene {
     let sun = stage::light(Vec3::new(-1.0, 1.0, 0.3), [3.0; 3]);
-    let mut scene = scene(Vec3::new(0.0, 1.0, 6.0), Vec3::Y, sun, [0.4, 0.6, 0.9], 0.1);
-    let floor = square(gpu, 10.0, Vec3::Y, [Vec3::Z, Vec3::X]);
-    let warm = felt(gpu, [0.6, 0.3, 0.1], 0.0, 0.5);
-    scene.draw(floor, warm, &once(Vec3::ZERO));
-    scene
+    let scene = scene(Vec3::new(0.0, 1.0, 6.0), Vec3::Y, sun, [0.4, 0.6, 0.9], 0.1);
+    floored(gpu, scene, [0.6, 0.3, 0.1])
 }
 
 #[test]

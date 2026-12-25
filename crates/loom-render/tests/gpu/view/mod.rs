@@ -1,11 +1,12 @@
-use glam::camera::rh::{proj::directx, view::look_at_mat4};
+use crate::stage;
 use loom_render::{Eye, Mat4, Vec3};
 
 fn eye() -> Eye {
-    Eye {
-        view: look_at_mat4(Vec3::new(2.0, 3.0, 9.0), Vec3::new(1.0, 1.0, 0.0), Vec3::Y),
-        proj: directx::perspective(0.9, 1.6, 0.1, 60.0),
-    }
+    stage::eye(
+        Vec3::new(2.0, 3.0, 9.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        (160, 100),
+    )
 }
 
 fn shows(eye: &Eye, at: Vec3) -> bool {

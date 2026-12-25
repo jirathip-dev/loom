@@ -1,5 +1,5 @@
-use crate::stage::{self, eye, felt};
-use loom_render::{Gpu, Instance, Mat4, MaterialId, MeshId, Scene, Vec3};
+use crate::stage::{self, eye, felt, pane};
+use loom_render::{Gpu, MaterialId, MeshId, Scene, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 
 const SIZE: (u32, u32) = (320, 180);
@@ -31,8 +31,7 @@ fn a_still_shadow_keeps_its_edge_while_the_eye_moves_along() {
     let (mut gpu, [wall, ball], matte, pixel) = set;
     let seen = |gpu: &mut Gpu, across: f32| {
         let mut scene = before(across * pixel, Vec3::new(0.1, 1.0, 1.0));
-        let upright = Mat4::from_rotation_x(FRAC_PI_2);
-        scene.draw(wall, matte, &[Instance::new(upright, [1.0; 4])]);
+        scene.draw(wall, matte, &[pane(Vec3::ZERO, FRAC_PI_2, Vec3::ONE)]);
         scene.draw(ball, matte, &stage::once(Vec3::new(0.3, 3.0, 3.0)));
         stage::shot(gpu, &scene)
     };
@@ -54,10 +53,7 @@ fn smooth_edges_keep_fine_detail_sharp_while_the_eye_moves_along() {
     let Some(set) = set() else { return };
     let (mut gpu, [wall, _], matte, pixel) = set;
     let dark = felt(&mut gpu.device, [0.02; 3], 0.0, 0.5);
-    let put = |at: Vec3, wide: f32| {
-        let place = Mat4::from_translation(at) * Mat4::from_scale(Vec3::new(wide, 1.0, 1.0));
-        Instance::new(place * Mat4::from_rotation_x(FRAC_PI_2), [1.0; 4])
-    };
+    let put = |at, wide| pane(at, FRAC_PI_2, Vec3::ONE.with_x(wide));
     let strip = |n: i8| put(Vec3::X * f32::from(n) * 5.0 * pixel, pixel / 8.0);
     let strips: Vec<_> = (-60..60).map(strip).collect();
     let behind = [put(Vec3::Z * -0.01, 1.0)];

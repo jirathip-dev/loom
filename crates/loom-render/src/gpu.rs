@@ -1,7 +1,7 @@
 use crate::{
-    Ao, Bloom, Bounce, Contact, Decals, Device, Exposure, Focus, Frame, FrameStats, GpuError,
-    Grade, Lamps, Lit, Module, Prepass, Reflections, Scene, Settle, Shadow, Shafts, Sky, Tone,
-    Transparent,
+    Ao, Bloom, Bounce, Contact, Cover, Decals, Device, Exposure, Falling, Focus, Frame, FrameStats,
+    GpuError, Grade, Lamps, Lit, Module, Prepass, Reflections, Scene, Settle, Shadow, Shafts, Sky,
+    Tone, Transparent,
 };
 use std::ops::{Deref, DerefMut};
 
@@ -36,6 +36,7 @@ default_modules! {
     (device, output)
     shadow = Shadow(device);
     lamps = Lamps(device);
+    cover = Cover(device);
     prepass = Prepass(device).with_effects();
     contact = Contact(device, prepass.depth, prepass.normal);
     decals = Decals(device, prepass.depth, prepass.normal);
@@ -51,6 +52,7 @@ default_modules! {
         .with_effects(device, transparent.light);
     focus = Focus(device, lit.hdr, prepass.depth, sky.share)
         .with_effects(device, transparent.light);
+    falling = Falling(device, lit.hdr, prepass.depth, cover.map, [transparent.light, sky.share]);
     bloom = Bloom(device, lit.hdr).with_effects(sky.share);
     exposure = Exposure(device, lit.hdr).with_effects(prepass.depth);
     grade = Grade(device, LUT_SIZE, |colour| colour);
@@ -62,7 +64,10 @@ impl DefaultModules {
     pub fn new(device: &mut Device) -> Self {
         let made = Self::chained(device);
         let shafts = made.shafts.with_effects(made.transparent.light);
-        let lit = made.lit.with_reflections(made.reflections.seen);
+        let lit = made
+            .lit
+            .with_reflections(made.reflections.seen)
+            .with_weather(made.cover.map);
         Self {
             lit,
             shafts,
