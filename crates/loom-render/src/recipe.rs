@@ -34,7 +34,7 @@ const INSTANCE_ATTRIBUTES: [VertexAttribute; 6] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4, 9 => Float32x4,
 ];
 
-/// The vertex after an instance's blink and sway: `posed`, which every pass that draws the scene calls.
+/// The vertex after an instance's blink and sway: `posed`, which every pass that draws the scene calls. Its `life` is the direction of the lean as an angle from the mesh's z towards its x, how far it leans, and the blink.
 pub const PLACE: &str = include_str!("shaders/shared/place.wgsl");
 
 /// The four stylised lighting terms as plain functions: wrap diffuse, the hemisphere's blend, the rim and the fuzz.

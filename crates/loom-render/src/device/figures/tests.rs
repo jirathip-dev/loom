@@ -1,5 +1,6 @@
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Quat, Vec3, Vec4};
+use std::f32::consts::FRAC_PI_2;
 
 use super::{Ball, Cast, FINE_PIXELS, Fur, Growth, Plan, View};
 use crate::cases::Cases;
@@ -7,6 +8,7 @@ use crate::coat::thinned;
 use crate::device::Device;
 use crate::device::skinning::Skinning;
 use crate::effects::tests::scene;
+use crate::wind::Air;
 use crate::{
     Coat, Eye, Figure, GpuError, Instance, MAX_SKINNED_VERTICES, MaterialId, MeshId, Root, Scene,
     Skin, Vertex, Water,
@@ -160,6 +162,7 @@ fn a_pixel_is_as_wide_as_its_distance_and_none_where_the_eye_does_not_look() {
     let blind = View {
         eye: view.eye,
         pixel: f32::INFINITY,
+        air: view.air,
     };
     assert_eq!(blind.pixel_at(&point, 0.0), None);
     let none = View {
@@ -179,18 +182,19 @@ fn a_ball_that_touches_the_view_is_in_it_and_is_measured_in_the_eyes_own_scale()
     let flat = View {
         eye: Mat4::IDENTITY,
         pixel: 1.0,
+        air: Air::new(&scene()),
     };
     let met = [-3.0, -3.1].map(|x| flat.pixel_at(&ball(x, 1.0), 0.0));
     assert_eq!(met, [Some(1.0), None]);
     let twice = View {
         eye: Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::new(0.0, 0.0, 1.0, -2.0), Vec4::ZERO),
-        pixel: 1.0,
+        ..flat
     };
     assert_eq!(twice.pixel_at(&ball(0.0, 4.0), 0.0), Some(2.0));
 }
 
 fn uniformed(growth: &Growth, figure: &Figure, wide: f64, name: &str) {
-    let uniform = growth.uniform(figure, 5, 9);
+    let uniform = growth.uniform(&figure.at, 5, 9);
     assert_eq!(uniform.place, figure.at.place);
     assert_eq!(uniform.tint, [0.1, 0.2, 0.3, 0.4]);
     assert_eq!(uniform.life, [0.1, 0.2, 0.3, 0.0]);
@@ -300,7 +304,7 @@ fn a_coat_grows_only_where_it_shows_on_a_mesh_that_has_its_corners() {
         ..stage.figure(stage.rigid, place)
     };
     for sway in [0.0, 1.0] {
-        swayed.at.sway = sway;
+        (swayed.at.wobble, swayed.at.sway) = (FRAC_PI_2, sway);
         let plan = stage.plan(&swayed, &seen_from(2.0), &mut 0).unwrap();
         assert_eq!(plan.growth.is_some(), sway > 0.0, "it sways round the eye");
     }

@@ -10,28 +10,18 @@ use loom_procgen::{
 use loom_render::{Bands, Streamer, Tile, Vec3};
 
 fn terrain() -> Terrain {
-    let biomes = BTreeMap::from([
-        (
-            BiomeId(1),
-            Biome {
-                at: Climate {
-                    height: 0.3,
-                    moisture: 0.3,
-                },
-                ..Biome::default()
-            },
-        ),
-        (
-            BiomeId(2),
-            Biome {
-                at: Climate {
-                    height: 0.7,
-                    moisture: 0.7,
-                },
-                ..Biome::default()
-            },
-        ),
-    ]);
+    let biome = |id, share| {
+        let at = Climate {
+            height: share,
+            moisture: share,
+        };
+        let biome = Biome {
+            at,
+            ..Biome::default()
+        };
+        (BiomeId(id), biome)
+    };
+    let biomes = BTreeMap::from([biome(1, 0.3), biome(2, 0.7)]);
     let map = Map {
         size: (1024, 1024),
         relief: Relief {

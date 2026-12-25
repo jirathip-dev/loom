@@ -1,7 +1,7 @@
 mod hull;
 mod scatter;
 
-use crate::stage::{self, assert_alike, ball, gpu, pixel, plush};
+use crate::stage::{self, assert_alike, ball, gpu, pixel, plush, shot};
 use loom_render::{
     Coat, ContactShadows, Cutaway, Figure, Gpu, GpuError, Instance, LampShadows, Look, MAX_FIBRES,
     MAX_FIGURES, Mat4, Scene, Skin, SmoothEdges, Vec3,
@@ -12,11 +12,6 @@ const SIZE: (u32, u32) = (480, 300);
 const FROM: Vec3 = Vec3::new(0.0, 1.7, 5.0);
 const TO: Vec3 = Vec3::new(0.0, 0.75, 0.0);
 const LYING: Vec3 = Vec3::new(0.0, 0.42, 0.0);
-
-fn drawn(gpu: &mut Gpu, scene: &Scene) -> Vec<u8> {
-    gpu.render_ahead(scene).unwrap();
-    gpu.pixels().unwrap()
-}
 
 fn view(plush: &Plush, figures: impl IntoIterator<Item = Figure>) -> Scene {
     let mut scene = plush.scene(FROM, TO, SIZE);
@@ -34,12 +29,12 @@ fn differ(a: [u8; 3], b: [u8; 3]) -> bool {
 fn a_bent_tube_has_no_gap_and_its_shadow_bends_with_it() {
     let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
-    let empty = drawn(&mut gpu, &view(&plush, []));
+    let empty = shot(&mut gpu, &view(&plush, []));
     let eye = stage::eye(FROM, TO, SIZE);
     let at = |image: &[u8], world: Vec3| pixel(image, SIZE, &eye, world);
     let along = |i: u8| f32::from(i) / 20.0;
     for (angle, up) in [(0.0, Vec3::X), (BEND, Vec3::Y)] {
-        let image = drawn(&mut gpu, &view(&plush, [plush.tube(LYING, angle, false)]));
+        let image = shot(&mut gpu, &view(&plush, [plush.tube(LYING, angle, false)]));
         for i in 0..=20 {
             for arm in [Vec3::NEG_X, up] {
                 let on = LYING + arm * along(i);
@@ -84,7 +79,7 @@ fn a_still_skinned_mesh_draws_as_the_rigid_one_does() {
     };
     let mut plain = view(&plush, []);
     plain.draw(rigid, plush.cloth, &stage::once(TO));
-    let wanted = drawn(&mut gpu, &plain);
+    let wanted = shot(&mut gpu, &plain);
     for (mesh, bone) in [
         (rigid, Mat4::NAN),
         (soft, Mat4::IDENTITY),
@@ -92,7 +87,7 @@ fn a_still_skinned_mesh_draws_as_the_rigid_one_does() {
     ] {
         let scene = view(&plush, [figure(mesh, bone)]);
         let what = format!("{mesh:?} under {bone}");
-        assert_alike(&drawn(&mut gpu, &scene), &wanted, &what);
+        assert_alike(&shot(&mut gpu, &scene), &wanted, &what);
     }
     let aside = |figure: Figure| Figure {
         at: Instance::new(Mat4::from_translation(Vec3::X * 90.0), [1.0; 4]),
@@ -101,11 +96,11 @@ fn a_still_skinned_mesh_draws_as_the_rigid_one_does() {
     let after = [plush.tube(LYING, BEND, true), plush.ball(TO, true)].map(aside);
     let last = [figure(soft, Mat4::IDENTITY)];
     let scene = view(&plush, after.into_iter().chain(last));
-    assert_alike(&drawn(&mut gpu, &scene), &wanted, "behind another figure");
+    assert_alike(&shot(&mut gpu, &scene), &wanted, "behind another figure");
     let mut nowhere = figure(soft, Mat4::IDENTITY);
     nowhere.at.place = Mat4::NAN;
-    let empty = drawn(&mut gpu, &view(&plush, []));
-    let unplaced = drawn(&mut gpu, &view(&plush, [nowhere]));
+    let empty = shot(&mut gpu, &view(&plush, []));
+    let unplaced = shot(&mut gpu, &view(&plush, [nowhere]));
     assert_alike(&unplaced, &empty, "a figure nowhere");
 }
 
@@ -135,11 +130,11 @@ fn a_coat_roughens_the_outline_and_its_mask_keeps_an_area_bare() {
         }
         scene
     };
-    let empty = drawn(&mut gpu, &scene(vec![]));
-    let bare = drawn(&mut gpu, &scene(vec![plush.ball(TO, false)]));
+    let empty = shot(&mut gpu, &scene(vec![]));
+    let bare = shot(&mut gpu, &scene(vec![plush.ball(TO, false)]));
     let coated = scene(vec![plush.ball(TO, true)]);
-    let furry = drawn(&mut gpu, &coated);
-    assert_alike(&furry, &drawn(&mut gpu, &coated), "the same input");
+    let furry = shot(&mut gpu, &coated);
+    assert_alike(&furry, &shot(&mut gpu, &coated), "the same input");
     let (smooth, rough) = (roughness(&bare, &empty), roughness(&furry, &empty));
     assert!(rough * 2 > smooth * 3, "bare {smooth}, coated {rough}");
     let eye = stage::eye(from, TO, SIZE);
@@ -242,7 +237,7 @@ fn a_lamp_sees_the_bent_mesh() {
         let mut scene = view(&plush, [plush.tube(LYING - Vec3::X * 1.5, angle, true)]);
         scene.point_light(stage::lamp(lamp, [60.0; 3], 12.0));
         scene.lamp_shadows(LampShadows::default());
-        drawn(&mut gpu, &scene)
+        shot(&mut gpu, &scene)
     };
     let (straight, up) = (lit(0.0), lit(BEND));
     let eye = stage::eye(FROM, TO, SIZE);
@@ -256,7 +251,7 @@ fn a_cutaway_opens_a_wall_a_body_and_its_coat_but_nothing_drawn_whole() {
     let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
     let [wall, ball] = [Vec3::new(1.4, 1.2, 0.0), Vec3::new(-1.9, 1.3, 0.0)];
-    let empty = drawn(&mut gpu, &view(&plush, []));
+    let empty = shot(&mut gpu, &view(&plush, []));
     let mut shot = |thick: f32, whole: bool, radius: f32| {
         let mut scene = view(&plush, []);
         let size = Mat4::from_scale(Vec3::new(1.0, 1.5, thick));
@@ -276,7 +271,7 @@ fn a_cutaway_opens_a_wall_a_body_and_its_coat_but_nothing_drawn_whole() {
             radius,
             ..Cutaway::default()
         });
-        drawn(&mut gpu, &scene)
+        stage::shot(&mut gpu, &scene)
     };
     let (bare, closed) = (shot(0.0, true, 0.0), shot(0.2, true, 0.0));
     let (kept, cut) = (shot(0.2, true, 5.0), shot(0.2, false, 5.0));

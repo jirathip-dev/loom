@@ -34,6 +34,9 @@ const HEMISPHERE: u32 = 2u;
 const RIM: u32 = 4u;
 const TRIPLANAR: u32 = 8u;
 const WATER: u32 = 16u;
+const BRIGHTEST: f32 = 0.13;
+const SPARKLE: f32 = 0.12;
+const FINE_SLOPE: f32 = 0.17;
 const PBR_SURFACE: u32 = 32u;
 const BEND: f32 = 0.35;
 const FADE_FROM: f32 = 0.15;
@@ -233,8 +236,9 @@ fn apply_atmosphere(colour: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let sun_dir = safe_sun_dir();
     let align = max(dot(view_dir, sun_dir), 0.0);
     let horizon = select(frame.sky.rgb, frame.horizon.rgb, any(frame.horizon.rgb > vec3<f32>(0.0)));
-    let sun_tint = frame.light.rgb / max(max(frame.light.r, frame.light.g), max(frame.light.b, 1.0));
-    let sun_mix = clamp(pow(align, 5.0) * 0.25 * frame.fog.z, 0.0, 1.0);
+    let most = max(frame.light.r, max(frame.light.g, frame.light.b));
+    let sun_tint = frame.light.rgb / max(most, 1.0);
+    let sun_mix = clamp(pow(align, 5.0) * 0.25 * frame.fog.z, 0.0, 1.0) * clamp(most, 0.0, 1.0);
     let fog_col = mix(horizon, sun_tint * 0.95, sun_mix);
     return mix(colour, fog_col, fog_amount);
 }
@@ -243,6 +247,18 @@ fn wave_phase(u: f32, rate: f32) -> f32 {
     let capped = clamp(rate, 0.0, MAX_WAVE_CYCLES * (TWO_PI / TIME_WRAP_SECS));
     let cycles = round(capped * (TIME_WRAP_SECS / TWO_PI));
     return fract(u * cycles) * TWO_PI;
+}
+
+// The ripples too small to see but in the light's own reflection, which they break into sparkles.
+fn finer(at: vec2<f32>, u: f32, speed: f32, away: f32) -> vec3<f32> {
+    let slow = dot(at, vec2<f32>(1.7, -2.3)) + wave_phase(u, speed * 1.1);
+    let bent = at + 0.16 * vec2<f32>(sin(slow + 2.1 * at.y), cos(slow - 4.0 * at.x));
+    let a = dot(bent, vec2<f32>(9.1, 4.3)) + wave_phase(u, speed * 3.7);
+    let b = dot(bent, vec2<f32>(-5.7, 11.9)) - wave_phase(u, speed * 4.3);
+    let c = dot(bent, vec2<f32>(15.3, -10.9)) + wave_phase(u, speed * 5.1);
+    let slope = vec2<f32>(cos(a + 1.3 * sin(b)) + cos(c), cos(b + 1.1 * sin(c)) - cos(a));
+    let held = slope * FINE_SLOPE / (1.0 + away * away * 0.0003);
+    return vec3<f32>(held.x, 0.0, held.y);
 }
 
 fn water_surface(o: Out) -> vec4<f32> {
@@ -270,9 +286,10 @@ fn water_surface(o: Out) -> vec4<f32> {
         + d2 * (cos(ph2) * 0.042)
         + d3 * (cos(ph3) * 0.028)
         + d4 * (cos(ph4) * 0.016);
+    let rough = 1.0 + min(frame.sky.w * 0.15, 2.0);
 
     let base_n = normalize(o.normal);
-    let n = normalize(vec3<f32>(base_n.x - slope.x, base_n.y, base_n.z - slope.y));
+    let n = normalize(vec3<f32>(base_n.x - slope.x * rough, base_n.y, base_n.z - slope.y * rough));
     let v = normalize(frame.eye.xyz - o.world);
     let l = safe_sun_dir();
     let h = safe_half(v, l, n);
@@ -298,8 +315,11 @@ fn water_surface(o: Out) -> vec4<f32> {
 
     let fresnel = 0.03 + 0.76 * pow(1.0 - n_v, 4.4);
     let shade = sunlit(o.world, base_n) * contact_shade(o.clip.xy);
-    let spec = ggx(n_h, 0.055) * smith(n_v, n_l, 0.055) * fresnel * n_l * shade;
-    let glint = pow(n_h, 240.0) * 1.65 * shade;
+    let sharp_h = max(dot(normalize(n + finer(o.world.xz, u, speed, o.clip.w)), h), 0.0);
+    let spec = ggx(sharp_h, 0.055) * smith(n_v, n_l, 0.055) * fresnel * n_l;
+    let glint = pow(sharp_h, 240.0) * 1.65;
+    let bright = (spec + glint) * SPARKLE;
+    let shine = bright / (1.0 + bright / BRIGHTEST) * shade;
 
     let w2 = sp2 * 0.75 - wave_phase(u, speed * 1.3875);
     let w3 = sp3 * 0.85 + wave_phase(u, speed * 2.0825);
@@ -317,7 +337,7 @@ fn water_surface(o: Out) -> vec4<f32> {
     let shown = in_water(o.clip.xy, o.world, base_n, refl);
     let open = mix(diffuse, sky_refl, fresnel * 0.62);
     var col = mix(open, mix(diffuse, shown.rgb, mirrored_share(fresnel)), shown.a);
-    col += frame.light.rgb * (spec + glint) + local_water;
+    col += frame.light.rgb * shine + local_water;
     let foam_lit = surface.water_foam.rgb * (frame.ambient.rgb * 0.88 + frame.light.rgb * (0.35 + 0.65 * shade) / PI);
     col = mix(col, foam_lit, foam_mix);
     return vec4<f32>(veiled(apply_atmosphere(col, o.world), o.world), 1.0);

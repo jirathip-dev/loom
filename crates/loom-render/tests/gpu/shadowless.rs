@@ -1,4 +1,4 @@
-use crate::modules::{DEFAULT_LIST, SIZE, ran, two_draws};
+use crate::modules::{DEFAULT_LIST, SIZE, ran, recorded};
 use crate::stage::{self, gpu, once, sum};
 use loom_render::recipe::{Casters, DEPTH, Recipe, pipeline, wgsl};
 use loom_render::{
@@ -49,8 +49,7 @@ fn a_shadowless_draw_is_in_the_eyes_passes_and_in_no_shadow_pass() {
 
 #[test]
 fn a_shadowless_draw_leaves_the_list_of_passes_as_it_was() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let mut scene = two_draws(&mut gpu);
+    let (mut gpu, mut scene) = recorded();
     let [_, ball] = stage::meshes(&mut gpu);
     let grey = stage::felt(&mut gpu, [0.5; 3], 0.0, 0.0);
     scene.draw_shadowless(ball, grey, &once(Vec3::ZERO));

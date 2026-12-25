@@ -1,11 +1,11 @@
 use crate::effects::Effects;
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
-use crate::{Figure, Look, MaterialId, MeshId};
+use crate::{Figure, Look, MaterialId, MeshId, Wind};
 use glam::{Mat4, Vec3};
 
 pub(crate) const BLINK_REACH: f32 = 0.25;
 
-/// One placed copy of a mesh: a colour it is multiplied by, its sway and its blink.
+/// One placed copy of a mesh: a colour it is multiplied by, its sway and its blink. It swings along its own x by the sine of `wobble`, and leans with the scene's `Wind`, both by `sway`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Instance {
@@ -62,11 +62,9 @@ pub(crate) fn posed_vertex(
     let clean = instance.sanitized();
     let shut = at - normal * ((1.0 - finite_unit(still)) * BLINK_REACH * clean.blink);
     let lift = shut.y.max(0.0);
-    shut + Vec3::new(
-        finite_or_zero(sin_wobble).clamp(-1.0, 1.0) * clean.sway * lift * lift,
-        0.0,
-        0.0,
-    )
+    let any_cosine: f32 = kani::any();
+    let [x, z] = [sin_wobble, any_cosine].map(|part| finite_or_zero(part).clamp(-1.0, 1.0));
+    shut + Vec3::new(x, 0.0, z) * clean.sway * lift * lift
 }
 
 /// Where the scene is seen from and how it is projected.
@@ -227,6 +225,9 @@ pub struct Scene {
     pub(crate) point_lights: Vec<PointLight>,
     pub(crate) effects: Effects,
     pub(crate) look: Look,
+    pub(crate) wind: Wind,
+    pub(crate) night: f32,
+    pub(crate) moon: bool,
 }
 
 impl Scene {
@@ -245,6 +246,9 @@ impl Scene {
             point_lights: Vec::new(),
             effects: Effects::default(),
             look: Look::default(),
+            wind: Wind::default(),
+            night: 0.0,
+            moon: false,
         }
     }
 
@@ -252,6 +256,20 @@ impl Scene {
     #[must_use]
     pub fn with_atmosphere(mut self, atmosphere: Atmosphere) -> Self {
         self.atmosphere = atmosphere.sanitized();
+        self
+    }
+
+    /// How far it is night, 0 to 1: stars come out, clouds go dark and the sun's glow fades, or the moon shows if the light is `with_moon`.
+    #[must_use]
+    pub fn with_night(mut self, night: f32) -> Self {
+        self.night = finite_unit(night);
+        self
+    }
+
+    /// Whether the light is the moon and not the sun, which it is by default: its disc is then a moon, as bright as `with_night` says.
+    #[must_use]
+    pub fn with_moon(mut self, moon: bool) -> Self {
+        self.moon = moon;
         self
     }
 

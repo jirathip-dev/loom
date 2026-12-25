@@ -70,14 +70,10 @@ fn a_caster_whose_shadow_falls_out_of_sight_is_not_drawn() {
         let gpu = recorded(towards, &behind);
         triangles(&gpu, "shadow").iter().any(|n| *n >= BALL)
     };
-    assert!(
-        !cast(Vec3::new(0.0, 0.3, -1.0)),
-        "the light sends it away from the view"
-    );
-    assert!(
-        cast(Vec3::new(0.0, 0.3, 1.0)),
-        "the light sends it into the view"
-    );
+    for (z, shown) in [(-1.0, false), (1.0, true)] {
+        let cast = cast(Vec3::new(0.0, 0.3, z));
+        assert_eq!(cast, shown, "a light from z {z} sends it into the view");
+    }
 }
 
 #[test]
@@ -213,15 +209,10 @@ fn a_scene_drawn_smaller_is_enlarged_to_nearly_the_same_image() {
     let enlarged = gpu.pixels().unwrap();
     assert_eq!(triangles(&gpu, "enlarge").len(), 1);
     assert_eq!(enlarged.len(), whole.len());
-    let off: usize = whole
-        .iter()
-        .zip(&enlarged)
-        .map(|(a, b)| usize::from(a.abs_diff(*b)))
-        .sum();
+    let (off, bytes) = (stage::total_apart(&whole, &enlarged), whole.len());
     assert!(
-        off < whole.len() * 2,
-        "off by {off} over {} bytes",
-        whole.len()
+        off < u64::try_from(bytes).unwrap() * 2,
+        "off by {off} over {bytes} bytes"
     );
     gpu.render_scale(1.0);
     gpu.render(&scene).unwrap();

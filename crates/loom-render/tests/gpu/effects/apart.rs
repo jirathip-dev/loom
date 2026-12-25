@@ -160,8 +160,8 @@ fn shafts_cross_a_blended_skyline_unbroken(gain: f32) {
             sky.iter().all(|lit| *lit > 20),
             "{what} shows at gain {gain}"
         );
-        let apart = image.iter().zip(&sky).map(|(a, b)| a.abs_diff(*b)).max();
-        assert!(apart <= Some(3), "{what}, gain {gain}: {apart:?} apart");
+        let (_, apart) = stage::apart(&image, &sky);
+        assert!(apart <= 3, "{what}, gain {gain}: {apart} apart");
     }
 }
 

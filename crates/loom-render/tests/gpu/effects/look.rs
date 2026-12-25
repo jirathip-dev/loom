@@ -1,5 +1,5 @@
 use super::{ABOVE, AIR, Set, expose, exposed, floor_at, puff, set, unlit};
-use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
+use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, recorded};
 use crate::stage::{self, alike, assert_alike, look};
 use loom_render::{
     Blend, ContactShadows, DefaultModules, DepthOfField, EnvironmentLight, Gpu, Instance,
@@ -39,8 +39,7 @@ fn above(image: &[u8], world: Vec3) -> [u8; 3] {
 
 #[test]
 fn every_finish_records_its_passes_in_order_and_none_when_it_is_off() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let mut scene = two_draws(&mut gpu);
+    let (mut gpu, mut scene) = recorded();
     scene.look(whole());
     gpu.render(&scene).unwrap();
     let hdr = Some("hdr");
@@ -73,8 +72,7 @@ fn every_finish_records_its_passes_in_order_and_none_when_it_is_off() {
 
 #[test]
 fn a_module_given_its_effects_targets_twice_draws_once() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let mut scene = two_draws(&mut gpu);
+    let (mut gpu, mut scene) = recorded();
     scene.look(whole());
     let unseen = vec![Visibility::UNSEEN];
     scene.visibility(Visibility::new(unseen, (1, 1), Vec2::ZERO, Vec2::ONE).unwrap());
@@ -288,8 +286,7 @@ fn a_glow_before_the_sky_is_blurred_with_the_sky_behind_it() {
 
 #[test]
 fn what_finishes_the_image_finishes_the_light_before_the_sky_only_when_there_is_any() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let mut scene = two_draws(&mut gpu);
+    let (mut gpu, mut scene) = recorded();
     let mut look = whole();
     look.shafts = None;
     scene.look(look);

@@ -14,7 +14,7 @@ const BASE_BACKOFF: f32 = 60.0;
 /// The texels along each side of a cascade's map.
 pub const SHADOW_SIDE: u16 = 2048;
 
-/// The scene as every pass reads it: bind group 0, matching the shaders (`towards[3]` time, `light[3]` point count, `ambient[3]` shadow bias scale).
+/// The scene as every pass reads it: bind group 0, matching the shaders (`towards[3]` time, `light[3]` point count, `sky[3]` the wind's speed, `ambient[3]` shadow bias scale, `air[0]` how far it is night, `air[1]` 1 when the light is the moon).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct SceneUniform {
@@ -30,6 +30,7 @@ pub struct SceneUniform {
     pub fog: [f32; 4],
     pub point_pos: [[f32; 4]; MAX_POINT_LIGHTS],
     pub point_col: [[f32; 4]; MAX_POINT_LIGHTS],
+    pub air: [f32; 4],
 }
 
 impl SceneUniform {
@@ -56,7 +57,7 @@ impl SceneUniform {
             towards: four(towards.to_array(), scene.time),
             light: four(scene.light.colour, count),
             ambient: four(scene.ambient, scale),
-            sky: four(scene.sky, 0.0),
+            sky: four(scene.sky, scene.wind.speed),
             inverse: view_proj.inverse(),
             cascades: cascades(steady, towards, slices, backoff),
             horizon: four(atmo.horizon, atmo.fog_height_falloff),
@@ -68,6 +69,7 @@ impl SceneUniform {
             ],
             point_pos,
             point_col,
+            air: [scene.night, f32::from(scene.moon), 0.0, 0.0],
         }
     }
 }

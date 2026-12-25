@@ -5,6 +5,7 @@ use super::{Device, Mesh, Recorded};
 use crate::coat::{float, thinned};
 use crate::figure::{Clean, Hull};
 use crate::recipe::filled;
+use crate::wind::Air;
 use crate::{
     Bounds, Coat, CoatId, Figure, GpuError, Instance, MAX_FIBRES, MAX_SKINNED_VERTICES, MaterialId,
     MeshId, Root, Scene, Skin, Vertex,
@@ -55,6 +56,7 @@ pub struct Cast {
 struct Plan<'a> {
     mesh: &'a Mesh,
     figure: &'a Figure,
+    at: Instance,
     reach: f32,
     skin: Option<Bend<'a>>,
     growth: Option<Growth<'a>>,
@@ -77,6 +79,7 @@ struct Growth<'a> {
 struct View {
     eye: Mat4,
     pixel: f32,
+    air: Air,
 }
 
 fn of(count: usize) -> u32 {
@@ -107,6 +110,7 @@ impl View {
         Self {
             eye: scene.eye.proj * scene.eye.view,
             pixel: 2.0 / (rows * scene.eye.proj.y_axis.y.abs()),
+            air: Air::new(scene),
         }
     }
 
@@ -175,7 +179,7 @@ impl Growth<'_> {
         }
     }
 
-    fn uniform(&self, figure: &Figure, first: u32, bent: u32) -> Uniform {
+    fn uniform(&self, at: &Instance, first: u32, bent: u32) -> Uniform {
         let Coat {
             length,
             width,
@@ -184,7 +188,6 @@ impl Growth<'_> {
             ..
         } = self.fur.shape;
         let wider = (float(self.fur.count) / float(self.count.max(1))).sqrt();
-        let at = figure.at;
         Uniform {
             place: at.place,
             tint: at.tint,
@@ -309,6 +312,7 @@ impl Device {
         let mut plan = Plan {
             mesh,
             figure,
+            at: view.air.bends(figure.at),
             reach: bounds.min.abs().max(bounds.max.abs()).length(),
             skin,
             growth: None,
@@ -318,7 +322,7 @@ impl Device {
         let ball = Ball {
             centre: figure.at.place.transform_point3(centre),
             radius: bounds.min.distance(centre) * stretch,
-            roam: roam(plan.reach, &figure.at) * stretch,
+            roam: roam(plan.reach, &plan.at) * stretch,
         };
         let most = self.wgpu.limits().max_storage_buffer_binding_size;
         plan.growth = coat
@@ -364,7 +368,7 @@ impl Device {
             }
             if let Some(growth) = &plan.growth {
                 combs.push(Job {
-                    uniform: growth.uniform(plan.figure, next, base),
+                    uniform: growth.uniform(&plan.at, next, base),
                     reads: [rest, &growth.fur.roots, vertices],
                     to: &strands,
                 });
@@ -376,7 +380,7 @@ impl Device {
                 next += growth.count;
             }
             cast.draws.push(plan.span(of(placed.len())));
-            placed.push(plan.figure.at);
+            placed.push(plan.at);
         }
         let jobs = skinning.run(&self.wgpu, encoder, &skins, &combs);
         cast.log = (jobs > 0).then_some(Recorded {

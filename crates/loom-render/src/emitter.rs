@@ -173,16 +173,20 @@ impl Emitter {
     /// The particles alive at `time`.
     #[must_use]
     pub fn particles(&self) -> Vec<Particle> {
+        self.carried(Vec3::ZERO)
+    }
+
+    pub(crate) fn carried(&self, wind: Vec3) -> Vec<Particle> {
         let count = self.count.min(MAX_EMITTER_PARTICLES);
         if !self.at.is_finite() || !self.time.is_finite() || self.time < 0.0 {
             return Vec::new();
         }
         (0..count)
-            .filter_map(|index| self.particle(index, count))
+            .filter_map(|index| self.particle(index, count, wind))
             .collect()
     }
 
-    fn particle(&self, index: u32, count: u32) -> Option<Particle> {
+    fn particle(&self, index: u32, count: u32, wind: Vec3) -> Option<Particle> {
         let life = finite_non_neg(self.life).clamp(0.01, LONGEST_LIFE);
         let first = if self.burst {
             0.0
@@ -203,7 +207,8 @@ impl Emitter {
         let mut dice = Dice::new(self.seed, index, round);
         let from = self.at + dice.in_ball() * finite_non_neg(self.scatter);
         let speed = finite(self.velocity) + dice.in_ball() * finite_non_neg(self.spread);
-        let at = from + travelled(speed, finite(self.gravity), finite_non_neg(self.drag), age);
+        let drag = finite_non_neg(self.drag);
+        let at = from + travelled(speed, finite(self.gravity) + wind * drag, drag, age);
         let [r, g, b, a] = over_life(self.colour, share);
         let [size] = over_life(self.size.map(|size| [size]), share);
         let (size, a) = (finite_non_neg(size), finite_unit(a));

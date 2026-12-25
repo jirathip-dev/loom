@@ -1,4 +1,6 @@
-use crate::stage::{self, assert_alike, assert_brighter, felt, lamp, meshes, once, shot, sum};
+use crate::stage::{
+    self, apart, assert_alike, assert_brighter, felt, lamp, meshes, once, shot, sum, total_apart,
+};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{Atmosphere, Eye, Gpu, Instance, Light, Mat4, MaterialId, MeshId, Scene, Vec3};
 use std::f32::consts::PI;
@@ -256,14 +258,10 @@ fn point_lights_illuminate_nearby_surfaces_and_cap_deterministically() {
 }
 
 fn wide_atmosphere_eye() -> Eye {
-    Eye {
-        view: look_at_mat4(
-            Vec3::new(0.0, 2.0, 12.0),
-            Vec3::new(0.0, 8.0, -30.0),
-            Vec3::Y,
-        ),
-        proj: directx::perspective(PI / 3.0, 16.0 / 9.0, 0.1, 200.0),
-    }
+    let (from, to) = (Vec3::new(0.0, 2.0, 12.0), Vec3::new(0.0, 8.0, -30.0));
+    let view = look_at_mat4(from, to, Vec3::Y);
+    let proj = directx::perspective(PI / 3.0, 16.0 / 9.0, 0.1, 200.0);
+    Eye { view, proj }
 }
 
 fn atmosphere_scene(ground: MeshId, floor: MaterialId, atmo: Atmosphere, time: f32) -> Scene {
@@ -271,15 +269,9 @@ fn atmosphere_scene(ground: MeshId, floor: MaterialId, atmo: Atmosphere, time: f
     let mut scene = Scene::new(wide_atmosphere_eye(), light, [0.18, 0.38, 0.72], [0.15; 3])
         .with_atmosphere(atmo)
         .with_time(time);
-    scene.draw(
-        ground,
-        floor,
-        &[Instance::new(
-            Mat4::from_translation(Vec3::new(0.0, -1.0, -70.0))
-                * Mat4::from_scale(Vec3::splat(6.0)),
-            [1.0; 4],
-        )],
-    );
+    let far = Mat4::from_translation(Vec3::new(0.0, -1.0, -70.0));
+    let wide = far * Mat4::from_scale(Vec3::splat(6.0));
+    scene.draw(ground, floor, &[Instance::new(wide, [1.0; 4])]);
     scene
 }
 
@@ -291,15 +283,10 @@ fn atmosphere_floor(gpu: &mut Gpu) -> (MeshId, MaterialId) {
 fn atmosphere_renders_horizon_haze_and_sky_gradient() {
     let Some(mut gpu) = gpu() else { return };
     let (ground, floor) = atmosphere_floor(&mut gpu);
-    let clear = render_twice(
-        &mut gpu,
-        &atmosphere_scene(ground, floor, Atmosphere::clear_day(), 0.0),
-        "fixed-time atmosphere",
-    );
-    let flat = shot(
-        &mut gpu,
-        &atmosphere_scene(ground, floor, Atmosphere::none(), 0.0),
-    );
+    let [clear, flat] = [Atmosphere::clear_day(), Atmosphere::none()]
+        .map(|atmo| atmosphere_scene(ground, floor, atmo, 0.0));
+    let clear = render_twice(&mut gpu, &clear, "fixed-time atmosphere");
+    let flat = shot(&mut gpu, &flat);
     assert_ne!(
         pixel(&clear, 960, 120),
         pixel(&flat, 960, 120),
@@ -308,13 +295,6 @@ fn atmosphere_renders_horizon_haze_and_sky_gradient() {
     let (gx, gy) = stage::place(SIZE, &wide_atmosphere_eye(), Vec3::new(0.0, -1.0, -70.0));
     let [hazed_ground, bare_ground] = [&clear, &flat].map(|image| pixel(image, gx, gy)[2].into());
     assert_brighter(hazed_ground, bare_ground, 8, "far haze");
-}
-
-fn total_abs_diff(a: &[u8], b: &[u8]) -> u64 {
-    a.iter()
-        .zip(b)
-        .map(|(&x, &y)| u64::from(x.abs_diff(y)))
-        .sum()
 }
 
 #[test]
@@ -326,18 +306,11 @@ fn atmosphere_drifts_clouds_with_time_and_handles_faint_cover() {
         ..Atmosphere::clear_day()
     };
     let overcast = clouds(0.75);
-    let early_clouds = render_twice(
-        &mut gpu,
-        &atmosphere_scene(ground, floor, overcast, 0.0),
-        "fixed-time overcast sky",
-    );
+    let early = atmosphere_scene(ground, floor, overcast, 0.0);
+    let early_clouds = render_twice(&mut gpu, &early, "fixed-time overcast sky");
     let mut sky = |time| shot(&mut gpu, &atmosphere_scene(ground, floor, overcast, time));
     let later_clouds = sky(50.0);
-    let drifted = early_clouds
-        .iter()
-        .zip(&later_clouds)
-        .filter(|(a, b)| a != b)
-        .count();
+    let (drifted, _) = apart(&early_clouds, &later_clouds);
     assert!(
         drifted > 5_000,
         "advancing time should drift clouds across the sky ({drifted} bytes changed)"
@@ -349,8 +322,7 @@ fn atmosphere_drifts_clouds_with_time_and_handles_faint_cover() {
         "clouds at t=4096 s must match t=0 s",
     );
     let before_wrap = sky(4096.0 - 1.0 / 60.0);
-    let wrapped = before_wrap.iter().zip(&early_clouds);
-    let wrap_jump = wrapped.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    let (_, wrap_jump) = apart(&before_wrap, &early_clouds);
     assert!(
         wrap_jump <= 2,
         "clouds must wrap seamlessly at 4096 s without popping (max channel diff {wrap_jump})"
@@ -369,8 +341,8 @@ fn assert_water_wraps_smoothly(gpu: &mut Gpu, draw_water: impl Fn(f32) -> Scene,
     let dt = 1.0 / 60.0;
     let after_step = shot(gpu, &draw_water(dt));
     let before_wrap = shot(gpu, &draw_water(4096.0 - dt));
-    let step_diff = total_abs_diff(first, &after_step);
-    let wrap_diff = total_abs_diff(&before_wrap, first);
+    let step_diff = total_apart(first, &after_step);
+    let wrap_diff = total_apart(&before_wrap, first);
     assert!(
         wrap_diff <= step_diff + step_diff / 4 + 1_000,
         "water must wrap seamlessly at 4096 s: wrap total diff {wrap_diff} vs 1-frame step {step_diff}"
@@ -394,7 +366,7 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
 
     let first = render_twice(&mut gpu, &draw_water(mid_mesh, 0.0), "fixed-time water");
     let moved = shot(&mut gpu, &draw_water(mid_mesh, 2.5));
-    let changed = first.iter().zip(&moved).filter(|(a, b)| a != b).count();
+    let (changed, _) = apart(&first, &moved);
     assert!(
         changed > 10_000,
         "advancing time should animate water ripples ({changed} bytes changed)"

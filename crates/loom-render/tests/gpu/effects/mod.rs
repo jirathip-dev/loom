@@ -2,10 +2,10 @@ mod apart;
 mod lists;
 pub mod look;
 
-use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
+use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, recorded, two_draws};
 use crate::stage::{self, alike, assert_alike, once, shot};
 use loom_render::{
-    Blend, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Look, Mat4, MaterialId, MeshId, Scene,
+    Blend, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Mat4, MaterialId, MeshId, Scene,
     SunShafts, Translucent, Vec2, Vec3, Visibility,
 };
 
@@ -101,8 +101,7 @@ fn dress(gpu: &mut Gpu, scene: &mut Scene, mesh: MeshId) {
 
 #[test]
 fn every_effect_records_its_passes_in_order_and_none_when_it_is_gone() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let mut scene = two_draws(&mut gpu);
+    let (mut gpu, mut scene) = recorded();
     let [_, mesh] = stage::meshes(&mut gpu);
     dress(&mut gpu, &mut scene, mesh);
     gpu.render(&scene).unwrap();
@@ -433,10 +432,8 @@ fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
     {
         let mut shot = |walled: bool| {
             let mut scene = under(*sun, 0.0, emitters);
-            scene.look(Look {
-                shafts: (*sun > 0.0).then_some(AIR),
-                ..Look::default()
-            });
+            let shafts = (*sun > 0.0).then_some(AIR);
+            scene.look(stage::look(|look| look.shafts = shafts));
             if walled {
                 scene.draw(set.floor, set.grey, &[Instance::new(facing, [1.0; 4])]);
             }

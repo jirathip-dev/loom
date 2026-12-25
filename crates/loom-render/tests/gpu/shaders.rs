@@ -58,7 +58,7 @@ fn every_shader_validates_without_a_gpu() {
 
 #[test]
 fn scene_uniform_layout_matches_every_shader_frame_prefix() {
-    assert_eq!(size_of::<SceneUniform>(), 944);
+    assert_eq!(size_of::<SceneUniform>(), 960);
     let expected = [
         "view_proj: mat4x4<f32>,",
         "eye: vec4<f32>,",
@@ -72,6 +72,7 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
         "fog: vec4<f32>,",
         "point_pos: array<vec4<f32>, 16>,",
         "point_col: array<vec4<f32>, 16>,",
+        "air: vec4<f32>,",
     ];
     let mut frame_shaders = 0;
     for (name, source) in shaders() {

@@ -20,6 +20,12 @@ pub fn two_draws(gpu: &mut Gpu) -> Scene {
     scene
 }
 
+pub fn recorded() -> (Gpu, Scene) {
+    let mut gpu = Gpu::recording(SIZE).unwrap();
+    let scene = two_draws(&mut gpu);
+    (gpu, scene)
+}
+
 pub type Line = (
     &'static str,
     Option<&'static str>,
@@ -63,8 +69,7 @@ pub const DEFAULT_LIST: [Line; 21] = [
 
 #[test]
 fn the_default_list_records_its_passes_in_order() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let scene = two_draws(&mut gpu);
+    let (mut gpu, scene) = recorded();
     let stats = gpu.render(&scene).unwrap();
     assert_eq!((stats.draws, stats.triangles), (2, 3));
     assert_eq!(ran(&gpu.device), DEFAULT_LIST);
@@ -94,8 +99,7 @@ impl Module for Haze {
 
 #[test]
 fn a_callers_module_runs_where_the_caller_records_it() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let scene = two_draws(&mut gpu);
+    let (mut gpu, scene) = recorded();
     let mut haze = Haze::new(&gpu.device, gpu.modules.lit.hdr);
     let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
     stage::to_the_sky(&mut gpu.modules, &mut frame);
@@ -114,8 +118,7 @@ fn a_callers_module_runs_where_the_caller_records_it() {
 
 #[test]
 fn a_list_may_leave_out_bloom_exposure_and_grade() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let scene = two_draws(&mut gpu);
+    let (mut gpu, scene) = recorded();
     let output = gpu.device.output();
     let mut plain = Tone::new(&mut gpu.device, gpu.modules.lit.hdr, output, None, None);
     let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
@@ -129,8 +132,7 @@ fn a_list_may_leave_out_bloom_exposure_and_grade() {
 
 #[test]
 fn a_resize_then_a_second_frame_records_the_same_passes() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let scene = two_draws(&mut gpu);
+    let (mut gpu, scene) = recorded();
     gpu.render(&scene).unwrap();
     gpu.resize((640, 360));
     gpu.render(&scene).unwrap();
@@ -139,8 +141,7 @@ fn a_resize_then_a_second_frame_records_the_same_passes() {
 
 #[test]
 fn a_dropped_frame_leaves_the_last_submitted_log() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let scene = two_draws(&mut gpu);
+    let (mut gpu, scene) = recorded();
     gpu.render(&scene).unwrap();
     let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
     gpu.modules.tone.record(&mut frame);
@@ -150,8 +151,7 @@ fn a_dropped_frame_leaves_the_last_submitted_log() {
 
 #[test]
 fn a_recording_device_has_no_pixels() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let scene = two_draws(&mut gpu);
+    let (mut gpu, scene) = recorded();
     gpu.render(&scene).unwrap();
     assert!(matches!(gpu.pixels(), Err(GpuError::Readback(_))));
 }
@@ -159,8 +159,7 @@ fn a_recording_device_has_no_pixels() {
 #[test]
 #[should_panic(expected = "Attachment format Depth32Float is not a color format")]
 fn a_miswired_module_fails_with_no_gpu() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let scene = two_draws(&mut gpu);
+    let (mut gpu, scene) = recorded();
     let mut haze = Haze::new(&gpu.device, gpu.modules.lit.hdr);
     haze.0 = gpu.modules.prepass.depth;
     let mut frame = gpu.device.frame(&scene).unwrap().unwrap();

@@ -262,27 +262,16 @@ fn an_identity_lut_leaves_the_frame_and_a_swap_lut_swaps_its_channels() {
     let mut plain = Tone::new(&mut gpu.device, hdr, output, Some(ev), None);
     let ungraded = draw(&mut gpu, &scene, false, Some(&mut plain));
     let identity = draw(&mut gpu, &scene, false, None);
-    let most = ungraded
-        .iter()
-        .zip(&identity)
-        .map(|(a, b)| a.abs_diff(*b))
-        .max();
-    assert!(most <= Some(1), "the identity LUT moved a byte by {most:?}");
+    let (_, most) = stage::apart(&ungraded, &identity);
+    assert!(most <= 1, "the identity LUT moved a byte by {most}");
     gpu.modules.grade.mood(|[r, g, b]| [b, g, r]);
     let swapped = draw(&mut gpu, &scene, false, None);
     for (x, y) in [(10, 10), (300, 20), (160, 170), (40, 160)] {
         let ([r, g, b], got) = (pixel(&ungraded, x, y), pixel(&swapped, x, y));
-        assert!(
-            r.abs_diff(b) > 20,
-            "({x}, {y}) {:?} is too grey to tell",
-            [r, g, b]
-        );
+        let was = [r, g, b];
+        assert!(r.abs_diff(b) > 20, "({x}, {y}) {was:?} is too grey");
         for (want, got) in [b, g, r].iter().zip(got) {
-            assert!(
-                want.abs_diff(got) <= 2,
-                "({x}, {y}): {got:?} for {:?}",
-                [r, g, b]
-            );
+            assert!(want.abs_diff(got) <= 2, "({x}, {y}): {got} for {was:?}");
         }
     }
     gpu.modules.grade.strength = 0.0;

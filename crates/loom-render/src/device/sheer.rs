@@ -1,4 +1,5 @@
 use super::frame::Span;
+use crate::wind::Air;
 use crate::{Instance, MAX_PARTICLES, Particle, Scene};
 use glam::Vec3;
 use std::ops::Range;
@@ -36,7 +37,8 @@ impl Sheer {
             }
         }
         let emitters = scene.effects.emitters.iter();
-        let particles = emitters.flat_map(crate::Emitter::particles);
+        let wind = Air::new(scene).carries();
+        let particles = emitters.flat_map(|emitter| emitter.carried(wind));
         all.extend(particles.take(MAX_PARTICLES).map(|one| {
             let far = Vec3::from_array(one.at).distance_squared(eye);
             (far, One::Particle(one))

@@ -23,6 +23,35 @@ fn all() -> Look {
     }
 }
 
+fn environment(ground: [f32; 3], diffuse: f32, specular: f32) -> EnvironmentLight {
+    EnvironmentLight {
+        ground,
+        diffuse,
+        specular,
+    }
+}
+
+fn bounce(strength: f32, radius: f32) -> LightBounce {
+    LightBounce { strength, radius }
+}
+
+fn shafts(density: f32, reach: f32) -> SunShafts {
+    SunShafts { density, reach }
+}
+
+fn focus(distance: f32, range: f32, blur: f32) -> DepthOfField {
+    DepthOfField {
+        distance,
+        range,
+        blur,
+    }
+}
+
+fn blurred(blur: f32) -> DepthOfField {
+    let usual = DepthOfField::default();
+    focus(usual.distance, usual.range, blur)
+}
+
 #[test]
 fn each_feature_with_nothing_to_show_is_left_out() {
     let light = |diffuse, specular| {
@@ -44,29 +73,26 @@ fn each_feature_with_nothing_to_show_is_left_out() {
         light(0.5, 0.5),
     ];
     assert_eq!(lit, [false, true, true, true]);
-    let bounce = |strength, radius| {
-        let bounce = Some(LightBounce { strength, radius });
+    let bounces = |strength, radius| {
+        let bounce = Some(bounce(strength, radius));
         kept(Look { bounce, ..all() }).bounce.is_some()
     };
     assert_eq!(
-        [bounce(0.0, 2.0), bounce(2.0, 0.0), bounce(0.5, 0.5)],
+        [bounces(0.0, 2.0), bounces(2.0, 0.0), bounces(0.5, 0.5)],
         [false, false, true]
     );
-    let shafts = |density, reach| {
-        let shafts = Some(SunShafts { density, reach });
+    let shines = |density, reach| {
+        let shafts = Some(shafts(density, reach));
         kept(Look { shafts, ..all() }).shafts.is_some()
     };
     assert_eq!(
-        [shafts(0.0, 2.0), shafts(0.5, 0.0), shafts(0.5, 0.5)],
+        [shines(0.0, 2.0), shines(0.5, 0.0), shines(0.5, 0.5)],
         [false, false, true]
     );
     let none = kept(Look {
         contact: Some(ContactShadows { length: 0.0 }),
         edges: Some(SmoothEdges { history: 0.0 }),
-        focus: Some(DepthOfField {
-            blur: 0.0,
-            ..DepthOfField::default()
-        }),
+        focus: Some(blurred(0.0)),
         ..all()
     });
     assert_eq!((none.contact, none.edges, none.focus), (None, None, None));
@@ -94,60 +120,25 @@ fn water_reflects_only_with_a_strength_and_a_reach() {
 fn a_number_no_look_can_use_counts_as_zero() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
         let alone = kept(Look {
-            environment: Some(EnvironmentLight {
-                ground: [bad; 3],
-                diffuse: bad,
-                specular: bad,
-            }),
+            environment: Some(environment([bad; 3], bad, bad)),
             contact: Some(ContactShadows { length: bad }),
-            bounce: Some(LightBounce {
-                strength: 1.0,
-                radius: bad,
-            }),
-            shafts: Some(SunShafts {
-                density: 0.5,
-                reach: bad,
-            }),
+            bounce: Some(bounce(1.0, bad)),
+            shafts: Some(shafts(0.5, bad)),
             edges: Some(SmoothEdges { history: bad }),
-            focus: Some(DepthOfField {
-                blur: bad,
-                ..DepthOfField::default()
-            }),
+            focus: Some(blurred(bad)),
             ..Look::default()
         });
         assert_eq!(alone, Look::default(), "{bad}");
         let beside = kept(Look {
-            environment: Some(EnvironmentLight {
-                ground: [bad, 0.5, bad],
-                diffuse: bad,
-                specular: 0.5,
-            }),
-            bounce: Some(LightBounce {
-                strength: bad,
-                radius: 1.0,
-            }),
-            shafts: Some(SunShafts {
-                density: bad,
-                reach: 9.0,
-            }),
-            focus: Some(DepthOfField {
-                distance: bad,
-                range: bad,
-                blur: 0.01,
-            }),
+            environment: Some(environment([bad, 0.5, bad], bad, 0.5)),
+            bounce: Some(bounce(bad, 1.0)),
+            shafts: Some(shafts(bad, 9.0)),
+            focus: Some(focus(bad, bad, 0.01)),
             ..Look::default()
         });
         let held = Look {
-            environment: Some(EnvironmentLight {
-                ground: [0.0, 0.5, 0.0],
-                diffuse: 0.0,
-                specular: 0.5,
-            }),
-            focus: Some(DepthOfField {
-                distance: 0.0,
-                range: 0.01,
-                blur: 0.01,
-            }),
+            environment: Some(environment([0.0, 0.5, 0.0], 0.0, 0.5)),
+            focus: Some(focus(0.0, 0.01, 0.01)),
             ..Look::default()
         };
         assert_eq!(beside, held, "{bad}");
@@ -159,10 +150,7 @@ fn a_number_too_large_is_the_most_a_look_can_use() {
     let look = kept(Look {
         contact: Some(ContactShadows { length: 1e9 }),
         edges: Some(SmoothEdges { history: 1.0 }),
-        focus: Some(DepthOfField {
-            blur: 1.0,
-            ..DepthOfField::default()
-        }),
+        focus: Some(blurred(1.0)),
         ..Look::default()
     });
     assert_eq!(look.contact.unwrap().length, 10_000.0);

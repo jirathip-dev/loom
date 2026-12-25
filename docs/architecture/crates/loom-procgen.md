@@ -97,9 +97,13 @@ pub struct Moves { pub hop: f32, pub squash: f32, pub wobble: f32 }
 pub struct Sky { pub keys: Vec<SkyKey> }
 pub struct SkyKey { pub at: f32, pub light: [f32; 3], pub sky: [f32; 3], pub ambient: [f32; 3] }
 pub struct SkyNow { pub towards: Vec3, pub light: [f32; 3], pub sky: [f32; 3], pub ambient: [f32; 3] }
+pub struct Day { pub keys: Vec<DayKey>, pub rises: f32, pub sets: f32 }
+pub struct DayKey { pub at: f32, pub light: [f32; 3], pub sky: [f32; 3], pub ambient: [f32; 3], pub horizon: [f32; 3], pub fog: f32, pub glow: f32, pub night: f32 }
+pub struct DayNow { pub towards: Vec3, pub light: [f32; 3], pub sky: [f32; 3], pub ambient: [f32; 3], pub horizon: [f32; 3], pub fog: f32, pub glow: f32, pub night: f32, pub moon: bool }
 
 impl Model { pub fn meshes(&self) -> Vec<(MeshData, Felt)>; }
 impl Sky { pub fn at(&self, time: f32) -> SkyNow; }
+impl Day { pub fn storybook() -> Day; pub fn at(&self, time: f32) -> DayNow; }
 pub fn fibre_map(seed: Seed, size: u32) -> Pixels;
 pub fn height_normal_map(size: u32, relief: f32, shade_floor: f32, height: impl Fn(f32, f32) -> f32) -> Pixels;
 ```
@@ -110,6 +114,13 @@ pub fn height_normal_map(size: u32, relief: f32, shade_floor: f32, height: impl 
   moves a part as a whole. A ball spans its three radii; a roll lies along x, `length` between the centres
   of its two half-ball ends; a patch is a 1 cm thick oval of felt `size` across in x and y, facing z.
 - `Felt` is the cloth material's parameters, handed to the renderer as they are.
+- `Day` is a `Sky` for a game whose clock runs through dusk and night. The sun goes from east to west between
+  `rises` and `sets` and the moon does the same over the night. The light fades out and in over three quarters of
+  an hour on each side of a change, so shadows never jump. `DayNow` also has the horizon's colour, how
+  thick the fog is and how strongly the air glows around the sun, for `Atmosphere`'s `horizon`, `fog_density` and
+  `sun_glow`, how far it is night, for `Scene::with_night`, and whether the light is the moon, for `Scene::with_moon`: dusk
+  begins while the sun is still up. Where the fog starts and how it thins with height are
+  the game's. `Day::storybook()` is a day ready to use.
 - `Sky::at` gives the one light's direction and colour, the sky and the ambient light for a time of day,
   blended between the keys. Time is in hours, 0 to 24, and wraps; a key's `at` is its hour. The light is
   highest at noon and never below the horizon: at night it is the moon. `Sky::default()` is a plain day of

@@ -25,6 +25,7 @@ pub mod recipe;
 mod scene;
 mod sdf;
 mod stream;
+mod wind;
 
 pub use coat::*;
 pub use device::*;
@@ -41,6 +42,7 @@ pub use scene::*;
 pub use sdf::*;
 pub use stream::*;
 pub use wgpu;
+pub use wind::*;
 
 /// One corner of a mesh: the single vertex layout every mesh uses.
 #[repr(C)]

@@ -167,6 +167,27 @@ fn a_reflection_stays_in_place_when_the_eye_turns() {
 }
 
 #[test]
+fn water_that_mirrors_the_sun_sparkles_softly_and_is_never_a_white_sheet() {
+    let Some(mut pond) = pond() else { return };
+    let sun = stage::light(Vec3::new(0.0, FROM.y, -FROM.z), [3.0; 3]);
+    let mut scene = Scene::new(over_the_water(), sun, [0.4; 3], [0.1; 3]);
+    let open = Instance::new(loom_render::Mat4::IDENTITY, [1.0, 1.0, 1.0, 0.0]);
+    scene.draw(pond.meshes[0], pond.made[0], &[open]);
+    let image = stage::shot(&mut pond.gpu, &scene);
+    let path = image.chunks(320 * 4).skip(70).take(60);
+    let mut path: Vec<u8> = path
+        .flat_map(|row| row[145 * 4..180 * 4].iter().step_by(4).copied())
+        .collect();
+    path.sort_unstable();
+    let [middle, bright, most] = [50, 95, 99].map(|share| path[path.len() * share / 100]);
+    assert!(
+        bright > middle.saturating_add(30),
+        "sparkles: {middle}, then {bright}"
+    );
+    assert!(most < 225, "nearly white: {most}");
+}
+
+#[test]
 fn a_broken_pixel_of_the_last_frame_is_not_reflected() {
     let Some(mut pond) = pond() else { return };
     let plain = pond.after(Look::default(), true, 1);

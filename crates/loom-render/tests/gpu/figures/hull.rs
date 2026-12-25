@@ -1,4 +1,4 @@
-use super::{BEND, LYING, SIZE, TO, drawn, fibres, view};
+use super::{BEND, LYING, SIZE, TO, fibres, shot, view};
 use crate::stage::{self, assert_alike, ball, gpu, plush};
 use loom_render::{Figure, Gpu, Instance, LampShadows, Mat4, Scene, Vec3};
 use plush::Plush;
@@ -44,7 +44,7 @@ fn a_bone_that_is_not_finite_draws_at_rest() {
     let mut with = |at: usize, bone: Mat4| {
         let mut figure = plush.tube(LYING, BEND, true);
         figure.palette[at] = bone;
-        drawn(&mut gpu, &lamplit(&plush, figure))
+        shot(&mut gpu, &lamplit(&plush, figure))
     };
     for at in 0..2 {
         let rested = with(at, Mat4::IDENTITY);
@@ -67,11 +67,11 @@ fn a_coat_sways_into_view_with_its_body() {
         },
         ..plush.ball(TO, coat)
     };
-    let empty = drawn(&mut gpu, &view(&plush, []));
+    let empty = shot(&mut gpu, &view(&plush, []));
     let still = fibres(&mut gpu, &plush, &[figure(0.0, true)]);
     assert_eq!(still, 0, "out of view at rest");
-    let bare = drawn(&mut gpu, &view(&plush, [figure(12.0, false)]));
-    let furry = drawn(&mut gpu, &view(&plush, [figure(12.0, true)]));
+    let bare = shot(&mut gpu, &view(&plush, [figure(12.0, false)]));
+    let furry = shot(&mut gpu, &view(&plush, [figure(12.0, true)]));
     let changed = |a: &[u8], b: &[u8]| {
         let pairs = a.chunks(4).zip(b.chunks(4));
         pairs.filter(|(a, b)| a != b).count()

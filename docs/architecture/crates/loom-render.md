@@ -103,6 +103,7 @@ pub struct PbrSurface { pub colour: [f32; 3], pub roughness: f32, pub metallic: 
 pub struct Water { pub shallow: [f32; 3], pub deep: [f32; 3], pub foam: [f32; 3], pub wave_scale: f32, pub wave_speed: f32, pub clarity: f32 }
 pub struct Instance { pub place: Mat4, pub tint: [f32; 4], pub wobble: f32, pub sway: f32, pub blink: f32, pub pad: f32 }
 impl Instance { pub fn new(place: Mat4, tint: [f32; 4]) -> Self; }
+pub struct Wind { pub along: Vec2, pub speed: f32, pub gusts: f32 } // Scene::wind(Wind)
 
 pub const SDF_SIGNATURE: &str = "fn sdf(p: vec3<f32>) -> f32";
 pub struct SdfModule { /* the caller's WGSL, checked */ }
@@ -129,6 +130,8 @@ pub struct Scene { /* eye, light, sky, ambient, atmosphere, shadow_range, time, 
 impl Scene {
     pub fn new(eye: Eye, light: Light, sky: [f32; 3], ambient: [f32; 3]) -> Self;
     pub fn with_atmosphere(self, atmosphere: Atmosphere) -> Self;
+    pub fn with_night(self, night: f32) -> Self;
+    pub fn with_moon(self, moon: bool) -> Self;   // the light is the moon, not the sun
     pub fn with_time(self, time: f32) -> Self;
     pub fn with_shadow_range(self, reach: f32) -> Self;
     pub fn point_light(&mut self, light: PointLight);
@@ -179,8 +182,11 @@ pass. Their functions are `recipe::STYLE` (`src/shaders/shared/style.wgsl`):
 Cloth sheen and the fibre normal map stay in both. `tests/gpu/vectors.rs` holds loom's own vectors for the four
 functions, met to 1e-5.
 
-An instance's `wobble` is a phase and `sway` an amplitude: each vertex moves along x by `sway sin(wobble) y²`,
-y above the mesh's origin. Its `blink`, 0 to 1, moves each vertex in against its normal by `(1 - alpha) blink`
+An instance's `wobble` is a phase and `sway` an amplitude: on its own it swings along its x by `sway sin(wobble) y²`,
+y above the mesh's origin. Once a frame the device adds the wind to that swing and hands the shaders one lean: `life.x`
+is its direction, an angle from the mesh's z towards its x, and `life.y` its length, never below 0. `posed` moves each
+vertex by `life.y y²` along `(sin(life.x), 0, cos(life.x))`, so along x and z. A pass of a caller's own gets the same
+`life`, not the `wobble` and `sway` the caller set. An instance's `blink`, 0 to 1, moves each vertex in against its normal by `(1 - alpha) blink`
 times 25 cm, alpha the vertex colour's. Every pass that draws the scene calls the same `posed`
 (`recipe::PLACE`), so shadows and depth follow. A hop or a squash is the caller's, in `place`.
 
@@ -496,7 +502,12 @@ active `PointLight`s with finite positions illuminate surfaces each frame, `Scen
 animation clock modulo 4096 seconds on the CPU with matching periodic water-wave and cloud-drift phases so
 wrapping is seamless while preserving `f32` precision, and `Atmosphere` adds horizon scattering, distance
 haze, solar glow and time-drifting clouds when enabled (`Atmosphere::none()` leaves flat sky and surfaces
-untouched). On a window, `device.frame` is `None` while the surface is lost or covered, and `render` skips
+untouched). `Scene::with_night` brings out stars, darkens the clouds and fades the sun's glow; at 0 the sky is as before. `Scene::with_moon` says that the light is the moon: its disc is then a moon, as far as it is night, and never the sun's, so a sun that is still up at dusk keeps its own disc among the first stars. No patch of stars repeats: each cell of the sky has its own draw from an integer hash. What the light's direction does to the clouds and the fog fades with the light once its strongest channel is below 1, so a light of no colour may change its direction unseen. `Scene::wind` sets one wind for the frame, still by default. An instance with a `sway` leans down it, however it is turned and
+however its axes are scaled, for its height as far as its `sway` times what the speed gives, on top of its own swing by `wobble`; gusts cross the ground as waves, so a
+field moves in bands. They follow `Scene::with_time`. The device works each lean out once a frame at the instance's origin,
+before anything is drawn, so the image, the shadows and the culling agree and a mesh of many plants leans as one. Particles
+drift with it by their `drag`, and water's waves grow steeper. Water breaks the light's own reflection into sparkles whose brightness levels off, so a low sun never whites it out. The waves' and the clouds' own direction does not follow the
+wind: turning it would swing the whole pattern round the world's origin. On a window, `device.frame` is `None` while the surface is lost or covered, and `render` skips
 that frame; `pixels` reads offscreen images only.
 
 ### What is drawn, and how large
@@ -582,7 +593,8 @@ Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a
 
 Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`, a mesh's triangles, `Cutaway`,
 `Visibility`, `LampShadows` and an `Emitter`'s numbers (a `proofs.rs` under each module), and the laws in
-`src/invariant_proofs.rs` and `src/kani_proofs.rs`. The nightly `kani` gate runs them.
+`src/invariant_proofs.rs` and `src/kani_proofs.rs`. Their model of `posed` takes any share of a lean along z, so what
+they prove holds for a lean in every direction. The nightly `kani` gate runs them.
 
 `tests/gpu/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/gpu/stylised.rs`
 draws each term alone and all off against a copy of the plain lit shader (`tests/gpu/today/lit.wgsl`).

@@ -14,6 +14,7 @@ use super::{Device, Mesh, Target, acquire};
 use crate::clock::Instant;
 use crate::recipe::{filled, write};
 use crate::scene::Draw;
+use crate::wind::Air;
 use crate::{Decal, GpuError, Instance, MaterialId, MeshId, Particle, Scene, TextureId};
 use glam::{Mat4, Vec2, Vec4};
 use std::ops::{Deref, Range};
@@ -162,8 +163,8 @@ impl Device {
         let start = Instant::now();
         self.hand_over();
         let mut placed: Vec<Instance> = Vec::new();
-        let mut draws = self.spans(&scene.draws, &mut placed)?;
-        let clear = self.spans(&scene.effects.translucent, &mut placed)?;
+        let mut draws = self.spans(&scene.draws, scene, &mut placed)?;
+        let clear = self.spans(&scene.effects.translucent, scene, &mut placed)?;
         let mut encoder = self
             .wgpu
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -225,13 +226,19 @@ impl Device {
         edges.then(|| jitter(self.phase, self.drawn()))
     }
 
-    fn spans(&self, draws: &[Draw], placed: &mut Vec<Instance>) -> Result<Vec<Span>, GpuError> {
+    fn spans(
+        &self,
+        draws: &[Draw],
+        scene: &Scene,
+        placed: &mut Vec<Instance>,
+    ) -> Result<Vec<Span>, GpuError> {
+        let air = Air::new(scene);
         let end = |placed: &[Instance]| u32::try_from(placed.len()).unwrap_or(u32::MAX);
         let span = |draw: &Draw| {
             let &Draw { mesh, material, .. } = draw;
             self.known(mesh, material)?;
             let first = end(placed);
-            placed.extend_from_slice(&draw.instances);
+            placed.extend(draw.instances.iter().map(|one| air.bends(*one)));
             Ok(Span {
                 mesh,
                 material,

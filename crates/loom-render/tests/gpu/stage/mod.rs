@@ -206,11 +206,20 @@ pub fn assert_brighter(bright: u32, dark: u32, by: u32, what: &str) {
 
 const ROUNDED_BYTES: usize = 64;
 
-fn apart(a: &[u8], b: &[u8]) -> (usize, u8) {
+/// How many bytes differ, and by how much at most.
+pub fn apart(a: &[u8], b: &[u8]) -> (usize, u8) {
     let differ = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b));
     differ
         .filter(|by| *by > 0)
         .fold((0, 0), |(count, most), by| (count + 1, most.max(by)))
+}
+
+/// Every byte's difference, added up.
+pub fn total_apart(a: &[u8], b: &[u8]) -> u64 {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| u64::from(a.abs_diff(*b)))
+        .sum()
 }
 
 /// A busy GPU may round the same frame's light one level apart on a few bytes, so two renders are compared with this and never with `==`.

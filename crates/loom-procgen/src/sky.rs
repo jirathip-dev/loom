@@ -71,20 +71,8 @@ impl Sky {
     }
 
     pub(crate) fn colours(&self, hour: f32) -> [[f32; 3]; 3] {
-        let nearest = |way: f32| {
-            let gaps = self
-                .keys
-                .iter()
-                .map(|key| ((way * (hour - key.at)).rem_euclid(DAY), key));
-            gaps.reduce(|best, each| if each.0 < best.0 { each } else { best })
-        };
-        let (Some((back, from)), Some((ahead, to))) = (nearest(1.0), nearest(-1.0)) else {
+        let Some((from, to, t)) = between(&self.keys, |key| key.at, hour) else {
             return [[0.0; 3]; 3];
-        };
-        let t = if back > 0.0 {
-            back / (back + ahead)
-        } else {
-            0.0
         };
         let mix = |a: [f32; 3], b: [f32; 3]| Vec3::from(a).lerp(Vec3::from(b), t).to_array();
         [
@@ -93,6 +81,22 @@ impl Sky {
             mix(from.ambient, to.ambient),
         ]
     }
+}
+
+pub(crate) fn between<K>(keys: &[K], at: fn(&K) -> f32, hour: f32) -> Option<(&K, &K, f32)> {
+    let nearest = |way: f32| {
+        let gaps = keys
+            .iter()
+            .map(|key| ((way * (hour - at(key))).rem_euclid(DAY), key));
+        gaps.reduce(|best, each| if each.0 < best.0 { each } else { best })
+    };
+    let ((back, from), (ahead, to)) = (nearest(1.0)?, nearest(-1.0)?);
+    let t = if back > 0.0 {
+        back / (back + ahead)
+    } else {
+        0.0
+    };
+    Some((from, to, t))
 }
 
 pub(crate) fn towards(hour: f32) -> Vec3 {
