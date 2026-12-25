@@ -3,7 +3,8 @@ pub mod plush;
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{
     Cutaway, DefaultModules, Device, Eye, Frame, Gpu, GpuError, Instance, Light, Look, Mat4,
-    Material, MaterialId, MeshId, Module as _, PointLight, Scene, Stylised, Vec3, Vertex,
+    Material, MaterialId, MeshId, Module as _, PbrSurface, PointLight, Scene, SmoothEdges,
+    Stylised, Vec3, Vertex,
 };
 use std::f32::consts::PI;
 
@@ -138,6 +139,31 @@ pub fn felt(device: &mut Device, colour: [f32; 3], sheen: f32, fuzz: f32) -> Mat
     })
 }
 
+/// A plain surface with no pattern, that glows by itself.
+pub fn surface(
+    device: &mut Device,
+    colour: [f32; 3],
+    glow: [f32; 3],
+    finish: [f32; 2],
+) -> MaterialId {
+    let texture = device.texture(&[128, 128, 255, 255], (1, 1));
+    let [roughness, metallic] = finish;
+    device.surface(&PbrSurface {
+        colour,
+        roughness,
+        metallic,
+        emissive: glow,
+        texture,
+        world_tiles: 0.0,
+        bump: 0.0,
+        hemisphere: None,
+    })
+}
+
+pub fn smooth() -> Look {
+    look(|look| look.edges = Some(SmoothEdges::default()))
+}
+
 pub fn meshes(device: &mut Device) -> [MeshId; 2] {
     [plane(), ball(1.0)].map(|(vertices, indices)| device.mesh(&vertices, &indices))
 }
@@ -170,6 +196,12 @@ pub fn to_the_sky(list: &mut DefaultModules, frame: &mut Frame<'_>) {
     list.ao.record(frame);
     list.lit.record(frame);
     list.sky.record(frame);
+}
+
+/// Holds when `bright` is more than `by` above `dark`; a failure prints both.
+#[track_caller]
+pub fn assert_brighter(bright: u32, dark: u32, by: u32, what: &str) {
+    assert!(bright > dark + by, "{what}: {bright} against {dark}");
 }
 
 const ROUNDED_BYTES: usize = 64;

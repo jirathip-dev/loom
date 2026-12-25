@@ -2,8 +2,7 @@ use super::{AIR, Set, expose, puff, set, under, unlit};
 use crate::modules::{SIZE, ran};
 use crate::stage;
 use loom_render::{
-    Blend, DepthOfField, Gpu, Hemisphere, Instance, Look, Mat4, PbrSurface, Scene, SmoothEdges,
-    SunShafts, Vec3,
+    Blend, DepthOfField, Gpu, Instance, Look, Mat4, Scene, SmoothEdges, SunShafts, Vec3,
 };
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 
@@ -26,17 +25,7 @@ fn blends() -> [(&'static str, Look, u8); 3] {
 }
 
 fn cliff(set: &mut Set, scene: &mut Scene, glow: f32) {
-    let texture = set.gpu.texture(&[128, 128, 255, 255], (1, 1));
-    let surface = set.gpu.surface(&PbrSurface {
-        colour: [0.0; 3],
-        roughness: 1.0,
-        metallic: 0.0,
-        emissive: [glow; 3],
-        texture,
-        world_tiles: 0.0,
-        bump: 0.0,
-        hemisphere: None::<Hemisphere>,
-    });
+    let surface = stage::surface(&mut set.gpu, [0.0; 3], [glow; 3], [1.0, 0.0]);
     let place = Mat4::from_translation(Vec3::Z * -10.0)
         * Mat4::from_rotation_z(0.1)
         * Mat4::from_translation(Vec3::X * -30.0)
@@ -45,8 +34,10 @@ fn cliff(set: &mut Set, scene: &mut Scene, glow: f32) {
     scene.draw(set.floor, surface, &[Instance::new(place, [1.0; 4])]);
 }
 
-fn green(gpu: &mut Gpu, scene: &Scene) -> Vec<u8> {
-    gpu.render_ahead(scene).unwrap();
+fn green(gpu: &mut Gpu, scene: &Scene, frames: u8) -> Vec<u8> {
+    for _ in 0..frames {
+        gpu.render_ahead(scene).unwrap();
+    }
     let image = gpu.pixels().unwrap();
     image.iter().skip(1).step_by(4).copied().collect()
 }
@@ -70,7 +61,7 @@ fn a_silhouette_stays_between_its_sides(surface: f32, sky: f32) {
     cliff(&mut set, &mut plain, surface);
     let sides = GAINS.map(|gain| {
         expose(&mut set.gpu, gain);
-        let [a, b] = ends(&green(&mut set.gpu, &plain));
+        let [a, b] = ends(&green(&mut set.gpu, &plain, 1));
         [a.min(b), a.max(b)]
     });
     let pixel = 32.0 * FRAC_PI_8.tan() / 180.0;
@@ -82,7 +73,7 @@ fn a_silhouette_stays_between_its_sides(surface: f32, sky: f32) {
             cliff(&mut set, &mut scene, surface);
             scene.look(look);
             expose(&mut set.gpu, gain);
-            green(&mut set.gpu, &scene)
+            green(&mut set.gpu, &scene, 1)
         };
         (0..frames).for_each(|_| drop(next(1.0)));
         for (gain, [low, high]) in GAINS.into_iter().zip(sides) {
@@ -128,15 +119,12 @@ fn a_bright_silhouette_glows_over_the_sky_as_it_does_unblended() {
         let mut scene = unlit(0.02, &[]);
         cliff(&mut set, &mut scene, 6.0);
         expose(&mut set.gpu, gain);
-        let dark = ends(&green(&mut set.gpu, &scene))[1];
+        let dark = ends(&green(&mut set.gpu, &scene, 1))[1];
         set.gpu.modules.bloom.intensity = 0.2;
         let width = usize::try_from(SIZE.0).unwrap();
         let mut row = |look, frames| {
             scene.look(look);
-            for _ in 1..frames {
-                set.gpu.render_ahead(&scene).unwrap();
-            }
-            let image = green(&mut set.gpu, &scene);
+            let image = green(&mut set.gpu, &scene, frames);
             image[image.len() / 2..][..width].to_vec()
         };
         let plain = row(Look::default(), 1);
@@ -164,16 +152,10 @@ fn shafts_cross_a_blended_skyline_unbroken(gain: f32) {
         cliff(&mut set, &mut scene, 0.0);
         scene.look(look);
         expose(&mut set.gpu, gain);
-        for _ in 1..frames {
-            set.gpu.render_ahead(&scene).unwrap();
-        }
-        let image = green(&mut set.gpu, &scene);
+        let image = green(&mut set.gpu, &scene, frames);
         let mut open = under(9.0, 0.0, &[]);
         open.look(look);
-        for _ in 1..frames {
-            set.gpu.render_ahead(&open).unwrap();
-        }
-        let sky = green(&mut set.gpu, &open);
+        let sky = green(&mut set.gpu, &open, frames);
         assert!(
             sky.iter().all(|lit| *lit > 20),
             "{what} shows at gain {gain}"
@@ -208,10 +190,7 @@ fn shafts_that_stop_leave_no_light_behind() {
         if !glows {
             scene = under(1.0, 0.0, &[]);
         }
-        scene.look(Look {
-            shafts,
-            ..Look::default()
-        });
+        scene.look(stage::look(|look| look.shafts = shafts));
         gpu.render_ahead(&scene).unwrap();
         let passes = ran(&gpu.device).len();
         let frame = gpu.device.frame(&scene).unwrap().unwrap();

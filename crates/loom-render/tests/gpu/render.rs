@@ -1,4 +1,4 @@
-use crate::stage::{self, assert_alike, felt, lamp, meshes, once, shot, sum};
+use crate::stage::{self, assert_alike, assert_brighter, felt, lamp, meshes, once, shot, sum};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{Atmosphere, Eye, Gpu, Instance, Light, Mat4, MaterialId, MeshId, Scene, Vec3};
 use std::f32::consts::PI;
@@ -133,10 +133,7 @@ fn a_balls_shadow_falls_away_from_the_light_and_moves_with_it() {
     for sun in [-1.0, 1.0] {
         let image = lone_ball(&mut gpu, Vec3::new(sun, 1.0, 0.0), [3.0; 3], true);
         let [lit, shaded] = [1.6, -1.6].map(|x| brightness(&image, Vec3::X * (x * sun)));
-        assert!(
-            shaded + 60 < lit,
-            "light from {sun}: lit {lit}, shaded {shaded}"
-        );
+        assert_brighter(lit, shaded, 60, &format!("light from {sun}"));
     }
 }
 
@@ -148,10 +145,7 @@ fn the_crease_under_a_ball_is_darker_with_ambient_occlusion() {
     let with = lone_ball(&mut gpu, Vec3::Y, [0.0; 3], true);
     let without = lone_ball(&mut gpu, Vec3::Y, [0.0; 3], false);
     let (occluded, bare) = (brightness(&with, crease), brightness(&without, crease));
-    assert!(
-        occluded + 30 < bare,
-        "crease {occluded} with the ball, {bare} without"
-    );
+    assert_brighter(bare, occluded, 30, "the crease without the ball");
     let (near, far) = (brightness(&with, open), brightness(&without, open));
     assert!(
         near.abs_diff(far) <= 3,
@@ -217,10 +211,7 @@ fn pbr_surface_renders_metallic_emissive_and_triplanar_deterministically() {
     let frame = render_twice(&mut gpu, &scene, "PBR surface scene");
     let glow = brightness(&frame, RIGHT_BALL + Vec3::Z * RADIUS);
     let dim = brightness(&frame, LEFT_BALL + Vec3::Z * RADIUS);
-    assert!(
-        glow > dim + 150,
-        "emissive sphere {glow} should outshine unlit metal {dim}"
-    );
+    assert_brighter(glow, dim, 150, "emissive sphere over unlit metal");
 }
 
 fn matte_floor_scene(ground: MeshId, matte: MaterialId) -> Scene {
@@ -260,14 +251,8 @@ fn point_lights_illuminate_nearby_surfaces_and_cap_deterministically() {
     let lit_near = brightness(&lit, Vec3::new(-1.5, 0.0, 0.0));
     let dark_near = brightness(&dark, Vec3::new(-1.5, 0.0, 0.0));
     let lit_far = brightness(&lit, Vec3::new(4.5, 0.0, 0.0));
-    assert!(
-        lit_near > dark_near + 80,
-        "point light should brighten nearby floor: lit {lit_near}, dark {dark_near}"
-    );
-    assert!(
-        lit_near > lit_far + 60,
-        "point light should attenuate with distance: near {lit_near}, far {lit_far}"
-    );
+    assert_brighter(lit_near, dark_near, 80, "a point light nearby");
+    assert_brighter(lit_near, lit_far, 60, "a point light near and far");
 }
 
 fn wide_atmosphere_eye() -> Eye {
@@ -321,11 +306,8 @@ fn atmosphere_renders_horizon_haze_and_sky_gradient() {
         "atmosphere sky should differ from flat sky"
     );
     let (gx, gy) = stage::place(SIZE, &wide_atmosphere_eye(), Vec3::new(0.0, -1.0, -70.0));
-    let (hazed_ground, bare_ground) = (pixel(&clear, gx, gy)[2], pixel(&flat, gx, gy)[2]);
-    assert!(
-        hazed_ground > bare_ground + 8,
-        "distant ground should pick up horizon haze: hazed blue {hazed_ground}, bare {bare_ground}"
-    );
+    let [hazed_ground, bare_ground] = [&clear, &flat].map(|image| pixel(image, gx, gy)[2].into());
+    assert_brighter(hazed_ground, bare_ground, 8, "far haze");
 }
 
 fn total_abs_diff(a: &[u8], b: &[u8]) -> u64 {
@@ -425,10 +407,8 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
         let mid = |img| sum(pixel(img, 960, 540));
         (mid(&shore_img), mid(&first), mid(&deep_img))
     };
-    assert!(
-        shore_px > mid_px + 20 && mid_px > deep_px + 10,
-        "water alpha bands should brighten from deep ({deep_px}) to shallow ({mid_px}) to shoreline foam ({shore_px})"
-    );
+    assert_brighter(shore_px, mid_px, 20, "shoreline foam over shallow water");
+    assert_brighter(mid_px, deep_px, 10, "shallow over deep water");
 }
 
 fn shadowed(
@@ -464,10 +444,7 @@ fn high_altitude_eye_keeps_shadows_across_far_cascades() {
         seen_from(far_eye, &frame, Vec3::new(-16.0, 0.0, 0.0)),
         seen_from(far_eye, &frame, Vec3::new(16.0, 0.0, 0.0)),
     );
-    assert!(
-        shaded + 30 < lit,
-        "caller shadow_range(320) should shadow geometry past 120 m: lit {lit}, shaded {shaded}"
-    );
+    assert_brighter(lit, shaded, 30, "shadow_range(320) past 120 m");
 }
 
 #[test]
@@ -492,10 +469,7 @@ fn wide_shadow_range_scales_bias_and_keeps_far_shadows_clean() {
         lit_max - lit_min <= 12,
         "large shadow_range(1200) sunlit ground should stay free of self-shadow acne: spread {lit_min}..={lit_max}"
     );
-    assert!(
-        wide_shaded + 25 < lit_min,
-        "large shadow_range(1200) should still cast far shadows: lit {lit_min}, shaded {wide_shaded}"
-    );
+    assert_brighter(lit_min, wide_shaded, 25, "far shadows at 1200 m");
 }
 
 #[test]
@@ -510,8 +484,5 @@ fn raised_terrain_keeps_near_cascade_shadows() {
     let frame = render_twice(&mut gpu, &scene, "raised terrain render");
     let sample = |x| seen_from(raised_eye, &frame, Vec3::new(x, y, 0.0));
     let (lit, shaded) = (sample(-1.6), sample(1.6));
-    assert!(
-        shaded + 60 < lit,
-        "raised terrain at y={y} should keep crisp near shadows: lit {lit}, shaded {shaded}"
-    );
+    assert_brighter(lit, shaded, 60, "near shadows of raised terrain");
 }

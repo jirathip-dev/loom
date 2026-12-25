@@ -314,7 +314,10 @@ fn water_surface(o: Out) -> vec4<f32> {
     if frame.light.w > 0.5 {
         local_water = local_lights(o.world, n, v, body, vec3<f32>(0.04), 0.14, 0.0);
     }
-    var col = mix(diffuse, sky_refl, fresnel * 0.62) + frame.light.rgb * (spec + glint) + local_water;
+    let shown = in_water(o.clip.xy, o.world, base_n, refl);
+    let open = mix(diffuse, sky_refl, fresnel * 0.62);
+    var col = mix(open, mix(diffuse, shown.rgb, mirrored_share(fresnel)), shown.a);
+    col += frame.light.rgb * (spec + glint) + local_water;
     let foam_lit = surface.water_foam.rgb * (frame.ambient.rgb * 0.88 + frame.light.rgb * (0.35 + 0.65 * shade) / PI);
     col = mix(col, foam_lit, foam_mix);
     return vec4<f32>(veiled(apply_atmosphere(col, o.world), o.world), 1.0);

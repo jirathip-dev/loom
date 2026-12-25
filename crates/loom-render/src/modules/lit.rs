@@ -1,4 +1,4 @@
-use crate::recipe::Binding::{Compare, DepthLayers, Texels};
+use crate::recipe::Binding::{Compare, Depth, DepthLayers, Filtered, Texels};
 use crate::recipe::{
     COAT, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass,
 };
@@ -17,7 +17,16 @@ const PLAIN: Surface = Surface {
     coat: &[PLACE, STYLE, LIT_PLAIN, SHADER, COAT, FIGURES],
 };
 const RELIT: Surface = Surface {
-    reads: Some(&[DepthLayers, Compare, Texels, Texels, DepthLayers, Texels]),
+    reads: Some(&[
+        DepthLayers,
+        Compare,
+        Texels,
+        Texels,
+        DepthLayers,
+        Texels,
+        Depth,
+        Filtered,
+    ]),
     effects: true,
     solid: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, SHADER],
     coat: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, SHADER, COAT, FIGURES],
@@ -31,6 +40,7 @@ pub struct Lit {
     map: Target,
     occlusion: Target,
     effects: Option<[Target; 3]>,
+    seen: Option<Target>,
     plain: SurfacePass,
     relit: SurfacePass,
 }
@@ -43,6 +53,7 @@ impl Lit {
             map,
             occlusion,
             effects: None,
+            seen: None,
             plain: SurfacePass::new(device, PLAIN),
             relit: SurfacePass::new(device, RELIT),
         }
@@ -53,6 +64,15 @@ impl Lit {
     pub fn with_effects(self, paint: Target, lamps: Target, contact: Target) -> Self {
         Self {
             effects: Some([paint, lamps, contact]),
+            ..self
+        }
+    }
+
+    /// Lets water show what the last frame `seen` did, with the effects it goes with.
+    #[must_use]
+    pub fn with_reflections(self, seen: Target) -> Self {
+        Self {
+            seen: Some(seen),
             ..self
         }
     }
@@ -71,9 +91,11 @@ impl Module for Lit {
             reads.push(paint.unwrap_or(self.occlusion));
             reads.push(lamps.unwrap_or(self.map));
             reads.push(contact.unwrap_or(self.occlusion));
+            let seen = self.seen.filter(|&seen| frame.last_wrote(seen));
+            reads.extend([self.depth, seen.unwrap_or(frame.blank())]);
             pass = &mut self.relit;
         }
-        let to = [Attach::clear(self.hdr), Attach::keep(self.depth)];
+        let to = [Attach::clear(self.hdr), Attach::read(self.depth)];
         pass.record(frame, to, &reads);
     }
 }

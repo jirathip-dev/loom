@@ -19,3 +19,4 @@ mod stream;
 mod stylised;
 mod vectors;
 mod view;
+mod water;

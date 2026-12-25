@@ -55,7 +55,8 @@ impl Frame<'_> {
         }
         device.last = Last {
             recorded: self.log,
-            past: self.steady,
+            past: Some(self.steady),
+            smooth: self.smooth,
             kept: self.kept,
         };
         device.targets.submitted(&self.wrote);

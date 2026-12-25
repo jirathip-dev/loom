@@ -112,7 +112,8 @@ pub struct Frame<'d> {
     device: &'d mut Device,
     start: Instant,
     content: Content,
-    steady: Option<Mat4>,
+    steady: Mat4,
+    smooth: bool,
     shown: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
     encoder: wgpu::CommandEncoder,
     log: Vec<Recorded>,
@@ -126,6 +127,7 @@ pub struct Frame<'d> {
 pub(super) struct Last {
     pub(super) recorded: Vec<Recorded>,
     pub(super) past: Option<Mat4>,
+    smooth: bool,
     kept: Vec<[Target; 2]>,
 }
 
@@ -175,10 +177,9 @@ impl Device {
             .write_buffer(&self.scene, 0, bytemuck::bytes_of(&uniform));
         let eye = Vec4::from_array(uniform.eye).truncate();
         let sheer = Sheer::new(scene, &clear, &placed, eye);
-        let effects = EffectsUniform::new(scene, &uniform).settled(
-            self.phase,
-            self.last.past.map(|past| past * steady.inverse()),
-        );
+        let past = self.last.past.map(|past| past * steady.inverse());
+        let smooth = edges && self.last.smooth;
+        let effects = EffectsUniform::new(scene, &uniform).settled(self.phase, past, smooth);
         let mask = scene.effects.visibility.as_ref();
         self.effects.write(&self.wgpu, &self.queue, &effects, mask);
         let balls = self.balls(&draws, &placed);
@@ -207,7 +208,8 @@ impl Device {
             device: self,
             start,
             content,
-            steady: edges.then_some(steady),
+            steady,
+            smooth: edges,
             shown,
             encoder,
             log: cast.log.into_iter().collect(),
@@ -220,7 +222,6 @@ impl Device {
 
     fn step_aside(&mut self, edges: bool) -> Option<Vec2> {
         self.phase = if edges { self.phase % JITTERS + 1 } else { 0 };
-        self.last.past = self.last.past.filter(|_| edges);
         edges.then(|| jitter(self.phase, self.drawn()))
     }
 

@@ -13,6 +13,13 @@ struct Effects {
     focus: vec4<f32>,
     past: mat4x4<f32>,
     settle: vec4<f32>,
+    mirror: vec4<f32>,
+}
+
+const EXPONENT: vec4<u32> = vec4<u32>(0x7f800000u);
+
+fn finite(c: vec4<f32>) -> bool {
+    return all((bitcast<vec4<u32>>(c) & EXPONENT) != EXPONENT);
 }
 
 fn noise(at: vec2<f32>) -> f32 {

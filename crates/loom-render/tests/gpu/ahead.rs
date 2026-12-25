@@ -1,9 +1,6 @@
 use crate::modules::{SIZE, ran, two_draws};
 use crate::stage::{self, gpu, plush};
-use loom_render::{
-    FRAMES_IN_FLIGHT, Frame, FrameStats, Gpu, GpuError, Look, Module, Scene, SmoothEdges, Vec3,
-    wgpu,
-};
+use loom_render::{FRAMES_IN_FLIGHT, Frame, FrameStats, Gpu, GpuError, Module, Scene, Vec3, wgpu};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -16,10 +13,7 @@ fn passing(plush: &plush::Plush, frame: u8, size: (u32, u32)) -> Scene {
     let along = f32::from(frame) * 0.1;
     let mut scene = plush.scene(Vec3::new(along, 1.7, 5.0), Vec3::Y * 0.75, size);
     scene.figure(plush.tube(Vec3::Y * 0.42, along, true));
-    scene.look(Look {
-        edges: Some(SmoothEdges::default()),
-        ..Look::default()
-    });
+    scene.look(stage::smooth());
     scene
 }
 

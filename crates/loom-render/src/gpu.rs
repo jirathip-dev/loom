@@ -1,6 +1,7 @@
 use crate::{
     Ao, Bloom, Bounce, Contact, Decals, Device, Exposure, Focus, Frame, FrameStats, GpuError,
-    Grade, Lamps, Lit, Module, Prepass, Scene, Settle, Shadow, Shafts, Sky, Tone, Transparent,
+    Grade, Lamps, Lit, Module, Prepass, Reflections, Scene, Settle, Shadow, Shafts, Sky, Tone,
+    Transparent,
 };
 use std::ops::{Deref, DerefMut};
 
@@ -45,6 +46,7 @@ default_modules! {
     sky = Sky(device, lit.hdr, prepass.depth);
     shafts = Shafts(device, lit.hdr, prepass.depth, shadow.map);
     transparent = Transparent(device, lit.hdr, prepass.depth, shadow.map);
+    reflections = Reflections(device, lit.hdr);
     settle = Settle(device, lit.hdr, prepass.depth, sky.share)
         .with_effects(device, transparent.light);
     focus = Focus(device, lit.hdr, prepass.depth, sky.share)
@@ -60,7 +62,12 @@ impl DefaultModules {
     pub fn new(device: &mut Device) -> Self {
         let made = Self::chained(device);
         let shafts = made.shafts.with_effects(made.transparent.light);
-        Self { shafts, ..made }
+        let lit = made.lit.with_reflections(made.reflections.seen);
+        Self {
+            lit,
+            shafts,
+            ..made
+        }
     }
 }
 

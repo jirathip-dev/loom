@@ -7,11 +7,6 @@
 @group(0) @binding(6) var linear: sampler;
 
 const LARGEST: f32 = 65504.0;
-const EXPONENT: vec4<u32> = vec4<u32>(0x7f800000u);
-
-fn finite(c: vec4<f32>) -> bool {
-    return all((bitcast<vec4<u32>>(c) & EXPONENT) != EXPONENT);
-}
 
 fn sound(s: Shares) -> bool {
     return finite(s.hdr) && finite(s.sky) && finite(s.front);

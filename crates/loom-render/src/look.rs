@@ -14,6 +14,7 @@ pub struct Look {
     pub soft_occlusion: bool,
     pub edges: Option<SmoothEdges>,
     pub focus: Option<DepthOfField>,
+    pub reflections: Option<WaterReflections>,
 }
 
 settings! {
@@ -63,6 +64,14 @@ settings! {
         /// The largest blur's radius, a share of the image's height, at most 0.03.
         pub blur: f32 = 0.008 => |blur| finite_unit(blur).min(0.03),
     }
+
+    /// What stands by `Water` seen in it: only what the last frame showed, and the sky's colour where it showed nothing.
+    pub struct WaterReflections {
+        /// The share of a reflection seen looking straight down, where real water has nearly none; it grows to all of it along the surface.
+        pub strength: f32 = 0.35 => finite_unit,
+        /// How far in metres from the water a thing still shows in it.
+        pub reach: f32 = 15.0 => metres,
+    }
 }
 
 fn metres(value: f32) -> f32 {
@@ -77,6 +86,7 @@ impl Look {
         let shafts = self.shafts.map(SunShafts::sanitized);
         let edges = self.edges.map(SmoothEdges::sanitized);
         let focus = self.focus.map(DepthOfField::sanitized);
+        let reflections = self.reflections.map(WaterReflections::sanitized);
         Self {
             environment: environment.filter(|light| light.diffuse + light.specular > 0.0),
             contact: contact.filter(|shadows| shadows.length > 0.0),
@@ -85,6 +95,7 @@ impl Look {
             soft_occlusion: self.soft_occlusion,
             edges: edges.filter(|edges| edges.history > 0.0),
             focus: focus.filter(|focus| focus.blur > 0.0),
+            reflections: reflections.filter(|water| water.strength * water.reach > 0.0),
         }
     }
 }

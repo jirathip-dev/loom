@@ -68,10 +68,7 @@ fn bloom_raises_the_pixels_around_a_bright_light_only() {
     let [with, without] = [true, false].map(|bloom| draw(&mut gpu, &bright, bloom, None));
     for (x, y) in [(160, 106), (175, 90), (160, 74)] {
         let (glow, dark) = (sum(pixel(&with, x, y)), sum(pixel(&without, x, y)));
-        assert!(
-            glow > dark + 30,
-            "({x}, {y}): {glow} with bloom, {dark} without"
-        );
+        stage::assert_brighter(glow, dark, 30, &format!("bloom at ({x}, {y})"));
     }
     let dim = lamp(&mut gpu, 1.0);
     let [with, without] = [true, false].map(|bloom| draw(&mut gpu, &dim, bloom, None));
@@ -101,11 +98,7 @@ fn counted(gpu: &mut Gpu, passes: impl FnOnce(&mut Frame<'_>, [Target; 2])) -> [
     let scene = lamp(gpu, 1.0);
     let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
     let list = &mut gpu.modules;
-    list.shadow.record(&mut frame);
-    list.prepass.record(&mut frame);
-    list.ao.record(&mut frame);
-    list.lit.record(&mut frame);
-    list.sky.record(&mut frame);
+    stage::to_the_sky(list, &mut frame);
     passes(&mut frame, [list.lit.hdr, list.prepass.depth]);
     frame.submit().unwrap();
     let image = gpu.pixels().unwrap();

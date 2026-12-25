@@ -3,8 +3,8 @@ use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
 use crate::stage::{self, alike, assert_alike, look};
 use loom_render::{
     Blend, ContactShadows, DefaultModules, DepthOfField, EnvironmentLight, Gpu, Instance,
-    LightBounce, Look, Mat4, MaterialId, PbrSurface, Scene, SmoothEdges, SunShafts, Vec2, Vec3,
-    Visibility,
+    LightBounce, Look, Mat4, MaterialId, Scene, SmoothEdges, SunShafts, Vec2, Vec3, Visibility,
+    WaterReflections,
 };
 
 pub fn whole() -> Look {
@@ -16,6 +16,7 @@ pub fn whole() -> Look {
         soft_occlusion: true,
         edges: Some(SmoothEdges::default()),
         focus: Some(DepthOfField::default()),
+        reflections: Some(WaterReflections::default()),
     }
 }
 
@@ -28,18 +29,8 @@ fn focused(distance: f32, range: f32, blur: f32) -> Look {
     look(|look| look.focus = Some(focus))
 }
 
-fn plain(gpu: &mut Gpu, grey: f32, glow: f32, [roughness, metallic]: [f32; 2]) -> MaterialId {
-    let texture = gpu.texture(&[128, 128, 255, 255], (1, 1));
-    gpu.surface(&PbrSurface {
-        colour: [grey; 3],
-        roughness,
-        metallic,
-        emissive: [glow; 3],
-        texture,
-        world_tiles: 0.0,
-        bump: 0.0,
-        hemisphere: None,
-    })
+fn plain(gpu: &mut Gpu, grey: f32, glow: f32, finish: [f32; 2]) -> MaterialId {
+    stage::surface(gpu, [grey; 3], [glow; 3], finish)
 }
 
 fn above(image: &[u8], world: Vec3) -> [u8; 3] {
@@ -292,10 +283,7 @@ fn a_glow_before_the_sky_is_blurred_with_the_sky_behind_it() {
     let (sharp, blurred) = (seen(0.0, Look::default()), seen(0.0, look));
     assert!(blurred + 60 < sharp, "{blurred} blurred, {sharp} sharp");
     let over = seen(0.3, look);
-    assert!(
-        over > blurred + 60,
-        "{over} over a sky, {blurred} over none"
-    );
+    stage::assert_brighter(over, blurred, 60, "over a sky, against none");
 }
 
 #[test]

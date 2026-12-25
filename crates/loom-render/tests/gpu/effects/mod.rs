@@ -177,9 +177,11 @@ fn a_translucent_ball_is_seen_through_its_near_side_alone() {
     let lifted = Mat4::from_translation(Vec3::new(0.0, 1.5, 1.5));
     let (ball, pane) = (through(ball, lifted), through(floor, lifted * facing));
     assert_eq!(ball, pane, "one side of the ball is as clear as one pane");
-    assert!(
-        stage::sum(ball) + 20 < stage::sum(bare),
-        "{ball:?} {bare:?}"
+    stage::assert_brighter(
+        stage::sum(bare),
+        stage::sum(ball),
+        20,
+        "the ground without glass",
     );
 }
 
@@ -254,10 +256,7 @@ fn the_nearest_lamps_cast_shadows_only_when_asked() {
     let with = set.shot(&scene);
     let (behind, open) = (floor_at(2.2, 0.0), floor_at(-1.5, 2.0));
     let (dark, bright) = (with(behind), without(behind));
-    assert!(
-        stage::sum(dark) + 40 < stage::sum(bright),
-        "behind the ball {dark:?}, {bright:?} without shadows"
-    );
+    stage::assert_brighter(stage::sum(bright), stage::sum(dark), 40, "without shadows");
     assert_alike(
         &with(open),
         &without(open),
@@ -297,10 +296,7 @@ fn particles_and_translucent_meshes_blend_far_to_near_whatever_their_order() {
     let open = set.shot(&behind)(Vec3::ZERO);
     behind.translucent(set.ball, glass, &pane);
     let smoked = set.shot(&behind)(Vec3::ZERO);
-    assert!(
-        smoked[2] + 40 < open[2],
-        "the pane darkens {open:?} to {smoked:?}"
-    );
+    stage::assert_brighter(open[2].into(), smoked[2].into(), 40, "without the pane");
 }
 
 #[test]
@@ -350,10 +346,7 @@ fn a_seen_place_keeps_its_brightness_as_the_unseen_and_remembered_grow() {
     set.gpu.modules.exposure.max = limits.max;
     set.gpu.modules.exposure.adapt = 1.0;
     let open = set.shot(&scene)(place);
-    assert!(
-        stage::sum(fixed) + 60 < stage::sum(open),
-        "a dim ground is brightened: {fixed:?} to {open:?}"
-    );
+    stage::assert_brighter(stage::sum(open), stage::sum(fixed), 60, "a dim ground");
     let near = |got: [u8; 3]| got.iter().zip(open).all(|(a, b)| a.abs_diff(b) <= 6);
     let mut mask = |hidden: usize, texel| {
         let texels = (0..8).map(|at| if at < hidden { texel } else { Visibility::SEEN });
@@ -469,11 +462,8 @@ fn smoke_darkens_the_sky_whatever_the_exposure() {
     let Some(mut set) = set() else { return };
     let smoke = puff(Vec3::ZERO, [0.0, 0.0, 0.0, 0.5], Blend::Alpha);
     for gain in [0.25, 1.0, 8.0] {
-        let sky = exposed(&mut set.gpu, &unlit(0.3, &[]), gain)(0.0);
-        let smoked = exposed(&mut set.gpu, &unlit(0.3, &[smoke]), gain)(0.0);
-        assert!(
-            stage::sum(smoked) + 60 < stage::sum(sky),
-            "gain {gain}: {sky:?} to {smoked:?}"
-        );
+        let mut shot = |scene| stage::sum(exposed(&mut set.gpu, &scene, gain)(0.0));
+        let (sky, smoked) = (shot(unlit(0.3, &[])), shot(unlit(0.3, &[smoke])));
+        stage::assert_brighter(sky, smoked, 60, &format!("gain {gain}"));
     }
 }

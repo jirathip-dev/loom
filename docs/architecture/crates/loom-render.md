@@ -312,6 +312,7 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Sky` | hdr, depth | `share`: the sky's part of the hdr, written only by a pass that blends pixels | `sky`, one draw where the depth is clear |
 | `Shafts` | hdr, depth, the shadow map, the `light` before the sky when given | its own, the screen halved | `shafts` twice: march, add into hdr and, before the sky, into `light`; nothing without `look.shafts` |
 | `Transparent` | hdr, depth, the shadow map | `light`: what stands before the sky, without the sky | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
+| `Reflections` | hdr | `seen`: the image as the frame leaves it here, for the water of the next frame's `Lit` (`Lit::with_reflections`) | no pass: `Frame::keep`; nothing without `look.reflections` |
 | `Settle` | hdr, depth, the sky's `share`, `light` when given | a settled image and the history of each | `settle`, one draw into all of them at once, each swapped with its image and kept as the next frame's history, `light` only when the frame has any; nothing without `look.edges` |
 | `Focus` | hdr, depth, the sky's `share`, `light` when given | four images of half the size, a blurred image of each | `focus` twice: the blur gathered at half the size, then joined to the sharp image along the depth, all drawn at once and each swapped with its image, `light` only when the frame has any; nothing without `look.focus` |
 | `Bloom` | hdr, the sky's `share` when given | its own five targets, the screen halved 1 to 5 times, and a glowing image of each | `bloom` ten times: the threshold, four downsamples, four upsamples, then hdr with the glow added by `intensity`, and `share` when a pass wrote it, swapped with their images |
@@ -328,7 +329,7 @@ not per second.
 ## Effects
 
 Every effect is off until the scene of the frame asks for it. A scene that asks for none records the default list
-above without `Lamps`, `Contact`, `Decals`, `Bounce`, `Shafts`, `Transparent`, `Settle` and `Focus`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
+above without `Lamps`, `Contact`, `Decals`, `Bounce`, `Shafts`, `Transparent`, `Reflections`, `Settle` and `Focus`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
 no pass, no target and no pipeline is made for an effect before its first use, and its first frame pays for them.
 `Prepass::with_effects` lets a cutaway cut the depth; a list that leaves it out draws the scene whole.
 `Lit::with_effects` hands the lit pass the targets it then reads; a list that leaves it out draws no decal,
@@ -391,17 +392,24 @@ nothing to show is dropped.
 `Scene::look` sets how the frame is finished. Each field is off by default and cleaned as the effects are.
 
 ```rust
-pub struct Look { pub environment: Option<EnvironmentLight>, pub contact: Option<ContactShadows>, pub bounce: Option<LightBounce>, pub shafts: Option<SunShafts>, pub soft_occlusion: bool, pub edges: Option<SmoothEdges>, pub focus: Option<DepthOfField> }
+pub struct Look { pub environment: Option<EnvironmentLight>, pub contact: Option<ContactShadows>, pub bounce: Option<LightBounce>, pub shafts: Option<SunShafts>, pub soft_occlusion: bool, pub edges: Option<SmoothEdges>, pub focus: Option<DepthOfField>, pub reflections: Option<WaterReflections> }
 pub struct EnvironmentLight { pub ground: [f32; 3], pub diffuse: f32, pub specular: f32 }
 pub struct ContactShadows { pub length: f32 }
 pub struct LightBounce { pub strength: f32, pub radius: f32 }
 pub struct SunShafts { pub density: f32, pub reach: f32 }
 pub struct SmoothEdges { pub history: f32 }
 pub struct DepthOfField { pub distance: f32, pub range: f32, pub blur: f32 }
+pub struct WaterReflections { pub strength: f32, pub reach: f32 }
 ```
 
 - **Environment light** adds the scene's sky and horizon above and its lit `ground` below to the flat ambient: by
   the normal, and by the mirrored direction, sharper the smoother the surface. Water keeps its own sky reflection.
+- **Water reflections** follow the mirrored ray from each pixel of `Water` through this frame's depth for `reach` metres,
+  and show the last frame's colour where it lands, particles and fires too. Only water pays for it. A second, mirrored
+  draw of the scene would cost about a second lit pass and know one height of water. A ray that leaves the image, or meets
+  what no eye ray sees or what was out of the last frame's view, shows the sky's colour as without it. Nothing level with
+  the water or under it is met, so open water looks as without it at any height. `strength` is the share seen looking straight down, where
+  real water shows almost nothing: a view from above needs it.
 - **Contact shadows** march the depth towards the sun for `length` metres. They darken the sun only.
 - **Light bounce** gathers the lit colour around each pixel within `radius` metres. It sees only what is on the
   screen, and takes the receiver's colour from its lit colour, as no target holds the albedo.
@@ -429,7 +437,7 @@ What each adds to a frame on an Apple M4 at 1920x1080, over 200 baked shapes at 
 | sun shafts | 2.7 | 4 lamps with shadows | 4 to 5 |
 | soft occlusion | 1.8 | 20 fires and smokes | 1.9 |
 | smooth edges | 1.2 | the whole `Look` at once | about 17 |
-| depth of field | 2.4 | | |
+| depth of field | 2.4 | water reflections, a quarter of the image water | about 1 |
 
 Smooth edges and depth of field each blend one image more in a frame with shafts, particles or translucent meshes.
 The whole `Look` at once takes that frame to about 26 ms, past the 60 frames a second target: a game picks from it.

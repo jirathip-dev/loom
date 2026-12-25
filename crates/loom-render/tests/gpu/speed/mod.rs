@@ -1,8 +1,8 @@
-use crate::stage::{self, assert_alike, ball, eye, pixel, plane, sum};
+use crate::stage::{self, assert_alike, ball, eye, felt, gpu, pixel, plane, sum};
 use loom_render::recipe::HDR;
 use loom_render::{
-    Cutaway, DefaultModules, Gpu, Instance, Mat4, Material, MaterialId, MeshId, Module as _,
-    PbrSurface, Scene, Stylised, TargetSpec, Vec2, Vec3, Visibility,
+    Cutaway, DefaultModules, Gpu, Instance, Mat4, MaterialId, MeshId, Module as _, Scene,
+    TargetSpec, Vec2, Vec3, Visibility,
 };
 
 const SIZE: (u32, u32) = (320, 180);
@@ -10,21 +10,9 @@ const FROM: Vec3 = Vec3::new(0.0, 2.0, 6.0);
 const FAR: Vec3 = Vec3::new(0.0, 0.5, -8.5);
 const BALL: u32 = 48 * 96 * 2;
 
-fn matte(gpu: &mut Gpu) -> MaterialId {
-    let fibre = gpu.texture(&[128, 128, 255, 255], (1, 1));
-    gpu.material(&Material {
-        colour: [0.7, 0.6, 0.5],
-        sheen: [0.0; 3],
-        roughness: 0.9,
-        fuzz: 0.5,
-        fibre,
-        stylised: Stylised::default(),
-    })
-}
-
 fn made(gpu: &mut Gpu) -> (MeshId, MeshId, MaterialId) {
     let [(ball, balls), (ground, floors)] = [ball(0.5), plane()];
-    let matte = matte(gpu);
+    let matte = felt(gpu, [0.7, 0.6, 0.5], 0.0, 0.5);
     (gpu.mesh(&ball, &balls), gpu.mesh(&ground, &floors), matte)
 }
 
@@ -94,21 +82,9 @@ fn a_caster_whose_shadow_falls_out_of_sight_is_not_drawn() {
 
 #[test]
 fn a_ball_above_the_view_still_shades_the_ground_in_it() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let (ball, ground, matte) = made(&mut gpu);
-    let texture = gpu.texture(&[255; 4], (1, 1));
-    let surface = gpu.surface(&PbrSurface {
-        colour: [0.7, 0.6, 0.5],
-        roughness: 0.9,
-        metallic: 0.0,
-        emissive: [0.0; 3],
-        texture,
-        world_tiles: 0.0,
-        bump: 0.0,
-        hemisphere: None,
-    });
+    let surface = stage::surface(&mut gpu, [0.7, 0.6, 0.5], [0.0; 3], [0.9, 0.0]);
     let mut shade = |towards: Vec3, material, balls: &[Vec3]| {
         let made = (ball, ground, material);
         let scene = placed(made, (FROM, Vec3::ZERO), towards, balls);
@@ -158,9 +134,7 @@ fn an_exposure_fixed_at_what_a_free_one_was_let_reach_is_still_measured() {
 
 #[test]
 fn a_fixed_exposure_is_reached_while_a_mask_hides_the_view() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let open = stage(&mut gpu, Vec3::Y, &[]);
     let mut hidden = stage(&mut gpu, Vec3::Y, &[]);
     let unseen = vec![Visibility::UNSEEN];
@@ -200,9 +174,7 @@ fn a_fixed_exposure_is_reached_while_a_mask_hides_the_view() {
 
 #[test]
 fn a_frame_that_is_dropped_brings_a_fixed_exposure_no_nearer() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let scene = stage(&mut gpu, Vec3::Y, &[]);
     let mut settled = |dropped: &[usize]| {
         gpu.modules = DefaultModules::new(&mut gpu.device);
@@ -230,9 +202,7 @@ fn a_frame_that_is_dropped_brings_a_fixed_exposure_no_nearer() {
 
 #[test]
 fn a_scene_drawn_smaller_is_enlarged_to_nearly_the_same_image() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let scene = stage(&mut gpu, Vec3::new(1.0, 1.0, 1.0), &[Vec3::Y * 0.5]);
     gpu.render(&scene).unwrap();
     let whole = gpu.pixels().unwrap();
@@ -288,9 +258,7 @@ fn only_a_new_render_scale_makes_the_targets_again() {
 
 #[test]
 fn timed_passes_are_the_recorded_ones_in_order() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let scene = stage(&mut gpu, Vec3::Y, &[Vec3::Y * 0.5]);
     gpu.render(&scene).unwrap();
     assert_eq!(gpu.pass_times(), []);
@@ -337,9 +305,7 @@ fn far_cascades_take_turns_only_while_the_eye_and_the_sun_stay() {
 
 #[test]
 fn a_far_shadow_drawn_in_turn_is_right_within_two_frames() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let [bare, shaded] = [&[][..], &[FAR]].map(|balls| stage(&mut gpu, Vec3::ONE, balls));
     let mut shown = |scene: &Scene| {
         gpu.render(scene).unwrap();
@@ -357,9 +323,7 @@ fn a_far_shadow_drawn_in_turn_is_right_within_two_frames() {
 
 #[test]
 fn a_far_shadow_keeps_its_turn_when_frames_between_are_dropped() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let [bare, shaded] = [&[][..], &[FAR]].map(|balls| stage(&mut gpu, Vec3::ONE, balls));
     gpu.render(&shaded).unwrap();
     let want = gpu.pixels().unwrap();

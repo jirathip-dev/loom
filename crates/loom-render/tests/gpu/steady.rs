@@ -1,5 +1,5 @@
-use crate::stage::{self, ball, eye, felt, plane};
-use loom_render::{Gpu, Instance, Mat4, MaterialId, MeshId, Scene, SmoothEdges, Vec3};
+use crate::stage::{self, eye, felt};
+use loom_render::{Gpu, Instance, Mat4, MaterialId, MeshId, Scene, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 
 const SIZE: (u32, u32) = (320, 180);
@@ -8,7 +8,7 @@ const WIDE: usize = 320;
 
 fn set() -> Option<(Gpu, [MeshId; 2], MaterialId, f32)> {
     let mut gpu = stage::gpu(SIZE)?;
-    let shapes = [ball(1.0), plane()].map(|(at, order)| gpu.mesh(&at, &order));
+    let shapes = stage::meshes(&mut gpu);
     let matte = felt(&mut gpu.device, [0.7, 0.6, 0.5], 0.0, 0.5);
     Some((gpu, shapes, matte, 2.0 * AWAY * FRAC_PI_8.tan() / 180.0))
 }
@@ -27,9 +27,8 @@ fn changed(before: &[u8], after: &[u8], across: usize) -> usize {
 
 #[test]
 fn a_still_shadow_keeps_its_edge_while_the_eye_moves_along() {
-    let Some((mut gpu, [ball, wall], matte, pixel)) = set() else {
-        return;
-    };
+    let Some(set) = set() else { return };
+    let (mut gpu, [wall, ball], matte, pixel) = set;
     let seen = |gpu: &mut Gpu, across: f32| {
         let mut scene = before(across * pixel, Vec3::new(0.1, 1.0, 1.0));
         let upright = Mat4::from_rotation_x(FRAC_PI_2);
@@ -52,9 +51,8 @@ fn contrast(image: &[u8]) -> u32 {
 
 #[test]
 fn smooth_edges_keep_fine_detail_sharp_while_the_eye_moves_along() {
-    let Some((mut gpu, [_, wall], matte, pixel)) = set() else {
-        return;
-    };
+    let Some(set) = set() else { return };
+    let (mut gpu, [wall, _], matte, pixel) = set;
     let dark = felt(&mut gpu.device, [0.02; 3], 0.0, 0.5);
     let put = |at: Vec3, wide: f32| {
         let place = Mat4::from_translation(at) * Mat4::from_scale(Vec3::new(wide, 1.0, 1.0));
@@ -67,9 +65,7 @@ fn smooth_edges_keep_fine_detail_sharp_while_the_eye_moves_along() {
         let mut last = Vec::new();
         for frame in 0..40_u8 {
             let mut scene = before(f32::from(frame) * step * pixel, Vec3::Z);
-            scene.look(stage::look(|look| {
-                look.edges = Some(SmoothEdges::default());
-            }));
+            scene.look(stage::smooth());
             scene.draw(wall, matte, &strips);
             scene.draw(wall, dark, &behind[..walls]);
             last = stage::shot(&mut gpu, &scene);

@@ -1,5 +1,6 @@
 use super::{
     ContactShadows, DepthOfField, EnvironmentLight, LightBounce, Look, SmoothEdges, SunShafts,
+    WaterReflections,
 };
 use crate::effects::tests::scene;
 
@@ -18,6 +19,7 @@ fn all() -> Look {
         soft_occlusion: true,
         edges: Some(SmoothEdges::default()),
         focus: Some(DepthOfField::default()),
+        reflections: Some(WaterReflections::default()),
     }
 }
 
@@ -72,6 +74,23 @@ fn each_feature_with_nothing_to_show_is_left_out() {
 }
 
 #[test]
+fn water_reflects_only_with_a_strength_and_a_reach() {
+    let water = |strength, reach| {
+        let reflections = Some(WaterReflections { strength, reach });
+        let kept = kept(Look {
+            reflections,
+            ..Look::default()
+        });
+        kept.reflections.map(|water| [water.strength, water.reach])
+    };
+    assert_eq!(water(0.5, 2.0), Some([0.5, 2.0]));
+    assert_eq!(water(7.0, 1e9), Some([1.0, 10_000.0]));
+    for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        assert_eq!([water(bad, 2.0), water(0.5, bad)], [None; 2], "{bad}");
+    }
+}
+
+#[test]
 fn a_number_no_look_can_use_counts_as_zero() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0] {
         let alone = kept(Look {
@@ -89,12 +108,12 @@ fn a_number_no_look_can_use_counts_as_zero() {
                 density: 0.5,
                 reach: bad,
             }),
-            soft_occlusion: false,
             edges: Some(SmoothEdges { history: bad }),
             focus: Some(DepthOfField {
                 blur: bad,
                 ..DepthOfField::default()
             }),
+            ..Look::default()
         });
         assert_eq!(alone, Look::default(), "{bad}");
         let beside = kept(Look {

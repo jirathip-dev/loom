@@ -83,8 +83,7 @@ fn a_still_skinned_mesh_draws_as_the_rigid_one_does() {
         ..plush.ball(TO, false)
     };
     let mut plain = view(&plush, []);
-    let place = Instance::new(Mat4::from_translation(TO), [1.0; 4]);
-    plain.draw(rigid, plush.cloth, &[place]);
+    plain.draw(rigid, plush.cloth, &stage::once(TO));
     let wanted = drawn(&mut gpu, &plain);
     for (mesh, bone) in [
         (rigid, Mat4::NAN),
@@ -249,10 +248,7 @@ fn a_lamp_sees_the_bent_mesh() {
     let eye = stage::eye(FROM, TO, SIZE);
     let behind = Vec3::new(2.5, 0.0, 0.0);
     let bright = |image: &[u8]| stage::sum(pixel(image, SIZE, &eye, behind));
-    assert!(
-        bright(&up) + 60 < bright(&straight),
-        "the raised arm shades the ground"
-    );
+    stage::assert_brighter(bright(&straight), bright(&up), 60, "no raised arm");
 }
 
 #[test]

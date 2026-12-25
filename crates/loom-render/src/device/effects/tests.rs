@@ -3,7 +3,7 @@ use glam::{Mat4, Vec2, Vec3};
 use super::{EffectsUniform, Features, JITTERS, LAMP_AXES, Shared, jitter};
 use crate::device::{Device, SceneUniform};
 use crate::effects::tests::scene;
-use crate::{LampShadows, Look, PointLight, Scene, Visibility};
+use crate::{LampShadows, Look, PointLight, Scene, Visibility, WaterReflections};
 
 fn made(scene: &Scene) -> EffectsUniform {
     EffectsUniform::new(scene, &SceneUniform::new(scene, None))
@@ -29,6 +29,19 @@ fn a_scene_with_no_effect_has_only_its_eyes_axes() {
     assert_eq!(made, want);
     assert_eq!(made.features(false, Look::default()), Features::default());
     assert!(!Features::default().relit());
+}
+
+#[test]
+fn water_reflections_are_handed_on_and_relight_the_scene() {
+    let mut scene = scene();
+    let (strength, reach) = (0.25, 7.0);
+    scene.look(Look {
+        reflections: Some(WaterReflections { strength, reach }),
+        ..Look::default()
+    });
+    let made = made(&scene);
+    assert_eq!(made.mirror, [strength, reach, 0.0, 0.0]);
+    assert!(made.features(false, scene.look).relit());
 }
 
 #[test]

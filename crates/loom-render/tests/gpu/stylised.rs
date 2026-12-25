@@ -115,10 +115,12 @@ fn flat(device: &mut Device) -> TextureId {
     device.texture(&[128, 128, 255, 255], (1, 1))
 }
 
-fn turned_on(stylised: Stylised) -> Option<impl Fn(Vec3) -> (u32, u32)> {
+fn turned_on(set: fn(&mut Stylised)) -> Option<impl Fn(Vec3) -> (u32, u32)> {
     let mut device = stage::device(SIZE)?;
     let fibre = flat(&mut device);
-    let [off, on] = [Stylised::default(), stylised].map(|stylised| {
+    let [off, on] = [|_: &mut Stylised| (), set].map(|set| {
+        let mut stylised = Stylised::default();
+        set(&mut stylised);
         let scene = scene(&mut device, fibre, stylised);
         shoot(&mut device, &scene, None)
     });
@@ -159,11 +161,7 @@ fn every_term_off_draws_todays_picture() {
 
 #[test]
 fn wrap_alone_lights_the_shade_side() {
-    let wrap = Some(0.5);
-    let Some(at) = turned_on(Stylised {
-        wrap,
-        ..Stylised::default()
-    }) else {
+    let Some(at) = turned_on(|on| on.wrap = Some(0.5)) else {
         return;
     };
     let (off, on) = at(SHADE);
@@ -172,14 +170,11 @@ fn wrap_alone_lights_the_shade_side() {
 
 #[test]
 fn the_hemisphere_alone_darkens_what_looks_down_and_not_what_looks_up() {
-    let hemisphere = Some(Hemisphere {
+    const LIT: Hemisphere = Hemisphere {
         warm: [1.0; 3],
         cool: [0.0; 3],
-    });
-    let Some(at) = turned_on(Stylised {
-        hemisphere,
-        ..Stylised::default()
-    }) else {
+    };
+    let Some(at) = turned_on(|on| on.hemisphere = Some(LIT)) else {
         return;
     };
     let ((off, on), (off_up, on_up)) = (at(LOW), at(Vec3::new(0.0, 1.0, 0.2)));
@@ -189,11 +184,7 @@ fn the_hemisphere_alone_darkens_what_looks_down_and_not_what_looks_up() {
 
 #[test]
 fn the_rim_alone_brightens_the_edge_and_not_the_middle() {
-    let rim = Some(RIM);
-    let Some(at) = turned_on(Stylised {
-        rim,
-        ..Stylised::default()
-    }) else {
+    let Some(at) = turned_on(|on| on.rim = Some(RIM)) else {
         return;
     };
     let ((off, on), (off_mid, on_mid)) = (at(Vec3::new(0.9, 0.0, 0.44)), at(FACING));
@@ -203,11 +194,7 @@ fn the_rim_alone_brightens_the_edge_and_not_the_middle() {
 
 #[test]
 fn triplanar_alone_shades_with_the_fuzzed_fibre() {
-    let triplanar = Some(Triplanar { tiles: 9.0 });
-    let Some(at) = turned_on(Stylised {
-        triplanar,
-        ..Stylised::default()
-    }) else {
+    let Some(at) = turned_on(|on| on.triplanar = Some(Triplanar { tiles: 9.0 })) else {
         return;
     };
     for (off, on) in [SUNNY, SHADE].map(at) {

@@ -39,6 +39,7 @@ pub struct EffectsUniform {
     pub focus: [f32; 4],
     pub past: Mat4,
     pub settle: [f32; 4],
+    pub mirror: [f32; 4],
 }
 
 /// Which effects a frame's scene uses, so a module records nothing for the rest.
@@ -56,7 +57,9 @@ impl Features {
     /// Whether an effect changes how opaque surfaces are lit.
     #[must_use]
     pub fn relit(&self) -> bool {
-        let look = self.look.environment.is_some() || self.look.contact.is_some();
+        let look = self.look.environment.is_some()
+            || self.look.contact.is_some()
+            || self.look.reflections.is_some();
         self.decals + self.lamps > 0 || self.cutaway || self.visibility || look
     }
 }
@@ -126,11 +129,14 @@ impl EffectsUniform {
         if let Some(edges) = look.edges {
             self.settle[0] = edges.history;
         }
+        if let Some(water) = look.reflections {
+            self.mirror = [water.strength, water.reach, 0.0, 0.0];
+        }
     }
 
-    pub(super) fn settled(mut self, phase: u16, past: Option<Mat4>) -> Self {
+    pub(super) fn settled(mut self, phase: u16, past: Option<Mat4>, smooth: bool) -> Self {
         self.settle[1] = f32::from(phase);
-        self.settle[2] = if past.is_some() { 1.0 } else { 0.0 };
+        self.settle[2] = if past.is_some() && smooth { 1.0 } else { 0.0 };
         self.past = past.unwrap_or(Mat4::IDENTITY);
         self
     }

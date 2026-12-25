@@ -1,6 +1,7 @@
 use crate::modules::{SIZE, two_draws};
+use crate::stage;
 use loom_render::recipe::{ADD, Recipe, pipeline, wgsl};
-use loom_render::{Attach, Device, Frame, Gpu, Look, Module, SmoothEdges, Target, wgpu};
+use loom_render::{Attach, Device, Frame, Gpu, Module, Target, wgpu};
 
 struct Lifted {
     hdr: Target,
@@ -36,19 +37,12 @@ impl Module for Lifted {
 
 fn frames(gpu: &mut Gpu, lifted: bool, count: usize) {
     let mut scene = two_draws(gpu);
-    scene.look(Look {
-        edges: Some(SmoothEdges::default()),
-        ..Look::default()
-    });
+    scene.look(stage::smooth());
     let mut over = Lifted::new(&gpu.device, gpu.modules.lit.hdr);
     for _ in 0..count {
         let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
         let list = &mut gpu.modules;
-        list.shadow.record(&mut frame);
-        list.prepass.record(&mut frame);
-        list.ao.record(&mut frame);
-        list.lit.record(&mut frame);
-        list.sky.record(&mut frame);
+        stage::to_the_sky(list, &mut frame);
         list.settle.record(&mut frame);
         if lifted {
             over.record(&mut frame);

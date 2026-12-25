@@ -1,5 +1,5 @@
 use crate::modules::{DEFAULT_LIST, SIZE, ran, two_draws};
-use crate::stage::{self, once, sum};
+use crate::stage::{self, gpu, once, sum};
 use loom_render::recipe::{Casters, DEPTH, Recipe, pipeline, wgsl};
 use loom_render::{
     Attach, Gpu, Instance, LampShadows, MaterialId, MeshId, Scene, TargetSpec, Vec3,
@@ -91,9 +91,7 @@ fn a_modules_own_shadow_map_leaves_it_out_and_a_second_eye_does_not() {
 
 #[test]
 fn a_shadowless_ball_darkens_no_floor_under_the_sun_or_a_lamp() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let eye = stage::eye(ABOVE, Vec3::ZERO, SIZE);
     for (sun, behind) in [(3.0, 1.2), (0.0, 2.2)] {
         let [casting, shadowless] = PUTS.map(|put| {
@@ -104,9 +102,6 @@ fn a_shadowless_ball_darkens_no_floor_under_the_sun_or_a_lamp() {
             let image = stage::shot(&mut gpu, &scene);
             sum(stage::pixel(&image, SIZE, &eye, Vec3::X * behind))
         });
-        assert!(
-            casting + 40 < shadowless,
-            "sun {sun}: {casting} behind a caster, {shadowless} behind none"
-        );
+        stage::assert_brighter(shadowless, casting, 40, &format!("no caster, sun {sun}"));
     }
 }
