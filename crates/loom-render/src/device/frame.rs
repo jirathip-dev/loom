@@ -82,12 +82,13 @@ impl Attach {
     }
 }
 
-/// A draw's mesh and material, both on the device, its share of the frame's instances and, for a skinned figure, where its bent vertices are.
+/// A draw's mesh and material, both on the device, its share of the frame's instances, for a skinned figure where its bent vertices are, and whether it throws a shadow.
 pub struct Span {
     pub mesh: MeshId,
     pub material: MaterialId,
     pub instances: Range<u32>,
     pub bent: Option<Bent>,
+    pub casts: bool,
 }
 
 pub(super) struct Content {
@@ -235,6 +236,7 @@ impl Device {
                 material,
                 instances: first..end(placed),
                 bent: None,
+                casts: draw.casts,
             })
         };
         draws.iter().map(span).collect()

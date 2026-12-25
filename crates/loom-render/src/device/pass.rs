@@ -74,29 +74,34 @@ impl Pass<'_> {
         any
     }
 
-    /// Draws the scene's instances that `face` may see.
+    /// Draws the scene's shadow casters that a lamp's `face` may see.
     pub fn draw_seen(&mut self, face: Face) {
-        self.draw_sight(&Sight::Face(face));
+        self.draw_sight(&Sight::Face(face), |span| span.casts);
     }
 
-    /// Draws the scene's instances that a view through `matrix` may see: a sun's cascade, or a second eye.
+    /// Draws the scene's instances that a view through `matrix` may see: a second eye.
     pub fn draw_through(&mut self, matrix: Mat4) {
-        self.draw_sight(&Sight::through(matrix));
+        self.draw_sight(&Sight::through(matrix), |_| true);
     }
 
-    /// Draws the scene's instances whose shadow the eye may see in the sun's cascade `at`.
+    /// The part of `draw_through` that throws a shadow, for a shadow map of a module's own.
+    pub fn draw_casters(&mut self, matrix: Mat4) {
+        self.draw_sight(&Sight::through(matrix), |span| span.casts);
+    }
+
+    /// Draws the scene's shadow casters whose shadow the eye may see in the sun's cascade `at`.
     pub fn draw_sunlit(&mut self, at: usize) {
         if let Some(sight) = Sight::sun(&self.content.scene, at) {
-            self.draw_sight(&sight);
+            self.draw_sight(&sight, |span| span.casts);
         }
     }
 
-    fn draw_sight(&mut self, sight: &Sight) {
+    fn draw_sight(&mut self, sight: &Sight, wanted: impl Fn(&Span) -> bool) {
         if !self.bind_instances() {
             return;
         }
         let content = self.content;
-        for span in &content.draws {
+        for span in content.draws.iter().filter(|span| wanted(span)) {
             let runs = sight.seen(&content.balls, span.instances.clone());
             self.put(span, &runs, None);
         }

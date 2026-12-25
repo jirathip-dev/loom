@@ -210,6 +210,7 @@ pub(crate) struct Draw {
     pub mesh: MeshId,
     pub material: MaterialId,
     pub instances: Vec<Instance>,
+    pub casts: bool,
 }
 
 /// One frame's eye, light, sky, ambient, atmosphere, shadow reach, animation time and draws.
@@ -276,12 +277,17 @@ impl Scene {
     }
 
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]) {
-        self.push(mesh, material, at, Instance::sanitized);
+        self.push(mesh, material, at, Instance::sanitized, true);
+    }
+
+    /// `draw` left out of the sun's and the lamps' shadow maps: it takes shadows and throws none there.
+    pub fn draw_shadowless(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]) {
+        self.push(mesh, material, at, Instance::sanitized, false);
     }
 
     /// `draw` for instances that a cutaway leaves whole.
     pub fn draw_whole(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]) {
-        self.push(mesh, material, at, Instance::kept_whole);
+        self.push(mesh, material, at, Instance::kept_whole, true);
     }
 
     fn push(
@@ -290,11 +296,13 @@ impl Scene {
         material: MaterialId,
         at: &[Instance],
         clean: fn(Instance) -> Instance,
+        casts: bool,
     ) {
         self.draws.push(Draw {
             mesh,
             material,
             instances: at.iter().copied().map(clean).collect(),
+            casts,
         });
     }
 }

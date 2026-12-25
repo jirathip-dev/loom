@@ -133,6 +133,7 @@ impl Scene {
     pub fn with_shadow_range(self, reach: f32) -> Self;
     pub fn point_light(&mut self, light: PointLight);
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);
+    pub fn draw_shadowless(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);   // in no shadow map
     pub fn figure(&mut self, figure: Figure);
     pub fn draw_whole(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);   // whole in a cutaway
     pub fn figure_whole(&mut self, figure: Figure);
@@ -301,7 +302,7 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | Module | Reads | Makes | Records |
 |---|---|---|---|
 | `Shadow` | | `map`: depth, 2048 x 2048, 3 layers | `shadow` three times, one a cascade, the casters whose shadow the eye may see there |
-| `Lamps` | | `map`: depth, 512 x 512, 6 layers a light | `lamps` six times a shadowed point light, the instances that face of its cube may see; nothing without `lamp_shadows` |
+| `Lamps` | | `map`: depth, 512 x 512, 6 layers a light | `lamps` six times a shadowed point light, the casters that face of its cube may see; nothing without `lamp_shadows` |
 | `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws, then its fibres; with a cutaway and `with_effects`, the instances it may open (`Pass::draw_cut`) and every fibre go through a shader that dithers, the rest (`Pass::draw_uncut`) do not |
 | `Contact` | depth, normal | `shade` | `contact`, one draw; nothing without `look.contact` |
 | `Decals` | depth, normal | `paint` | `decals`, one draw a run of decals that share a texture; nothing without a decal |
@@ -494,7 +495,11 @@ instances whose ball it may see; an unseen gap of up to 8 is drawn rather than s
 test the ball against the frustum. A cascade leaves out a caster that is outside its own map, one whose shadow
 falls away from the frustum, and one an earlier cascade holds whole, since no pixel in that shadow looks further.
 For the last to be true every cascade is as deep as the deepest. `Pass::draw_through` does the same for a
-module's own matrix.
+module's own matrix, and `Pass::draw_casters` for a shadow map of its own.
+
+`Scene::draw_shadowless` draws what `Scene::draw` does and leaves it out of the sun's and the lamps' shadow maps: for
+grass or a far wood, whose shadows cost more than they show. It still takes shadows, and contact shadows and
+occlusion, which read the depth, still see it.
 
 `shadows_in_turn` leaves one of the two far cascades as the last frame drew it, matrix and map, each by turns. A frame in
 which the sun or any nearer cascade moved by more than a fiftieth of its size draws all three, since a caster a nearer

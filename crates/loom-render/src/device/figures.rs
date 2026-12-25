@@ -212,6 +212,7 @@ impl Plan<'_> {
                 start: u64::from(bend.first) * bytes(size_of::<Vertex>()),
                 reach: self.reach,
             }),
+            casts: true,
         }
     }
 }

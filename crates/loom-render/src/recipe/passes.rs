@@ -205,7 +205,7 @@ impl Casters {
         }
     }
 
-    /// Draws each layer of `map` through its matrix: the instances the matrix may see, or those its face may.
+    /// Draws each layer of `map` through its matrix: the shadow casters the matrix may see, or those its face may.
     pub fn record(
         &self,
         frame: &mut Frame<'_>,
@@ -215,7 +215,7 @@ impl Casters {
         for (layer, (matrix, face)) in casts.into_iter().enumerate() {
             self.layer(frame, map, layer, matrix, |pass| match face {
                 Some(face) => pass.draw_seen(face),
-                None => pass.draw_through(matrix),
+                None => pass.draw_casters(matrix),
             });
         }
     }

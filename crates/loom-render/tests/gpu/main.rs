@@ -9,6 +9,7 @@ mod props;
 mod render;
 mod sdf;
 mod shaders;
+mod shadowless;
 #[path = "../../../loom-procgen/tests/procgen/shape/mod.rs"]
 mod shape;
 mod speed;

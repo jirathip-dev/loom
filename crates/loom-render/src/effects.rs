@@ -239,6 +239,7 @@ impl Scene {
                 .copied()
                 .map(Instance::sanitized)
                 .collect(),
+            casts: false,
         });
     }
 }
