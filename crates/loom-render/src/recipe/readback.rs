@@ -77,7 +77,7 @@ pub async fn readback_async<T: bytemuck::AnyBitPattern>(
     Ok(bytemuck::cast_slice::<u8, T>(&view).to_vec())
 }
 
-/// Reads a `COPY_SRC` texture of four bytes a texel back, row by row from the top left.
+/// Reads a `COPY_SRC` colour texture back, row by row from the top left with no padding.
 pub fn read_texture(
     device: &Device,
     queue: &Queue,
@@ -93,7 +93,7 @@ pub async fn read_texture_async(
     texture: &Texture,
 ) -> Result<Vec<u8>, GpuError> {
     let size = texture.size();
-    let row = size.width * 4;
+    let row = size.width * texture.format().block_copy_size(None).unwrap_or(0);
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let bytes = u64::from(padded) * u64::from(size.height);
     let usage = BufferUsages::COPY_DST.union(BufferUsages::MAP_READ);

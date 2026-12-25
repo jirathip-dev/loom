@@ -240,7 +240,7 @@ pub(crate) fn hemisphere_blend(n_y: f32) -> f32 {
 
 #[cfg(kani)]
 pub(crate) fn rim_term(n_v: f32) -> f32 {
-    let base = (1.0 - finite_or_zero(n_v).max(0.0)).clamp(0.0, 1.0);
+    let base = 1.0 - finite_unit(n_v);
     base * base * base.sqrt()
 }
 

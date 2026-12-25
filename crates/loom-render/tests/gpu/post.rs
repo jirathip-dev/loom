@@ -68,10 +68,7 @@ fn lamp(gpu: &mut Gpu, light: f32) -> Scene {
 fn bloom_raises_the_pixels_around_a_bright_light_only() {
     let Some(mut gpu) = gpu(false) else { return };
     let bright = lamp(&mut gpu, 100.0);
-    let (with, without) = (
-        draw(&mut gpu, &bright, true, None),
-        draw(&mut gpu, &bright, false, None),
-    );
+    let [with, without] = [true, false].map(|bloom| draw(&mut gpu, &bright, bloom, None));
     for (x, y) in [(160, 106), (175, 90), (160, 74)] {
         let (glow, dark) = (sum(pixel(&with, x, y)), sum(pixel(&without, x, y)));
         assert!(
@@ -80,10 +77,7 @@ fn bloom_raises_the_pixels_around_a_bright_light_only() {
         );
     }
     let dim = lamp(&mut gpu, 1.0);
-    let (with, without) = (
-        draw(&mut gpu, &dim, true, None),
-        draw(&mut gpu, &dim, false, None),
-    );
+    let [with, without] = [true, false].map(|bloom| draw(&mut gpu, &dim, bloom, None));
     assert_alike(&with, &without, "a light under the threshold blooms");
 }
 

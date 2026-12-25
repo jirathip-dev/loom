@@ -172,7 +172,7 @@ pass. Their functions are `recipe::STYLE` (`src/shaders/shared/style.wgsl`):
 |---|---|---|
 | wrap diffuse | `clamp((n·l + wrap) / (1 + wrap), 0, 1)` | the diffuse lobe; the shadow fades in only where the light really faces |
 | hemisphere ambient | `0.5 + 0.5 n.y` | the ambient tinted from `cool` (facing down) to `warm` (facing up) |
-| rim | `(1 - max(n·v, 0))^2.5` | a soft Fresnel edge of `strength`, half the base and half `colour`, lit by the ambient |
+| rim | `(1 - clamp(n·v, 0, 1))^2.5` | a soft Fresnel edge of `strength`, half the base and half `colour`, lit by the ambient |
 | triplanar fuzz | `0.93 + 0.12 fuzz` | the fibre read on the mesh's three planes, `tiles` a metre, its shade brightened by itself |
 
 Cloth sheen and the fibre normal map stay in both. `tests/gpu/vectors.rs` holds loom's own vectors for the four
@@ -410,7 +410,8 @@ pub struct DepthOfField { pub distance: f32, pub range: f32, pub blur: f32 }
   into the last ones at the place the depth says a pixel was, held within its neighbours' colours. Multisampling
   would make every target and pipeline multisampled, a game's own modules too; a filter as SMAA needs lookup
   images and sees one frame only. This also averages the noise of the dithered passes. It takes some frames to
-  settle, and a moving thing smooths less, as only the camera's motion is known. FXAA still runs after it.
+  settle, and a moving thing smooths less, as only the camera's motion is known. FXAA still runs after it. A pixel
+  that is not a finite number is left out, in the frame and in the history, so a shader's mistake lasts one frame.
 - **Depth of field** keeps `range` metres either side of `distance` sharp and blurs fully at twice that. A blurred
   far surface does not bleed over a sharp near one.
 
@@ -569,6 +570,9 @@ Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`,
 
 `tests/gpu/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/gpu/stylised.rs`
 draws each term alone and all off against a copy of the plain lit shader (`tests/gpu/today/lit.wgsl`).
+It also draws a wall square to the camera with the sun beside, behind and ahead of it, and finds every pixel finite. GPUs
+answer a power of a number below 0 differently, so it draws the wall again with a lit shader that marks each one
+(`tests/gpu/today/checked.wgsl`).
 `tests/gpu/perf.rs`, run by the nightly `bench` gate or by hand with `--ignored`, draws 200 baked test shapes at 1080p
 and fails a frame p99 over 16.6 ms, and prints what each effect adds.
 

@@ -422,12 +422,12 @@ fn plain(o: Out) -> vec4<f32> {
     let texel = textureSample(fibre, fibre_sampler, o.uv);
     let n = mapped_normal(normalize(o.normal), o.world, o.uv, texel.rgb);
     let v = normalize(frame.eye.xyz - o.world);
-    let l = normalize(frame.towards.xyz);
-    let h = normalize(v + l);
+    let l = safe_sun_dir();
+    let h = safe_half(v, l, n);
     let n_l = max(dot(n, l), 0.0);
     let n_v = max(dot(n, v), 1e-4);
     let n_h = max(dot(n, h), 0.0);
-    let v_h = max(dot(v, h), 0.0);
+    let v_h = clamp(dot(v, h), 0.0, 1.0);
     let base = painted(surface.colour_roughness.rgb * o.colour.rgb * texel.a, o.clip.xy);
     let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.002);
     let fresnel = 0.04 + 0.96 * pow(1.0 - v_h, 5.0);
@@ -455,12 +455,12 @@ fn stylised(o: Out) -> vec4<f32> {
         fibre_shade = fleeced.shade * fuzzed(fleeced.shade);
     }
     let v = normalize(frame.eye.xyz - o.world);
-    let l = normalize(frame.towards.xyz);
-    let h = normalize(v + l);
+    let l = safe_sun_dir();
+    let h = safe_half(v, l, n);
     let n_l = max(dot(n, l), 0.0);
     let n_v = max(dot(n, v), 1e-4);
     let n_h = max(dot(n, h), 0.0);
-    let v_h = max(dot(v, h), 0.0);
+    let v_h = clamp(dot(v, h), 0.0, 1.0);
     let base = painted(surface.colour_roughness.rgb * o.colour.rgb * fibre_shade, o.clip.xy);
     let alpha = max(surface.colour_roughness.w * surface.colour_roughness.w, 0.002);
     let fresnel = 0.04 + 0.96 * pow(1.0 - v_h, 5.0);

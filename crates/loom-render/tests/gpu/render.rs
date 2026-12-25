@@ -2,7 +2,6 @@ use crate::stage::{self, assert_alike, felt, meshes, once, shot, sum};
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{
     Atmosphere, Eye, Gpu, Instance, Light, Mat4, MaterialId, MeshId, PointLight, Scene, Vec3,
-    Vertex,
 };
 use std::f32::consts::PI;
 use std::pin::pin;
@@ -14,6 +13,10 @@ const RADIUS: f32 = 1.0;
 const EYE: Vec3 = Vec3::new(0.0, 1.0, 6.0);
 const LEFT_BALL: Vec3 = Vec3::new(-1.3, 1.0, 0.0);
 const RIGHT_BALL: Vec3 = Vec3::new(1.3, 1.0, 0.0);
+const DARK: Light = Light {
+    towards: Vec3::Y,
+    colour: [0.0; 3],
+};
 
 fn gpu() -> Option<Gpu> {
     stage::gpu(SIZE)
@@ -118,18 +121,10 @@ fn the_background_is_the_sky_colour() {
     }
 }
 
-fn lone_ball(gpu: &mut Gpu, towards: Vec3, light: [f32; 3], with_ball: bool) -> Vec<u8> {
+fn lone_ball(gpu: &mut Gpu, towards: Vec3, colour: [f32; 3], with_ball: bool) -> Vec<u8> {
     let [ground, ball] = meshes(gpu);
     let felt = felt(gpu, [0.4, 0.4, 0.35], 0.0, 0.5);
-    let mut scene = Scene::new(
-        eye(),
-        Light {
-            towards,
-            colour: light,
-        },
-        SKY,
-        [1.0; 3],
-    );
+    let mut scene = Scene::new(eye(), Light { towards, colour }, SKY, [1.0; 3]);
     scene.draw(ground, felt, &once(Vec3::ZERO));
     if with_ball {
         scene.draw(ball, felt, &once(Vec3::new(0.0, RADIUS, 0.0)));
@@ -140,22 +135,14 @@ fn lone_ball(gpu: &mut Gpu, towards: Vec3, light: [f32; 3], with_ball: bool) -> 
 #[test]
 fn a_balls_shadow_falls_away_from_the_light_and_moves_with_it() {
     let Some(mut gpu) = gpu() else { return };
-    let (left, right) = (Vec3::new(-1.6, 0.0, 0.0), Vec3::new(1.6, 0.0, 0.0));
-    let from_left = lone_ball(&mut gpu, Vec3::new(-1.0, 1.0, 0.0), [3.0; 3], true);
-    let from_right = lone_ball(&mut gpu, Vec3::new(1.0, 1.0, 0.0), [3.0; 3], true);
-    let (lit, shaded) = (brightness(&from_left, left), brightness(&from_left, right));
-    assert!(
-        shaded + 60 < lit,
-        "light from the left: left {lit}, right {shaded}"
-    );
-    let (lit, shaded) = (
-        brightness(&from_right, right),
-        brightness(&from_right, left),
-    );
-    assert!(
-        shaded + 60 < lit,
-        "light from the right: right {lit}, left {shaded}"
-    );
+    for sun in [-1.0, 1.0] {
+        let image = lone_ball(&mut gpu, Vec3::new(sun, 1.0, 0.0), [3.0; 3], true);
+        let [lit, shaded] = [1.6, -1.6].map(|x| brightness(&image, Vec3::X * (x * sun)));
+        assert!(
+            shaded + 60 < lit,
+            "light from {sun}: lit {lit}, shaded {shaded}"
+        );
+    }
 }
 
 #[test]
@@ -183,18 +170,12 @@ fn render_twice(gpu: &mut Gpu, scene: &Scene, label: &str) -> Vec<u8> {
     first
 }
 
-fn water_plane(alpha: u8) -> (Vec<Vertex>, Vec<u32>) {
-    let corners = [(-12.0, -12.0), (12.0, -12.0), (12.0, 12.0), (-12.0, 12.0)];
-    let vertices = corners
-        .iter()
-        .map(|&(x, z)| Vertex {
-            at: [x, 0.0, z],
-            normal: [0.0, 1.0, 0.0],
-            uv: [x, z],
-            colour: [255, 255, 255, alpha],
-        })
-        .collect();
-    (vertices, vec![0, 3, 2, 0, 2, 1])
+fn water_plane(gpu: &mut Gpu, alpha: u8) -> MeshId {
+    let (mut vertices, indices) = stage::plane();
+    for vertex in &mut vertices {
+        vertex.colour[3] = alpha;
+    }
+    gpu.mesh(&vertices, &indices)
 }
 
 fn pbr_surface(
@@ -233,15 +214,7 @@ fn pbr_surface_renders_metallic_emissive_and_triplanar_deterministically() {
     let emissive = pbr_surface(&mut gpu, [0.05; 3], 0.0, [2.5, 0.8, 0.2], detail, 0.0);
     let floor = pbr_surface(&mut gpu, [0.2; 3], 0.0, [0.0; 3], detail, 1.0);
 
-    let mut scene = Scene::new(
-        eye(),
-        Light {
-            towards: Vec3::new(-1.0, 1.0, 0.3),
-            colour: [0.0; 3],
-        },
-        [0.02; 3],
-        [0.04; 3],
-    );
+    let mut scene = Scene::new(eye(), DARK, [0.02; 3], [0.04; 3]);
     scene.draw(sphere, metal, &once(LEFT_BALL));
     scene.draw(sphere, emissive, &once(RIGHT_BALL));
     scene.draw(ground, floor, &once(Vec3::ZERO));
@@ -256,15 +229,7 @@ fn pbr_surface_renders_metallic_emissive_and_triplanar_deterministically() {
 }
 
 fn matte_floor_scene(ground: MeshId, matte: MaterialId) -> Scene {
-    let mut scene = Scene::new(
-        eye(),
-        Light {
-            towards: Vec3::Y,
-            colour: [0.0; 3],
-        },
-        [0.02; 3],
-        [0.02; 3],
-    );
+    let mut scene = Scene::new(eye(), DARK, [0.02; 3], [0.02; 3]);
     scene.draw(ground, matte, &once(Vec3::ZERO));
     scene
 }
@@ -379,14 +344,6 @@ fn atmosphere_renders_horizon_haze_and_sky_gradient() {
     );
 }
 
-fn max_channel_diff(a: &[u8], b: &[u8]) -> u8 {
-    a.iter()
-        .zip(b)
-        .map(|(&x, &y)| x.abs_diff(y))
-        .max()
-        .unwrap_or(0)
-}
-
 fn total_abs_diff(a: &[u8], b: &[u8]) -> u64 {
     a.iter()
         .zip(b)
@@ -408,7 +365,8 @@ fn atmosphere_drifts_clouds_with_time_and_handles_faint_cover() {
         &atmosphere_scene(ground, floor, overcast, 0.0),
         "fixed-time overcast sky",
     );
-    let later_clouds = shot(&mut gpu, &atmosphere_scene(ground, floor, overcast, 50.0));
+    let mut sky = |time| shot(&mut gpu, &atmosphere_scene(ground, floor, overcast, time));
+    let later_clouds = sky(50.0);
     let drifted = early_clouds
         .iter()
         .zip(&later_clouds)
@@ -420,15 +378,13 @@ fn atmosphere_drifts_clouds_with_time_and_handles_faint_cover() {
     );
 
     assert_alike(
-        &shot(&mut gpu, &atmosphere_scene(ground, floor, overcast, 4096.0)),
+        &sky(4096.0),
         &early_clouds,
         "clouds at t=4096 s must match t=0 s",
     );
-    let before_wrap = shot(
-        &mut gpu,
-        &atmosphere_scene(ground, floor, overcast, 4096.0 - 1.0 / 60.0),
-    );
-    let wrap_jump = max_channel_diff(&before_wrap, &early_clouds);
+    let before_wrap = sky(4096.0 - 1.0 / 60.0);
+    let wrapped = before_wrap.iter().zip(&early_clouds);
+    let wrap_jump = wrapped.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
     assert!(
         wrap_jump <= 2,
         "clouds must wrap seamlessly at 4096 s without popping (max channel diff {wrap_jump})"
@@ -458,12 +414,7 @@ fn assert_water_wraps_smoothly(gpu: &mut Gpu, draw_water: impl Fn(f32) -> Scene,
 #[test]
 fn water_animates_with_time_and_matches_at_fixed_time() {
     let Some(mut gpu) = gpu() else { return };
-    let (sv, si) = water_plane(255);
-    let shore_mesh = gpu.mesh(&sv, &si);
-    let (mv, mi) = water_plane(128);
-    let mid_mesh = gpu.mesh(&mv, &mi);
-    let (dv, di) = water_plane(0);
-    let deep_mesh = gpu.mesh(&dv, &di);
+    let [shore_mesh, mid_mesh, deep_mesh] = [255, 128, 0].map(|alpha| water_plane(&mut gpu, alpha));
     let water = gpu.water(&loom_render::Water::default());
     let light = Light {
         towards: Vec3::new(-0.4, 0.7, -0.6).normalize(),
@@ -499,39 +450,34 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
     );
 }
 
-fn shadow_stage(gpu: &mut Gpu) -> (MeshId, MeshId, MaterialId) {
+fn shadowed(
+    gpu: &mut Gpu,
+    eye: Eye,
+    towards: Vec3,
+    ambient: f32,
+    (floor, ball): (Mat4, Mat4),
+) -> Scene {
     let [ground, sphere] = meshes(gpu);
-    (ground, sphere, felt(gpu, [0.5; 3], 0.0, 0.0))
+    let felt = felt(gpu, [0.5; 3], 0.0, 0.0);
+    let colour = [3.0; 3];
+    let mut scene = Scene::new(eye, Light { towards, colour }, SKY, [ambient; 3]);
+    scene.draw(ground, felt, &[Instance::new(floor, [1.0; 4])]);
+    scene.draw(sphere, felt, &[Instance::new(ball, [1.0; 4])]);
+    scene
+}
+
+fn enlarged(floor: f32, ball: f32) -> (Mat4, Mat4) {
+    let [floor, large] = [floor, ball].map(|by| Mat4::from_scale(Vec3::splat(by)));
+    (floor, Mat4::from_translation(Vec3::Y * ball) * large)
 }
 
 #[test]
 fn high_altitude_eye_keeps_shadows_across_far_cascades() {
     let Some(mut gpu) = gpu() else { return };
-    let (ground, sphere, felt) = shadow_stage(&mut gpu);
     let far_eye = aimed(Vec3::new(0.0, 110.0, 110.0), Vec3::ZERO, 400.0);
-    let mut scene = Scene::new(
-        far_eye,
-        Light {
-            towards: Vec3::new(-1.0, 1.0, 0.0).normalize(),
-            colour: [3.0; 3],
-        },
-        SKY,
-        [0.4; 3],
-    )
-    .with_shadow_range(320.0);
-    scene.draw(
-        ground,
-        felt,
-        &[Instance::new(Mat4::from_scale(Vec3::splat(10.0)), [1.0; 4])],
-    );
-    scene.draw(
-        sphere,
-        felt,
-        &[Instance::new(
-            Mat4::from_translation(Vec3::new(0.0, 10.0, 0.0)) * Mat4::from_scale(Vec3::splat(10.0)),
-            [1.0; 4],
-        )],
-    );
+    let towards = Vec3::new(-1.0, 1.0, 0.0).normalize();
+    let scene = shadowed(&mut gpu, far_eye, towards, 0.4, enlarged(10.0, 10.0));
+    let scene = scene.with_shadow_range(320.0);
     let frame = render_twice(&mut gpu, &scene, "far shadow-range render");
     let (lit, shaded) = (
         seen_from(far_eye, &frame, Vec3::new(-16.0, 0.0, 0.0)),
@@ -546,31 +492,10 @@ fn high_altitude_eye_keeps_shadows_across_far_cascades() {
 #[test]
 fn wide_shadow_range_scales_bias_and_keeps_far_shadows_clean() {
     let Some(mut gpu) = gpu() else { return };
-    let (ground, sphere, felt) = shadow_stage(&mut gpu);
     let wide_eye = aimed(Vec3::new(0.0, 350.0, 550.0), Vec3::ZERO, 2_000.0);
-    let mut wide_scene = Scene::new(
-        wide_eye,
-        Light {
-            towards: Vec3::new(-1.0, 0.4, 0.0).normalize(),
-            colour: [3.0; 3],
-        },
-        SKY,
-        [0.05; 3],
-    )
-    .with_shadow_range(1_200.0);
-    wide_scene.draw(
-        ground,
-        felt,
-        &[Instance::new(Mat4::from_scale(Vec3::splat(40.0)), [1.0; 4])],
-    );
-    wide_scene.draw(
-        sphere,
-        felt,
-        &[Instance::new(
-            Mat4::from_translation(Vec3::new(0.0, 25.0, 0.0)) * Mat4::from_scale(Vec3::splat(25.0)),
-            [1.0; 4],
-        )],
-    );
+    let towards = Vec3::new(-1.0, 0.4, 0.0).normalize();
+    let wide_scene = shadowed(&mut gpu, wide_eye, towards, 0.05, enlarged(40.0, 25.0));
+    let wide_scene = wide_scene.with_shadow_range(1_200.0);
     let wide = render_twice(&mut gpu, &wide_scene, "wide shadow-range render");
     let (lx, ly) = stage::place(SIZE, &wide_eye, Vec3::new(-60.0, 0.0, 0.0));
     let mut lit_min = u32::MAX;
@@ -595,16 +520,11 @@ fn wide_shadow_range_scales_bias_and_keeps_far_shadows_clean() {
 #[test]
 fn raised_terrain_keeps_near_cascade_shadows() {
     let Some(mut gpu) = gpu() else { return };
-    let (ground, sphere, felt) = shadow_stage(&mut gpu);
     let y = 100.0;
     let raised_eye = stage::eye(EYE + Vec3::Y * y, Vec3::Y * (y + 1.0), SIZE);
-    let light = Light {
-        towards: Vec3::new(-1.0, 1.0, 0.0),
-        colour: [3.0; 3],
-    };
-    let mut scene = Scene::new(raised_eye, light, SKY, [1.0; 3]);
-    scene.draw(ground, felt, &once(Vec3::new(0.0, y, 0.0)));
-    scene.draw(sphere, felt, &once(Vec3::new(0.0, y + RADIUS, 0.0)));
+    let places = [y, y + RADIUS].map(|y| Mat4::from_translation(Vec3::Y * y));
+    let towards = Vec3::new(-1.0, 1.0, 0.0);
+    let scene = shadowed(&mut gpu, raised_eye, towards, 1.0, places.into());
 
     let frame = render_twice(&mut gpu, &scene, "raised terrain render");
     let sample = |x| seen_from(raised_eye, &frame, Vec3::new(x, y, 0.0));

@@ -33,19 +33,15 @@ fn the_wgsl_test_shape_bakes_to_the_cpu_bakes_mesh() {
 #[test]
 fn a_module_without_the_signature_is_refused() {
     let refused = |source: &str| SdfModule::new(source).unwrap_err();
-    let signature = |e: SdfError| matches!(e, SdfError::Signature(_));
-    assert!(signature(refused(
-        "fn distance(p: vec3<f32>) -> f32 { return length(p) - 1.0; }"
-    )));
-    assert!(signature(refused(
-        "fn sdf(p: vec2<f32>) -> f32 { return length(p) - 1.0; }"
-    )));
-    assert!(signature(refused(
-        "fn sdf(p: vec3<f32>, r: f32) -> f32 { return length(p) - r; }"
-    )));
-    assert!(signature(refused(
-        "fn sdf(p: vec3<f32>) -> vec3<f32> { return p; }"
-    )));
+    for source in [
+        "fn distance(p: vec3<f32>) -> f32 { return length(p) - 1.0; }",
+        "fn sdf(p: vec2<f32>) -> f32 { return length(p) - 1.0; }",
+        "fn sdf(p: vec3<f32>, r: f32) -> f32 { return length(p) - r; }",
+        "fn sdf(p: vec3<f32>) -> vec3<f32> { return p; }",
+    ] {
+        let signature = matches!(refused(source), SdfError::Signature(_));
+        assert!(signature, "{source}");
+    }
     let e = refused("fn sdf(p: vec3<f32>) -> i32 { return 1; }");
     assert!(
         e.to_string()

@@ -7,40 +7,48 @@ use wgpu::naga;
 
 const GRID: &str = "const GRID: f32 = 32.0;";
 
+fn read(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
+    std::fs::read_to_string(dir.join(name)).unwrap()
+}
+
+fn shaders() -> Vec<(String, String)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
+    let names = std::fs::read_dir(&dir).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    names
+        .filter_map(|name| Some((name.strip_suffix(".wgsl")?.to_owned(), read(&name))))
+        .collect()
+}
+
+fn validate(what: &str, source: &str, more: naga::valid::Capabilities) {
+    let module = naga::front::wgsl::parse_str(source)
+        .unwrap_or_else(|e| panic!("{what}: {}", e.emit_to_string(source)));
+    let flags = naga::valid::ValidationFlags::all();
+    naga::valid::Validator::new(flags, naga::valid::Capabilities::default() | more)
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{what}: {}", e.emit_to_string(source)));
+}
+
 #[test]
 fn every_shader_validates_without_a_gpu() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
-    let mut checked = Vec::new();
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|ext| ext != "wgsl") {
-            continue;
-        }
-        let own = std::fs::read_to_string(&path).unwrap();
-        let shared: &[&str] = match path.file_stem().and_then(|stem| stem.to_str()) {
-            Some("lit") => &[LIT_PLAIN],
-            Some("exposure") => &[GRID, MEASURE],
-            Some("exposure_seen") => &[GRID, EFFECTS, MEASURE],
-            Some("bloom_up" | "bloom_glow") => &[TENT],
-            Some("prepass_cut") => &[EFFECTS],
-            Some("particles" | "translucent") => &[EFFECTS, SHEER],
-            Some(
-                "add" | "ao_blur" | "bounce" | "bounce_spread" | "contact" | "focus" | "focus_join"
-                | "settle" | "shafts" | "shafts_add",
-            ) => &[EFFECTS, SCREEN],
+    let shaders = shaders();
+    for (name, own) in &shaders {
+        let shared: &[&str] = match name.as_str() {
+            "lit" => &[LIT_PLAIN],
+            "exposure" => &[GRID, MEASURE],
+            "exposure_seen" => &[GRID, EFFECTS, MEASURE],
+            "bloom_up" | "bloom_glow" => &[TENT],
+            "prepass_cut" => &[EFFECTS],
+            "particles" | "translucent" => &[EFFECTS, SHEER],
+            "add" | "ao_blur" | "bounce" | "bounce_spread" | "contact" | "focus" | "focus_join"
+            | "settle" | "shafts" | "shafts_add" => &[EFFECTS, SCREEN],
             _ => &[],
         };
-        let source = [&[PLACE, STYLE], shared, &[&own]].concat().join("\n");
-        let module = naga::front::wgsl::parse_str(&source)
-            .unwrap_or_else(|e| panic!("{}: {}", path.display(), e.emit_to_string(&source)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::default(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{}: {}", path.display(), e.emit_to_string(&source)));
-        checked.push(path);
+        let source = [&[PLACE, STYLE], shared, &[own]].concat().join("\n");
+        validate(name, &source, naga::valid::Capabilities::empty());
     }
+    let checked: Vec<_> = shaders.iter().map(|(name, _)| name).collect();
     assert_eq!(
         checked.len(),
         29,
@@ -65,14 +73,8 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
         "point_pos: array<vec4<f32>, 16>,",
         "point_col: array<vec4<f32>, 16>,",
     ];
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
     let mut frame_shaders = 0;
-    for entry in std::fs::read_dir(&dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|ext| ext != "wgsl") {
-            continue;
-        }
-        let source = std::fs::read_to_string(&path).unwrap();
+    for (name, source) in shaders() {
         let Some(after) = source.split("struct Frame {").nth(1) else {
             continue;
         };
@@ -84,14 +86,12 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
             .collect();
         assert!(
             !fields.is_empty() && fields.len() <= expected.len(),
-            "{} Frame field count out of bounds: {fields:?}",
-            path.display()
+            "{name} Frame field count out of bounds: {fields:?}"
         );
         assert_eq!(
             fields.as_slice(),
             &expected[..fields.len()],
-            "{} Frame fields drifted from SceneUniform",
-            path.display()
+            "{name} Frame fields drifted from SceneUniform"
         );
         frame_shaders += 1;
     }
@@ -103,10 +103,6 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
 
 #[test]
 fn every_figure_shader_validates_with_the_parts_it_runs_with() {
-    let read = |name: &str| {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
-        std::fs::read_to_string(dir.join(name)).unwrap()
-    };
     let own = |name: &str| read(&format!("figures/{name}.wgsl"));
     let lit = [read("lit.wgsl"), own("lit_figures")].join("\n");
     let effects = [EFFECTS, LIT_EFFECTS].join("\n");
@@ -125,12 +121,7 @@ fn every_figure_shader_validates_with_the_parts_it_runs_with() {
         vec![PLACE.into(), STYLE.into(), effects, COAT.into(), lit],
     ];
     for source in sources.map(|parts| parts.join("\n")) {
-        let module = naga::front::wgsl::parse_str(&source)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        let flags = naga::valid::ValidationFlags::all();
         let packs = naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;
-        naga::valid::Validator::new(flags, naga::valid::Capabilities::default() | packs)
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+        validate("a figure's shader", &source, packs);
     }
 }

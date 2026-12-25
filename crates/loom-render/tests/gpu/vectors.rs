@@ -1,6 +1,6 @@
 use crate::stage::device;
-use loom_render::recipe::{self, STYLE, group, wgsl};
-use loom_render::wgpu::{self, util::DeviceExt};
+use loom_render::recipe::{self, STYLE, buffer, compute, filled, group, wgsl};
+use loom_render::wgpu::{self, BufferUsages};
 
 const TOLERANCE: f32 = 1e-5;
 
@@ -9,7 +9,7 @@ const HEMISPHERE: u32 = 1;
 const RIM: u32 = 2;
 const FUZZ: u32 = 3;
 
-const VECTORS: [(u32, f32, f32, f32); 21] = [
+const VECTORS: [(u32, f32, f32, f32); 23] = [
     (WRAP, 1.0, 0.5, 1.0),
     (WRAP, 0.0, 0.5, 0.333_333_33),
     (WRAP, -0.3, 0.5, 0.133_333_33),
@@ -28,6 +28,8 @@ const VECTORS: [(u32, f32, f32, f32); 21] = [
     (RIM, 0.1, 0.0, 0.768_433_5),
     (RIM, 0.0, 0.0, 1.0),
     (RIM, -0.4, 0.0, 1.0),
+    (RIM, 1.000_000_1, 0.0, 0.0),
+    (RIM, 1.5, 0.0, 0.0),
     (FUZZ, 0.0, 0.0, 0.93),
     (FUZZ, 0.5, 0.0, 0.99),
     (FUZZ, 1.0, 0.0, 1.05),
@@ -54,33 +56,18 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<f32> {
         .iter()
         .flat_map(|(term, a, b, _)| [f32::from(u16::try_from(*term).unwrap()), *a, *b, 0.0])
         .collect();
-    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("cases"),
-        contents: bytemuck::cast_slice(&words),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    let input = filled(
+        device,
+        "cases",
+        bytemuck::cast_slice(&words),
+        BufferUsages::STORAGE,
+    );
     let size = u64::try_from(VECTORS.len() * 4).unwrap();
-    let output = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("got"),
-        size,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    });
-    let readback = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback"),
-        size,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let module = device.create_shader_module(wgsl("vectors", &[STYLE, KERNEL]));
-    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: Some("vectors"),
-        layout: None,
-        module: &module,
-        entry_point: Some("main"),
-        compilation_options: wgpu::PipelineCompilationOptions::default(),
-        cache: None,
-    });
+    let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+    let output = buffer(device, "got", size, usage);
+    let usage = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
+    let readback = buffer(device, "readback", size, usage);
+    let pipeline = compute(device, wgsl("vectors", &[STYLE, KERNEL]), "main");
     let buffers = [&input, &output].map(wgpu::Buffer::as_entire_binding);
     let bound = group(device, &pipeline.get_bind_group_layout(0), &buffers);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());

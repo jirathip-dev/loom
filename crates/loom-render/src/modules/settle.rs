@@ -55,3 +55,6 @@ impl Module for Settle {
         self.step.record(frame);
     }
 }
+
+#[cfg(test)]
+mod tests;
