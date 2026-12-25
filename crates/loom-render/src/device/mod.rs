@@ -1,28 +1,36 @@
+mod clock;
+mod cut;
 mod effects;
 mod face;
 mod figures;
 mod frame;
 mod open;
+mod pass;
 mod sheer;
 mod skinning;
+mod target;
+mod turns;
 mod uniform;
 
+pub use clock::PassTime;
 pub use effects::{EffectsUniform, Features, LAMP_AXES};
 pub use face::Face;
-pub use frame::{Attach, FRAMES_IN_FLIGHT, Frame, FrameTarget, Load, Module, Pass, Recorded};
+pub use frame::{Attach, FRAMES_IN_FLIGHT, Frame, FrameTarget, Load, Module, Recorded};
+pub use pass::Pass;
+pub use target::{Extent, Target, TargetSpec};
 pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SceneUniform};
 
 use crate::figure::Hull;
 use crate::recipe::{
-    Binding, HDR, extent, filled, group, layout, read_texture, read_texture_async, sampler,
-    uniform, upload_2d,
+    Binding, extent, filled, group, layout, read_texture, read_texture_async, sampler, uniform,
+    upload_2d,
 };
 use crate::{
     GpuError, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent, Vertex, Water,
 };
-use glam::{Mat4, Vec3};
+
 use std::collections::VecDeque;
-use std::sync::OnceLock;
+use target::Table;
 use wgpu::{BufferUsages, TextureFormat};
 
 type Window = (wgpu::Surface<'static>, wgpu::SurfaceConfiguration);
@@ -31,7 +39,7 @@ struct Mesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
-    reach: f32,
+    bound: face::Bound,
     corners: u32,
     skins: Option<wgpu::Buffer>,
     hull: Hull,
@@ -60,10 +68,11 @@ pub struct Device {
     materials: Vec<wgpu::BindGroup>,
     window: Option<Window>,
     in_flight: VecDeque<wgpu::SubmissionIndex>,
-    recorded: Vec<Recorded>,
-    past: Option<Mat4>,
-    wrote: Vec<Target>,
+    last: frame::Last,
     phase: u16,
+    turns: turns::Turns,
+    clock: Option<clock::Clock>,
+    times: Vec<PassTime>,
 }
 
 fn upload(
@@ -187,7 +196,10 @@ impl Device {
         let mut targets = Table::new(gpu.clone(), size);
         let output = targets.add(match &window {
             Some((_, config)) => TargetSpec::fixed("output", open::seen(config.format), (1, 1), 1),
-            None => TargetSpec::screen("output", TextureFormat::Rgba8UnormSrgb),
+            None => TargetSpec {
+                extent: Extent::Shown,
+                ..TargetSpec::screen("output", TextureFormat::Rgba8UnormSrgb)
+            },
         });
         let blank = targets.add(TargetSpec::blank());
         let white = upload(&gpu, &queue, &[255; 4], (1, 1));
@@ -211,10 +223,11 @@ impl Device {
             materials: Vec::new(),
             window,
             in_flight: VecDeque::new(),
-            recorded: Vec::new(),
-            past: None,
-            wrote: Vec::new(),
+            last: frame::Last::default(),
             phase: 0,
+            turns: turns::Turns::default(),
+            clock: None,
+            times: Vec::new(),
             wgpu: gpu,
             queue,
         })
@@ -264,13 +277,44 @@ impl Device {
 
     /// The passes of the last submitted frame, in order.
     pub fn recorded(&self) -> &[Recorded] {
-        &self.recorded
+        &self.last.recorded
+    }
+
+    /// Draws the scene at `share` of each side of the output, from a half to all of it, for `Tone` to enlarge: what a module draws into the output stays sharp.
+    pub fn render_scale(&mut self, share: f32) {
+        let share = if share.is_finite() {
+            share.clamp(0.5, 1.0)
+        } else {
+            1.0
+        };
+        if share.to_bits() == self.targets.scale.to_bits() {
+            return;
+        }
+        self.last.past = None;
+        self.targets.scale = share;
+        self.targets.remake();
+    }
+
+    /// Draws the sun's cascades past the nearest every other frame, by turns, while the eye and the sun move little: a shadow that far off lags what casts it by a frame.
+    pub fn shadows_in_turn(&mut self, on: bool) {
+        self.turns.on = on;
+    }
+
+    /// The output's size in pixels.
+    pub fn shown(&self) -> (u32, u32) {
+        self.targets.shown
+    }
+
+    /// The size in pixels the scene is drawn at: the output's under `render_scale`.
+    pub fn drawn(&self) -> (u32, u32) {
+        self.targets.drawn()
     }
 
     /// Resizes every screen-sized target, and the window's surface on a window.
     pub fn resize(&mut self, size: (u32, u32)) {
-        self.past = None;
-        self.targets.resize(size);
+        self.last.past = None;
+        self.targets.shown = size;
+        self.targets.remake();
         if let Some((surface, config)) = &mut self.window {
             config.width = size.0.max(1);
             config.height = size.1.max(1);
@@ -303,10 +347,7 @@ impl Device {
             ),
             indices: filled(&self.wgpu, "indices", order, BufferUsages::INDEX),
             count: indices.len().try_into().unwrap_or(u32::MAX),
-            reach: vertices
-                .iter()
-                .map(|corner| Vec3::from_array(corner.at).length())
-                .fold(0.0, f32::max),
+            bound: face::Bound::of(vertices),
             corners: vertices.len().try_into().unwrap_or(u32::MAX),
             skins: skins
                 .map(|skins| filled(&self.wgpu, "skins", bytemuck::cast_slice(skins), read)),
@@ -389,188 +430,5 @@ impl Device {
             ));
         }
         Ok(self.targets.texture(self.output))
-    }
-}
-
-/// A texture in one device's table, drawn into by one module and read by others.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Target(usize);
-
-/// What a target is: its label in the pass log, its format and its size.
-#[derive(Clone, Copy, Debug)]
-pub struct TargetSpec {
-    pub label: &'static str,
-    pub format: TextureFormat,
-    pub extent: Extent,
-}
-
-impl TargetSpec {
-    /// A target of the screen's size.
-    #[must_use]
-    pub fn screen(label: &'static str, format: TextureFormat) -> Self {
-        Self {
-            label,
-            format,
-            extent: Extent::Screen,
-        }
-    }
-
-    /// The screen's size, each side halved `times` times.
-    #[must_use]
-    pub fn halved(label: &'static str, format: TextureFormat, times: u32) -> Self {
-        Self {
-            extent: Extent::Halved(times),
-            ..Self::screen(label, format)
-        }
-    }
-
-    /// A size of its own, that a resize leaves alone.
-    #[must_use]
-    pub fn fixed(
-        label: &'static str,
-        format: TextureFormat,
-        (width, height): (u32, u32),
-        layers: u32,
-    ) -> Self {
-        Self {
-            extent: Extent::Fixed {
-                width,
-                height,
-                layers,
-            },
-            ..Self::screen(label, format)
-        }
-    }
-
-    /// One texel of zeros, for a pass to read in place of a target it was given none of.
-    #[must_use]
-    pub fn blank() -> Self {
-        Self::fixed("blank", HDR, (1, 1), 1)
-    }
-}
-
-/// A target's size: the screen's or a part of it, made again on a resize, or its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Extent {
-    Screen,
-    Halved(u32),
-    Fixed {
-        width: u32,
-        height: u32,
-        layers: u32,
-    },
-}
-
-struct Entry {
-    spec: TargetSpec,
-    made: OnceLock<(wgpu::Texture, wgpu::TextureView)>,
-}
-
-struct Table {
-    device: wgpu::Device,
-    size: (u32, u32),
-    entries: Vec<Entry>,
-}
-
-fn make(
-    device: &wgpu::Device,
-    size: (u32, u32),
-    spec: TargetSpec,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let size = match spec.extent {
-        Extent::Screen => extent(size),
-        Extent::Halved(times) => extent((
-            size.0.checked_shr(times).unwrap_or(0),
-            size.1.checked_shr(times).unwrap_or(0),
-        )),
-        Extent::Fixed {
-            width,
-            height,
-            layers,
-        } => wgpu::Extent3d {
-            depth_or_array_layers: layers.max(1),
-            ..extent((width, height))
-        },
-    };
-    let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT
-        .union(wgpu::TextureUsages::TEXTURE_BINDING)
-        .union(wgpu::TextureUsages::COPY_SRC);
-    if !spec.format.is_depth_stencil_format() {
-        usage |= wgpu::TextureUsages::COPY_DST;
-    }
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(spec.label),
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: spec.format,
-        usage,
-        view_formats: &[],
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    (texture, view)
-}
-
-impl Table {
-    fn new(device: wgpu::Device, size: (u32, u32)) -> Self {
-        Self {
-            device,
-            size,
-            entries: Vec::new(),
-        }
-    }
-
-    fn add(&mut self, spec: TargetSpec) -> Target {
-        self.entries.push(Entry {
-            spec,
-            made: OnceLock::new(),
-        });
-        Target(self.entries.len() - 1)
-    }
-
-    fn resize(&mut self, size: (u32, u32)) {
-        self.size = size;
-        for entry in &mut self.entries {
-            if !matches!(entry.spec.extent, Extent::Fixed { .. }) {
-                entry.made = OnceLock::new();
-            }
-        }
-    }
-
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "a Target is made only by this table, which never shrinks"
-    )]
-    fn entry(&self, target: Target) -> &Entry {
-        &self.entries[target.0]
-    }
-
-    fn made(&self, target: Target) -> &(wgpu::Texture, wgpu::TextureView) {
-        let entry = self.entry(target);
-        entry
-            .made
-            .get_or_init(|| make(&self.device, self.size, entry.spec))
-    }
-
-    fn spec(&self, target: Target) -> TargetSpec {
-        self.entry(target).spec
-    }
-
-    fn texture(&self, target: Target) -> &wgpu::Texture {
-        &self.made(target).0
-    }
-
-    fn view(&self, target: Target) -> &wgpu::TextureView {
-        &self.made(target).1
-    }
-
-    fn layer(&self, target: Target, layer: u32) -> wgpu::TextureView {
-        self.texture(target)
-            .create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2),
-                base_array_layer: layer,
-                ..wgpu::TextureViewDescriptor::default()
-            })
     }
 }

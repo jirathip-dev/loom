@@ -1,9 +1,11 @@
 use loom_render::SceneUniform;
 use loom_render::recipe::{
-    COAT, EFFECTS, LIT_EFFECTS, LIT_PLAIN, MEASURE, PLACE, SCREEN, SHEER, STYLE,
+    COAT, EFFECTS, LIT_EFFECTS, LIT_PLAIN, MEASURE, PLACE, SCREEN, SHEER, STYLE, TENT,
 };
 use std::path::Path;
 use wgpu::naga;
+
+const GRID: &str = "const GRID: f32 = 32.0;";
 
 #[test]
 fn every_shader_validates_without_a_gpu() {
@@ -17,13 +19,14 @@ fn every_shader_validates_without_a_gpu() {
         let own = std::fs::read_to_string(&path).unwrap();
         let shared: &[&str] = match path.file_stem().and_then(|stem| stem.to_str()) {
             Some("lit") => &[LIT_PLAIN],
-            Some("exposure") => &[MEASURE],
-            Some("exposure_seen") => &[EFFECTS, MEASURE],
+            Some("exposure") => &[GRID, MEASURE],
+            Some("exposure_seen") => &[GRID, EFFECTS, MEASURE],
+            Some("bloom_up" | "bloom_glow") => &[TENT],
             Some("prepass_cut") => &[EFFECTS],
             Some("particles" | "translucent") => &[EFFECTS, SHEER],
             Some(
-                "add" | "ao_blur" | "bounce" | "bounce_spread" | "contact" | "focus" | "settle"
-                | "shafts" | "shafts_add",
+                "add" | "ao_blur" | "bounce" | "bounce_spread" | "contact" | "focus" | "focus_join"
+                | "settle" | "shafts" | "shafts_add",
             ) => &[EFFECTS, SCREEN],
             _ => &[],
         };
@@ -40,8 +43,8 @@ fn every_shader_validates_without_a_gpu() {
     }
     assert_eq!(
         checked.len(),
-        24,
-        "add, ao's two, bloom's three, bounce's two, contact, decals, exposure's two, focus, lit, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
+        29,
+        "add, ao's two, bloom's four, bounce's two, contact, decals, edges, enlarge, exposure's three, focus's two, lit, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
     );
 }
 

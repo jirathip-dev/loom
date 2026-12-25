@@ -21,7 +21,6 @@ impl Shadow {
 
 impl Module for Shadow {
     fn record(&mut self, frame: &mut Frame<'_>) {
-        let casts = frame.scene().cascades.map(|matrix| (matrix, None));
-        self.casters.record(frame, self.map, casts);
+        self.casters.record_sun(frame, self.map);
     }
 }

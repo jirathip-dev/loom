@@ -34,14 +34,7 @@ fn lamp_shade(lamp: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
         return 1.0;
     }
     let uv = vec2<f32>(0.5 + 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w);
-    var lit = 0.0;
-    for (var x = -1; x <= 1; x++) {
-        for (var y = -1; y <= 1; y++) {
-            let near = uv + vec2<f32>(f32(x), f32(y)) * texel;
-            lit += textureSampleCompareLevel(lamp_map, shadow_sampler, near, layer, clip.z / clip.w);
-        }
-    }
-    return lit / 9.0;
+    return softened(lamp_map, uv, layer, clip.z / clip.w);
 }
 
 fn contact_shade(at: vec2<f32>) -> f32 {

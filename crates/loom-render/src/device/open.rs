@@ -23,7 +23,7 @@ pub async fn supported(instance: &wgpu::InstanceDescriptor) -> Result<(), GpuErr
     Err(GpuError::NoAdapter("this browser has no WebGPU".into()))
 }
 
-/// The adapter that can present to `surface`, with its device and queue.
+/// The adapter that can present to `surface`, with its device, which times its passes where it can, and its queue.
 pub async fn found(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'_>>,
@@ -36,8 +36,12 @@ pub async fn found(
     };
     let adapter = instance.request_adapter(&wanted).await;
     let adapter = adapter.map_err(|e| GpuError::NoAdapter(e.to_string()))?;
-    let opened = adapter.request_device(&wgpu::DeviceDescriptor::default());
-    let (gpu, queue) = opened
+    let wanted = wgpu::DeviceDescriptor {
+        required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+        ..wgpu::DeviceDescriptor::default()
+    };
+    let (gpu, queue) = adapter
+        .request_device(&wanted)
         .await
         .map_err(|e| GpuError::NoDevice(e.to_string()))?;
     Ok((adapter, gpu, queue))

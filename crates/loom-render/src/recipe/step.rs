@@ -25,11 +25,12 @@ impl From<Target> for Read {
     }
 }
 
-/// A target a step draws into, what it is then copied over, and the target this frame must have written for either to happen.
-#[derive(Clone)]
+/// A target a step draws into, the image it then takes the place of with no copy, what holds that image for the next frame, and the target this frame must have written for any of it to happen.
+#[derive(Clone, Copy)]
 pub struct Write {
     pub to: Attach,
-    pub copies: Vec<Target>,
+    pub over: Option<Target>,
+    pub kept: Option<Target>,
     pub after: Option<Target>,
 }
 
@@ -37,7 +38,8 @@ impl From<Attach> for Write {
     fn from(to: Attach) -> Self {
         Self {
             to,
-            copies: Vec::new(),
+            over: None,
+            kept: None,
             after: None,
         }
     }
@@ -92,9 +94,13 @@ impl Step {
             if !to.is_empty() {
                 self.pass.draw(frame, &to, &reads, settings, weight);
             }
-            for Write { to, copies, .. } in writes {
-                for copy in copies {
-                    frame.copy(self.pass.recipe.label, to.target, copy);
+            for write in writes {
+                let to = write.to.target;
+                if let Some(image) = write.over {
+                    frame.swap(to, image);
+                }
+                if let Some(history) = write.kept {
+                    frame.keep(write.over.unwrap_or(to), history);
                 }
             }
         }

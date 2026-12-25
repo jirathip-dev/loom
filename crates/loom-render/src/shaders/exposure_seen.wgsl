@@ -8,7 +8,7 @@ struct Frame {
     inverse: mat4x4<f32>,
 }
 
-@group(0) @binding(2) var scene_depth: texture_depth_2d;
+@group(0) @binding(1) var scene_depth: texture_depth_2d;
 @group(1) @binding(0) var<uniform> frame: Frame;
 @group(2) @binding(0) var<uniform> effects: Effects;
 @group(2) @binding(1) var sight: texture_2d<f32>;

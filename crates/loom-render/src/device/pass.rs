@@ -1,0 +1,214 @@
+use super::Device;
+use super::cut::Parted;
+use super::face::{Face, Sight};
+use super::frame::{Content, Recorded, Span};
+use super::sheer;
+use crate::MaterialId;
+use glam::Mat4;
+use std::ops::{Deref, DerefMut, Range};
+use std::slice;
+
+/// A render pass that counts its draws into the frame's log; every other call goes to wgpu.
+pub struct Pass<'f> {
+    pub(super) inner: wgpu::RenderPass<'f>,
+    pub(super) device: &'f Device,
+    pub(super) content: &'f Content,
+    pub(super) line: Option<&'f mut Recorded>,
+}
+
+impl Pass<'_> {
+    fn count(&mut self, corners: &Range<u32>, instances: &Range<u32>) {
+        let triangles = corners.len().saturating_mul(instances.len()) / 3;
+        if let Some(line) = &mut self.line {
+            line.draws = line.draws.saturating_add(1);
+            let triangles = u32::try_from(triangles).unwrap_or(u32::MAX);
+            line.triangles = line.triangles.saturating_add(triangles);
+        }
+    }
+
+    /// Binds the scene uniform at `slot`.
+    pub fn bind_scene(&mut self, slot: u32) {
+        self.inner
+            .set_bind_group(slot, &self.device.scene_group, &[]);
+    }
+
+    /// Binds the effects uniform and the visibility mask at `slot`.
+    pub fn bind_effects(&mut self, slot: u32) {
+        self.inner
+            .set_bind_group(slot, &self.device.effects.group, &[]);
+    }
+
+    fn bind_material(&mut self, material: MaterialId, slot: Option<u32>) {
+        if let Some(slot) = slot {
+            let material = self.device.materials.get(material.0);
+            self.inner.set_bind_group(slot, material, &[]);
+        }
+    }
+
+    fn put(&mut self, span: &Span, runs: &[Range<u32>], material_slot: Option<u32>) {
+        let mesh = self.device.uploaded(span.mesh);
+        let Some(mesh) = mesh.filter(|_| !runs.is_empty()) else {
+            return;
+        };
+        self.bind_material(span.material, material_slot);
+        let posed = self.device.skinning.posed.as_ref();
+        if let Some((bent, posed)) = span.bent.zip(posed) {
+            self.inner.set_vertex_buffer(0, posed.slice(bent.start..));
+            self.inner.set_vertex_buffer(2, mesh.vertices.slice(..));
+        } else {
+            self.inner.set_vertex_buffer(0, mesh.vertices.slice(..));
+        }
+        self.inner
+            .set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for instances in runs {
+            self.draw_indexed(0..mesh.count, 0, instances.clone());
+        }
+    }
+
+    fn bind_instances(&mut self) -> bool {
+        let instances = &self.content.instances;
+        let any = instances.size() > 0;
+        if any {
+            self.inner.set_vertex_buffer(1, instances.slice(..));
+        }
+        any
+    }
+
+    /// Draws the scene's instances that `face` may see.
+    pub fn draw_seen(&mut self, face: Face) {
+        self.draw_sight(&Sight::Face(face));
+    }
+
+    /// Draws the scene's instances that a view through `matrix` may see: a sun's cascade, or a second eye.
+    pub fn draw_through(&mut self, matrix: Mat4) {
+        self.draw_sight(&Sight::through(matrix));
+    }
+
+    /// Draws the scene's instances whose shadow the eye may see in the sun's cascade `at`.
+    pub fn draw_sunlit(&mut self, at: usize) {
+        if let Some(sight) = Sight::sun(&self.content.scene, at) {
+            self.draw_sight(&sight);
+        }
+    }
+
+    fn draw_sight(&mut self, sight: &Sight) {
+        if !self.bind_instances() {
+            return;
+        }
+        let content = self.content;
+        for span in &content.draws {
+            let runs = sight.seen(&content.balls, span.instances.clone());
+            self.put(span, &runs, None);
+        }
+    }
+
+    /// Draws the translucent meshes and the particles farthest first, each kind through its own pipeline and group 1.
+    pub fn draw_sheer(
+        &mut self,
+        mesh: &wgpu::RenderPipeline,
+        particle: &wgpu::RenderPipeline,
+        particles: &wgpu::BindGroup,
+    ) {
+        for run in &self.content.sheer.runs {
+            match run {
+                sheer::Run::Particles(range) => {
+                    self.inner.set_pipeline(particle);
+                    self.inner.set_bind_group(1, particles, &[]);
+                    self.draw(0..6, range.clone());
+                }
+                sheer::Run::Mesh(span) => {
+                    self.inner.set_pipeline(mesh);
+                    self.bind_instances();
+                    self.put(span, slice::from_ref(&span.instances), Some(1));
+                }
+            }
+        }
+    }
+
+    /// Draws the scene's instances that its eye may see, binding each one's material at `material_slot` when given.
+    pub fn draw_scene(&mut self, material_slot: Option<u32>) {
+        self.draw_where(material_slot, |_| true);
+    }
+
+    /// The part of `draw_scene` that no palette bends.
+    pub fn draw_rigid(&mut self, material_slot: Option<u32>) {
+        self.draw_where(material_slot, |span| span.bent.is_none());
+    }
+
+    /// The part of `draw_scene` that a palette bends, for a pipeline of `recipe::skinned`, which also reads the unbent mesh.
+    pub fn draw_skinned(&mut self, material_slot: Option<u32>) {
+        self.draw_where(material_slot, |span| span.bent.is_some());
+    }
+
+    fn draw_where(&mut self, material_slot: Option<u32>, wanted: impl Fn(&Span) -> bool) {
+        if !self.bind_instances() {
+            return;
+        }
+        let content = self.content;
+        let seen = content.draws.iter().zip(&content.seen);
+        for (span, runs) in seen.filter(|(span, _)| wanted(span)) {
+            self.put(span, runs, material_slot);
+        }
+    }
+
+    /// The part of `draw_scene` that the scene's cutaway cannot open: all of it without one.
+    pub fn draw_uncut(&mut self) {
+        self.draw_parted(|parted| &parted.whole);
+    }
+
+    /// The part of `draw_scene` that the scene's cutaway may open, for a pipeline that leaves out what it does.
+    pub fn draw_cut(&mut self) {
+        self.draw_parted(|parted| &parted.cut);
+    }
+
+    fn draw_parted(&mut self, part: fn(&Parted) -> &[Range<u32>]) {
+        if !self.bind_instances() {
+            return;
+        }
+        let content = self.content;
+        for (span, parted) in content.draws.iter().zip(&content.parted) {
+            self.put(span, part(parted), None);
+        }
+    }
+
+    /// Draws the frame's fibres through a pipeline of `recipe::coated`.
+    pub fn draw_coats(&mut self, material_slot: Option<u32>) {
+        let Some(strands) = &self.device.skinning.strands else {
+            return;
+        };
+        self.inner.set_vertex_buffer(0, strands.slice(..));
+        for coat in &self.content.coats {
+            self.bind_material(coat.material, material_slot);
+            self.draw(0..coat.corners, coat.fibres.clone());
+        }
+    }
+
+    /// Draws the one triangle that covers the target.
+    pub fn fullscreen(&mut self) {
+        self.draw(0..3, 0..1);
+    }
+
+    pub fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
+        self.count(&vertices, &instances);
+        self.inner.draw(vertices, instances);
+    }
+
+    pub fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
+        self.count(&indices, &instances);
+        self.inner.draw_indexed(indices, base_vertex, instances);
+    }
+}
+
+impl<'f> Deref for Pass<'f> {
+    type Target = wgpu::RenderPass<'f>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for Pass<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}

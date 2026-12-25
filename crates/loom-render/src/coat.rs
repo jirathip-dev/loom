@@ -80,7 +80,7 @@ fn mixed(seed: u32, index: u32) -> u32 {
     clippy::cast_sign_loss,
     reason = "a float to int cast saturates and turns a NaN into 0"
 )]
-fn whole(value: f32) -> u32 {
+pub(crate) fn whole(value: f32) -> u32 {
     value as u32
 }
 

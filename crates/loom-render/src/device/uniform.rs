@@ -78,6 +78,11 @@ fn nearest(lights: &[PointLight], eye: Vec3) -> Vec<&PointLight> {
     lights
 }
 
+/// The way to the sun that shadows are cast from: straight up for a direction of no length.
+pub fn sunward(towards: Vec3) -> Vec3 {
+    towards.normalize_or(Vec3::Y)
+}
+
 fn cascades(
     view_proj: Mat4,
     towards: Vec3,
@@ -89,13 +94,13 @@ fn cascades(
         let near = inverse.project_point3(Vec3::new(x, y, 0.0));
         (near, inverse.project_point3(Vec3::new(x, y, 1.0)) - near)
     });
-    let towards = towards.normalize_or(Vec3::Y);
+    let towards = sunward(towards);
     let up = if (-0.99..=0.99).contains(&towards.y) {
         Vec3::Y
     } else {
         Vec3::Z
     };
-    slices.map(|(from, to)| {
+    let balls = slices.map(|(from, to)| {
         let corners: Vec<Vec3> = edges
             .iter()
             .flat_map(|&(near, along)| {
@@ -109,16 +114,15 @@ fn cascades(
             .map(|corner| corner.distance(centre))
             .fold(0.0, f32::max)
             .ceil();
+        (centre, radius)
+    });
+    let deepest = balls.map(|(centre, radius)| radius - centre.dot(towards));
+    let deepest = deepest.into_iter().fold(f32::MIN, f32::max);
+    balls.map(|(centre, radius)| {
         let eye = centre + towards * (radius + backoff);
         let view = look_at_mat4(eye, centre, up);
-        directx::orthographic(
-            -radius,
-            radius,
-            -radius,
-            radius,
-            0.0,
-            2.0 * radius + backoff,
-        ) * view
+        let depth = eye.dot(towards) + deepest;
+        directx::orthographic(-radius, radius, -radius, radius, 0.0, depth) * view
     })
 }
 

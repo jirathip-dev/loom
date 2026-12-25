@@ -1,4 +1,4 @@
-use super::{Content, Frame, Span};
+use super::{Content, Frame, Last, Span};
 use crate::clock::Instant;
 use crate::device::Device;
 use crate::device::figures::Coated;
@@ -36,18 +36,30 @@ impl Frame<'_> {
         self.leave(FRAMES_IN_FLIGHT)
     }
 
-    fn leave(self, unfinished: usize) -> Result<FrameStats, GpuError> {
+    fn leave(mut self, unfinished: usize) -> Result<FrameStats, GpuError> {
         let device = self.device;
+        if let Some(clock) = &device.clock {
+            clock.close(&mut self.encoder, self.timed.len());
+        }
         let submitted = Instant::now();
         let index = device.queue.submit([self.encoder.finish()]);
         if let Some((frame, _)) = self.shown {
             device.queue.present(frame);
         }
         device.in_flight.push_back(index);
-        device.catch_up(unfinished)?;
-        device.recorded = self.log;
-        device.past = self.steady;
-        device.wrote = self.wrote;
+        let timed = device.clock.is_some();
+        device.catch_up(if timed { 0 } else { unfinished })?;
+        let done = Instant::now();
+        if let Some(clock) = &device.clock {
+            device.times = clock.times(&device.wgpu, &self.timed)?;
+        }
+        device.last = Last {
+            recorded: self.log,
+            past: self.steady,
+            kept: self.kept,
+        };
+        device.targets.submitted(&self.wrote);
+        device.turns.submitted(self.sun);
         let Content { draws, coats, .. } = &self.content;
         let triangles = |span: &Span| {
             let mesh = device.uploaded(span.mesh)?;
@@ -55,7 +67,7 @@ impl Frame<'_> {
         };
         Ok(FrameStats {
             cpu_ms: milliseconds(submitted.duration_since(self.start)),
-            gpu_ms: milliseconds(submitted.elapsed()),
+            gpu_ms: milliseconds(done.duration_since(submitted)),
             draws: u32::try_from(draws.len() + coats.len()).unwrap_or(u32::MAX),
             triangles: draws
                 .iter()

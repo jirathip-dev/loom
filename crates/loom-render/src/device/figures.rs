@@ -333,7 +333,7 @@ impl Device {
         placed: &mut Vec<Instance>,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<Cast, GpuError> {
-        let view = View::new(scene, self.targets.size.1);
+        let view = View::new(scene, self.drawn().1);
         let (mut bent, mut bones, mut plans) = (0, Vec::new(), Vec::new());
         for figure in &scene.figures {
             plans.extend(self.plan(figure, &view, &mut bent, &mut bones)?);
@@ -383,6 +383,7 @@ impl Device {
             colour: None,
             depth: None,
             draws: jobs,
+            triangles: 0,
         });
         Ok(cast)
     }

@@ -37,6 +37,12 @@ impl Device {
     pub fn blank(&self) -> Target;
     pub fn format(&self, target: Target) -> wgpu::TextureFormat;
     pub fn resize(&mut self, size: (u32, u32));
+    pub fn render_scale(&mut self, share: f32);          // 0.5 to 1 of each side; the output keeps its size
+    pub fn shadows_in_turn(&mut self, on: bool);         // the far cascades every other frame, by turns
+    pub fn drawn(&self) -> (u32, u32);                   // what the scene is drawn at
+    pub fn shown(&self) -> (u32, u32);                   // the output's size
+    pub fn time_passes(&mut self) -> bool;               // false: this GPU cannot, or this is a page
+    pub fn pass_times(&self) -> &[PassTime];
     pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId;
     pub fn skinned_mesh(&mut self, vertices: &[Vertex], skins: &[Skin], indices: &[u32]) -> MeshId;
     pub fn bounds(&self, mesh: MeshId, palette: &[Mat4]) -> Option<Bounds>;
@@ -60,6 +66,7 @@ impl Frame<'_> {
     pub fn features(&self) -> Features;
     pub fn wrote(&self, target: Target) -> bool;
     pub fn last_wrote(&self, target: Target) -> bool;
+    pub fn written(&self, target: Target) -> u64;        // the last submitted frame that wrote it, from 1; 0 for none
     pub fn effects(&self) -> &EffectsUniform;
     pub fn decals(&self) -> &[Decal];
     pub fn particles(&self) -> &[Particle];
@@ -71,16 +78,20 @@ impl Frame<'_> {
     pub fn pass(&mut self, label: &'static str, colour: Option<Attach>, depth: Option<Attach>) -> Pass<'_>;
     pub fn pass_into(&mut self, label: &'static str, colours: &[Attach], depth: Option<Attach>) -> Pass<'_>;
     pub fn copy(&mut self, label: &'static str, from: Target, to: Target);
+    pub fn swap(&mut self, from: Target, to: Target);    // no copy: each holds what the other did
+    pub fn keep(&mut self, image: Target, history: Target); // the next frame finds it there; copied only if drawn over
+    pub fn sunlit(&mut self) -> impl Iterator<Item = usize>; // the shadow map's layers this frame draws
     pub fn submit(self) -> Result<FrameStats, GpuError>;
     pub fn submit_ahead(self) -> Result<FrameStats, GpuError>;
 }
 pub const FRAMES_IN_FLIGHT: usize = 2;
 
 pub struct TargetSpec { pub label: &'static str, pub format: wgpu::TextureFormat, pub extent: Extent }
-pub enum Extent { Screen, Halved(u32), Fixed { width: u32, height: u32, layers: u32 } }
+pub enum Extent { Screen, Halved(u32), Shown, Fixed { width: u32, height: u32, layers: u32 } }
 impl TargetSpec { pub fn screen(label, format); pub fn halved(label, format, times: u32); pub fn fixed(label, format, size: (u32, u32), layers: u32); pub fn blank(); }
 pub struct Attach { pub target: Target, pub layer: Option<u32>, pub load: Load }
-pub struct Recorded { pub pass: &'static str, pub colour: Option<&'static str>, pub depth: Option<&'static str>, pub draws: u32 }
+pub struct Recorded { pub pass: &'static str, pub colour: Option<&'static str>, pub depth: Option<&'static str>, pub draws: u32, pub triangles: u32 }
+pub struct PassTime { pub pass: &'static str, pub ms: f32 }
 
 pub struct Vertex { pub at: [f32; 3], pub normal: [f32; 3], pub uv: [f32; 2], pub colour: [u8; 4] }
 pub struct Material { pub colour: [f32; 3], pub sheen: [f32; 3], pub roughness: f32, pub fuzz: f32, pub fibre: TextureId, pub stylised: Stylised }
@@ -289,25 +300,25 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 
 | Module | Reads | Makes | Records |
 |---|---|---|---|
-| `Shadow` | | `map`: depth, 2048 x 2048, 3 layers | `shadow` three times, one a cascade, the scene's draws |
+| `Shadow` | | `map`: depth, 2048 x 2048, 3 layers | `shadow` three times, one a cascade, the casters whose shadow the eye may see there |
 | `Lamps` | | `map`: depth, 512 x 512, 6 layers a light | `lamps` six times a shadowed point light, the instances that face of its cube may see; nothing without `lamp_shadows` |
-| `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws, then its fibres; with a cutaway and `with_effects`, through a shader that dithers |
+| `Prepass` | | `depth`, `normal` | `prepass`, the scene's draws, then its fibres; with a cutaway and `with_effects`, the instances it may open (`Pass::draw_cut`) and every fibre go through a shader that dithers, the rest (`Pass::draw_uncut`) do not |
 | `Contact` | depth, normal | `shade` | `contact`, one draw; nothing without `look.contact` |
 | `Decals` | depth, normal | `paint` | `decals`, one draw a run of decals that share a texture; nothing without a decal |
-| `Ao` | depth, normal | `occlusion` | `ao`, one draw; with `look.soft_occlusion`, one more that blurs it and a copy back |
+| `Ao` | depth, normal | `occlusion` | `ao`, one draw; with `look.soft_occlusion`, one at half the size and one that blurs it back up |
 | `Lit` | depth, the shadow map, occlusion | `hdr` | `lit`, the scene's draws, then its fibres: the material model with sheen, fibre and normal map |
 | `Bounce` | hdr, depth, normal | its own two targets, one the screen quartered | `bounce` three times: gather, spread, add into hdr; nothing without `look.bounce` |
 | `Sky` | hdr, depth | `share`: the sky's part of the hdr, written only by a pass that blends pixels | `sky`, one draw where the depth is clear |
 | `Shafts` | hdr, depth, the shadow map, the `light` before the sky when given | its own, the screen halved | `shafts` twice: march, add into hdr and, before the sky, into `light`; nothing without `look.shafts` |
 | `Transparent` | hdr, depth, the shadow map | `light`: what stands before the sky, without the sky | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
-| `Settle` | hdr, depth, the sky's `share`, `light` when given | a history and a settled image of each | `settle`, one draw into all of them at once and two copies for each, `light` only when the frame has any; nothing without `look.edges` |
-| `Focus` | hdr, depth, the sky's `share`, `light` when given | a blurred image of each | `focus`, one draw into all of them at once and a copy for each, `light` only when the frame has any; nothing without `look.focus` |
-| `Bloom` | hdr, the sky's `share` when given | its own five targets, the screen halved 1 to 5 times | `bloom` ten times: the threshold, four downsamples, four upsamples, then the glow added into hdr by `intensity`; once more into `share` when a pass wrote it |
-| `Exposure` | hdr, depth with a mask | `ev`: 1 x 1, the exposure in stops | `exposure`, one draw: the log mean luminance of the lit pixels sets `key / mean`, clamped to `min` and `max`, moving `adapt` of the way each frame (the first frame at once) |
+| `Settle` | hdr, depth, the sky's `share`, `light` when given | a settled image and the history of each | `settle`, one draw into all of them at once, each swapped with its image and kept as the next frame's history, `light` only when the frame has any; nothing without `look.edges` |
+| `Focus` | hdr, depth, the sky's `share`, `light` when given | four images of half the size, a blurred image of each | `focus` twice: the blur gathered at half the size, then joined to the sharp image along the depth, all drawn at once and each swapped with its image, `light` only when the frame has any; nothing without `look.focus` |
+| `Bloom` | hdr, the sky's `share` when given | its own five targets, the screen halved 1 to 5 times, and a glowing image of each | `bloom` ten times: the threshold, four downsamples, four upsamples, then hdr with the glow added by `intensity`, and `share` when a pass wrote it, swapped with their images |
+| `Exposure` | hdr, depth with a mask | `ev`: 1 x 1, the exposure in stops | `exposure` twice: 32 x 32 lit pixels are read, then their log mean luminance sets `key / mean`, clamped to `min` and `max`, moving `adapt` of the way each frame (the first frame at once); with `min` equal to `max` it stops once submitted frames have brought it there |
 | `Grade` | | `lut`: the table's offset from identity | no pass: writes the caller's lookup table (`Grade::new`, `mood`) by `strength` into `lut` when either changed |
-| `Tone` | hdr, the output, `ev`, `lut`, `light` and the sky's `share` when given | | `tone`, one draw: exposure, tone mapping, the grade in sRGB, FXAA |
+| `Tone` | hdr, the output, `ev`, `lut`, `light` and the sky's `share` when given | | `tone` twice: exposure, tone mapping and the grade in sRGB, then FXAA; under a render scale also `enlarge`, into the output |
 
-A list may leave bloom, exposure or grade out: bloom adds into hdr in place, and a `Tone` given no `ev` or no
+A list may leave bloom, exposure or grade out: bloom leaves its image in hdr, and a `Tone` given no `ev` or no
 `lut` reads a zero target, which is no exposure change and no grade. The sky's pixels (hdr alpha 0) are not
 measured, exposed or tone mapped; bloom and the grade reach them. What the transparent pass and the shafts put before
 the sky is exposed and tone mapped as it is before a surface, and the sky behind it is not. Exposure adapts per frame,
@@ -394,7 +405,7 @@ pub struct DepthOfField { pub distance: f32, pub range: f32, pub blur: f32 }
 - **Light bounce** gathers the lit colour around each pixel within `radius` metres. It sees only what is on the
   screen, and takes the receiver's colour from its lit colour, as no target holds the albedo.
 - **Sun shafts** march each eye ray through the shadow cascades for `reach` metres.
-- **Soft occlusion** blurs the ambient occlusion over 9 pixels, among those at a like depth.
+- **Soft occlusion** gathers the ambient occlusion at half the size and blurs it back up, among pixels at a like depth.
 - **Smooth edges** is temporal: the camera moves by a part of a pixel, 16 places in turn, and each frame is blended
   into the last ones at the place the depth says a pixel was, held within its neighbours' colours. Multisampling
   would make every target and pipeline multisampled, a game's own modules too; a filter as SMAA needs lookup
@@ -475,6 +486,27 @@ haze, solar glow and time-drifting clouds when enabled (`Atmosphere::none()` lea
 untouched). On a window, `device.frame` is `None` while the surface is lost or covered, and `render` skips
 that frame; `pixels` reads offscreen images only.
 
+### What is drawn, and how large
+
+`Device::frame` gives every instance a ball it stays inside, sway and blink included, and each pass draws only the
+instances whose ball it may see; an unseen gap of up to 8 is drawn rather than split into two calls. The eye's passes
+test the ball against the frustum. A cascade leaves out a caster that is outside its own map, one whose shadow
+falls away from the frustum, and one an earlier cascade holds whole, since no pixel in that shadow looks further.
+For the last to be true every cascade is as deep as the deepest. `Pass::draw_through` does the same for a
+module's own matrix.
+
+`shadows_in_turn` leaves one of the two far cascades as the last frame drew it, matrix and map, each by turns. A frame in
+which the sun or any nearer cascade moved by more than a fiftieth of its size draws all three, since a caster a nearer
+cascade held whole is not in the farther map. It is off until a game asks for it: a shadow more than 8 metres off then
+lags what casts it by a frame, and a single frame after a change is not the final image. A frame dropped before `submit`
+takes no turn.
+
+`render_scale` draws the scene at a share of the output, and `Tone` enlarges it with a Catmull-Rom filter held within the
+four pixels around. Whatever a module draws into `Device::output` afterwards, a HUD first of all, stays sharp.
+
+`time_passes` turns on GPU timestamps for each render pass, and `recorded` counts the triangles of each: together
+they say where a frame goes. A tiled GPU overlaps passes, so a time counts from when the pass before ended.
+
 ## Picking
 
 Picking runs on the CPU, with no GPU. `Ray::from_screen` turns a pixel, counted from the top left, into a world
@@ -518,7 +550,7 @@ the coarsest fallback.
 and draw counts in order, a test's own module between sky and tone, a list without bloom, exposure and grade, a resize then a second frame, and a
 miswired module failing with `wgpu`'s message. `tests/gpu/effects/mod.rs` holds each effect's passes,
 bounds and pixels, `tests/gpu/effects/look.rs` those of each `Look` field, `tests/gpu/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same picture before and after one with them. `tests/gpu/figures/` holds skinning, coats and the picking box. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
-alike, at most 64 bytes one level apart, since a busy GPU rounds the same light differently now and then; `tests/gpu/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
+alike, at most 64 bytes one level apart, since a busy GPU rounds the same light differently now and then; `tests/gpu/speed`: what each pass leaves out, the exposure that stops, the render scale and the pass times; `tests/gpu/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
 bright ground to a similar mean and adapts over frames, an identity table leaves the frame and a swapping one
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,

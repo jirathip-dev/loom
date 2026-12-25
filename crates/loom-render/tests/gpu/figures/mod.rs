@@ -207,7 +207,7 @@ fn figures_join_every_pass_that_draws_the_scene() {
         ("figures", 3),
         ("shadow", 3),
         ("shadow", 3),
-        ("shadow", 3),
+        ("shadow", 1),
         ("prepass", 5),
         ("lit", 5),
     ];

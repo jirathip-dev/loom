@@ -56,10 +56,9 @@ fn exposed(light: vec3<f32>, cover: f32, gain: f32) -> vec3<f32> {
 }
 
 fn mapped(at: vec2<i32>) -> vec3<f32> {
-    let held = within(at, textureDimensions(hdr));
-    let texel = textureLoad(hdr, held, 0);
-    let front = textureLoad(sheer, within(held, textureDimensions(sheer)), 0).rgb;
-    let blended = textureLoad(share, within(held, textureDimensions(share)), 0);
+    let texel = textureLoad(hdr, at, 0);
+    let front = textureLoad(sheer, within(at, textureDimensions(sheer)), 0).rgb;
+    let blended = textureLoad(share, within(at, textureDimensions(share)), 0);
     let gain = exp2(textureLoad(exposure, vec2<i32>(0), 0).r);
     let open = 1.0 - texel.a;
     let sky = select(max(texel.rgb - front, vec3<f32>(0.0)) * open, blended.rgb, blended.a > 0.0);
@@ -67,36 +66,7 @@ fn mapped(at: vec2<i32>) -> vec3<f32> {
     return graded(sky + exposed(front, open, gain) + surface);
 }
 
-fn luma(c: vec3<f32>) -> f32 {
-    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
-}
-
 @fragment
 fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let p = vec2<i32>(at.xy);
-    let centre = mapped(p);
-    let north = mapped(p + vec2<i32>(0, -1));
-    let south = mapped(p + vec2<i32>(0, 1));
-    let east = mapped(p + vec2<i32>(1, 0));
-    let west = mapped(p + vec2<i32>(-1, 0));
-    let lc = luma(centre);
-    let ln = luma(north);
-    let ls = luma(south);
-    let le = luma(east);
-    let lw = luma(west);
-    let high = max(lc, max(max(ln, ls), max(le, lw)));
-    let low = min(lc, min(min(ln, ls), min(le, lw)));
-    let range = high - low;
-    if range < max(0.0312, high * 0.125) {
-        return vec4<f32>(centre, 1.0);
-    }
-    let across_rows = abs(ln + ls - 2.0 * lc) >= abs(le + lw - 2.0 * lc);
-    var other = east;
-    if across_rows {
-        other = select(south, north, abs(ln - lc) >= abs(ls - lc));
-    } else {
-        other = select(east, west, abs(lw - lc) >= abs(le - lc));
-    }
-    let blend = smoothstep(0.0, 1.0, clamp(abs((ln + ls + le + lw) * 0.25 - lc) / range, 0.0, 1.0));
-    return vec4<f32>(mix(centre, other, blend * blend * 0.5), 1.0);
+    return vec4<f32>(mapped(vec2<i32>(at.xy)), 1.0);
 }

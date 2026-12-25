@@ -116,7 +116,7 @@ fn every_effect_records_its_passes_in_order_and_none_when_it_is_gone() {
     let mut want: Vec<Line> = DEFAULT_LIST.to_vec();
     want.insert(7, ("transparent", Some("hdr"), Some("depth"), 3));
     want.insert(4, ("decals", Some("paint"), None, 2));
-    let faces = [2, 2, 0, 2, 0, 2].into_iter().chain([0; 6]);
+    let faces = [1, 1, 0, 2, 0, 2].into_iter().chain([0; 6]);
     want.splice(3..3, faces.map(|n| ("lamps", None, Some("lamps"), n)));
     assert_eq!(ran(&gpu.device), want);
     let plain = two_draws(&mut gpu);

@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use glam::{DMat4, DVec3, DVec4, Mat4, Quat, Vec3};
 
-use super::Face;
+use super::{Ball, Bound, Face, Sight};
 use crate::Instance;
 use crate::cases::Cases;
 use crate::device::LAMP_AXES;
@@ -29,6 +29,7 @@ fn stretch(place: DMat4) -> f64 {
 fn swaying(place: Mat4, sway: f32) -> Instance {
     Instance {
         sway,
+        blink: 1.0,
         ..Instance::new(place, [1.0; 4])
     }
 }
@@ -59,6 +60,12 @@ fn covered(met: &[u32], all: Range<u32>) -> Vec<u32> {
         before.zip(after).is_some_and(|(a, b)| b - a <= 9)
     })
     .collect()
+}
+
+fn runs(face: Face, placed: &[Instance], all: Range<u32>, still: f32) -> Vec<Range<u32>> {
+    let ball = |one| Bound::about_origin(still).placed(one);
+    let balls: Vec<_> = placed.iter().map(ball).collect();
+    Sight::Face(face).seen(&balls, all)
 }
 
 #[test]
@@ -98,7 +105,7 @@ fn a_face_draws_each_instance_it_may_see_and_joins_near_runs() {
             }
         }
         if sure {
-            let got = face.seen(&placed, first..count, still);
+            let got = runs(face, &placed, first..count, still);
             let flat: Vec<u32> = got.iter().cloned().flatten().collect();
             assert_eq!(flat, covered(&seen, first..count), "case {case}: {seen:?}");
             let apart = got.windows(2).all(|two| two[0].end < two[1].start);
@@ -118,9 +125,13 @@ fn nothing_is_seen_of_instances_that_are_not_there() {
         along: Vec3::X,
     };
     let placed = [swaying(Mat4::IDENTITY, 0.0); 3];
-    assert_eq!(face.seen(&placed, 1..3, 1.0), vec![1..3; 1]);
-    assert_eq!(face.seen(&placed, 1..4, 1.0).len(), 0);
+    assert_eq!(runs(face, &placed, 1..3, 1.0), vec![1..3; 1]);
+    assert_eq!(runs(face, &placed, 1..4, 1.0).len(), 0);
     for edge in [Vec3::X * 9.0, Vec3::new(1.0, 1.0, 0.0)] {
-        assert!(!face.misses(edge, 0.0), "{edge} is on the very edge");
+        let point = Ball {
+            centre: edge,
+            ..Ball::default()
+        };
+        assert!(!face.misses(point), "{edge} is on the very edge");
     }
 }

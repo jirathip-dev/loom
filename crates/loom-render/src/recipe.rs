@@ -58,6 +58,9 @@ pub const SHEER: &str = include_str!("shaders/shared/sheer.wgsl");
 /// What every `Recipe::screen` shader shares, after `EFFECTS`: the covering triangle and `place_of`, a pixel's place in the world.
 pub const SCREEN: &str = include_str!("shaders/shared/screen.wgsl");
 
+/// The vertex shader of a triangle over the target with its uv, and `tented`, the nine texels around a place weighed as a tent.
+pub const TENT: &str = include_str!("shaders/shared/tent.wgsl");
+
 const LEFT: wgpu::BlendComponent = wgpu::BlendComponent {
     src_factor: wgpu::BlendFactor::Zero,
     dst_factor: wgpu::BlendFactor::One,

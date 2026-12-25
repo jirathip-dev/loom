@@ -46,29 +46,26 @@ fn a_cascade_is_a_box_round_the_ball_of_its_slice_seen_from_the_sun() {
         let scale = range / 120.0;
         let back = (range / 4.0).max(60.0);
         let edges = [0.0, 8.0, 30.0, 120.0].map(|metres| metres * scale);
-        for n in 0..CASCADES {
+        let balls: [_; CASCADES] = std::array::from_fn(|n| {
             let corners = slice(&scene.eye, edges[n], edges[n + 1]);
             let centre = corners.iter().sum::<Vec3>() / 8.0;
-            let radius = corners
-                .iter()
-                .map(|at| at.distance(centre))
-                .fold(0.0, f32::max);
-            let cast = made.cascades[n];
+            let far = corners.iter().map(|at| at.distance(centre));
+            (centre, far.fold(0.0, f32::max).ceil())
+        });
+        let depths = balls.map(|(centre, radius)| radius - centre.dot(sun));
+        let deepest = depths.into_iter().fold(f32::MIN, f32::max);
+        for (n, (cast, (centre, radius))) in made.cascades.into_iter().zip(balls).enumerate() {
             let deep = |towards: f32| cast.project_point3(centre + sun * towards);
             let name = format!("case {case}, cascade {n}");
-            let radii = [radius - 0.01, radius + 0.01].map(f32::ceil);
-            let fits = radii.into_iter().any(|radius| {
-                let long = 2.0 * radius + back;
-                let [mid, top, low] = [0.0, radius + back, -radius].map(deep);
-                let wide = cast
-                    .transform_vector3(sun.any_orthonormal_vector())
-                    .length();
-                mid.truncate().length() < 1e-3
-                    && (mid.z - (radius + back) / long).abs() < 1e-3
-                    && top.z.abs() < 1e-3
-                    && (low.z - 1.0).abs() < 1e-3
-                    && (wide * radius - 1.0).abs() < 1e-3
-            });
+            let below = deepest + centre.dot(sun);
+            let long = radius + back + below;
+            let [mid, top, low] = [0.0, radius + back, -below].map(deep);
+            let wide = cast.transform_vector3(sun.any_orthonormal_vector());
+            let fits = mid.truncate().length() < 1e-3
+                && (mid.z - (radius + back) / long).abs() < 1e-3
+                && top.z.abs() < 1e-3
+                && (low.z - 1.0).abs() < 1e-3
+                && (wide.length() * radius - 1.0).abs() < 1e-3;
             assert!(fits, "{name}: radius {radius}, back {back}");
             let up = if sun.y > 0.99 { Vec3::Z } else { Vec3::Y };
             let up = cast.transform_vector3(up);

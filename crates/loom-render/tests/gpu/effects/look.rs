@@ -52,26 +52,16 @@ fn every_finish_records_its_passes_in_order_and_none_when_it_is_off() {
     let mut scene = two_draws(&mut gpu);
     scene.look(whole());
     gpu.render(&scene).unwrap();
-    let (hdr, share) = (Some("hdr"), Some("sky share"));
+    let hdr = Some("hdr");
     let mut want: Vec<Line> = DEFAULT_LIST.to_vec();
-    let glow = want.iter().rposition(|line| line.0 == "bloom").unwrap();
-    want.insert(glow + 1, ("bloom", share, None, 1));
     want.splice(
         7..7,
         [
             ("shafts", Some("shafts"), None, 1),
             ("shafts", hdr, None, 1),
             ("settle", Some("settled"), None, 1),
-            ("settle", Some("history"), None, 0),
-            ("settle", hdr, None, 0),
-            ("settle", Some("sky history"), None, 0),
-            ("settle", share, None, 0),
-            ("settle", Some("sheer history"), None, 0),
-            ("settle", Some("sheer"), None, 0),
+            ("focus", Some("soft"), None, 1),
             ("focus", Some("blurred"), None, 1),
-            ("focus", hdr, None, 0),
-            ("focus", share, None, 0),
-            ("focus", Some("sheer"), None, 0),
         ],
     );
     want.splice(
@@ -82,13 +72,7 @@ fn every_finish_records_its_passes_in_order_and_none_when_it_is_off() {
             ("bounce", hdr, None, 1),
         ],
     );
-    want.splice(
-        5..5,
-        [
-            ("ao", Some("soft occlusion"), None, 1),
-            ("ao", Some("occlusion"), None, 0),
-        ],
-    );
+    want.insert(4, ("ao", Some("rough occlusion"), None, 1));
     want.insert(4, ("contact", Some("contact"), None, 1));
     assert_eq!(ran(&gpu.device), want);
     scene.look(Look::default());
@@ -329,13 +313,8 @@ fn what_finishes_the_image_finishes_the_light_before_the_sky_only_when_there_is_
     let line = |pass, colour, draws| (pass, Some(colour), None, draws);
     let want = [
         line("settle", "settled", 1),
-        line("settle", "history", 0),
-        line("settle", "hdr", 0),
-        line("settle", "sky history", 0),
-        line("settle", "sky share", 0),
+        line("focus", "soft", 1),
         line("focus", "blurred", 1),
-        line("focus", "hdr", 0),
-        line("focus", "sky share", 0),
     ];
     assert_eq!(finished, want);
 }

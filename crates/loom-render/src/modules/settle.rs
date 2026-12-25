@@ -41,7 +41,8 @@ impl Settle {
         let images = [hdr, share, light].into_iter().zip(self.kept);
         let writes = images.map(|(image, [history, settled])| Write {
             to: Attach::clear(settled),
-            copies: vec![history, image],
+            over: Some(image),
+            kept: Some(history),
             after: (image == light).then_some(light),
         });
         let step = self.step.draws([(reads, writes)]);

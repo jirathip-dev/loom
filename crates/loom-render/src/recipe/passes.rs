@@ -2,7 +2,7 @@ use super::{
     Binding, DEPTH, PLACE, Recipe, depth, group, layout, pipeline, pipeline_into, sampler,
     shadow_sampler, uniform, wgsl,
 };
-use crate::{Attach, Face, Frame, Target};
+use crate::{Attach, Face, Frame, Pass, Target};
 use glam::Mat4;
 use std::collections::BTreeMap;
 use wgpu::{
@@ -205,24 +205,48 @@ impl Casters {
         }
     }
 
-    /// Draws each layer of `map` through its matrix: every draw of the scene, or those its face may see.
+    /// Draws each layer of `map` through its matrix: the instances the matrix may see, or those its face may.
     pub fn record(
         &self,
         frame: &mut Frame<'_>,
         map: Target,
         casts: impl IntoIterator<Item = (Mat4, Option<Face>)>,
     ) {
-        for (layer, ((buffer, bound), (matrix, face))) in (0..).zip(self.layers.iter().zip(casts)) {
-            let bytes = bytemuck::bytes_of(&matrix);
-            frame.queue().write_buffer(buffer, 0, bytes);
-            let to = Attach::clear(map).layer(layer);
-            let mut pass = frame.pass(self.label, None, Some(to));
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, bound, &[]);
-            match face {
+        for (layer, (matrix, face)) in casts.into_iter().enumerate() {
+            self.layer(frame, map, layer, matrix, |pass| match face {
                 Some(face) => pass.draw_seen(face),
-                None => pass.draw_scene(None),
+                None => pass.draw_through(matrix),
+            });
+        }
+    }
+
+    /// Draws the scene's sun into `map`, a layer a cascade, leaving those `Frame::sunlit` does.
+    pub fn record_sun(&self, frame: &mut Frame<'_>, map: Target) {
+        let cascades = frame.scene().cascades;
+        for at in frame.sunlit() {
+            if let Some(&matrix) = cascades.get(at) {
+                self.layer(frame, map, at, matrix, |pass| pass.draw_sunlit(at));
             }
         }
+    }
+
+    fn layer(
+        &self,
+        frame: &mut Frame<'_>,
+        map: Target,
+        at: usize,
+        matrix: Mat4,
+        draw: impl FnOnce(&mut Pass<'_>),
+    ) {
+        let Some(((buffer, bound), layer)) = self.layers.get(at).zip(at.try_into().ok()) else {
+            return;
+        };
+        let bytes = bytemuck::bytes_of(&matrix);
+        frame.queue().write_buffer(buffer, 0, bytes);
+        let to = Attach::clear(map).layer(layer);
+        let mut pass = frame.pass(self.label, None, Some(to));
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bound, &[]);
+        draw(&mut pass);
     }
 }

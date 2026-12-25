@@ -1,6 +1,7 @@
 mod ahead;
 mod effects;
 mod figures;
+mod keep;
 mod modules;
 mod perf;
 mod post;
@@ -10,6 +11,7 @@ mod sdf;
 mod shaders;
 #[path = "../../../loom-procgen/tests/procgen/shape/mod.rs"]
 mod shape;
+mod speed;
 mod stage;
 mod stream;
 mod stylised;

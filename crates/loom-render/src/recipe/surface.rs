@@ -67,6 +67,32 @@ impl SurfacePass {
         }
     }
 
+    /// Draws the scene into a colour and a depth in one pass, for two surfaces that read nothing: through this one what a cutaway leaves whole, and through `cut`, which binds the effects, what it may open and every fibre.
+    pub fn record_beside(&mut self, frame: &mut Frame<'_>, to: [Attach; 2], cut: &mut Self) {
+        let (_, fibres) = frame.figures();
+        self.grow(frame, [true, false, false]);
+        cut.grow(frame, [true, false, fibres]);
+        let [colour, depth] = to.map(Some);
+        let mut pass = frame.pass(self.surface.label, colour, depth);
+        pass.bind_scene(0);
+        let [whole, _, _] = &self.made;
+        let [cut, _, coat] = &cut.made;
+        if let Some(whole) = whole {
+            pass.set_pipeline(whole);
+            pass.draw_uncut();
+        }
+        if let Some(cut) = cut {
+            pass.set_pipeline(cut);
+            pass.bind_scene(0);
+            pass.bind_effects(1);
+            pass.draw_cut();
+        }
+        if let Some(coat) = coat {
+            pass.set_pipeline(coat);
+            pass.draw_coats(None);
+        }
+    }
+
     /// Draws the scene into a colour and a depth, its `reads` in the order of the texture bindings.
     pub fn record(&mut self, frame: &mut Frame<'_>, to: [Attach; 2], reads: &[Target]) {
         let (bent, fibres) = frame.figures();

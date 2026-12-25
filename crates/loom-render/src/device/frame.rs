@@ -1,32 +1,36 @@
+mod hold;
 mod submit;
 
 pub use submit::FRAMES_IN_FLIGHT;
 
+use super::cut::{Opening, Parted};
 use super::effects::{EffectsUniform, Features, JITTERS, jitter};
-use super::face::Face;
+use super::face::{Ball, Bound, Sight, whole};
 use super::figures::{Bent, Coated};
-use super::sheer::{Run, Sheer};
-use super::uniform::SceneUniform;
+use super::pass::Pass;
+use super::sheer::Sheer;
+use super::uniform::{CASCADES, SceneUniform};
 use super::{Device, Mesh, Target, acquire};
 use crate::clock::Instant;
 use crate::recipe::{filled, write};
 use crate::scene::Draw;
 use crate::{Decal, GpuError, Instance, MaterialId, MeshId, Particle, Scene, TextureId};
 use glam::{Mat4, Vec2, Vec4};
-use std::ops::{Deref, DerefMut, Range};
+use std::ops::{Deref, Range};
 
 /// A pass of the frame: made once on a device, it records into each frame it is handed.
 pub trait Module {
     fn record(&mut self, frame: &mut Frame<'_>);
 }
 
-/// One pass as it ran: its label, the labels of the targets it drew into, and its draw calls.
+/// One pass as it ran: its label, the labels of the targets it drew into, its draw calls and their triangles, a strip's counted as a list's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recorded {
     pub pass: &'static str,
     pub colour: Option<&'static str>,
     pub depth: Option<&'static str>,
     pub draws: u32,
+    pub triangles: u32,
 }
 
 /// What a pass does with a target's contents when it starts; `Read` keeps a depth and never writes it, so the pass may sample it too.
@@ -86,16 +90,19 @@ pub struct Span {
     pub bent: Option<Bent>,
 }
 
-struct Content {
-    scene: SceneUniform,
-    draws: Vec<Span>,
-    coats: Vec<Coated>,
-    instances: wgpu::Buffer,
-    placed: Vec<Instance>,
+pub(super) struct Content {
+    pub(super) scene: SceneUniform,
+    pub(super) draws: Vec<Span>,
+    pub(super) seen: Vec<Vec<Range<u32>>>,
+    pub(super) parted: Vec<Parted>,
+    pub(super) coats: Vec<Coated>,
+    pub(super) instances: wgpu::Buffer,
+    pub(super) balls: Vec<Ball>,
     features: Features,
     effects: EffectsUniform,
     decals: Vec<Decal>,
-    sheer: Sheer,
+    pub(super) sheer: Sheer,
+    fresh: [bool; CASCADES],
 }
 
 /// One frame of one device: a single encoder the modules record into, submitted once. Every read of the device goes through it too.
@@ -109,6 +116,16 @@ pub struct Frame<'d> {
     encoder: wgpu::CommandEncoder,
     log: Vec<Recorded>,
     wrote: Vec<Target>,
+    kept: Vec<[Target; 2]>,
+    timed: Vec<&'static str>,
+    sun: Option<[Mat4; CASCADES]>,
+}
+
+#[derive(Default)]
+pub(super) struct Last {
+    pub(super) recorded: Vec<Recorded>,
+    pub(super) past: Option<Mat4>,
+    kept: Vec<[Target; 2]>,
 }
 
 /// The frame's encoder and its last image, lent to a module that begins its own passes after tone mapping.
@@ -118,14 +135,6 @@ pub struct FrameTarget<'f> {
     pub encoder: &'f mut wgpu::CommandEncoder,
     pub view: &'f wgpu::TextureView,
     pub format: wgpu::TextureFormat,
-}
-
-/// A render pass that counts its draws into the frame's log; every other call goes to wgpu.
-pub struct Pass<'f> {
-    inner: wgpu::RenderPass<'f>,
-    device: &'f Device,
-    content: &'f Content,
-    line: Option<&'f mut Recorded>,
 }
 
 fn load_op<V>(load: Load, clear: V) -> wgpu::Operations<V> {
@@ -138,10 +147,17 @@ fn load_op<V>(load: Load, clear: V) -> wgpu::Operations<V> {
     }
 }
 
+fn seen(draws: &[Span], balls: &[Ball], view: Mat4) -> Vec<Vec<Range<u32>>> {
+    let sight = Sight::through(view);
+    let runs = |span: &Span| sight.seen(balls, span.instances.clone());
+    draws.iter().map(runs).collect()
+}
+
 impl Device {
     /// Opens a frame of `scene`, or none while the window's surface is lost or covered.
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
         let start = Instant::now();
+        self.hand_over();
         let mut placed: Vec<Instance> = Vec::new();
         let mut draws = self.spans(&scene.draws, &mut placed)?;
         let clear = self.spans(&scene.effects.translucent, &mut placed)?;
@@ -151,27 +167,36 @@ impl Device {
         let cast = self.figures(scene, &mut placed, &mut encoder)?;
         draws.extend(cast.draws);
         let edges = scene.look.edges.is_some();
-        let uniform = SceneUniform::new(scene, self.step_aside(edges));
+        let mut uniform = SceneUniform::new(scene, self.step_aside(edges));
+        let fresh = self.turns.next(&mut uniform.cascades);
         let steady = scene.eye.proj * scene.eye.view;
         self.queue
             .write_buffer(&self.scene, 0, bytemuck::bytes_of(&uniform));
         let eye = Vec4::from_array(uniform.eye).truncate();
         let sheer = Sheer::new(scene, &clear, &placed, eye);
-        let effects = EffectsUniform::new(scene, &uniform)
-            .settled(self.phase, self.past.map(|past| past * steady.inverse()));
+        let effects = EffectsUniform::new(scene, &uniform).settled(
+            self.phase,
+            self.last.past.map(|past| past * steady.inverse()),
+        );
         let mask = scene.effects.visibility.as_ref();
         self.effects.write(&self.wgpu, &self.queue, &effects, mask);
+        let balls = self.balls(&draws, &placed);
+        let seen = seen(&draws, &balls, uniform.view_proj);
+        let parted = Opening::new(&uniform, &effects).part(&balls, &seen);
         let rows = bytemuck::cast_slice(&placed);
         let content = Content {
             scene: uniform,
+            seen,
+            parted,
             draws,
             coats: cast.coats,
             instances: filled(&self.wgpu, "instances", rows, wgpu::BufferUsages::VERTEX),
             features: effects.features(!sheer.runs.is_empty(), scene.look),
-            placed,
+            balls,
             effects,
             decals: scene.effects.decals.clone(),
             sheer,
+            fresh,
         };
         let shown = acquire(self.window.as_ref(), &self.wgpu)?;
         if self.window.is_some() && shown.is_none() {
@@ -186,13 +211,16 @@ impl Device {
             encoder,
             log: cast.log.into_iter().collect(),
             wrote: Vec::new(),
+            kept: Vec::new(),
+            timed: Vec::new(),
+            sun: None,
         }))
     }
 
     fn step_aside(&mut self, edges: bool) -> Option<Vec2> {
         self.phase = if edges { self.phase % JITTERS + 1 } else { 0 };
-        self.past = self.past.filter(|_| edges);
-        edges.then(|| jitter(self.phase, self.targets.size))
+        self.last.past = self.last.past.filter(|_| edges);
+        edges.then(|| jitter(self.phase, self.drawn()))
     }
 
     fn spans(&self, draws: &[Draw], placed: &mut Vec<Instance>) -> Result<Vec<Span>, GpuError> {
@@ -212,7 +240,23 @@ impl Device {
         draws.iter().map(span).collect()
     }
 
-    fn uploaded(&self, mesh: MeshId) -> Option<&Mesh> {
+    fn balls(&self, draws: &[Span], placed: &[Instance]) -> Vec<Ball> {
+        let mut balls = vec![Ball::default(); placed.len()];
+        for span in draws {
+            let bent = span.bent.map(|bent| Bound::about_origin(bent.reach));
+            let own = self.uploaded(span.mesh).map(|mesh| mesh.bound);
+            let bound = bent.or(own).unwrap_or_default();
+            let range = whole(&span.instances);
+            let rows = placed.get(range.clone()).unwrap_or_default();
+            let into = balls.get_mut(range).unwrap_or_default();
+            for (ball, one) in into.iter_mut().zip(rows) {
+                *ball = bound.placed(one);
+            }
+        }
+        balls
+    }
+
+    pub(super) fn uploaded(&self, mesh: MeshId) -> Option<&Mesh> {
         self.meshes.get(mesh.0)?.as_ref()
     }
 }
@@ -251,7 +295,13 @@ impl Frame<'_> {
     /// Whether the last submitted frame wrote `target`: if not, a history kept in it is more than a frame old.
     #[must_use]
     pub fn last_wrote(&self, target: Target) -> bool {
-        self.device.wrote.contains(&target)
+        self.device.targets.last_wrote(target)
+    }
+
+    /// The number of the last submitted frame that wrote `target`, counted from 1, or 0 for none: a frame dropped before `submit` leaves it as it was.
+    #[must_use]
+    pub fn written(&self, target: Target) -> u64 {
+        self.device.targets.written(target)
     }
 
     #[must_use]
@@ -315,6 +365,7 @@ impl Frame<'_> {
             colour,
             depth,
             draws: 0,
+            triangles: 0,
         });
     }
 
@@ -335,6 +386,9 @@ impl Frame<'_> {
         colours: &[Attach],
         depth: Option<Attach>,
     ) -> Pass<'_> {
+        for to in colours {
+            self.save(to.target);
+        }
         self.log(label, colours.first().copied(), depth);
         self.wrote.extend(colours.iter().map(|to| to.target));
         let colours: Vec<_> = colours.iter().map(|&to| self.attached(to)).collect();
@@ -358,12 +412,15 @@ impl Frame<'_> {
                 stencil_ops: None,
             }
         });
+        let clock = self.device.clock.as_ref();
+        let stamps = clock.and_then(|clock| clock.stamps(self.timed.len()));
+        self.timed.push(label);
         Pass {
             inner: self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
                 color_attachments: &colours,
                 depth_stencil_attachment: depth,
-                timestamp_writes: None,
+                timestamp_writes: stamps,
                 occlusion_query_set: None,
                 multiview_mask: None,
             }),
@@ -373,14 +430,11 @@ impl Frame<'_> {
         }
     }
 
-    /// Copies the whole of `from` over `to`, a target of its size and format, and adds a line with no draws to the log.
-    pub fn copy(&mut self, label: &'static str, from: Target, to: Target) {
-        self.log(label, Some(Attach::keep(to)), None);
-        self.wrote.push(to);
-        let targets = &self.device.targets;
-        let [from, to] = [from, to].map(|target| targets.texture(target));
-        self.encoder
-            .copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), from.size());
+    /// Which layers of the sun's shadow map this frame draws: all but those that hold another frame's under `shadows_in_turn`.
+    pub fn sunlit(&mut self) -> impl Iterator<Item = usize> + use<> {
+        self.sun = Some(self.content.scene.cascades);
+        let fresh = self.content.fresh;
+        (0..CASCADES).filter(move |at| fresh.get(*at) == Some(&true))
     }
 
     /// Lends the encoder and the output's view this frame: the window's image on a window.
@@ -405,164 +459,6 @@ impl Deref for Frame<'_> {
 
     fn deref(&self) -> &Device {
         self.device
-    }
-}
-
-impl Pass<'_> {
-    fn count(&mut self, draws: usize) {
-        if let Some(line) = &mut self.line {
-            let draws = u32::try_from(draws).unwrap_or(u32::MAX);
-            line.draws = line.draws.saturating_add(draws);
-        }
-    }
-
-    /// Binds the scene uniform at `slot`.
-    pub fn bind_scene(&mut self, slot: u32) {
-        self.inner
-            .set_bind_group(slot, &self.device.scene_group, &[]);
-    }
-
-    /// Binds the effects uniform and the visibility mask at `slot`.
-    pub fn bind_effects(&mut self, slot: u32) {
-        self.inner
-            .set_bind_group(slot, &self.device.effects.group, &[]);
-    }
-
-    fn bind_material(&mut self, material: MaterialId, slot: Option<u32>) {
-        if let Some(slot) = slot {
-            let material = self.device.materials.get(material.0);
-            self.inner.set_bind_group(slot, material, &[]);
-        }
-    }
-
-    fn put(&mut self, span: &Span, instances: Range<u32>, material_slot: Option<u32>) {
-        let Some(mesh) = self.device.uploaded(span.mesh) else {
-            return;
-        };
-        self.bind_material(span.material, material_slot);
-        let posed = self.device.skinning.posed.as_ref();
-        if let Some((bent, posed)) = span.bent.zip(posed) {
-            self.inner.set_vertex_buffer(0, posed.slice(bent.start..));
-            self.inner.set_vertex_buffer(2, mesh.vertices.slice(..));
-        } else {
-            self.inner.set_vertex_buffer(0, mesh.vertices.slice(..));
-        }
-        self.inner
-            .set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-        self.inner.draw_indexed(0..mesh.count, 0, instances);
-        self.count(1);
-    }
-
-    fn bind_instances(&mut self) -> bool {
-        let instances = &self.content.instances;
-        let any = instances.size() > 0;
-        if any {
-            self.inner.set_vertex_buffer(1, instances.slice(..));
-        }
-        any
-    }
-
-    /// Draws the scene's instances that `face` may see.
-    pub fn draw_seen(&mut self, face: Face) {
-        if !self.bind_instances() {
-            return;
-        }
-        let content = self.content;
-        for span in &content.draws {
-            let whole = self.device.uploaded(span.mesh).map(|mesh| mesh.reach);
-            let still = span.bent.map(|bent| bent.reach).or(whole).unwrap_or(0.0);
-            for run in face.seen(&content.placed, span.instances.clone(), still) {
-                self.put(span, run, None);
-            }
-        }
-    }
-
-    /// Draws the translucent meshes and the particles farthest first, each kind through its own pipeline and group 1.
-    pub fn draw_sheer(
-        &mut self,
-        mesh: &wgpu::RenderPipeline,
-        particle: &wgpu::RenderPipeline,
-        particles: &wgpu::BindGroup,
-    ) {
-        for run in &self.content.sheer.runs {
-            match run {
-                Run::Particles(range) => {
-                    self.inner.set_pipeline(particle);
-                    self.inner.set_bind_group(1, particles, &[]);
-                    self.draw(0..6, range.clone());
-                }
-                Run::Mesh(span) => {
-                    self.inner.set_pipeline(mesh);
-                    self.bind_instances();
-                    self.put(span, span.instances.clone(), Some(1));
-                }
-            }
-        }
-    }
-
-    /// Draws every draw of the scene, binding each one's material at `material_slot` when given.
-    pub fn draw_scene(&mut self, material_slot: Option<u32>) {
-        self.draw_where(material_slot, |_| true);
-    }
-
-    /// The part of `draw_scene` that no palette bends.
-    pub fn draw_rigid(&mut self, material_slot: Option<u32>) {
-        self.draw_where(material_slot, |span| span.bent.is_none());
-    }
-
-    /// The part of `draw_scene` that a palette bends, for a pipeline of `recipe::skinned`, which also reads the unbent mesh.
-    pub fn draw_skinned(&mut self, material_slot: Option<u32>) {
-        self.draw_where(material_slot, |span| span.bent.is_some());
-    }
-
-    fn draw_where(&mut self, material_slot: Option<u32>, wanted: impl Fn(&Span) -> bool) {
-        if !self.bind_instances() {
-            return;
-        }
-        for span in self.content.draws.iter().filter(|span| wanted(span)) {
-            self.put(span, span.instances.clone(), material_slot);
-        }
-    }
-
-    /// Draws the frame's fibres through a pipeline of `recipe::coated`.
-    pub fn draw_coats(&mut self, material_slot: Option<u32>) {
-        let Some(strands) = &self.device.skinning.strands else {
-            return;
-        };
-        self.inner.set_vertex_buffer(0, strands.slice(..));
-        for coat in &self.content.coats {
-            self.bind_material(coat.material, material_slot);
-            self.draw(0..coat.corners, coat.fibres.clone());
-        }
-    }
-
-    /// Draws the one triangle that covers the target.
-    pub fn fullscreen(&mut self) {
-        self.draw(0..3, 0..1);
-    }
-
-    pub fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
-        self.inner.draw(vertices, instances);
-        self.count(1);
-    }
-
-    pub fn draw_indexed(&mut self, indices: Range<u32>, base_vertex: i32, instances: Range<u32>) {
-        self.inner.draw_indexed(indices, base_vertex, instances);
-        self.count(1);
-    }
-}
-
-impl<'f> Deref for Pass<'f> {
-    type Target = wgpu::RenderPass<'f>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl DerefMut for Pass<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inner
     }
 }
 

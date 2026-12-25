@@ -1,5 +1,12 @@
 const TAPS: u32 = 24u;
 
+struct Gathered {
+    @location(0) hdr: vec4<f32>,
+    @location(1) sky: vec4<f32>,
+    @location(2) front: vec4<f32>,
+    @location(3) weight: vec4<f32>,
+}
+
 @group(0) @binding(0) var hdr: texture_2d<f32>;
 @group(0) @binding(1) var sky: texture_2d<f32>;
 @group(0) @binding(2) var front: texture_2d<f32>;
@@ -17,15 +24,15 @@ fn seen(at: vec2<i32>) -> Shares {
 }
 
 @fragment
-fn fs_main(@builtin(position) at: vec4<f32>) -> Shares {
+fn fs_main(@builtin(position) at: vec4<f32>) -> Gathered {
     let size = vec2<f32>(textureDimensions(hdr));
-    let pixel = vec2<i32>(at.xy);
+    let pixel = within(vec2<i32>(at.xy * 2.0), textureDimensions(hdr));
     let most = effects.focus.z * size.y;
-    let ray = ray_of(at.xy / size);
+    let ray = ray_of((vec2<f32>(pixel) + 0.5) / size);
     let own = far_on(ray, textureLoad(depth, pixel, 0));
     let blur = blur_of(own) * most;
-    var mean = seen(pixel);
-    var weight = 1.0;
+    var mean = Shares(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+    var weight = 0.0;
     let shift = noise(floor(at.xy)) * 2.0 * PI;
     for (var i = 0u; i < TAPS; i++) {
         let away = sqrt((f32(i) + 0.5) / f32(TAPS)) * most;
@@ -36,8 +43,12 @@ fn fs_main(@builtin(position) at: vec4<f32>) -> Shares {
         let theirs = blur_of(far) * most;
         let reach = select(theirs, min(theirs, blur), far > own);
         let share = clamp(reach - away + 0.5, 0.0, 1.0);
+        if share <= 0.0 {
+            continue;
+        }
         weight += share;
         mean = blended(mean, seen(near), share / weight);
     }
-    return mean;
+    let before = vec4<f32>(mean.hdr.rgb - mean.sky.rgb, mean.hdr.a);
+    return Gathered(before, mean.sky, mean.front, vec4<f32>(weight, own, 0.0, 1.0));
 }

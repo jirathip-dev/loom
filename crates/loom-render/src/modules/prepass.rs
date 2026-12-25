@@ -53,7 +53,11 @@ impl Prepass {
 impl Module for Prepass {
     fn record(&mut self, frame: &mut Frame<'_>) {
         let cuts = self.cuts && frame.features().cutaway;
-        let pass = if cuts { &mut self.cut } else { &mut self.whole };
-        pass.record(frame, [self.normal, self.depth].map(Attach::clear), &[]);
+        let to = [self.normal, self.depth].map(Attach::clear);
+        if cuts {
+            self.whole.record_beside(frame, to, &mut self.cut);
+        } else {
+            self.whole.record(frame, to, &[]);
+        }
     }
 }

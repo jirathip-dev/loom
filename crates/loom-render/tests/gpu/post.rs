@@ -1,5 +1,9 @@
 use crate::stage::{self, assert_alike, felt, once, shot, sum, vertex};
-use loom_render::{Gpu, Light, MeshId, Module, Scene, Tone, Vec3};
+use loom_render::recipe::Binding::{Depth, Filtered, Sampler};
+use loom_render::recipe::{FullscreenPass, Recipe, Shared, TENT, wgsl};
+use loom_render::{
+    Attach, Frame, Gpu, Light, MeshId, Module, Scene, Target, TargetSpec, Tone, Vec3, wgpu,
+};
 
 const SIZE: (u32, u32) = (320, 180);
 
@@ -81,6 +85,107 @@ fn bloom_raises_the_pixels_around_a_bright_light_only() {
         draw(&mut gpu, &dim, false, None),
     );
     assert_alike(&with, &without, "a light under the threshold blooms");
+}
+
+const AGAINST_NINE: &str = "
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var linear: sampler;
+
+@fragment
+fn fs_main(o: Out) -> @location(0) vec4<f32> {
+    let uv = o.uv * 0.3 + 0.35;
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < 9; i++) {
+        let away = vec2<i32>(i % 3, i / 3) - 1;
+        let share = f32((2 - abs(away.x)) * (2 - abs(away.y))) / 16.0;
+        let at = uv + vec2<f32>(away) / vec2<f32>(textureDimensions(source));
+        sum += textureSampleLevel(source, linear, at, 0.0).rgb * share;
+    }
+    let apart = abs(tented(source, linear, uv) - sum);
+    let wrong = any(apart > 0.02 * sum + 0.002);
+    return vec4<f32>(select(0.0, 1.0, wrong), sum.g, 0.0, 1.0);
+}";
+
+fn counted(gpu: &mut Gpu, passes: impl FnOnce(&mut Frame<'_>, [Target; 2])) -> [usize; 2] {
+    let scene = lamp(gpu, 1.0);
+    let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
+    let list = &mut gpu.modules;
+    list.shadow.record(&mut frame);
+    list.prepass.record(&mut frame);
+    list.ao.record(&mut frame);
+    list.lit.record(&mut frame);
+    list.sky.record(&mut frame);
+    passes(&mut frame, [list.lit.hdr, list.prepass.depth]);
+    frame.submit().unwrap();
+    let image = gpu.pixels().unwrap();
+    let count = |is: fn(&[u8]) -> bool| image.chunks(4).filter(|texel| is(texel)).count();
+    let slopes = |texel: &[u8]| (20..235).contains(&texel[1]);
+    [count(slopes), count(|texel| texel[0] > 0)]
+}
+
+#[test]
+fn the_tent_of_four_reads_weighs_as_nine_do() {
+    let Some(mut gpu) = gpu(false) else { return };
+    let output = gpu.device.output();
+    let shader = wgsl("tent", &[TENT, AGAINST_NINE]);
+    let recipe = Recipe::fullscreen("tent", shader, gpu.device.format(output));
+    let reads = [Filtered, Sampler];
+    let mut tent = FullscreenPass::new(&gpu.device, &reads, Shared::Nothing, recipe);
+    let [slopes, unlike] = counted(&mut gpu, |frame, [hdr, _]| {
+        tent.record(frame, Attach::clear(output), &[hdr]);
+    });
+    assert!(slopes > 100, "{slopes} pixels between dark and light");
+    assert_eq!(unlike, 0, "pixels unlike the nine");
+}
+
+const PATCHY: &str = "
+@fragment
+fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let part = fract(sin(dot(floor(at.xy), vec2<f32>(12.9898, 78.233))) * 43758.5453);
+    return vec4<f32>(part, 5.8 + 0.4 * fract(part * 7.0), 0.0, 1.0);
+}";
+
+const AGAINST_SIXTEEN: &str = "
+@fragment
+fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let own = far_on(ray_of(at.xy / vec2<f32>(textureDimensions(depth))), textureLoad(depth, vec2<i32>(at.xy), 0));
+    let middle = at.xy * 0.5;
+    var sum = vec2<f32>(0.0);
+    for (var i = 0; i < 16; i++) {
+        let near = vec2<i32>(floor(middle - 1.5)) + vec2<i32>(i % 4, i / 4);
+        let away = max(2.0 - abs(vec2<f32>(near) + 0.5 - middle), vec2<f32>(0.0));
+        let texel = textureLoad(rough, within(near, textureDimensions(rough)), 0).rg;
+        let share = min(away.x, 1.0) * min(away.y, 1.0) * (alike(own, texel.g) + 1e-3);
+        sum += vec2<f32>(texel.r, 1.0) * share;
+    }
+    let apart = abs(blurred(at).r - sum.x / sum.y);
+    return vec4<f32>(select(0.0, 1.0, apart > 0.004), sum.x / sum.y, 0.0, 1.0);
+}";
+
+#[test]
+fn the_occlusion_is_blurred_as_by_sixteen_reads() {
+    let Some(mut gpu) = gpu(false) else { return };
+    let device = &mut gpu.device;
+    let output = device.output();
+    let format = wgpu::TextureFormat::Rg16Float;
+    let rough = device.target(TargetSpec::halved("patchy", format, 1));
+    let recipe = Recipe::screen("patchy", PATCHY, format);
+    let mut patchy = FullscreenPass::new(device, &[], Shared::Effects, recipe);
+    let blur = include_str!("../../src/shaders/ao_blur.wgsl");
+    let blur = blur.replace(
+        "@fragment\nfn fs_main(@builtin(position) at",
+        "fn blurred(at",
+    );
+    let blur = blur.replace("-> @location(0) vec4", "-> vec4") + AGAINST_SIXTEEN;
+    let recipe = Recipe::screen("sixteen", &blur, device.format(output));
+    let reads = [Filtered, Depth, Sampler];
+    let mut sixteen = FullscreenPass::new(device, &reads, Shared::Effects, recipe);
+    let [slopes, unlike] = counted(&mut gpu, |frame, [_, depth]| {
+        patchy.record(frame, Attach::clear(rough), &[]);
+        sixteen.record(frame, Attach::clear(output), &[rough, depth]);
+    });
+    assert!(slopes > 100, "{slopes} pixels between dark and light");
+    assert_eq!(unlike, 0, "pixels unlike the sixteen");
 }
 
 fn ground(gpu: &mut Gpu, ambient: f32) -> Scene {

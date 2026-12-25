@@ -42,10 +42,10 @@ pub fn ran(device: &Device) -> Vec<Line> {
 
 const BLOOM: Line = ("bloom", Some("bloom"), None, 1);
 
-pub const DEFAULT_LIST: [Line; 19] = [
+pub const DEFAULT_LIST: [Line; 21] = [
     ("shadow", None, Some("shadow"), 2),
-    ("shadow", None, Some("shadow"), 2),
-    ("shadow", None, Some("shadow"), 2),
+    ("shadow", None, Some("shadow"), 0),
+    ("shadow", None, Some("shadow"), 0),
     ("prepass", Some("normal"), Some("depth"), 2),
     ("ao", Some("occlusion"), None, 1),
     ("lit", Some("hdr"), Some("depth"), 2),
@@ -59,8 +59,10 @@ pub const DEFAULT_LIST: [Line; 19] = [
     BLOOM,
     BLOOM,
     BLOOM,
-    ("bloom", Some("hdr"), None, 1),
+    ("bloom", Some("glowing"), None, 1),
+    ("exposure", Some("exposure grid"), None, 1),
     ("exposure", Some("exposure"), None, 1),
+    ("tone", Some("toned"), None, 1),
     ("tone", Some("output"), None, 1),
 ];
 
@@ -110,7 +112,7 @@ fn a_callers_module_runs_where_the_caller_records_it() {
         passes,
         [
             "shadow", "shadow", "shadow", "prepass", "ao", "lit", "sky", "haze", "haze", "haze",
-            "tone"
+            "tone", "tone"
         ]
     );
 }

@@ -14,6 +14,7 @@ struct Frame {
 
 @group(0) @binding(0) var depth: texture_depth_2d;
 @group(0) @binding(1) var normals: texture_2d<f32>;
+@group(0) @binding(2) var<uniform> step: vec4<f32>;
 @group(1) @binding(0) var<uniform> frame: Frame;
 
 @vertex
@@ -40,12 +41,13 @@ fn direction(i: u32) -> vec3<f32> {
 @fragment
 fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
     let size = vec2<f32>(textureDimensions(depth));
-    let d = textureLoad(depth, vec2<i32>(at.xy), 0);
+    let pixel = vec2<i32>(at.xy * step.x);
+    let d = textureLoad(depth, pixel, 0);
     if d >= 1.0 {
-        return vec4<f32>(1.0);
+        return vec4<f32>(1.0, 1e4, 0.0, 1.0);
     }
-    let p = world(at.xy / size, d);
-    let n = normalize(textureLoad(normals, vec2<i32>(at.xy), 0).xyz);
+    let p = world((vec2<f32>(pixel) + 0.5) / size, d);
+    let n = normalize(textureLoad(normals, pixel, 0).xyz);
     let from_eye = distance(frame.eye.xyz, p);
     var hidden = 0.0;
     for (var i = 0u; i < SAMPLES; i++) {
@@ -64,5 +66,5 @@ fn fs_main(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
         let near = smoothstep(0.0, 1.0, RADIUS / max(abs(from_eye - distance(frame.eye.xyz, q)), 1e-4));
         hidden += select(0.0, near, behind > 0.02);
     }
-    return vec4<f32>(1.0 - hidden / f32(SAMPLES));
+    return vec4<f32>(1.0 - hidden / f32(SAMPLES), from_eye, 0.0, 1.0);
 }

@@ -138,25 +138,40 @@ fn safe_sun_dir() -> vec3<f32> {
     return select(vec3<f32>(0.0, 1.0, 0.0), frame.towards.xyz * inverseSqrt(len2), len2 > 1e-8);
 }
 
+fn softened(map: texture_depth_2d_array, uv: vec2<f32>, layer: u32, depth: f32) -> f32 {
+    let size = vec2<f32>(textureDimensions(map));
+    let place = uv * size - 0.5;
+    let first = floor(place);
+    let part = place - first;
+    let low = 2.0 - part;
+    let high = 1.0 + part;
+    let a = (first - 0.5 + 1.0 / low) / size;
+    let b = (first + 1.5 + part / high) / size;
+    let near = textureSampleCompareLevel(map, shadow_sampler, a, layer, depth) * low.x
+        + textureSampleCompareLevel(map, shadow_sampler, vec2<f32>(b.x, a.y), layer, depth) * high.x;
+    let far = textureSampleCompareLevel(map, shadow_sampler, vec2<f32>(a.x, b.y), layer, depth) * low.x
+        + textureSampleCompareLevel(map, shadow_sampler, b, layer, depth) * high.x;
+    return (near * low.y + far * high.y) / 9.0;
+}
+
 fn sunlit(world: vec3<f32>, n: vec3<f32>) -> f32 {
-    let texel = 1.0 / f32(textureDimensions(shadow_map).x);
     let bias_scale = select(1.0, max(frame.ambient.w, 0.1), frame.ambient.w > 0.0);
     for (var c = 0; c < 3; c++) {
         let offset = n * (0.02 * bias_scale * f32(1 << u32(c)));
         let at = frame.cascades[c] * vec4<f32>(world + offset, 1.0);
         let uv = vec2<f32>(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
         if all(uv > vec2<f32>(0.01)) && all(uv < vec2<f32>(0.99)) && at.z > 0.0 && at.z < 1.0 {
-            var lit = 0.0;
-            for (var x = -1; x <= 1; x++) {
-                for (var y = -1; y <= 1; y++) {
-                    let near = uv + vec2<f32>(f32(x), f32(y)) * texel;
-                    lit += textureSampleCompareLevel(shadow_map, shadow_sampler, near, c, at.z);
-                }
-            }
-            return lit / 9.0;
+            return softened(shadow_map, uv, u32(c), at.z);
         }
     }
     return 1.0;
+}
+
+fn shaded(o: Out, reached: bool) -> f32 {
+    if !reached {
+        return 1.0;
+    }
+    return sunlit(o.world, normalize(o.normal)) * contact_shade(o.clip.xy);
 }
 
 fn on(term: u32) -> bool {
@@ -385,7 +400,7 @@ fn pbr_surface(o: Out) -> vec4<f32> {
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - v_h, 5.0);
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base * (1.0 - metallic) / PI * (vec3<f32>(1.0) - fresnel);
-    let shade = sunlit(o.world, normalize(o.normal)) * contact_shade(o.clip.xy);
+    let shade = shaded(o, n_l > 0.0);
     let direct = (diffuse + specular) * frame.light.rgb * (n_l * shade);
     var local = vec3<f32>(0.0);
     if frame.light.w > 0.5 {
@@ -419,7 +434,7 @@ fn plain(o: Out) -> vec4<f32> {
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base / PI * (1.0 - fresnel);
     let sheen = surface.sheen_fuzz.rgb * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
-    let shade = sunlit(o.world, normalize(o.normal)) * contact_shade(o.clip.xy);
+    let shade = shaded(o, n_l > 0.0);
     let direct = (diffuse + vec3<f32>(specular) + sheen) * frame.light.rgb * n_l * shade;
     let ao = textureLoad(occlusion, vec2<i32>(o.clip.xy), 0).r;
     var colour = direct + frame.ambient.rgb * base * ao
@@ -452,11 +467,12 @@ fn stylised(o: Out) -> vec4<f32> {
     let specular = ggx(n_h, alpha) * smith(n_v, n_l, alpha) * fresnel;
     let diffuse = base / PI * (1.0 - fresnel);
     let sheen = surface.sheen_fuzz.rgb * charlie(n_h, surface.sheen_fuzz.w) * ashikhmin(n_v, n_l);
-    let shade = sunlit(o.world, normalize(o.normal)) * contact_shade(o.clip.xy);
+    let facing = dot(normalize(o.normal), l);
+    let shade = shaded(o, select(n_l > 0.0, facing > FADE_FROM, on(WRAP)));
     var direct = (diffuse + vec3<f32>(specular) + sheen) * frame.light.rgb * n_l * shade;
     if on(WRAP) {
         let raw = dot(n, l);
-        let faded = mix(1.0, shade, smoothstep(FADE_FROM, FADE_TO, dot(normalize(o.normal), l)));
+        let faded = mix(1.0, shade, smoothstep(FADE_FROM, FADE_TO, facing));
         let lobe = wrap_diffuse(raw, surface.warm_wrap.w);
         direct = (diffuse * lobe + (vec3<f32>(specular) + sheen) * n_l) * frame.light.rgb * faded;
     }

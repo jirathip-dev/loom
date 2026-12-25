@@ -49,6 +49,7 @@ fn stage() -> Stage {
 impl Stage {
     fn scene(&self) -> Scene {
         let mut scene = scene();
+        scene.eye.proj = Mat4::from_scale(Vec3::splat(0.1));
         let [small, large] = self.meshes;
         scene.draw(small, self.cloth, &[at(1.0), at(2.0)]);
         scene.draw(large, self.cloth, &[]);
@@ -78,8 +79,8 @@ fn a_frame_lists_its_draws_its_figures_and_its_instances_in_one_row() {
         .map(|span| (span.mesh, span.instances.clone()));
     let want = [(small, 0..2), (large, 2..2), (large, 2..3), (large, 4..5)];
     assert_eq!(spans.collect::<Vec<_>>(), want);
-    let places = content.placed.iter().map(|one| one.place.w_axis.x);
-    assert_eq!(places.collect::<Vec<_>>(), [1.0, 2.0, 3.0, 4.0, 5.0]);
+    let places = content.balls.iter().map(|ball| ball.centre.x);
+    assert_eq!(places.collect::<Vec<_>>(), [1.5, 2.5, 3.5, 0.0, 5.5]);
     assert!(frame.features().transparent);
     assert_eq!(frame.figures(), (false, false));
     let stats = frame.submit().unwrap();
@@ -118,14 +119,14 @@ fn a_pass_logs_its_targets_and_counts_its_draws() {
     pass.set_pipeline(&pipeline);
     assert_eq!(draws(&pass), 0);
     pass.draw_scene(None);
-    assert_eq!(draws(&pass), 4);
+    assert_eq!(draws(&pass), 3);
     pass.draw(0..3, 0..1);
     pass.draw_indexed(0..3, 0, 0..1);
     pass.fullscreen();
-    assert_eq!(draws(&pass), 7);
+    assert_eq!(draws(&pass), 6);
     pass.draw_rigid(None);
     pass.draw_skinned(None);
-    assert_eq!(draws(&pass), 11);
+    assert_eq!(draws(&pass), 9);
     drop(pass);
     assert!(frame.wrote(hdr) && frame.wrote(other) && !frame.wrote(output));
     frame.copy("over", hdr, other);
@@ -136,12 +137,34 @@ fn a_pass_logs_its_targets_and_counts_its_draws() {
         .iter()
         .map(|p| (p.pass, p.colour, p.draws))
         .collect();
-    assert_eq!(
-        lines,
-        [("two", Some("hdr"), 11), ("over", Some("other"), 0)]
-    );
+    assert_eq!(lines, [("two", Some("hdr"), 9), ("over", Some("other"), 0)]);
     let next = stage.device.frame(&scene).unwrap().unwrap();
     assert!(next.last_wrote(hdr) && !next.wrote(hdr) && !next.last_wrote(output));
+}
+
+#[test]
+fn a_target_is_written_by_submitted_frames_only() {
+    let mut stage = stage();
+    let scene = stage.scene();
+    let hdr = stage.device.target(TargetSpec::screen("hdr", HDR));
+    let mut frame = |writes: bool, submits: bool| {
+        let mut frame = stage.device.frame(&scene).unwrap().unwrap();
+        let before = (frame.written(hdr), frame.last_wrote(hdr));
+        if writes {
+            drop(frame.pass("hdr", Some(Attach::clear(hdr)), None));
+        }
+        if submits {
+            frame.submit().unwrap();
+        }
+        before
+    };
+    assert_eq!(frame(true, false), (0, false), "never");
+    assert_eq!(frame(false, true), (0, false), "the first was dropped");
+    assert_eq!(frame(true, true), (0, false), "the first wrote nothing");
+    assert_eq!(frame(true, false), (2, true), "by the second");
+    assert_eq!(frame(false, true), (2, true), "the next was dropped");
+    assert_eq!(frame(true, true), (2, false), "the third wrote nothing");
+    assert_eq!(frame(false, false), (4, true), "by the fourth");
 }
 
 #[test]

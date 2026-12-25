@@ -1,11 +1,19 @@
-use crate::recipe::{Binding::Texels, FullscreenPass, Read, Recipe, Shared, Step};
-use crate::{Attach, Device, Frame, Module, Target};
+use crate::coat::float;
+use crate::recipe::Binding::{Filtered, Sampler, Texels, Uniform};
+use crate::recipe::{FullscreenPass, Read, Recipe, Shared, Step};
+use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
+use wgpu::TextureFormat;
+
+const TONED: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
 /// Tone mapping with FXAA, from the lit image into the output, under an exposure and a grade when given.
 pub struct Tone {
     reads: [Target; 3],
-    output: Target,
+    toned: Target,
     step: Step,
+    edges: Step,
+    smoothed: Step,
+    enlarge: Step,
 }
 
 impl Tone {
@@ -17,13 +25,31 @@ impl Tone {
         lut: Option<Target>,
     ) -> Self {
         let none = device.blank();
-        let shader = wgpu::include_wgsl!("../shaders/tone.wgsl");
-        let recipe = Recipe::fullscreen("tone", shader, device.format(output));
-        let pass = FullscreenPass::new(device, &[Texels; 5], Shared::Nothing, recipe);
+        let [toned, smooth] =
+            ["toned", "smooth"].map(|label| device.target(TargetSpec::screen(label, TONED)));
+        let step = |make: fn(&Device, &[_], _, _) -> _, reads: &[_], (label, shader, format)| {
+            let recipe = Recipe::fullscreen(label, shader, format);
+            Step::new(make(device, reads, Shared::Nothing, recipe), |_| true)
+        };
+        let (ready, on_use) = (FullscreenPass::new, FullscreenPass::on_use);
+        let shown = device.format(output);
+        let tone = wgpu::include_wgsl!("../shaders/tone.wgsl");
+        let edges = wgpu::include_wgsl!("../shaders/edges.wgsl");
+        let small = ("tone", edges.clone(), TONED);
+        let enlarge = wgpu::include_wgsl!("../shaders/enlarge.wgsl");
         let made = Self {
             reads: [hdr, exposure.unwrap_or(none), lut.unwrap_or(none)],
-            output,
-            step: Step::new(pass, |_| true),
+            toned,
+            step: step(ready, &[Texels; 5], ("tone", tone, TONED)),
+            edges: step(ready, &[Texels], ("tone", edges, shown))
+                .draws([([toned], [Attach::clear(output)])]),
+            smoothed: step(on_use, &[Texels], small).draws([([toned], [Attach::clear(smooth)])]),
+            enlarge: step(
+                on_use,
+                &[Filtered, Sampler, Uniform],
+                ("enlarge", enlarge, shown),
+            )
+            .draws([([smooth], [Attach::clear(output)])]),
         };
         made.with_effects(none, none)
     }
@@ -33,7 +59,7 @@ impl Tone {
     pub fn with_effects(self, light: Target, share: Target) -> Self {
         let reads = self.reads.map(Read::from).into_iter();
         let reads = reads.chain([light, share].map(Read::wrote));
-        let step = self.step.draws([(reads, [Attach::clear(self.output)])]);
+        let step = self.step.draws([(reads, [Attach::clear(self.toned)])]);
         Self { step, ..self }
     }
 }
@@ -41,5 +67,12 @@ impl Tone {
 impl Module for Tone {
     fn record(&mut self, frame: &mut Frame<'_>) {
         self.step.record(frame);
+        if frame.drawn() == frame.shown() {
+            return self.edges.record(frame);
+        }
+        self.smoothed.record(frame);
+        let (width, height) = frame.shown();
+        let settings = [float(width).recip(), float(height).recip(), 0.0, 0.0];
+        self.enlarge.record_with(frame, settings, 1.0);
     }
 }

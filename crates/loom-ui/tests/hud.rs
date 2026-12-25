@@ -136,7 +136,11 @@ fn the_hud_records_one_pass_into_the_output_after_tone() {
     let passes: Vec<_> = passes.map(|p| (p.pass, p.colour, p.draws)).collect();
     assert_eq!(
         passes,
-        [("tone", Some("output"), 1), ("hud", Some("output"), 2)],
+        [
+            ("tone", Some("toned"), 1),
+            ("tone", Some("output"), 1),
+            ("hud", Some("output"), 2)
+        ],
         "one quad draw a layer: the card, badge and buttons, then the tooltip"
     );
 }
