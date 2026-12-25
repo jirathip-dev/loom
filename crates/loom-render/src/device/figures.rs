@@ -188,7 +188,7 @@ impl Growth<'_> {
         Uniform {
             place: at.place,
             tint: at.tint,
-            life: [at.wobble, at.sway, at.blink, 0.0],
+            life: [at.wobble, at.sway, at.blink, at.pad],
             shape: [length, width * 0.5, curl, lean],
             level: [
                 wider.min(WIDEST),

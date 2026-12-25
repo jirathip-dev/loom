@@ -120,6 +120,8 @@ impl Scene {
     pub fn point_light(&mut self, light: PointLight);
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);
     pub fn figure(&mut self, figure: Figure);
+    pub fn draw_whole(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);   // whole in a cutaway
+    pub fn figure_whole(&mut self, figure: Figure);
     // and the effects below: emitter, translucent, decal, cutaway, visibility, lamp_shadows, look
 }
 pub struct Light { pub towards: Vec3, pub colour: [f32; 3] }
@@ -341,7 +343,8 @@ pub struct LampShadows { pub count: u32, pub near: f32 }
   turned from the box's y axis is not painted. At most 128 a frame.
 - **A cutaway** discards by a screen dither in the prepass; the lit pass then draws only what matches the prepass's
   depth, so the two always agree. The shadow passes never see it. From above, geometry below a point's height stays,
-  so the floor does too. At most 16 points.
+  so the floor does too. What `Scene::draw_whole` and `Scene::figure_whole` draw is never cut, a coat included: a
+  wall opens and the body beside it keeps its head. At most 16 points.
 - **The visibility mask** is `UNSEEN`, `REMEMBERED` or `SEEN` a texel, blended between texels: unseen surfaces are
   black, remembered ones grey, and particles show only where it is seen. The sky is not masked. The exposure
   measures only what is seen, and holds while nothing is. At most 2048 a side.

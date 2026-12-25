@@ -14,6 +14,7 @@ pub struct Instance {
     pub wobble: f32,
     pub sway: f32,
     pub blink: f32,
+    /// Not read from a caller: `Scene::draw_whole` and `Scene::figure_whole` set it.
     pub pad: f32,
 }
 
@@ -39,6 +40,13 @@ impl Instance {
             sway: finite_or_zero(self.sway),
             blink: finite_unit(self.blink),
             pad: 0.0,
+        }
+    }
+
+    pub(crate) fn kept_whole(self) -> Self {
+        Self {
+            pad: 1.0,
+            ..self.sanitized()
         }
     }
 }
@@ -262,10 +270,25 @@ impl Scene {
     }
 
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]) {
+        self.push(mesh, material, at, Instance::sanitized);
+    }
+
+    /// `draw` for instances that a cutaway leaves whole.
+    pub fn draw_whole(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]) {
+        self.push(mesh, material, at, Instance::kept_whole);
+    }
+
+    fn push(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        at: &[Instance],
+        clean: fn(Instance) -> Instance,
+    ) {
         self.draws.push(Draw {
             mesh,
             material,
-            instances: at.iter().copied().map(Instance::sanitized).collect(),
+            instances: at.iter().copied().map(clean).collect(),
         });
     }
 }

@@ -244,7 +244,7 @@ fn figures_join_every_pass_that_draws_the_scene() {
 }
 
 #[test]
-fn a_lamp_and_a_cutaway_see_the_bent_mesh_and_its_coat() {
+fn a_lamp_sees_the_bent_mesh() {
     let Some(mut gpu) = stage::gpu(SIZE) else {
         return;
     };
@@ -268,26 +268,50 @@ fn a_lamp_and_a_cutaway_see_the_bent_mesh_and_its_coat() {
         bright(&up) + 60 < bright(&straight),
         "the raised arm shades the ground"
     );
+}
 
-    let mut open = view(&plush, [plush.ball(TO, true)]);
-    let whole = drawn(&mut gpu, &open);
-    open.cutaway(Cutaway {
-        points: vec![TO - Vec3::Z * 3.0],
-        radius: 3.0,
-        ..Cutaway::default()
-    });
+#[test]
+fn a_cutaway_opens_a_wall_a_body_and_its_coat_but_nothing_drawn_whole() {
+    let Some(mut gpu) = stage::gpu(SIZE) else {
+        return;
+    };
+    let plush = plush::plush(&mut gpu);
+    let [wall, ball] = [Vec3::new(1.4, 1.2, 0.0), Vec3::new(-1.9, 1.3, 0.0)];
     let empty = drawn(&mut gpu, &view(&plush, []));
-    let cut = drawn(&mut gpu, &open);
+    let mut shot = |thick: f32, whole: bool, radius: f32| {
+        let mut scene = view(&plush, []);
+        let size = Mat4::from_scale(Vec3::new(1.0, 1.5, thick));
+        let slab = Instance::new(Mat4::from_translation(wall) * size, [1.0; 4]);
+        scene.draw(plush.ball, plush.cloth, &[slab][..usize::from(thick > 0.0)]);
+        let tube = plush.tube(LYING - Vec3::X * 0.7, BEND, true);
+        let balls = [Instance::new(Mat4::from_translation(ball), [1.0; 4])];
+        if whole {
+            scene.figure_whole(tube);
+            scene.draw_whole(plush.ball, plush.cloth, &balls);
+        } else {
+            scene.figure(tube);
+            scene.draw(plush.ball, plush.cloth, &balls);
+        }
+        scene.cutaway(Cutaway {
+            points: vec![Vec3::NEG_Z * 3.0],
+            radius,
+            ..Cutaway::default()
+        });
+        drawn(&mut gpu, &scene)
+    };
+    let (bare, closed) = (shot(0.0, true, 0.0), shot(0.2, true, 0.0));
+    let (kept, cut) = (shot(0.2, true, 5.0), shot(0.2, false, 5.0));
+    let eye = stage::eye(FROM, TO, SIZE);
+    let apart = |a: &[u8], b: &[u8], on| differ(pixel(a, SIZE, &eye, on), pixel(b, SIZE, &eye, on));
+    assert!(apart(&closed, &bare, wall) && !apart(&kept, &bare, wall));
     let shown = |image: &[u8]| {
         let pairs = image.chunks(4).zip(empty.chunks(4));
         pairs.take(480 * 110).filter(|(a, b)| a != b).count()
     };
-    assert!(
-        shown(&cut) * 4 < shown(&whole),
-        "{} of {}",
-        shown(&cut),
-        shown(&whole)
-    );
+    let (left, all) = (shown(&cut), shown(&closed));
+    assert!(left * 50 < all, "{left} of {all} unmarked pixels stay");
+    assert!(shot(0.0, true, 5.0) == bare, "a marked one lost a pixel");
+    assert!(shot(0.0, false, 0.0) == bare, "a mark with no cutaway");
 }
 
 #[test]

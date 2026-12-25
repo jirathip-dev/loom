@@ -23,6 +23,7 @@ struct Out {
     @builtin(position) @invariant clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) world: vec3<f32>,
+    @location(2) @interpolate(flat) whole: f32,
 }
 
 @vertex
@@ -33,12 +34,13 @@ fn vs_main(v: In) -> Out {
     out.clip = frame.view_proj * world;
     out.normal = (place * vec4<f32>(v.normal, 0.0)).xyz;
     out.world = world.xyz;
+    out.whole = v.life.w;
     return out;
 }
 
 @fragment
 fn fs_main(o: Out) -> @location(0) vec4<f32> {
-    if cut(o.world, o.clip.xy) {
+    if o.whole < 0.5 && cut(o.world, o.clip.xy) {
         discard;
     }
     return vec4<f32>(normalize(o.normal), 1.0);

@@ -68,7 +68,7 @@ impl Decal {
     }
 }
 
-/// Fades what stands between the eye and each point by a dither; its shadow stays whole.
+/// Fades what stands between the eye and each point by a dither; its shadow stays whole, and so does what `Scene::draw_whole` and `Scene::figure_whole` draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cutaway {
     /// What must stay in view. Seen from above, geometry below a point's height is never cut.

@@ -120,7 +120,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     out.rest = rest_at;
     out.width = max(figure.shape.y * scale * figure.level.x * (0.7 + 0.6 * chance.z), figure.level.y);
     out.colour = vec2<u32>(pack2x16float(colour.rg), pack2x16float(vec2<f32>(colour.b, 1.0)));
-    out.shape = pack4x8unorm(vec4<f32>(curl, figure.shape.w, chance.z, 0.0));
+    out.shape = pack4x8unorm(vec4<f32>(curl, figure.shape.w, chance.z, figure.life.w));
     out.segments = figure.level.z;
     strands[figure.counts.y + id.x] = out;
 }

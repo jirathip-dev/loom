@@ -59,11 +59,20 @@ pub struct Figure {
 
 impl Scene {
     /// Draws `figure`; one whose place is not finite is left out, and a bone's matrix that is not finite keeps it at rest.
-    pub fn figure(&mut self, mut figure: Figure) {
+    pub fn figure(&mut self, figure: Figure) {
+        self.stand(figure, Instance::sanitized);
+    }
+
+    /// `figure` for one that a cutaway leaves whole, its coat too.
+    pub fn figure_whole(&mut self, figure: Figure) {
+        self.stand(figure, Instance::kept_whole);
+    }
+
+    fn stand(&mut self, mut figure: Figure, clean: fn(Instance) -> Instance) {
         if self.figures.len() >= MAX_FIGURES || !figure.at.place.is_finite() {
             return;
         }
-        figure.at = figure.at.sanitized();
+        figure.at = clean(figure.at);
         figure.palette.truncate(MAX_JOINTS);
         self.figures.push(figure);
     }
