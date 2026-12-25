@@ -35,6 +35,7 @@ pub struct Streamer<L, B, T> {
     cells: BTreeMap<(i16, i16), L>,
     pending: BTreeSet<Tile<L>>,
     ready: BTreeMap<Tile<L>, T>,
+    here: Option<Build<L, B>>,
 }
 
 impl<L, B, T> Streamer<L, B, T>
@@ -42,7 +43,7 @@ where
     L: Copy + Ord + Send + 'static,
     B: Send + 'static,
 {
-    /// A streamer that builds each tile with `build` on its own worker threads.
+    /// A streamer that builds each tile with `build` on its own worker threads, or where there are none, as on a page, one an `update` on the caller's.
     pub fn new(bands: Bands<L>, build: impl Fn(Tile<L>) -> B + Send + Sync + 'static) -> Self {
         Self::new_with_origin((0, 0), bands, build)
     }
@@ -50,26 +51,37 @@ where
     /// A streamer whose tile grid begins at signed cell coordinates `origin`.
     pub fn new_with_origin(
         origin: (i16, i16),
+        bands: Bands<L>,
+        build: impl Fn(Tile<L>) -> B + Send + Sync + 'static,
+    ) -> Self {
+        let workers = thread::available_parallelism().map_or(1, NonZero::get);
+        Self::with_workers(workers.saturating_sub(1).max(1), origin, bands, build)
+    }
+
+    fn with_workers(
+        workers: usize,
+        origin: (i16, i16),
         mut bands: Bands<L>,
         build: impl Fn(Tile<L>) -> B + Send + Sync + 'static,
     ) -> Self {
         bands.bands.sort_by(|a, b| a.0.total_cmp(&b.0));
         let coarsest = bands.bands.last().map(|band| band.1);
-        let build: Build<L, B> = Arc::new(build);
         let (jobs, queue) = channel::<Tile<L>>();
         let (made, done) = channel();
         let queue = Arc::new(Mutex::new(queue));
-        let workers = thread::available_parallelism().map_or(1, NonZero::get);
-        for _ in 0..workers.saturating_sub(1).max(1) {
+        let build: Build<L, B> = Arc::new(build);
+        let spawned = (0..workers).filter(|_| {
             let (queue, made, build) = (Arc::clone(&queue), made.clone(), Arc::clone(&build));
-            thread::spawn(move || {
+            let worker = thread::Builder::new().spawn(move || {
                 while let Some(tile) = queue.lock().ok().and_then(|jobs| jobs.recv().ok()) {
                     if made.send((tile, build(tile))).is_err() {
                         return;
                     }
                 }
             });
-        }
+            worker.is_ok()
+        });
+        let here = (spawned.count() == 0).then_some(build);
         Self {
             origin,
             bands,
@@ -79,10 +91,11 @@ where
             cells: BTreeMap::new(),
             pending: BTreeSet::new(),
             ready: BTreeMap::new(),
+            here,
         }
     }
 
-    /// Takes the tiles built since the last call, drops those out of reach and asks for new ones; never waits.
+    /// Takes the tiles built since the last call, drops those out of reach and asks for new ones; never waits for a worker.
     pub fn update(&mut self, eye: Vec3, mut made: impl FnMut(B) -> T, mut gone: impl FnMut(T)) {
         while let Ok(built) = self.done.try_recv() {
             self.take(built, &mut made);
@@ -97,6 +110,9 @@ where
         self.ready
             .extract_if(.., far)
             .for_each(|(_, value)| gone(value));
+        if self.here.is_some() {
+            self.pending.clear();
+        }
         let mut asks: Vec<(bool, f32, Tile<L>)> = Vec::new();
         for (distance, tile) in near {
             for lod in [self.coarsest, Some(tile.lod)].into_iter().flatten() {
@@ -108,18 +124,27 @@ where
         }
         asks.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         asks.dedup_by_key(|ask| ask.2);
+        let first = asks.first().map(|ask| ask.2);
         for (_, _, tile) in asks {
-            if self.jobs.send(tile).is_ok() {
+            if self.here.is_some() || self.jobs.send(tile).is_ok() {
                 self.pending.insert(tile);
             }
+        }
+        if let (Some(build), Some(tile)) = (&self.here, first) {
+            let built = build(tile);
+            self.take((tile, built), &mut made);
         }
     }
 
     /// Waits for every tile asked for so far, as a loading screen does before its first frame.
     pub fn settle(&mut self, mut made: impl FnMut(B) -> T) {
         while !self.pending.is_empty() {
-            let Ok(built) = self.done.recv() else {
-                return;
+            let built = match (&self.here, self.pending.first()) {
+                (Some(build), Some(&tile)) => (tile, build(tile)),
+                _ => match self.done.recv() {
+                    Ok(built) => built,
+                    Err(_) => return,
+                },
             };
             self.take(built, &mut made);
         }
@@ -214,3 +239,6 @@ pub(crate) fn cells<L>(
 fn cell(at: f32) -> i32 {
     at.floor() as i32
 }
+
+#[cfg(test)]
+mod tests;

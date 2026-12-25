@@ -16,6 +16,10 @@ bytemuck = { version = "1.25.2", features = ["derive"] }
 glam = { version = "0.33.12", default-features = false, features = ["std", "libm", "bytemuck"] }
 wgpu = { version = "30.0.2", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl", "naga-ir", "noop"] }
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+web-time = "1.1.0"
+wgpu = { version = "30.0.2", default-features = false, features = ["webgpu"] }
+
 [target.'cfg(kani)'.dependencies]
 glam = { version = "0.33.12", default-features = false, features = ["scalar-math"] }
 

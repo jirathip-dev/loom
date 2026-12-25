@@ -62,6 +62,21 @@ fn a_key_a_mouse_button_and_a_pad_button_drive_one_action() {
 }
 
 #[test]
+fn a_release_lets_go_of_the_keys_and_the_mouse_but_not_of_a_pad() {
+    let mut actions = actions();
+    actions.feed(Input::Key(KeyCode::Space, true));
+    actions.feed(Input::Mouse(MouseButton::Right, true));
+    actions.feed(Input::Stick(PadAxis::LeftX, 1.0));
+    actions.step();
+    assert!(actions.held(Act::Jump));
+    actions.release();
+    actions.feed(Input::Moved(50.0, 0.0));
+    actions.step();
+    assert!(!actions.held(Act::Jump) && !actions.held(Act::Look));
+    assert_eq!(actions.value(Act::Steer), 1.0);
+}
+
+#[test]
 fn sources_add_up_and_clamp_to_one() {
     let mut actions = actions();
     actions.feed(Input::Key(KeyCode::Space, true));
@@ -95,6 +110,12 @@ fn a_drag_counts_only_while_its_button_is_held_and_only_for_its_frame() {
     assert_eq!(actions.value(Act::Look), 0.5);
     actions.step();
     assert_eq!(actions.value(Act::Look), 0.0);
+    actions.feed(Input::Mouse(MouseButton::Right, false));
+    actions.feed(Input::Moved(80.0, 0.0));
+    actions.feed(Input::Mouse(MouseButton::Right, true));
+    actions.feed(Input::Moved(50.0, 0.0));
+    actions.step();
+    assert_eq!(actions.value(Act::Look), 0.5);
 }
 
 fn rests_after(source: Source, scale: f32, inputs: &[Input]) {

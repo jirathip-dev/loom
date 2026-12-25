@@ -1,18 +1,30 @@
 use crate::actions::Pads;
-use crate::{Actions, App, Binds, Gpu, Handled, Input, Next, Pointer, Turn, WindowSpec};
-use std::process::ExitCode;
+use crate::{Actions, App, Binds, Gpu, Handled, Input, Next, Pointer, Turn};
+use std::error::Error;
 use std::sync::Arc;
-use std::time::Instant;
 use winit::application::ApplicationHandler;
-use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{DeviceEvent, DeviceId, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::dpi::PhysicalPosition;
+use winit::event::{
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase,
+    WindowEvent,
+};
+use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
+#[cfg(not(target_family = "wasm"))]
+use {
+    crate::WindowSpec, std::process::ExitCode, std::time::Instant, winit::dpi::PhysicalSize,
+    winit::event_loop::EventLoop,
+};
+#[cfg(target_family = "wasm")]
+use {crate::web::locked, web_time::Instant};
+
 const PIXELS_A_LINE: f32 = 20.0;
 
-struct Live<G: App> {
+type Finger = (u64, PhysicalPosition<f32>);
+
+pub struct Live<G: App> {
     window: Arc<Window>,
     gpu: Gpu,
     app: G,
@@ -22,36 +34,50 @@ struct Live<G: App> {
     occluded: bool,
     focused: bool,
     pointer: Pointer,
+    hidden: bool,
+    finger: Option<Finger>,
 }
 
-struct Runner<G: App, S> {
-    spec: WindowSpec,
-    boot: Option<(Binds<G::Action>, S)>,
+pub struct Runner<G: App, B> {
+    boot: Option<B>,
     live: Option<Live<G>>,
     pads: Pads,
     failed: bool,
 }
 
 /// Opens the window, makes the app with `start` once the GPU is ready, then calls its `frame` each display refresh.
+#[cfg(not(target_family = "wasm"))]
 pub fn run<G: App>(
     window: WindowSpec,
     binds: Binds<G::Action>,
     start: impl FnOnce(&mut Gpu) -> G,
 ) -> ExitCode {
-    let mut runner = Runner {
-        spec: window,
-        boot: Some((binds, start)),
-        live: None,
-        pads: Pads::new(),
-        failed: false,
-    };
+    let mut runner = Runner::new(move |events: &ActiveEventLoop| {
+        let attributes = Window::default_attributes()
+            .with_title(window.title)
+            .with_inner_size(PhysicalSize::new(window.size.0, window.size.1));
+        let window = Arc::new(events.create_window(attributes)?);
+        let size = window.inner_size();
+        let mut gpu = Gpu::on_window(Arc::clone(&window), (size.width, size.height))?;
+        let app = start(&mut gpu);
+        Ok(Live::new(window, gpu, app, binds))
+    });
     if let Err(e) = EventLoop::new().and_then(|events| events.run_app(&mut runner)) {
         runner.fail(&e);
     }
     ExitCode::from(u8::from(runner.failed))
 }
 
-impl<G: App, S: FnOnce(&mut Gpu) -> G> Runner<G, S> {
+impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> Runner<G, B> {
+    pub fn new(boot: B) -> Self {
+        Self {
+            boot: Some(boot),
+            live: None,
+            pads: Pads::new(),
+            failed: false,
+        }
+    }
+
     #[allow(
         clippy::print_stderr,
         reason = "run is the binary's edge: a failed start is told once"
@@ -60,37 +86,12 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> Runner<G, S> {
         eprintln!("loom-app: {why}");
         self.failed = true;
     }
-
-    fn boot(&mut self, events: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
-        let Some((binds, start)) = self.boot.take() else {
-            return Ok(());
-        };
-        let attributes = Window::default_attributes()
-            .with_title(self.spec.title.clone())
-            .with_inner_size(PhysicalSize::new(self.spec.size.0, self.spec.size.1));
-        let window = Arc::new(events.create_window(attributes)?);
-        let size = window.inner_size();
-        let mut gpu = Gpu::on_window(Arc::clone(&window), (size.width, size.height))?;
-        let app = start(&mut gpu);
-        let focused = window.has_focus();
-        self.live = Some(Live {
-            window,
-            gpu,
-            app,
-            actions: Actions::new(binds),
-            last: Instant::now(),
-            cursor: None,
-            occluded: false,
-            focused,
-            pointer: Pointer::Free,
-        });
-        Ok(())
-    }
 }
 
 fn fold<A: Copy + Ord>(
     actions: &mut Actions<A>,
     cursor: &mut Option<PhysicalPosition<f32>>,
+    finger: Option<Finger>,
     handled: Handled,
     event: &WindowEvent,
 ) {
@@ -110,11 +111,51 @@ fn fold<A: Copy + Ord>(
         WindowEvent::CursorMoved { position, .. } => {
             let at = position.cast::<f32>();
             let from = cursor.replace(at).unwrap_or(at);
+            if finger.is_some() {
+                return;
+            }
             Input::Moved(at.x - from.x, at.y - from.y)
         }
         _ => return,
     };
     actions.feed(input);
+}
+
+fn touched<A: Copy + Ord>(
+    actions: &mut Actions<A>,
+    finger: &mut Option<Finger>,
+    handled: Handled,
+    touch: &Touch,
+) {
+    let at = touch.location.cast::<f32>();
+    let from = match *finger {
+        None if touch.phase == TouchPhase::Started && handled == Handled::No => at,
+        Some((id, from)) if id == touch.id => from,
+        _ => return,
+    };
+    let down = matches!(touch.phase, TouchPhase::Started | TouchPhase::Moved);
+    *finger = down.then_some((touch.id, at));
+    if handled == Handled::No {
+        actions.feed(Input::Moved(at.x - from.x, at.y - from.y));
+    }
+    if handled == Handled::No || !down {
+        actions.feed(Input::Mouse(MouseButton::Left, down));
+    }
+}
+
+fn unfocused<A: Copy + Ord>(actions: &mut Actions<A>, finger: &mut Option<Finger>) {
+    actions.release();
+    *finger = None;
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn locked(_: &Window) -> bool {
+    true
+}
+
+fn grab(now: Pointer, wanted: Pointer, clicked: bool) -> Option<Pointer> {
+    let again = clicked && wanted == Pointer::Held;
+    (again || wanted != now).then_some(wanted)
 }
 
 #[allow(
@@ -130,35 +171,58 @@ fn looked(event: &DeviceEvent) -> Option<Input> {
 }
 
 impl<G: App> Live<G> {
+    pub fn new(window: Arc<Window>, gpu: Gpu, app: G, binds: Binds<G::Action>) -> Self {
+        Self {
+            focused: window.has_focus(),
+            window,
+            gpu,
+            app,
+            actions: Actions::new(binds),
+            last: Instant::now(),
+            cursor: None,
+            occluded: false,
+            pointer: Pointer::Free,
+            hidden: false,
+            finger: None,
+        }
+    }
+
     fn shown(&self) -> bool {
         let size = self.window.inner_size();
         !self.occluded && size.width > 0 && size.height > 0
     }
 
-    fn hold(&mut self) {
+    fn has_mouse(&self) -> bool {
+        self.pointer == Pointer::Held && locked(&self.window)
+    }
+
+    fn hold(&mut self, clicked: bool) {
         let wanted = if self.focused {
             self.app.pointer()
         } else {
             Pointer::Free
         };
-        if wanted == self.pointer {
-            return;
+        if let Some(wanted) = grab(self.pointer, wanted, clicked) {
+            let taken = match wanted {
+                Pointer::Free => self.window.set_cursor_grab(CursorGrabMode::None),
+                Pointer::Held => self
+                    .window
+                    .set_cursor_grab(CursorGrabMode::Locked)
+                    .or_else(|_| self.window.set_cursor_grab(CursorGrabMode::Confined)),
+            };
+            if taken.is_ok() {
+                (self.pointer, self.cursor) = (wanted, None);
+            }
         }
-        let taken = match wanted {
-            Pointer::Free => self.window.set_cursor_grab(CursorGrabMode::None),
-            Pointer::Held => self
-                .window
-                .set_cursor_grab(CursorGrabMode::Locked)
-                .or_else(|_| self.window.set_cursor_grab(CursorGrabMode::Confined)),
-        };
-        if taken.is_ok() {
-            self.window.set_cursor_visible(wanted == Pointer::Free);
-            (self.pointer, self.cursor) = (wanted, None);
+        let hidden = self.has_mouse();
+        if hidden != self.hidden {
+            self.window.set_cursor_visible(!hidden);
+            self.hidden = hidden;
         }
     }
 
     fn frame(&mut self, pads: &mut Pads) -> Next {
-        self.hold();
+        self.hold(false);
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32();
         self.last = now;
@@ -174,11 +238,17 @@ impl<G: App> Live<G> {
     }
 }
 
-impl<G: App, S: FnOnce(&mut Gpu) -> G> ApplicationHandler for Runner<G, S> {
+impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> ApplicationHandler
+    for Runner<G, B>
+{
     fn resumed(&mut self, events: &ActiveEventLoop) {
-        if let Err(e) = self.boot(events) {
-            self.fail(&e);
-            events.exit();
+        let Some(boot) = self.boot.take() else { return };
+        match boot(events) {
+            Ok(live) => self.live = Some(live),
+            Err(e) => {
+                self.fail(&e);
+                events.exit();
+            }
         }
     }
 
@@ -192,14 +262,33 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> ApplicationHandler for Runner<G, S> {
             WindowEvent::Occluded(occluded) => live.occluded = occluded,
             WindowEvent::Focused(focused) => {
                 live.focused = focused;
-                live.hold();
+                if !focused {
+                    unfocused(&mut live.actions, &mut live.finger);
+                }
+                live.hold(false);
             }
             WindowEvent::RedrawRequested => {
                 if live.frame(&mut self.pads) == Next::Quit {
                     events.exit();
                 }
             }
-            other => fold(&mut live.actions, &mut live.cursor, handled, &other),
+            WindowEvent::Touch(touch) => {
+                touched(&mut live.actions, &mut live.finger, handled, &touch);
+            }
+            other => {
+                let pressed = matches!(
+                    other,
+                    WindowEvent::MouseInput {
+                        state: ElementState::Pressed,
+                        ..
+                    }
+                );
+                if cfg!(target_family = "wasm") && pressed {
+                    live.hold(true);
+                }
+                let (cursor, finger) = (&mut live.cursor, live.finger);
+                fold(&mut live.actions, cursor, finger, handled, &other);
+            }
         }
         if !was_shown && live.shown() {
             live.last = Instant::now();
@@ -208,7 +297,7 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> ApplicationHandler for Runner<G, S> {
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
         if let Some(live) = &mut self.live
-            && live.pointer == Pointer::Held
+            && live.has_mouse()
             && let Some(input) = looked(&event)
         {
             live.actions.feed(input);
@@ -224,9 +313,11 @@ impl<G: App, S: FnOnce(&mut Gpu) -> G> ApplicationHandler for Runner<G, S> {
 
 #[cfg(test)]
 mod tests {
-    use super::{fold, looked};
-    use crate::{Actions, Axis, Bind, Binds, Handled, MouseButton, Source};
-    use winit::event::{DeviceEvent, DeviceId, ElementState, WindowEvent};
+    use super::{fold, grab, looked, touched, unfocused};
+    use crate::{
+        Actions, Axis, Bind, Binds, Handled, Input, KeyCode, MouseButton, Pointer, Source,
+    };
+    use winit::event::{DeviceEvent, DeviceId, ElementState, Touch, TouchPhase, WindowEvent};
 
     fn clicked(handled: Handled) -> bool {
         let mut actions = Actions::new(Binds(vec![(
@@ -241,7 +332,7 @@ mod tests {
             state: ElementState::Pressed,
             button: MouseButton::Left,
         };
-        fold(&mut actions, &mut None, handled, &click);
+        fold(&mut actions, &mut None, None, handled, &click);
         actions.step();
         actions.pressed(0)
     }
@@ -251,6 +342,112 @@ mod tests {
         assert!(!clicked(Handled::Yes));
         assert!(clicked(Handled::No));
     }
+
+    #[test]
+    fn the_first_finger_is_the_left_button_and_a_second_does_nothing() {
+        let bind = |from| Bind { from, scale: 0.01 };
+        let mut actions = Actions::new(Binds(vec![
+            (0_u8, bind(Source::Mouse(MouseButton::Left))),
+            (1, bind(Source::Drag(MouseButton::Left, Axis::X))),
+        ]));
+        let mut finger = None;
+        let mut touch = |id, phase, x, handled| {
+            let touch = Touch {
+                device_id: DeviceId::dummy(),
+                phase,
+                location: (x, 0.0).into(),
+                force: None,
+                id,
+            };
+            touched(&mut actions, &mut finger, handled, &touch);
+            actions.step();
+            (actions.held(0), actions.value(1))
+        };
+        let (no, yes) = (Handled::No, Handled::Yes);
+        assert_eq!(touch(7, TouchPhase::Started, 50.0, no), (true, 0.0));
+        assert_eq!(touch(8, TouchPhase::Started, 90.0, no), (true, 0.0));
+        assert_eq!(touch(8, TouchPhase::Ended, 10.0, no), (true, 0.0));
+        assert_eq!(touch(7, TouchPhase::Moved, 75.0, no), (true, 0.25));
+        assert_eq!(touch(7, TouchPhase::Moved, 80.0, yes), (true, 0.0));
+        assert_eq!(touch(7, TouchPhase::Cancelled, 80.0, yes), (false, 0.0));
+        assert_eq!(touch(9, TouchPhase::Started, 1.0, yes), (false, 0.0));
+    }
+
+    #[test]
+    fn a_finger_that_also_moves_the_cursor_counts_once_and_starts_without_a_jump() {
+        let mut actions = Actions::new(Binds(vec![(
+            0_u8,
+            Bind {
+                from: Source::Drag(MouseButton::Left, Axis::X),
+                scale: 0.01,
+            },
+        )]));
+        let (mut cursor, mut finger) = (None, None);
+        let mut pair = |phase, x| {
+            let (device_id, location) = (DeviceId::dummy(), (x, 0.0).into());
+            let moved = WindowEvent::CursorMoved {
+                device_id,
+                position: location,
+            };
+            let touch = Touch {
+                device_id,
+                phase,
+                location,
+                force: None,
+                id: 7,
+            };
+            fold(&mut actions, &mut cursor, finger, Handled::No, &moved);
+            touched(&mut actions, &mut finger, Handled::No, &touch);
+            actions.step();
+            actions.value(0)
+        };
+        assert_eq!(pair(TouchPhase::Started, 100.0), 0.0);
+        assert_eq!(pair(TouchPhase::Moved, 125.0), 0.25);
+        assert_eq!(pair(TouchPhase::Ended, 125.0), 0.0);
+        assert_eq!(pair(TouchPhase::Started, 500.0), 0.0);
+        assert_eq!(pair(TouchPhase::Moved, 525.0), 0.25);
+    }
+
+    #[test]
+    fn a_lost_focus_lets_go_of_a_key_and_a_finger_whose_end_goes_elsewhere() {
+        let bind = |from| Bind { from, scale: 1.0 };
+        let mut actions = Actions::new(Binds(vec![
+            (0_u8, bind(Source::Key(KeyCode::ArrowRight))),
+            (1, bind(Source::Mouse(MouseButton::Left))),
+        ]));
+        let touch = |id, phase| Touch {
+            device_id: DeviceId::dummy(),
+            phase,
+            location: (50.0, 0.0).into(),
+            force: None,
+            id,
+        };
+        let mut finger = None;
+        actions.feed(Input::Key(KeyCode::ArrowRight, true));
+        let first = touch(7, TouchPhase::Started);
+        touched(&mut actions, &mut finger, Handled::No, &first);
+        actions.step();
+        assert!(actions.held(0) && actions.held(1));
+        unfocused(&mut actions, &mut finger);
+        actions.step();
+        assert!(!actions.held(0) && !actions.held(1));
+        let next = touch(8, TouchPhase::Started);
+        touched(&mut actions, &mut finger, Handled::No, &next);
+        actions.step();
+        assert!(!actions.held(0) && actions.pressed(1));
+    }
+
+    #[test]
+    fn a_click_asks_for_the_mouse_again_and_still_lets_it_go() {
+        let (free, held) = (Pointer::Free, Pointer::Held);
+        assert_eq!(grab(held, held, true), Some(held));
+        assert_eq!(grab(held, free, true), Some(free));
+        assert_eq!(grab(held, free, false), Some(free));
+        assert_eq!(grab(free, held, false), Some(held));
+        assert_eq!(grab(held, held, false), None);
+        assert_eq!(grab(free, free, true), None);
+    }
+
     #[test]
     fn the_mouse_turns_the_look_and_only_for_a_frame() {
         let bind = |axis| Bind {

@@ -2,6 +2,7 @@ mod effects;
 mod face;
 mod figures;
 mod frame;
+mod open;
 mod sheer;
 mod skinning;
 mod uniform;
@@ -13,7 +14,8 @@ pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SceneUniform};
 
 use crate::figure::Hull;
 use crate::recipe::{
-    Binding, HDR, extent, filled, group, layout, read_texture, sampler, uniform, upload_2d,
+    Binding, HDR, extent, filled, group, layout, read_texture, read_texture_async, sampler,
+    uniform, upload_2d,
 };
 use crate::{
     GpuError, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent, Vertex, Water,
@@ -64,17 +66,6 @@ pub struct Device {
     phase: u16,
 }
 
-fn block_on<F: Future>(future: F) -> F::Output {
-    let mut future = std::pin::pin!(future);
-    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-    loop {
-        if let std::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
-            return out;
-        }
-        std::thread::yield_now();
-    }
-}
-
 fn upload(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -102,6 +93,7 @@ fn configure(
         .find(wgpu::TextureFormat::is_srgb)
         .or(formats.first().copied())
         .ok_or_else(|| GpuError::NoSurface("the adapter cannot present to it".into()))?;
+    let seen = open::seen(format);
     let config = wgpu::SurfaceConfiguration {
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         format,
@@ -111,7 +103,7 @@ fn configure(
         desired_maximum_frame_latency: 2,
         present_mode: wgpu::PresentMode::Fifo,
         alpha_mode: wgpu::CompositeAlphaMode::Auto,
-        view_formats: vec![],
+        view_formats: (seen != format).then_some(seen).into_iter().collect(),
     };
     surface.configure(device, &config);
     Ok((surface, config))
@@ -126,7 +118,10 @@ fn acquire(
     };
     match surface.get_current_texture() {
         wgpu::CurrentSurfaceTexture::Success(frame) => {
-            let view = wgpu::TextureViewDescriptor::default();
+            let view = wgpu::TextureViewDescriptor {
+                format: Some(open::seen(config.format)),
+                ..wgpu::TextureViewDescriptor::default()
+            };
             let view = frame.texture.create_view(&view);
             Ok(Some((frame, view)))
         }
@@ -147,7 +142,7 @@ impl Device {
     /// A device that renders into an image of `size` pixels, with no window.
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError> {
         let instance = wgpu::InstanceDescriptor::new_without_display_handle();
-        Self::open(instance, None, size)
+        open::waited(Self::open(instance, None, size))
     }
 
     /// A device on wgpu's noop backend: no GPU, every call still validated, every pass logged.
@@ -155,7 +150,7 @@ impl Device {
         let mut instance = wgpu::InstanceDescriptor::new_without_display_handle();
         instance.backends = wgpu::Backends::NOOP;
         instance.backend_options.noop = wgpu::NoopBackendOptions::enabled();
-        let device = Self::open(instance, None, size)?;
+        let device = open::waited(Self::open(instance, None, size))?;
         Ok(Self {
             recording: true,
             ..device
@@ -168,25 +163,31 @@ impl Device {
         size: (u32, u32),
     ) -> Result<Self, GpuError> {
         let instance = wgpu::InstanceDescriptor::new_without_display_handle();
-        Self::open(instance, Some(window.into()), size)
+        open::waited(Self::open(instance, Some(window.into()), size))
     }
 
-    fn open(
+    async fn open(
         instance: wgpu::InstanceDescriptor,
         window: Option<wgpu::SurfaceTarget<'static>>,
         size: (u32, u32),
     ) -> Result<Self, GpuError> {
+        open::supported(&instance).await?;
         let instance = wgpu::Instance::new(instance);
         let surface = window
             .map(|window| instance.create_surface(window))
             .transpose()
             .map_err(|e| GpuError::NoSurface(e.to_string()))?;
-        let adapter = block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let wanted = wgpu::RequestAdapterOptions {
             compatible_surface: surface.as_ref(),
             ..wgpu::RequestAdapterOptions::default()
-        }))
-        .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
-        let (gpu, queue) = block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+        };
+        let adapter = instance
+            .request_adapter(&wanted)
+            .await
+            .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
+        let (gpu, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor::default())
+            .await
             .map_err(|e| GpuError::NoDevice(e.to_string()))?;
         let window = surface
             .map(|surface| configure(surface, &adapter, &gpu, size))
@@ -196,7 +197,7 @@ impl Device {
         let scene = uniform::<SceneUniform>(&gpu, "scene");
         let mut targets = Table::new(gpu.clone(), size);
         let output = targets.add(match &window {
-            Some((_, config)) => TargetSpec::fixed("output", config.format, (1, 1), 1),
+            Some((_, config)) => TargetSpec::fixed("output", open::seen(config.format), (1, 1), 1),
             None => TargetSpec::screen("output", TextureFormat::Rgba8UnormSrgb),
         });
         let blank = targets.add(TargetSpec::blank());
@@ -376,6 +377,15 @@ impl Device {
 
     /// The last image rendered offscreen: RGBA8 in sRGB, row by row from the top left.
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError> {
+        read_texture(&self.wgpu, &self.queue, self.kept()?)
+    }
+
+    /// `pixels` that never waits: a page awaits it.
+    pub async fn pixels_async(&mut self) -> Result<Vec<u8>, GpuError> {
+        read_texture_async(&self.wgpu, &self.queue, self.kept()?).await
+    }
+
+    fn kept(&self) -> Result<&wgpu::Texture, GpuError> {
         if self.window.is_some() {
             return Err(GpuError::Readback("a window's frames are not kept".into()));
         }
@@ -384,7 +394,7 @@ impl Device {
                 "a recording device draws nothing".into(),
             ));
         }
-        read_texture(&self.wgpu, &self.queue, self.targets.texture(self.output))
+        Ok(self.targets.texture(self.output))
     }
 }
 

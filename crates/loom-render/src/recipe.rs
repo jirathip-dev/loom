@@ -1,15 +1,16 @@
 mod figures;
 mod passes;
+mod readback;
 mod step;
 mod surface;
 
 pub use figures::{COAT, STRAND_BYTES, coated, skinned};
 pub use passes::*;
+pub use readback::*;
 pub use step::*;
 pub use surface::*;
 
-use crate::{GpuError, Instance, Vertex};
-use std::fmt::Display;
+use crate::{Instance, Vertex};
 use wgpu::util::DeviceExt;
 use wgpu::{
     AddressMode, BindGroup, BindGroupLayout, BindGroupLayoutEntry, BindingResource, BindingType,
@@ -275,60 +276,6 @@ pub fn upload_2d(
     let texture = image(device, label, format, size);
     write(queue, &texture, texels);
     texture.create_view(&wgpu::TextureViewDescriptor::default())
-}
-
-pub(crate) fn failed(why: impl Display) -> GpuError {
-    GpuError::Readback(why.to_string())
-}
-
-/// Waits for the submitted work and reads a `MAP_READ` buffer back.
-pub fn readback<T: bytemuck::AnyBitPattern>(
-    device: &Device,
-    buffer: &Buffer,
-) -> Result<Vec<T>, GpuError> {
-    let (sent, mapped) = std::sync::mpsc::channel();
-    buffer.map_async(wgpu::MapMode::Read, .., move |result| {
-        sent.send(result).ok();
-    });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(failed)?;
-    mapped.recv().map_err(failed)?.map_err(failed)?;
-    let view = buffer.get_mapped_range(..).map_err(failed)?;
-    Ok(bytemuck::cast_slice::<u8, T>(&view).to_vec())
-}
-
-/// Reads a `COPY_SRC` texture of four bytes a texel back, row by row from the top left.
-pub fn read_texture(
-    device: &Device,
-    queue: &Queue,
-    texture: &Texture,
-) -> Result<Vec<u8>, GpuError> {
-    let size = texture.size();
-    let row = size.width * 4;
-    let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let bytes = u64::from(padded) * u64::from(size.height);
-    let usage = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
-    let copy = buffer(device, "readback", bytes, usage);
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let layout = wgpu::TexelCopyBufferLayout {
-        offset: 0,
-        bytes_per_row: Some(padded),
-        rows_per_image: None,
-    };
-    let into = wgpu::TexelCopyBufferInfo {
-        buffer: &copy,
-        layout,
-    };
-    encoder.copy_texture_to_buffer(texture.as_image_copy(), into, size);
-    queue.submit([encoder.finish()]);
-    let [row, padded] = [row, padded].map(|n| usize::try_from(n).unwrap_or(0));
-    let lines = readback::<u8>(device, &copy)?;
-    let mut pixels = Vec::with_capacity(lines.len());
-    for line in lines.chunks(padded) {
-        pixels.extend_from_slice(line.get(..row).unwrap_or(line));
-    }
-    Ok(pixels)
 }
 
 #[must_use]

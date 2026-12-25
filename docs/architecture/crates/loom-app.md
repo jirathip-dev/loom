@@ -5,7 +5,7 @@ input layer that turns keys, mouse and gamepad into the caller's own actions. It
 rate is handed in. Gamepads are read through `gilrs` on macOS and Windows; on Linux the layer builds with no
 device behind it, so CI needs no system package. It carries a strategy camera rig steered by those actions.
 
-May use: `winit`, `gilrs`, `glam`, `loom-render`. Never: any type of a game; the tick length is handed in.
+May use: `winit`, `gilrs`, `glam`, `loom-render`, and `web-time` in a browser. Never: any type of a game; the tick length is handed in.
 
 ## Shapes
 
@@ -18,6 +18,8 @@ pub trait App {
 pub struct Turn<'a, A> { pub actions: &'a Actions<A>, pub dt: f32, pub size: (u32, u32) }
 pub enum Next { Go, Quit }
 pub fn run<G: App>(window: WindowSpec, binds: Binds<G::Action>, start: impl FnOnce(&mut Gpu) -> G) -> ExitCode;
+// in a browser, in place of run
+pub async fn run_on_canvas<G: App + 'static>(canvas: HtmlCanvasElement, binds: Binds<G::Action>, start: impl FnOnce(&mut Gpu) -> G) -> Result<(), Box<dyn Error>>;
 
 pub enum Source {
     Key(KeyCode), Mouse(MouseButton), Wheel, Drag(MouseButton, Axis), Look(Axis),
@@ -69,9 +71,14 @@ impl Pacer {
   Kani proves the range for every `f32`.
 - `Actions::feed` takes one raw `Input` (a key, a mouse button, the wheel, the cursor's move, a pad button
   or a stick) and `Actions::step` folds the frame's input into the values; the loop calls both, and a test can.
+- A window that loses the focus hears no key-up, so the loop calls `Actions::release` then: every key, mouse button and
+  finger is let go, and acts again from its next press. A pad is polled all the same and keeps its values.
 - `Pacer::add` returns the whole ticks now due, at most 8 a frame; time beyond that is dropped, so a slow
   frame slows the simulation and never freezes it. `alpha` is how far the clock is into the next tick, 0 to 1,
   for drawing between two ticks.
+- The first finger on a touch screen is the left mouse button and its move the cursor's, so a click or a drag works by
+  touch; a second finger does nothing. An app reads every finger in `window_event`. While a finger is down the cursor's own
+  move counts for nothing, since X11 reports a finger as both. A drag starts at its press: a move before it is no part of it.
 - `CameraRig` looks down at `focus` on the ground from `yaw`. `zoom` runs 0 (close up) to 1 (the overview):
   distance runs from 6 to 360 m with it, and `yaw` is free.
   - **Automatic mode** (`tilt`, `eye`, `drive`): tilt stays on the zoom curve from 35 to 70 degrees (exact
@@ -118,6 +125,41 @@ stateDiagram-v2
     Hidden --> Live: shown [time owed is dropped, no burst of ticks]
     Live --> [*]: close asked, or frame returned Quit
 ```
+
+## In a browser
+
+The same `App` runs on a page's canvas through WebGPU, on `wasm32-unknown-unknown`. `examples/web/` is a whole one: a
+figure and its coat, on a static page and, with `cargo run -p loom-app --example web`, in a window.
+
+```rust
+use loom_render::wgpu::web_sys;  // the browser's types come with wgpu: a host names no crate more
+
+spawn_local(async move {
+    if let Err(why) = loom_app::run_on_canvas(canvas, binds, Demo::new).await {
+        // no WebGPU, or no adapter: nothing runs and the canvas is untouched, so show pictures and `why`
+    }
+});
+```
+
+```sh
+ci/web target/page                       # builds the example, its glue and its page into target/page
+python3 -m http.server -d target/page    # any static server; WebGPU needs https or localhost
+```
+
+- `ci/web` alone builds every library crate and the example for the browser, as `local/web` does on each change. With a
+  folder it also needs `wasm-bindgen` of the version in `Cargo.lock`, and says how to install it. A host builds with
+  `--release`.
+- Give the canvas its size in CSS; the loop follows it, in the screen's own pixels. Without one the canvas has the size
+  of its image and the two chase each other. `touch-action: none` keeps the page from scrolling under a finger.
+- `run_on_canvas` returns once the loop runs. The loop lives until `Next::Quit`, or as long as the page. One runs at a
+  time: a second is an error, told before it touches its canvas. A call that failed is not tried again on the same page
+  load: `winit` makes its loop once, so reload the page.
+- The canvas hears keys from the first click or touch on it: it takes no focus at the start, which would scroll the page
+  to it. Keys, touches and the wheel on it do not scroll the page.
+- A browser gives the mouse away only on a click and takes it back on Escape, so under `Pointer::Held` each click asks
+  again, unless the app has let go by then. Until the browser has given it, and again after an Escape, the cursor shows
+  and `Source::Look` stays at rest.
+- A hidden tab draws nothing. There are no gamepads, and `loom-audio` opens no device.
 
 ## Usage
 

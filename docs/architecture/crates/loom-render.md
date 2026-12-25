@@ -6,7 +6,7 @@ skinned figures with a coat of fibres, smoothed edges, depth of field, tone mapp
 materials, a sun, an eye and a list of draws; it knows no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
 `../crate-rules.md`), and is expected to need none.
 
-May use: `wgpu`, `glam`, `bytemuck`. Never: `winit`, `loom-procgen`, any type of a game. Its tests may name
+May use: `wgpu`, `glam`, `bytemuck`, and `web-time` in a browser. Never: `winit`, `loom-procgen`, any type of a game. Its tests may name
 `loom-procgen`, as a game does, to bake and draw a field (`../crate-rules.md`).
 
 ## Shapes
@@ -17,6 +17,7 @@ impl Gpu {
     pub fn on_window(window: impl Into<SurfaceTarget<'static>>, size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError>;
+    pub async fn on_window_async(..) / offscreen_async(size) -> Result<Self, GpuError>;
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
     pub fn render_ahead(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
 }
@@ -26,6 +27,7 @@ pub trait Module { fn record(&mut self, frame: &mut Frame<'_>); }
 
 impl Device {
     pub fn on_window(..) / offscreen(size) / recording(size) -> Result<Self, GpuError>;
+    pub async fn on_window_async(..) / offscreen_async(size) -> Result<Self, GpuError>;
     pub fn wgpu(&self) -> &wgpu::Device;
     pub fn queue(&self) -> &wgpu::Queue;
     pub fn scene_layout(&self) -> &wgpu::BindGroupLayout;
@@ -97,6 +99,7 @@ pub enum SdfError { Parse(String), Invalid(String), Signature(String) }
 impl SdfModule {
     pub fn new(source: &str) -> Result<Self, SdfError>;
     pub fn sample(&self, device: &Device, origin: Vec3, cell: f32, size: [u32; 3]) -> Result<Vec<f32>, GpuError>;
+    pub async fn sample_async(..) -> Result<Vec<f32>, GpuError>;
 }
 pub struct Eye { pub view: Mat4, pub proj: Mat4 }
 impl Eye { pub fn sees(&self, centre: Vec3, radius: f32) -> bool; }   // false: a ball surely out of view
@@ -131,6 +134,23 @@ pub struct FrameStats { pub cpu_ms: f32, pub gpu_ms: f32, pub draws: u32, pub tr
 ```
 
 One vertex layout and one material model for everything. The ADR is `../render-modules/`.
+
+## In a browser
+
+The crate draws through WebGPU on `wasm32-unknown-unknown`; the shaders, passes and pictures are the same. `loom-app.md`
+has the loop and a page. A host with a loop of its own opens
+`Gpu::on_window_async(wgpu::SurfaceTarget::Canvas(canvas), size)`.
+
+- **A page cannot wait** for the GPU: its browser does the work between two calls. So what waits has an async form:
+  `on_window_async`, `offscreen_async`, `pixels_async`, `SdfModule::sample_async`, and `recipe`'s `readback_async` and
+  `read_texture_async`. On a page the plain form is an error that says so, never a hang. The async ones work on a
+  desktop too.
+- **`submit` and `render` do not wait** there, and `gpu_ms` is about 0. The browser holds the next frame back.
+- **No WebGPU**, or no adapter, is `GpuError::NoAdapter`, told before the canvas is touched: the page may still draw on it.
+- **No threads**: `Streamer` builds on the caller's, one tile an `update` and all of them in `settle`. Each `update`
+  forgets the tiles now out of reach and builds the nearest one missing, the coarsest level first. The tiles are the
+  same; keep one cheap enough for a frame.
+- A canvas has no sRGB format, so the device draws through an sRGB view of it.
 
 ## Stylised terms, sway and blink
 

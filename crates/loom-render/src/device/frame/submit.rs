@@ -1,10 +1,10 @@
 use super::{Content, Frame, Span};
+use crate::clock::Instant;
 use crate::device::Device;
 use crate::device::figures::Coated;
 use crate::recipe::failed;
 use crate::{FrameStats, GpuError};
 use std::ops::Range;
-use std::time::Instant;
 
 /// The most frames the GPU may still be drawing when `Frame::submit_ahead` returns, its own among them.
 pub const FRAMES_IN_FLIGHT: usize = 2;

@@ -83,6 +83,7 @@ pub struct Actions<A> {
     levels: BTreeMap<Source, f32>,
     wheel: f32,
     moved: (f32, f32),
+    moved_before: BTreeMap<MouseButton, (f32, f32)>,
     looked: (f32, f32),
     now: BTreeMap<A, f32>,
     before: BTreeMap<A, f32>,
@@ -112,6 +113,7 @@ impl<A: Copy + Ord> Actions<A> {
             levels: BTreeMap::new(),
             wheel: 0.0,
             moved: (0.0, 0.0),
+            moved_before: BTreeMap::new(),
             looked: (0.0, 0.0),
             now: BTreeMap::new(),
             before: BTreeMap::new(),
@@ -120,6 +122,11 @@ impl<A: Copy + Ord> Actions<A> {
 
     /// Takes one raw event; its effect shows from the next `step`.
     pub fn feed(&mut self, input: Input) {
+        if let Input::Mouse(button, true) = input
+            && self.level(Source::Mouse(button)) == 0.0
+        {
+            self.moved_before.insert(button, self.moved);
+        }
         let (source, level) = match input {
             Input::Key(key, down) => (Source::Key(key), f32::from(u8::from(down))),
             Input::Mouse(button, down) => (Source::Mouse(button), f32::from(u8::from(down))),
@@ -130,6 +137,12 @@ impl<A: Copy + Ord> Actions<A> {
             Input::Looked(x, y) => return self.looked = (self.looked.0 + x, self.looked.1 + y),
         };
         self.levels.insert(source, level);
+    }
+
+    /// Lets go of every key and mouse button, whose release goes elsewhere once the window has lost the focus; a pad stays as it was.
+    pub fn release(&mut self) {
+        self.levels
+            .retain(|source, _| matches!(source, Source::Pad(_) | Source::Stick(_)));
     }
 
     /// Folds the input fed since the last step into this frame's actions.
@@ -147,6 +160,7 @@ impl<A: Copy + Ord> Actions<A> {
         self.now = now;
         self.wheel = 0.0;
         self.moved = (0.0, 0.0);
+        self.moved_before.clear();
         self.looked = (0.0, 0.0);
     }
 
@@ -157,10 +171,13 @@ impl<A: Copy + Ord> Actions<A> {
     fn source(&self, source: Source) -> f32 {
         match source {
             Source::Wheel => self.wheel,
-            Source::Drag(button, axis) if self.level(Source::Mouse(button)) > 0.0 => match axis {
-                Axis::X => self.moved.0,
-                Axis::Y => self.moved.1,
-            },
+            Source::Drag(button, axis) if self.level(Source::Mouse(button)) > 0.0 => {
+                let before = self.moved_before.get(&button).copied().unwrap_or_default();
+                match axis {
+                    Axis::X => self.moved.0 - before.0,
+                    Axis::Y => self.moved.1 - before.1,
+                }
+            }
             Source::Drag(..) => 0.0,
             Source::Look(Axis::X) => self.looked.0,
             Source::Look(Axis::Y) => self.looked.1,

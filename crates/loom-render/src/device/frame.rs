@@ -8,12 +8,12 @@ use super::figures::{Bent, Coated};
 use super::sheer::{Run, Sheer};
 use super::uniform::SceneUniform;
 use super::{Device, Mesh, Target, acquire};
+use crate::clock::Instant;
 use crate::recipe::{filled, write};
 use crate::scene::Draw;
 use crate::{Decal, GpuError, Instance, MaterialId, MeshId, Particle, Scene, TextureId};
 use glam::{Mat4, Vec2, Vec4};
 use std::ops::{Deref, DerefMut, Range};
-use std::time::Instant;
 
 /// A pass of the frame: made once on a device, it records into each frame it is handed.
 pub trait Module {

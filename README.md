@@ -28,8 +28,8 @@ A generic 3D engine in Rust: perspective cameras, meshes, streamed terrain, ligh
 | [`loom-streams`](docs/architecture/crates/loom-streams.md) | the run's seed and its random streams, one a name; `loom-core` re-exports them |
 | [`loom-procgen`](docs/architecture/crates/loom-procgen.md) | terrain, chunk meshes, soft-part meshes, meshes baked from a signed distance field, a fibre texture and a sky, as plain data from a seed and a recipe |
 | [`loom-audio`](docs/architecture/crates/loom-audio.md) | a pull-based stereo mixer: clips and procedural sounds, placed in space, on buses with fades; no device |
-| [`loom-render`](docs/architecture/crates/loom-render.md) | the GPU through `wgpu`: meshes, materials, a scene of draws, fixed passes, to a window or an image |
-| [`loom-app`](docs/architecture/crates/loom-app.md) | the window and its event loop through `winit`, the tick pacer, input actions |
+| [`loom-render`](docs/architecture/crates/loom-render.md) | the GPU through `wgpu`: meshes, materials, a scene of draws, fixed passes, to a window, a web page's canvas or an image |
+| [`loom-app`](docs/architecture/crates/loom-app.md) | the window, or a web page's canvas, and its event loop through `winit`, the tick pacer, input actions |
 
 ## Docs
 

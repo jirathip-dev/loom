@@ -95,6 +95,19 @@ impl Gpu {
         Self::with(Device::on_window(window, size))
     }
 
+    /// `offscreen` for a page, which cannot wait for the browser's GPU.
+    pub async fn offscreen_async(size: (u32, u32)) -> Result<Self, GpuError> {
+        Self::with(Device::offscreen_async(size).await)
+    }
+
+    /// `on_window` for a page, on a canvas (`wgpu::SurfaceTarget::Canvas`) or a window.
+    pub async fn on_window_async(
+        window: impl Into<wgpu::SurfaceTarget<'static>>,
+        size: (u32, u32),
+    ) -> Result<Self, GpuError> {
+        Self::with(Device::on_window_async(window, size).await)
+    }
+
     /// Renders `scene` through the default list and waits for the GPU to finish it.
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError> {
         self.drawn(scene)?

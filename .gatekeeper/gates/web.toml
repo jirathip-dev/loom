@@ -1,0 +1,6 @@
+about = "every library crate and loom-app's page example build for a web browser, wasm32-unknown-unknown (ci/web)"
+fix = "fix the build error the log names; ci/web runs the same build"
+budget_secs = 240
+setup = ["rust"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", "ci/web"]
+run = "ci/web"

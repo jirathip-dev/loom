@@ -1,0 +1,120 @@
+use super::buffer;
+use crate::GpuError;
+use std::fmt::Display;
+use std::future::poll_fn;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use wgpu::{Buffer, BufferUsages, Device, Queue, Texture};
+
+pub(crate) fn failed(why: impl Display) -> GpuError {
+    GpuError::Readback(why.to_string())
+}
+
+pub(crate) const CAN_WAIT: bool = !cfg!(target_family = "wasm");
+
+pub(crate) fn waited<T>(
+    future: impl Future<Output = Result<T, GpuError>>,
+    wait: impl Fn() -> Result<(), GpuError>,
+) -> Result<T, GpuError> {
+    let mut future = std::pin::pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(out) = future.as_mut().poll(&mut context) {
+            return out;
+        }
+        wait()?;
+    }
+}
+
+pub(crate) fn drained<T>(
+    device: &Device,
+    future: impl Future<Output = Result<T, GpuError>>,
+) -> Result<T, GpuError> {
+    waited(future, || {
+        if !CAN_WAIT {
+            return Err(failed("a page cannot wait for the GPU: call the async one"));
+        }
+        let waited = device.poll(wgpu::PollType::wait_indefinitely());
+        waited.map(|_| ()).map_err(failed)
+    })
+}
+
+/// Waits for the submitted work and reads a `MAP_READ` buffer back.
+pub fn readback<T: bytemuck::AnyBitPattern>(
+    device: &Device,
+    buffer: &Buffer,
+) -> Result<Vec<T>, GpuError> {
+    drained(device, readback_async(device, buffer))
+}
+
+/// `readback` that never waits: a page awaits it.
+pub async fn readback_async<T: bytemuck::AnyBitPattern>(
+    device: &Device,
+    buffer: &Buffer,
+) -> Result<Vec<T>, GpuError> {
+    let mapped = Arc::new(Mutex::new((None, Waker::noop().clone())));
+    let told = Arc::clone(&mapped);
+    buffer.map_async(wgpu::MapMode::Read, .., move |result| {
+        if let Ok(mut told) = told.lock() {
+            told.0 = Some(result);
+            told.1.wake_by_ref();
+        }
+    });
+    poll_fn(|context| {
+        device.poll(wgpu::PollType::Poll).map_err(failed)?;
+        let mut mapped = mapped.lock().map_err(failed)?;
+        if let Some(result) = mapped.0.take() {
+            return Poll::Ready(result.map_err(failed));
+        }
+        mapped.1.clone_from(context.waker());
+        if CAN_WAIT {
+            context.waker().wake_by_ref();
+        }
+        Poll::Pending
+    })
+    .await?;
+    let view = buffer.get_mapped_range(..).map_err(failed)?;
+    Ok(bytemuck::cast_slice::<u8, T>(&view).to_vec())
+}
+
+/// Reads a `COPY_SRC` texture of four bytes a texel back, row by row from the top left.
+pub fn read_texture(
+    device: &Device,
+    queue: &Queue,
+    texture: &Texture,
+) -> Result<Vec<u8>, GpuError> {
+    drained(device, read_texture_async(device, queue, texture))
+}
+
+/// `read_texture` that never waits: a page awaits it.
+pub async fn read_texture_async(
+    device: &Device,
+    queue: &Queue,
+    texture: &Texture,
+) -> Result<Vec<u8>, GpuError> {
+    let size = texture.size();
+    let row = size.width * 4;
+    let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let bytes = u64::from(padded) * u64::from(size.height);
+    let usage = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
+    let copy = buffer(device, "readback", bytes, usage);
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let layout = wgpu::TexelCopyBufferLayout {
+        offset: 0,
+        bytes_per_row: Some(padded),
+        rows_per_image: None,
+    };
+    let into = wgpu::TexelCopyBufferInfo {
+        buffer: &copy,
+        layout,
+    };
+    encoder.copy_texture_to_buffer(texture.as_image_copy(), into, size);
+    queue.submit([encoder.finish()]);
+    let [row, padded] = [row, padded].map(|n| usize::try_from(n).unwrap_or(0));
+    let lines = readback_async::<u8>(device, &copy).await?;
+    let mut pixels = Vec::with_capacity(lines.len());
+    for line in lines.chunks(padded) {
+        pixels.extend_from_slice(line.get(..row).unwrap_or(line));
+    }
+    Ok(pixels)
+}

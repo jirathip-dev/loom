@@ -1,4 +1,4 @@
-use crate::recipe::{buffer, compute, filled, group, readback, wgsl};
+use crate::recipe::{buffer, compute, drained, filled, group, readback_async, wgsl};
 use crate::{Device, GpuError};
 use glam::Vec3;
 use wgpu::{BufferUsages, naga};
@@ -109,6 +109,17 @@ impl SdfModule {
         cell: f32,
         size: [u32; 3],
     ) -> Result<Vec<f32>, GpuError> {
+        drained(device.wgpu(), self.sample_async(device, origin, cell, size))
+    }
+
+    /// `sample` that never waits: a page awaits it.
+    pub async fn sample_async(
+        &self,
+        device: &Device,
+        origin: Vec3,
+        cell: f32,
+        size: [u32; 3],
+    ) -> Result<Vec<f32>, GpuError> {
         let count = size.iter().try_fold(1u32, |n, s| n.checked_mul(*s));
         let count = count.ok_or_else(|| GpuError::Readback("the lattice is too large".into()))?;
         if count == 0 {
@@ -142,7 +153,7 @@ impl SdfModule {
         }
         encoder.copy_buffer_to_buffer(&distance, 0, &copy, 0, bytes);
         device.queue().submit([encoder.finish()]);
-        readback(gpu, &copy)
+        readback_async(gpu, &copy).await
     }
 }
 

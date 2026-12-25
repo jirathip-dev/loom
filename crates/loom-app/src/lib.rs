@@ -9,13 +9,18 @@ mod follow;
 mod invariant_proofs;
 mod pacer;
 mod run;
+#[cfg(target_family = "wasm")]
+mod web;
 
 pub use actions::{Actions, Axis, Bind, Binds, Input, PadAxis, PadButton, Source};
 pub use camera::{CameraRig, RigActions};
 pub use follow::FollowCamera;
 pub use loom_render::Gpu;
 pub use pacer::Pacer;
+#[cfg(not(target_family = "wasm"))]
 pub use run::run;
+#[cfg(target_family = "wasm")]
+pub use web::run_on_canvas;
 pub use winit::event::{MouseButton, WindowEvent};
 pub use winit::keyboard::KeyCode;
 pub use winit::window::Window;

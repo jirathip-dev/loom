@@ -4,6 +4,7 @@
     reason = "one doc line a public item; each error type names its failures"
 )]
 
+mod clock;
 mod coat;
 mod device;
 mod effects;
@@ -67,7 +68,7 @@ pub struct MaterialId(usize);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CoatId(usize);
 
-/// What one frame cost; `gpu_ms` is how long its submit waited for the GPU.
+/// What one frame cost; `gpu_ms` is how long its submit waited for the GPU, about nothing on a page.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub cpu_ms: f32,
