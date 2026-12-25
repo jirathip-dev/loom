@@ -211,48 +211,59 @@ impl Pads {
     }
 
     pub fn poll<A: Copy + Ord>(&mut self, actions: &mut Actions<A>) {
-        use crate::{Input, PadAxis, PadButton};
-        use gilrs::{Axis, Button, EventType};
+        use gilrs::EventType;
         let Some(pads) = &mut self.0 else { return };
         while let Some(event) = pads.next_event() {
             let input = match event.event {
-                EventType::ButtonChanged(button, value, _) => Input::Pad(
-                    match button {
-                        Button::South => PadButton::South,
-                        Button::East => PadButton::East,
-                        Button::West => PadButton::West,
-                        Button::North => PadButton::North,
-                        Button::LeftTrigger => PadButton::LeftBumper,
-                        Button::RightTrigger => PadButton::RightBumper,
-                        Button::LeftTrigger2 => PadButton::LeftTrigger,
-                        Button::RightTrigger2 => PadButton::RightTrigger,
-                        Button::Select => PadButton::Select,
-                        Button::Start => PadButton::Start,
-                        Button::LeftThumb => PadButton::LeftStick,
-                        Button::RightThumb => PadButton::RightStick,
-                        Button::DPadUp => PadButton::Up,
-                        Button::DPadDown => PadButton::Down,
-                        Button::DPadLeft => PadButton::Left,
-                        Button::DPadRight => PadButton::Right,
-                        _ => continue,
-                    },
-                    value,
-                ),
-                EventType::AxisChanged(axis, value, _) => Input::Stick(
-                    match axis {
-                        Axis::LeftStickX => PadAxis::LeftX,
-                        Axis::LeftStickY => PadAxis::LeftY,
-                        Axis::RightStickX => PadAxis::RightX,
-                        Axis::RightStickY => PadAxis::RightY,
-                        _ => continue,
-                    },
-                    value,
-                ),
-                _ => continue,
+                EventType::ButtonChanged(button, value, _) => {
+                    pad_button(button).map(|button| Input::Pad(button, value))
+                }
+                EventType::AxisChanged(axis, value, _) => {
+                    pad_axis(axis).map(|axis| Input::Stick(axis, value))
+                }
+                _ => None,
             };
-            actions.feed(input);
+            if let Some(input) = input {
+                actions.feed(input);
+            }
         }
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const fn pad_button(button: gilrs::Button) -> Option<PadButton> {
+    use gilrs::Button;
+    Some(match button {
+        Button::South => PadButton::South,
+        Button::East => PadButton::East,
+        Button::West => PadButton::West,
+        Button::North => PadButton::North,
+        Button::LeftTrigger => PadButton::LeftBumper,
+        Button::RightTrigger => PadButton::RightBumper,
+        Button::LeftTrigger2 => PadButton::LeftTrigger,
+        Button::RightTrigger2 => PadButton::RightTrigger,
+        Button::Select => PadButton::Select,
+        Button::Start => PadButton::Start,
+        Button::LeftThumb => PadButton::LeftStick,
+        Button::RightThumb => PadButton::RightStick,
+        Button::DPadUp => PadButton::Up,
+        Button::DPadDown => PadButton::Down,
+        Button::DPadLeft => PadButton::Left,
+        Button::DPadRight => PadButton::Right,
+        _ => return None,
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+const fn pad_axis(axis: gilrs::Axis) -> Option<PadAxis> {
+    use gilrs::Axis;
+    Some(match axis {
+        Axis::LeftStickX => PadAxis::LeftX,
+        Axis::LeftStickY => PadAxis::LeftY,
+        Axis::RightStickX => PadAxis::RightX,
+        Axis::RightStickY => PadAxis::RightY,
+        _ => return None,
+    })
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -266,6 +277,56 @@ impl Pads {
 
     #[expect(clippy::unused_self, reason = "one signature on every platform")]
     pub fn poll<A: Copy + Ord>(&mut self, _: &mut Actions<A>) {}
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod tests {
+    use super::{PadAxis, PadButton, pad_axis, pad_button};
+    use gilrs::{Axis, Button};
+
+    #[test]
+    fn every_pad_button_has_one_place_and_an_unknown_one_has_none() {
+        let places = [
+            (Button::South, PadButton::South),
+            (Button::East, PadButton::East),
+            (Button::West, PadButton::West),
+            (Button::North, PadButton::North),
+            (Button::LeftTrigger, PadButton::LeftBumper),
+            (Button::RightTrigger, PadButton::RightBumper),
+            (Button::LeftTrigger2, PadButton::LeftTrigger),
+            (Button::RightTrigger2, PadButton::RightTrigger),
+            (Button::Select, PadButton::Select),
+            (Button::Start, PadButton::Start),
+            (Button::LeftThumb, PadButton::LeftStick),
+            (Button::RightThumb, PadButton::RightStick),
+            (Button::DPadUp, PadButton::Up),
+            (Button::DPadDown, PadButton::Down),
+            (Button::DPadLeft, PadButton::Left),
+            (Button::DPadRight, PadButton::Right),
+        ];
+        for (button, place) in places {
+            assert_eq!(pad_button(button), Some(place));
+        }
+        for button in [Button::C, Button::Z, Button::Mode, Button::Unknown] {
+            assert_eq!(pad_button(button), None);
+        }
+    }
+
+    #[test]
+    fn a_stick_has_two_axes_and_a_trigger_is_no_stick() {
+        let axes = [
+            (Axis::LeftStickX, PadAxis::LeftX),
+            (Axis::LeftStickY, PadAxis::LeftY),
+            (Axis::RightStickX, PadAxis::RightX),
+            (Axis::RightStickY, PadAxis::RightY),
+        ];
+        for (axis, place) in axes {
+            assert_eq!(pad_axis(axis), Some(place));
+        }
+        for axis in [Axis::LeftZ, Axis::RightZ, Axis::DPadX, Axis::Unknown] {
+            assert_eq!(pad_axis(axis), None);
+        }
+    }
 }
 
 #[cfg(kani)]

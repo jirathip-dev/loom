@@ -102,14 +102,14 @@ impl Terrain {
     #[must_use]
     pub fn dry_line(&self, from: Vec2, to: Vec2) -> bool {
         let step = 0.5 / from.distance(to).max(0.5);
-        let mut t = 0.0;
-        while t < 1.0 {
-            if !self.dry(from.lerp(to, t)) {
-                return false;
+        let mut t = 0.0_f32;
+        while self.dry(from.lerp(to, t.min(1.0))) {
+            if t >= 1.0 {
+                return true;
             }
             t += step;
         }
-        self.dry(to)
+        false
     }
 
     /// The nearest two biomes to the climate at `at`.

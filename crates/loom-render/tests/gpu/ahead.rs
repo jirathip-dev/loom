@@ -1,5 +1,5 @@
 use crate::modules::{SIZE, ran, two_draws};
-use crate::stage::{self, plush};
+use crate::stage::{self, gpu, plush};
 use loom_render::{
     FRAMES_IN_FLIGHT, Frame, FrameStats, Gpu, GpuError, Look, Module, Scene, SmoothEdges, Vec3,
     wgpu,
@@ -52,11 +52,10 @@ fn counting(count: &Arc<AtomicUsize>) -> impl Fn() + Send + Sync + use<> {
 
 #[test]
 fn the_gpu_is_never_more_than_the_bound_behind() {
-    let Some(mut gpu) = stage::gpu(LARGE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(LARGE) else { return };
     let plush = plush::plush(&mut gpu);
     let finished = Arc::new(AtomicUsize::new(0));
+    let mut behind = false;
     for frame in 0..60 {
         gpu.render_ahead(&passing(&plush, frame, LARGE)).unwrap();
         let unfinished = usize::from(frame) + 1 - finished.load(Ordering::SeqCst);
@@ -65,14 +64,15 @@ fn the_gpu_is_never_more_than_the_bound_behind() {
             unfinished <= FRAMES_IN_FLIGHT,
             "{unfinished} after frame {frame}"
         );
+        behind |= usize::from(frame) >= FRAMES_IN_FLIGHT && unfinished == FRAMES_IN_FLIGHT;
     }
+    assert!(behind, "every frame was waited for");
 }
 
 #[test]
 fn a_waited_frame_is_finished_when_render_returns() {
-    let Some(mut gpu) = stage::gpu(LARGE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(LARGE) else { return };
+    gpu.device.wgpu().on_uncaptured_error(Arc::new(|_| ()));
     let plush = plush::plush(&mut gpu);
     let finished = Arc::new(AtomicUsize::new(0));
     for frame in 0..20 {
@@ -81,7 +81,16 @@ fn a_waited_frame_is_finished_when_render_returns() {
         gpu.queue().on_submitted_work_done(counting(&finished));
         gpu.device.wgpu().poll(wgpu::PollType::Poll).unwrap();
         let waited = finished.load(Ordering::SeqCst);
-        assert_eq!(waited, usize::from(frame) + 1, "frame {frame}");
+        assert_eq!(waited, usize::from(frame) * 2 + 1, "frame {frame}");
+        gpu.render_ahead(&passing(&plush, frame, LARGE)).unwrap();
+        gpu.queue().on_submitted_work_done(counting(&finished));
+        let scene = passing(&plush, frame, LARGE);
+        let mut refused = gpu.device.frame(&scene).unwrap().unwrap();
+        use_a_destroyed_buffer(&mut refused);
+        refused.submit().unwrap();
+        gpu.device.wgpu().poll(wgpu::PollType::Poll).unwrap();
+        let waited = finished.load(Ordering::SeqCst);
+        assert_eq!(waited, usize::from(frame) * 2 + 2, "a refused {frame}");
     }
 }
 

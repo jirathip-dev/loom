@@ -177,18 +177,7 @@ impl Device {
             .map(|window| instance.create_surface(window))
             .transpose()
             .map_err(|e| GpuError::NoSurface(e.to_string()))?;
-        let wanted = wgpu::RequestAdapterOptions {
-            compatible_surface: surface.as_ref(),
-            ..wgpu::RequestAdapterOptions::default()
-        };
-        let adapter = instance
-            .request_adapter(&wanted)
-            .await
-            .map_err(|e| GpuError::NoAdapter(e.to_string()))?;
-        let (gpu, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await
-            .map_err(|e| GpuError::NoDevice(e.to_string()))?;
+        let (adapter, gpu, queue) = open::found(&instance, surface.as_ref()).await?;
         let window = surface
             .map(|surface| configure(surface, &adapter, &gpu, size))
             .transpose()?;
@@ -306,7 +295,12 @@ impl Device {
             bytemuck::cast_slice(indices),
         );
         let mesh = Mesh {
-            vertices: filled(&self.wgpu, "vertices", corners, BufferUsages::VERTEX | read),
+            vertices: filled(
+                &self.wgpu,
+                "vertices",
+                corners,
+                BufferUsages::VERTEX.union(read),
+            ),
             indices: filled(&self.wgpu, "indices", order, BufferUsages::INDEX),
             count: indices.len().try_into().unwrap_or(u32::MAX),
             reach: vertices
@@ -499,8 +493,8 @@ fn make(
         },
     };
     let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT
-        | wgpu::TextureUsages::TEXTURE_BINDING
-        | wgpu::TextureUsages::COPY_SRC;
+        .union(wgpu::TextureUsages::TEXTURE_BINDING)
+        .union(wgpu::TextureUsages::COPY_SRC);
     if !spec.format.is_depth_stencil_format() {
         usage |= wgpu::TextureUsages::COPY_DST;
     }
@@ -576,7 +570,6 @@ impl Table {
             .create_view(&wgpu::TextureViewDescriptor {
                 dimension: Some(wgpu::TextureViewDimension::D2),
                 base_array_layer: layer,
-                array_layer_count: Some(1),
                 ..wgpu::TextureViewDescriptor::default()
             })
     }

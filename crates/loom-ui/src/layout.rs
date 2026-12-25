@@ -3,9 +3,6 @@ use glyphon::Buffer;
 use taffy::TraversePartialTree;
 use taffy::prelude::{AvailableSpace, Position, Size};
 
-#[cfg(test)]
-mod tests;
-
 /// The screen a HUD is laid out on: its size in physical pixels and how many of them a logical pixel is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Screen {
@@ -272,3 +269,6 @@ impl Pointer {
         self.over
     }
 }
+
+#[cfg(test)]
+mod tests;

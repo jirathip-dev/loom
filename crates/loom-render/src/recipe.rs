@@ -15,10 +15,10 @@ use wgpu::util::DeviceExt;
 use wgpu::{
     AddressMode, BindGroup, BindGroupLayout, BindGroupLayoutEntry, BindingResource, BindingType,
     BlendState, Buffer, BufferBindingType, BufferUsages, CompareFunction, ComputePipeline,
-    DepthStencilState, Device, FilterMode, Queue, RenderPipeline, Sampler, SamplerBindingType,
-    SamplerDescriptor, ShaderModuleDescriptor, ShaderStages, Texture, TextureFormat,
-    TextureSampleType, TextureUsages, TextureView, TextureViewDimension, VertexAttribute,
-    VertexBufferLayout, VertexStepMode,
+    DepthStencilState, Device, FilterMode, MipmapFilterMode, Queue, RenderPipeline, Sampler,
+    SamplerBindingType, SamplerDescriptor, ShaderModuleDescriptor, ShaderStages, Texture,
+    TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDimension,
+    VertexAttribute, VertexBufferLayout, VertexStepMode,
 };
 
 /// The one depth format: the prepass's depth, the shadow map and every pass that tests against them.
@@ -191,7 +191,7 @@ pub fn uniform<T>(device: &Device, label: &str) -> Buffer {
         device,
         label,
         size,
-        BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        BufferUsages::UNIFORM.union(BufferUsages::COPY_DST),
     )
 }
 
@@ -205,27 +205,34 @@ pub fn filled(device: &Device, label: &str, contents: &[u8], usage: BufferUsages
     })
 }
 
+fn linear(address: AddressMode, compare: Option<CompareFunction>) -> SamplerDescriptor<'static> {
+    SamplerDescriptor {
+        label: None,
+        address_mode_u: address,
+        address_mode_v: address,
+        address_mode_w: address,
+        mag_filter: FilterMode::Linear,
+        min_filter: FilterMode::Linear,
+        mipmap_filter: MipmapFilterMode::Nearest,
+        lod_min_clamp: 0.0,
+        lod_max_clamp: 32.0,
+        compare,
+        anisotropy_clamp: 1,
+        border_color: None,
+    }
+}
+
 /// A linear sampler, `address` telling it what lies past a texture's edge.
 #[must_use]
 pub fn sampler(device: &Device, address: AddressMode) -> Sampler {
-    device.create_sampler(&SamplerDescriptor {
-        address_mode_u: address,
-        address_mode_v: address,
-        mag_filter: FilterMode::Linear,
-        min_filter: FilterMode::Linear,
-        ..SamplerDescriptor::default()
-    })
+    device.create_sampler(&linear(address, None))
 }
 
 /// The comparison sampler every shadow map is read with.
 #[must_use]
 pub fn shadow_sampler(device: &Device) -> Sampler {
-    device.create_sampler(&SamplerDescriptor {
-        compare: Some(CompareFunction::LessEqual),
-        mag_filter: FilterMode::Linear,
-        min_filter: FilterMode::Linear,
-        ..SamplerDescriptor::default()
-    })
+    let compare = Some(CompareFunction::LessEqual);
+    device.create_sampler(&linear(AddressMode::ClampToEdge, compare))
 }
 
 /// A size in texels as one layer, each side at least 1.
@@ -248,7 +255,7 @@ pub fn image(device: &Device, label: &str, format: TextureFormat, size: (u32, u3
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        usage: TextureUsages::TEXTURE_BINDING.union(TextureUsages::COPY_DST),
         view_formats: &[],
     })
 }
@@ -454,8 +461,12 @@ pub fn shaped(
         },
         primitive: wgpu::PrimitiveState {
             topology: shape.topology,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
             cull_mode: recipe.cull,
-            ..wgpu::PrimitiveState::default()
+            unclipped_depth: false,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            conservative: false,
         },
         depth_stencil: recipe.depth,
         multisample: wgpu::MultisampleState::default(),

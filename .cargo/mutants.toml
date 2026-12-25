@@ -1,0 +1,26 @@
+# Only Kani builds the proofs and `small_map`, and no build ships `curves` and `direction`, the contracts the proofs assume:
+# a looser one can fail a proof but no test.
+exclude_globs = ["**/*proofs.rs", "**/small_map.rs", "**/loom-app/src/curves.rs", "**/pick/direction.rs"]
+exclude_re = [
+  'proofs::',
+  # winit's loop, which only a display runs; what it decides is in `fold`, `key` and `seen`.
+  'loom-app/src/run\.rs.* (replace run ->|in run$)',
+  'loom-app/src/run\.rs.*(Runner|Live)<G',
+  # Only a page can refuse the mouse.
+  'loom-app/src/run\.rs.*replace locked',
+  # `Pointer::Free`, which it already returns, is the default.
+  'loom-app/src/lib\.rs.*replace App::pointer',
+  # winit lets nobody else make a `KeyEvent`; `key` holds what the arm does.
+  'loom-app/src/run\.rs.*KeyboardInput',
+  # Reads a gamepad; `pad_button` and `pad_axis` hold what it reads.
+  'loom-app/src/actions\.rs.*Pads::poll',
+  # Opens a sound card; `queue` holds what is played on it.
+  'loom-audio/src/output/device\.rs.*(replace|in) (open|build)\b',
+  # An emitter nowhere or at no time has no particle either way; the early return saves the loop, which Kani's bound holds.
+  'loom-render/src/emitter\.rs.*replace \|\| with && in Emitter::particles',
+  # Only a page can lack WebGPU.
+  'loom-render/src/device/open\.rs.*(replace|in) supported\b',
+  # The surface of a window, which only a display has.
+  'loom-render/src/(device/mod|gpu)\.rs.*(replace|in) (configure|acquire|(Device|Gpu)::on_window)\b',
+  'loom-render/src/device/frame\.rs.* in Frame<.*>::view$',
+]

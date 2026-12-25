@@ -1,6 +1,5 @@
 #[cfg(kani)]
 mod proofs;
-
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
 use glam::Vec3;
 
@@ -99,7 +98,7 @@ impl Emitter {
             count: 48,
             life: 0.9,
             scatter: 0.18,
-            velocity: Vec3::Y * 1.3,
+            velocity: Vec3::new(0.0, 1.3, 0.0),
             spread: 0.35,
             drag: 0.6,
             colour: [
@@ -109,7 +108,11 @@ impl Emitter {
             ],
             size: [0.2, 0.16, 0.03],
             blend: Blend::Additive,
-            ..Self::default()
+            stop: None,
+            burst: false,
+            gravity: Vec3::ZERO,
+            lit: 0.0,
+            soft: 0.25,
         }
     }
 
@@ -123,7 +126,7 @@ impl Emitter {
             count: 40,
             life: 4.0,
             scatter: 0.15,
-            velocity: Vec3::Y * 1.1,
+            velocity: Vec3::new(0.0, 1.1, 0.0),
             spread: 0.25,
             drag: 0.35,
             colour: [
@@ -134,7 +137,10 @@ impl Emitter {
             size: [0.15, 0.5, 0.95],
             lit: 1.0,
             soft: 0.5,
-            ..Self::default()
+            stop: None,
+            burst: false,
+            gravity: Vec3::ZERO,
+            blend: Blend::Alpha,
         }
     }
 
@@ -150,13 +156,17 @@ impl Emitter {
             count: 64,
             life: 1.6,
             scatter: 0.5,
-            velocity: Vec3::Y * 0.4,
+            velocity: Vec3::new(0.0, 0.4, 0.0),
             spread: 0.5,
             drag: 1.2,
             colour: [glow(6.0, 0.0), glow(4.0, 1.0), glow(1.0, 0.0)],
             size: [0.02, 0.05, 0.01],
             blend: Blend::Additive,
-            ..Self::default()
+            stop: None,
+            burst: false,
+            gravity: Vec3::ZERO,
+            lit: 0.0,
+            soft: 0.25,
         }
     }
 
@@ -239,7 +249,7 @@ fn finite(v: Vec3) -> Vec3 {
 
 fn travelled(speed: Vec3, gravity: Vec3, drag: f32, age: f32) -> Vec3 {
     let slowed = (drag * age).min(f32::MAX);
-    let lag = if slowed < 0.5 {
+    let lag = if (0.0..0.5).contains(&slowed) {
         INVERSE_FACTORIALS_8_TO_2
             .iter()
             .fold(0.0, |sum, term| term - slowed * sum)
@@ -250,7 +260,7 @@ fn travelled(speed: Vec3, gravity: Vec3, drag: f32, age: f32) -> Vec3 {
 }
 
 fn over_life<const N: usize>([first, middle, last]: [[f32; N]; 3], share: f32) -> [f32; N] {
-    let (from, to, at) = if share < 0.5 {
+    let (from, to, at) = if (0.0..0.5).contains(&share) {
         (first, middle, share * 2.0)
     } else {
         (middle, last, share * 2.0 - 1.0)
@@ -276,8 +286,7 @@ impl Dice {
         self.0 = self.0.wrapping_add(GOLDEN);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB)
     }
 
     fn signed(&mut self) -> f32 {
@@ -289,3 +298,6 @@ impl Dice {
         Vec3::new(self.signed(), self.signed(), self.signed()).clamp_length_max(1.0)
     }
 }
+
+#[cfg(test)]
+mod tests;

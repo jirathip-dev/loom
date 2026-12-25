@@ -51,7 +51,6 @@ impl Transparent {
             let recipe = Recipe {
                 layouts: &[scene, group, effects, &self.around],
                 mesh,
-                cull: mesh.then_some(wgpu::Face::Back),
                 blend: Some(OVER_LIT),
                 ..Recipe::mesh(label, shader, self.format, depth)
             };

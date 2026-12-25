@@ -23,6 +23,26 @@ pub async fn supported(instance: &wgpu::InstanceDescriptor) -> Result<(), GpuErr
     Err(GpuError::NoAdapter("this browser has no WebGPU".into()))
 }
 
+/// The adapter that can present to `surface`, with its device and queue.
+pub async fn found(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), GpuError> {
+    let wanted = wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::None,
+        force_fallback_adapter: false,
+        compatible_surface: surface,
+        apply_limit_buckets: false,
+    };
+    let adapter = instance.request_adapter(&wanted).await;
+    let adapter = adapter.map_err(|e| GpuError::NoAdapter(e.to_string()))?;
+    let opened = adapter.request_device(&wgpu::DeviceDescriptor::default());
+    let (gpu, queue) = opened
+        .await
+        .map_err(|e| GpuError::NoDevice(e.to_string()))?;
+    Ok((adapter, gpu, queue))
+}
+
 /// The format a surface's image is drawn in: a canvas has no sRGB format of its own, only a view in one.
 pub fn seen(format: wgpu::TextureFormat) -> wgpu::TextureFormat {
     if CAN_WAIT {
@@ -48,3 +68,6 @@ impl Device {
         Self::open(instance, Some(window.into()), size).await
     }
 }
+
+#[cfg(test)]
+mod tests;

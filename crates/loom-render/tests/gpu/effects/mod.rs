@@ -1,13 +1,12 @@
 mod apart;
 mod lists;
-mod look;
+pub mod look;
 
 use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, two_draws};
-use crate::stage;
+use crate::stage::{self, alike, assert_alike, once, shot};
 use loom_render::{
-    Blend, Cutaway, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Light, Look, MAX_DECALS,
-    MAX_PARTICLES, Mat4, Material, MaterialId, MeshId, PointLight, Scene, Stylised, SunShafts,
-    Translucent, Vec2, Vec3, Visibility,
+    Blend, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Light, Look, Mat4, MaterialId, MeshId,
+    PointLight, Scene, SunShafts, Translucent, Vec2, Vec3, Visibility,
 };
 
 const RED: [f32; 4] = [0.9, 0.05, 0.05, 1.0];
@@ -22,19 +21,8 @@ struct Set {
 
 fn set() -> Option<Set> {
     let mut gpu = stage::gpu(SIZE)?;
-    let (vertices, indices) = stage::plane();
-    let floor = gpu.mesh(&vertices, &indices);
-    let (vertices, indices) = stage::ball(1.0);
-    let ball = gpu.mesh(&vertices, &indices);
-    let fibre = gpu.texture(&[128, 128, 255, 255], (1, 1));
-    let grey = gpu.material(&Material {
-        colour: [0.5; 3],
-        sheen: [0.0; 3],
-        roughness: 0.9,
-        fuzz: 0.0,
-        fibre,
-        stylised: Stylised::default(),
-    });
+    let [floor, ball] = stage::meshes(&mut gpu);
+    let grey = stage::felt(&mut gpu, [0.5; 3], 0.0, 0.0);
     Some(Set {
         gpu,
         floor,
@@ -54,16 +42,14 @@ impl Set {
             colour: [sun; 3],
         };
         let mut scene = Scene::new(Self::eye(ABOVE), light, [0.1; 3], [0.2; 3]);
-        let at = |at| Instance::new(Mat4::from_translation(at), [1.0; 4]);
-        scene.draw(self.floor, self.grey, &[at(Vec3::ZERO)]);
-        let balls: Vec<_> = balls.iter().map(|&ball| at(ball)).collect();
+        scene.draw(self.floor, self.grey, &once(Vec3::ZERO));
+        let balls: Vec<_> = balls.iter().flat_map(|&ball| once(ball)).collect();
         scene.draw(self.ball, self.grey, &balls);
         scene
     }
 
     fn shot(&mut self, scene: &Scene) -> impl Fn(Vec3) -> [u8; 3] + use<> {
-        self.gpu.render_ahead(scene).unwrap();
-        let image = self.gpu.pixels().unwrap();
+        let image = shot(&mut self.gpu, scene);
         move |world| stage::pixel(&image, SIZE, &Self::eye(ABOVE), world)
     }
 }
@@ -87,26 +73,26 @@ fn puff(at: Vec3, colour: [f32; 4], blend: Blend) -> Emitter {
     }
 }
 
+fn glass(gpu: &mut Gpu, colour: [f32; 4], glow: [f32; 3]) -> MaterialId {
+    let edge = 0.0;
+    gpu.translucent(&Translucent { colour, glow, edge })
+}
+
 fn dress(gpu: &mut Gpu, scene: &mut Scene, mesh: MeshId) {
     let ghost = gpu.translucent(&Translucent {
         colour: [0.2, 0.5, 0.9, 0.4],
         glow: [0.1; 3],
         edge: 0.5,
     });
-    let far = Mat4::from_translation(Vec3::NEG_Z);
-    scene.translucent(mesh, ghost, &[Instance::new(far, [1.0; 4])]);
+    scene.translucent(mesh, ghost, &once(Vec3::NEG_Z));
     let picture = gpu.texture(&[255; 4], (1, 1));
     let plain = Decal::ground(Vec3::ZERO, Vec2::ONE, 1.0, 0.0, RED);
-    scene.decal(plain);
-    scene.decal(plain);
+    (0..3).for_each(|_| scene.decal(plain));
     scene.decal(Decal {
         texture: Some(picture),
         ..plain
     });
-    scene.cutaway(Cutaway {
-        points: vec![Vec3::ZERO],
-        ..Cutaway::default()
-    });
+    scene.cutaway(stage::cut(Vec3::ZERO));
     scene.visibility(Visibility::new(vec![255; 4], (2, 2), Vec2::ZERO, Vec2::ONE).unwrap());
     for x in [0.5, 50.0] {
         scene.point_light(PointLight {
@@ -124,8 +110,7 @@ fn dress(gpu: &mut Gpu, scene: &mut Scene, mesh: MeshId) {
 fn every_effect_records_its_passes_in_order_and_none_when_it_is_gone() {
     let mut gpu = Gpu::recording(SIZE).unwrap();
     let mut scene = two_draws(&mut gpu);
-    let (vertices, indices) = stage::ball(0.5);
-    let mesh = gpu.mesh(&vertices, &indices);
+    let [_, mesh] = stage::meshes(&mut gpu);
     dress(&mut gpu, &mut scene, mesh);
     gpu.render(&scene).unwrap();
     let mut want: Vec<Line> = DEFAULT_LIST.to_vec();
@@ -137,96 +122,6 @@ fn every_effect_records_its_passes_in_order_and_none_when_it_is_gone() {
     let plain = two_draws(&mut gpu);
     gpu.render(&plain).unwrap();
     assert_eq!(ran(&gpu.device), DEFAULT_LIST);
-}
-
-#[test]
-fn unusable_input_leaves_the_default_list() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let mut scene = two_draws(&mut gpu);
-    let nan = Vec3::splat(f32::NAN);
-    scene.decal(Decal::ground(nan, Vec2::ONE, 1.0, 0.0, RED));
-    scene.decal(Decal::ground(Vec3::ZERO, Vec2::ZERO, 1.0, 0.0, RED));
-    scene.cutaway(Cutaway {
-        points: vec![nan],
-        ..Cutaway::default()
-    });
-    scene.lamp_shadows(LampShadows::default());
-    scene.emitter(puff(nan, [1.0; 4], Blend::Alpha));
-    scene.emitter(puff(Vec3::ZERO, [f32::NAN; 4], Blend::Alpha));
-    scene.emitter(Emitter {
-        time: f32::INFINITY,
-        ..Emitter::default()
-    });
-    for stop in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        scene.emitter(Emitter {
-            stop: Some(stop),
-            time: 50.0,
-            ..Emitter::default()
-        });
-    }
-    assert_eq!(
-        Visibility::new(vec![0; 3], (2, 2), Vec2::ZERO, Vec2::ONE),
-        None
-    );
-    assert_eq!(
-        Visibility::new(vec![0; 4], (2, 2), Vec2::ZERO, Vec2::ZERO),
-        None
-    );
-    gpu.render(&scene).unwrap();
-    assert_eq!(ran(&gpu.device), DEFAULT_LIST);
-}
-
-#[test]
-fn counts_past_the_bounds_are_left_out() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let mut scene = two_draws(&mut gpu);
-    for _ in 0..MAX_DECALS + 5 {
-        scene.decal(Decal::ground(Vec3::ZERO, Vec2::ONE, 1.0, 0.0, RED));
-    }
-    for seed in 0..12 {
-        scene.emitter(Emitter {
-            seed,
-            count: u32::MAX,
-            time: 5.0,
-            colour: [[1.0; 4]; 3],
-            ..Emitter::default()
-        });
-    }
-    let frame = gpu.device.frame(&scene).unwrap().unwrap();
-    assert_eq!(frame.decals().len(), MAX_DECALS);
-    assert_eq!(frame.particles().len(), MAX_PARTICLES);
-}
-
-#[test]
-fn an_emitter_is_a_pure_function_of_seed_and_time() {
-    let fire = |seed, time| Emitter::fire(seed, Vec3::ZERO, time).particles();
-    assert_eq!(fire(7, 3.3), fire(7, 3.3));
-    assert_ne!(fire(7, 3.3), fire(8, 3.3));
-    let falling = |time| {
-        let one = Emitter {
-            gravity: Vec3::NEG_Y * 10.0,
-            life: 4.0,
-            burst: true,
-            ..puff(Vec3::ZERO, [1.0; 4], Blend::Alpha)
-        };
-        Emitter { time, ..one }.particles()
-    };
-    assert!((falling(1.0)[0].at[1] + 5.0).abs() < 1e-4);
-    assert!(falling(4.0).is_empty(), "a burst ends with its life");
-    let slowed = Emitter {
-        velocity: Vec3::X * 2.0,
-        drag: 4.0,
-        life: 100.0,
-        time: 50.0,
-        ..puff(Vec3::ZERO, [1.0; 4], Blend::Alpha)
-    };
-    assert!((slowed.particles()[0].at[0] - 0.5).abs() < 1e-4);
-    let stopped = |time| {
-        let mut smoke = Emitter::smoke(1, Vec3::ZERO, time);
-        smoke.stop = Some(2.0);
-        smoke.particles().len()
-    };
-    assert!(stopped(3.0) > 0 && stopped(6.5) == 0);
 }
 
 #[test]
@@ -252,8 +147,47 @@ fn a_decal_tints_the_ground_inside_it_and_is_lit_as_the_ground_is() {
         "the edge {edge:?} fades from {lit:?}"
     );
     for outside in [floor_at(2.4, 1.3), Vec3::new(-1.0, 2.0, 0.0)] {
-        assert_eq!(painted(outside), plain(outside), "outside the box");
+        assert_alike(&painted(outside), &plain(outside), "outside the box");
     }
+}
+
+#[test]
+fn a_half_clear_decal_mixes_once_with_the_one_under_it() {
+    let Some(mut set) = set() else { return };
+    let mut painted = |colours: &[[f32; 4]]| {
+        let mut scene = set.scene(3.0, &[]);
+        for colour in colours {
+            let size = Vec2::splat(4.0);
+            scene.decal(Decal::ground(Vec3::ZERO, size, 0.5, 0.0, *colour));
+        }
+        set.shot(&scene)(Vec3::ZERO)
+    };
+    let mixed = painted(&[[0.1, 0.65, 0.25, 1.0], [0.9, 0.05, 0.05, 0.5]]);
+    let whole = painted(&[[0.5, 0.35, 0.15, 1.0]]);
+    let near = mixed.iter().zip(whole).all(|(a, b)| a.abs_diff(b) <= 3);
+    assert!(near, "{mixed:?}, not {whole:?}");
+}
+
+#[test]
+fn a_translucent_ball_is_seen_through_its_near_side_alone() {
+    let Some(mut set) = set() else { return };
+    let glass = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.5], [0.0; 3]);
+    let scene = set.scene(0.0, &[]);
+    let bare = set.shot(&scene)(Vec3::ZERO);
+    let facing = Mat4::from_rotation_x(std::f32::consts::FRAC_PI_4);
+    let (ball, floor) = (set.ball, set.floor);
+    let mut through = |mesh, place: Mat4| {
+        let mut scene = set.scene(0.0, &[]);
+        scene.translucent(mesh, glass, &[Instance::new(place, [1.0; 4])]);
+        set.shot(&scene)(Vec3::ZERO)
+    };
+    let lifted = Mat4::from_translation(Vec3::new(0.0, 1.5, 1.5));
+    let (ball, pane) = (through(ball, lifted), through(floor, lifted * facing));
+    assert_eq!(ball, pane, "one side of the ball is as clear as one pane");
+    assert!(
+        stage::sum(ball) + 20 < stage::sum(bare),
+        "{ball:?} {bare:?}"
+    );
 }
 
 #[test]
@@ -262,10 +196,7 @@ fn a_cutaway_opens_what_hides_its_point_and_leaves_its_shadow() {
     let hiding = Vec3::new(0.0, 3.5, 3.5);
     let (mut scene, bare) = (set.scene(3.0, &[hiding]), set.scene(3.0, &[]));
     let (hidden, open) = (set.shot(&scene), set.shot(&bare));
-    scene.cutaway(Cutaway {
-        points: vec![Vec3::ZERO],
-        ..Cutaway::default()
-    });
+    scene.cutaway(stage::cut(Vec3::ZERO));
     let cut = set.shot(&scene);
     let behind = floor_at(0.0, 0.0);
     assert_ne!(hidden(behind), open(behind), "the ball hides the point");
@@ -338,7 +269,7 @@ fn the_nearest_lamps_cast_shadows_only_when_asked() {
         stage::sum(dark) + 40 < stage::sum(bright),
         "behind the ball {dark:?}, {bright:?} without shadows"
     );
-    stage::assert_alike(
+    assert_alike(
         &with(open),
         &without(open),
         "nothing stands before the lamp",
@@ -352,15 +283,8 @@ fn particles_and_translucent_meshes_blend_far_to_near_whatever_their_order() {
     let [green, blue] = [[0.0, 0.8, 0.0, 1.0], [0.0, 0.0, 0.8, 1.0]];
     let near = puff(toward * 4.0, green, Blend::Alpha);
     let far = puff(toward * 1.5, blue, Blend::Alpha);
-    let glass = set.gpu.translucent(&Translucent {
-        colour: [0.0, 0.0, 0.0, 0.9],
-        glow: [0.0; 3],
-        edge: 0.0,
-    });
-    let pane = [Instance::new(
-        Mat4::from_translation(toward * 2.8),
-        [1.0; 4],
-    )];
+    let glass = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.9], [0.0; 3]);
+    let pane = once(toward * 2.8);
     let bare = set.scene(1.0, &[]);
     let ground = set.shot(&bare)(Vec3::ZERO);
     let mut seen = Vec::new();
@@ -404,7 +328,7 @@ fn a_particle_is_hidden_by_what_stands_before_it_and_softens_where_it_meets_it()
     };
     let top = ball + ABOVE.normalize();
     let behind = glows(ball - ABOVE.normalize() * 2.0, 0.05);
-    assert_eq!(behind(top), plain(top), "behind the ball");
+    assert_alike(&behind(top), &plain(top), "behind the ball");
     let at = top + ABOVE.normalize() * 0.2;
     let (hard, soft) = (glows(at, 0.05)(top)[1], glows(at, 1.0)(top)[1]);
     assert!(
@@ -418,15 +342,12 @@ fn a_particle_is_hidden_by_what_stands_before_it_and_softens_where_it_meets_it()
 fn a_scene_without_effects_is_the_same_before_and_after_one_with_them() {
     let Some(mut set) = set() else { return };
     let plain = set.scene(3.0, &[Vec3::Y]);
-    set.gpu.render(&plain).unwrap();
-    let before = set.gpu.pixels().unwrap();
+    let before = shot(&mut set.gpu, &plain);
     let mut dressed = set.scene(3.0, &[Vec3::Y]);
     let ball = set.ball;
     dress(&mut set.gpu, &mut dressed, ball);
-    set.gpu.render(&dressed).unwrap();
-    assert!(!stage::alike(&set.gpu.pixels().unwrap(), &before));
-    set.gpu.render(&plain).unwrap();
-    stage::assert_alike(&set.gpu.pixels().unwrap(), &before, "an effect stayed on");
+    assert!(!alike(&shot(&mut set.gpu, &dressed), &before));
+    assert_alike(&shot(&mut set.gpu, &plain), &before, "an effect stayed on");
 }
 
 #[test]
@@ -496,8 +417,7 @@ fn expose(gpu: &mut Gpu, gain: f32) {
 
 fn exposed(gpu: &mut Gpu, scene: &Scene, gain: f32) -> impl Fn(f32) -> [u8; 3] + use<> {
     expose(gpu, gain);
-    gpu.render_ahead(scene).unwrap();
-    let image = gpu.pixels().unwrap();
+    let image = shot(gpu, scene);
     move |x| stage::pixel(&image, SIZE, &towards_the_sky(), Vec3::X * x)
 }
 
@@ -509,11 +429,7 @@ const AIR: SunShafts = SunShafts {
 #[test]
 fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
     let Some(mut set) = set() else { return };
-    let ghost = set.gpu.translucent(&Translucent {
-        colour: [0.0, 0.0, 0.0, 0.2],
-        glow: [0.5, 0.2, 0.05],
-        edge: 0.0,
-    });
+    let ghost = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.2], [0.5, 0.2, 0.05]);
     let facing = Mat4::from_translation(Vec3::Z * -10.0)
         * Mat4::from_rotation_x(std::f32::consts::FRAC_PI_2)
         * Mat4::from_scale(Vec3::splat(3.0));
@@ -546,7 +462,7 @@ fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
                 scene.draw(set.floor, set.grey, &[Instance::new(facing, [1.0; 4])]);
             }
             if *haunted {
-                scene.translucent(set.ball, ghost, &[Instance::new(Mat4::IDENTITY, [1.0; 4])]);
+                scene.translucent(set.ball, ghost, &once(Vec3::ZERO));
             }
             exposed(&mut set.gpu, &scene, gain)
         };
@@ -573,90 +489,5 @@ fn smoke_darkens_the_sky_whatever_the_exposure() {
             stage::sum(smoked) + 60 < stage::sum(sky),
             "gain {gain}: {sky:?} to {smoked:?}"
         );
-    }
-}
-
-#[test]
-fn a_lamp_sees_a_stretched_caster_however_its_mesh_is_turned() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let (vertices, indices) = stage::ball(1.0);
-    let ball = gpu.mesh(&vertices, &indices);
-    let fibre = gpu.texture(&[255; 4], (1, 1));
-    let cloth = gpu.material(&Material {
-        colour: [0.5; 3],
-        sheen: [0.0; 3],
-        roughness: 0.9,
-        fuzz: 0.0,
-        fibre,
-        stylised: Stylised::default(),
-    });
-    let mut faces = |turn| {
-        let light = Light {
-            towards: Vec3::Y,
-            colour: [1.0; 3],
-        };
-        let mut scene = Scene::new(Set::eye(ABOVE), light, [0.0; 3], [0.0; 3]);
-        let stretched = Mat4::from_translation(Vec3::X * 9.5)
-            * Mat4::from_scale(Vec3::new(8.0, 1.0, 1.0))
-            * Mat4::from_rotation_z(turn);
-        scene.draw(ball, cloth, &[Instance::new(stretched, [1.0; 4])]);
-        scene.point_light(PointLight {
-            position: Vec3::ZERO,
-            colour: [3.0; 3],
-            radius: 2.0,
-        });
-        scene.lamp_shadows(LampShadows::default());
-        gpu.render(&scene).unwrap();
-        let lamps = ran(&gpu.device)
-            .into_iter()
-            .filter(|line| line.0 == "lamps");
-        lamps.map(|line| line.3).collect::<Vec<_>>()
-    };
-    let straight = faces(0.0);
-    assert_eq!((straight.len(), straight[0]), (6, 1), "{straight:?}");
-    for turn in [0.3, std::f32::consts::FRAC_PI_4, 1.2] {
-        assert_eq!(faces(turn), straight, "turned by {turn}");
-    }
-}
-
-#[test]
-fn a_particle_falls_smoothly_at_any_drag() {
-    let place = |drag, time| {
-        let one = Emitter {
-            velocity: Vec3::X * 3.0,
-            gravity: Vec3::NEG_Y * 9.8,
-            drag,
-            life: 100.0,
-            burst: true,
-            time,
-            ..puff(Vec3::ZERO, [1.0; 4], Blend::Alpha)
-        };
-        let [x, y, _] = one.particles()[0].at;
-        [f64::from(x), f64::from(y)]
-    };
-    let stuck = place(f32::MAX, 4.0);
-    assert!(stuck.iter().all(|at| at.abs() < 1e-5), "stuck: {stuck:?}");
-    let fall = -f64::from(9.8_f32);
-    for step in 1..=200_u8 {
-        let time = f32::from(step) * 0.02;
-        let t = f64::from(time);
-        let free = [3.0 * t, fall * t * t * 0.5];
-        for drag in [
-            0.0, 1e-7, 0.0009, 0.0011, 0.002, 0.01, 0.1, 0.24, 0.26, 1.0, 5.0,
-        ] {
-            let k = f64::from(drag);
-            let want = if drag < 1e-6 {
-                free
-            } else {
-                let slowed = -(-k * t).exp_m1() / k;
-                [3.0 * slowed, fall / k * (t - slowed)]
-            };
-            for (got, want) in place(drag, time).into_iter().zip(want) {
-                assert!(
-                    (got - want).abs() < 1e-4,
-                    "drag {drag} at {time} s: {got} for {want}"
-                );
-            }
-        }
     }
 }

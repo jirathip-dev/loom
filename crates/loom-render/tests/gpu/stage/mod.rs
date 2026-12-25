@@ -1,7 +1,10 @@
 pub mod plush;
 
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
-use loom_render::{Device, Eye, Gpu, GpuError, Vec3, Vertex};
+use loom_render::{
+    Cutaway, DefaultModules, Device, Eye, Frame, Gpu, GpuError, Instance, Look, Mat4, Material,
+    MaterialId, MeshId, Module as _, Scene, Stylised, Vec3, Vertex,
+};
 use std::f32::consts::PI;
 
 pub fn required(what: &str, e: &GpuError) {
@@ -83,13 +86,20 @@ pub fn eye(from: Vec3, to: Vec3, size: (u32, u32)) -> Eye {
     }
 }
 
-pub fn pixel(image: &[u8], size: (u32, u32), eye: &Eye, world: Vec3) -> [u8; 3] {
+pub fn place(size: (u32, u32), eye: &Eye, world: Vec3) -> (usize, usize) {
     let clip = eye.proj * eye.view * world.extend(1.0);
     let ndc = clip.truncate() / clip.w;
     let x = index(f32::midpoint(ndc.x, 1.0) * float(size.0), size.0);
-    let y = index(f32::midpoint(1.0, -ndc.y) * float(size.1), size.1);
+    (x, index(f32::midpoint(1.0, -ndc.y) * float(size.1), size.1))
+}
+
+pub fn texel(image: &[u8], size: (u32, u32), (x, y): (usize, usize)) -> [u8; 3] {
     let at = (y * usize::try_from(size.0).unwrap() + x) * 4;
     [image[at], image[at + 1], image[at + 2]]
+}
+
+pub fn pixel(image: &[u8], size: (u32, u32), eye: &Eye, world: Vec3) -> [u8; 3] {
+    texel(image, size, place(size, eye, world))
 }
 
 fn float(n: u32) -> f32 {
@@ -102,6 +112,52 @@ fn index(at: f32, size: u32) -> usize {
 
 pub fn sum(rgb: [u8; 3]) -> u32 {
     rgb.iter().map(|c| u32::from(*c)).sum()
+}
+
+pub fn felt(device: &mut Device, colour: [f32; 3], sheen: f32, fuzz: f32) -> MaterialId {
+    let fibre = device.texture(&[128, 128, 255, 255], (1, 1));
+    device.material(&Material {
+        colour,
+        sheen: [sheen; 3],
+        roughness: 0.9,
+        fuzz,
+        fibre,
+        stylised: Stylised::default(),
+    })
+}
+
+pub fn meshes(device: &mut Device) -> [MeshId; 2] {
+    [plane(), ball(1.0)].map(|(vertices, indices)| device.mesh(&vertices, &indices))
+}
+
+pub fn once(at: Vec3) -> [Instance; 1] {
+    [Instance::new(Mat4::from_translation(at), [1.0; 4])]
+}
+
+pub fn look(set: impl FnOnce(&mut Look)) -> Look {
+    let mut look = Look::default();
+    set(&mut look);
+    look
+}
+
+pub fn cut(at: Vec3) -> Cutaway {
+    Cutaway {
+        points: vec![at],
+        ..Cutaway::default()
+    }
+}
+
+pub fn shot(gpu: &mut Gpu, scene: &Scene) -> Vec<u8> {
+    gpu.render_ahead(scene).unwrap();
+    gpu.pixels().unwrap()
+}
+
+pub fn to_the_sky(list: &mut DefaultModules, frame: &mut Frame<'_>) {
+    list.shadow.record(frame);
+    list.prepass.record(frame);
+    list.ao.record(frame);
+    list.lit.record(frame);
+    list.sky.record(frame);
 }
 
 const ROUNDED_BYTES: usize = 64;

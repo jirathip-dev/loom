@@ -3,9 +3,6 @@ mod length;
 mod neighbors;
 #[cfg(kani)]
 mod proofs;
-#[cfg(test)]
-mod tests;
-
 use std::cmp::Ordering;
 
 use glam::Vec2;
@@ -235,3 +232,6 @@ fn resolve_overlaps(mut pos: Vec2, agent: SteerAgent, obstacles: &[Obstacle]) ->
     }
     pos
 }
+
+#[cfg(test)]
+mod tests;

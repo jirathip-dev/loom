@@ -46,27 +46,6 @@ fn rough(stream: &mut Stream, side: u32) -> NavGrid {
     grid
 }
 
-fn price(nav: &LayeredNav, path: &[LayerCell]) -> u32 {
-    path.windows(2)
-        .map(|pair| {
-            let (a, b) = (pair[0], pair[1]);
-            let (dx, dz) = (a.cell.x.abs_diff(b.cell.x), a.cell.z.abs_diff(b.cell.z));
-            let walk = (a.layer == b.layer && dx.max(dz) == 1).then(|| {
-                let scale = if dx == dz { 14 } else { 10 };
-                (u32::from(nav.layer(b.layer).unwrap().cost(b.cell).0) * scale / 10).max(1)
-            });
-            let linked = nav
-                .links()
-                .filter(|(_, l)| {
-                    l.open && ((l.from, l.to) == (a, b) || l.two_way && (l.to, l.from) == (a, b))
-                })
-                .map(|(_, l)| l.price.max(1))
-                .min();
-            walk.into_iter().chain(linked).min().unwrap()
-        })
-        .sum()
-}
-
 #[test]
 fn one_layer_without_links_routes_and_reaches_exactly_like_its_grid() {
     let mut streams = Streams::new(Seed(176));
@@ -136,7 +115,7 @@ fn a_link_cheaper_than_its_distance_is_worth_walking_away_from_the_goal_for() {
     let (back, goal) = (at(GROUND, 0, 0), at(GROUND, 11, 0));
     nav.add_link(link(back, goal, 1, false)).unwrap();
     let path = nav.find_path(at(GROUND, 3, 0), goal).unwrap();
-    assert_eq!(price(&nav, &path), 31, "{path:?}");
+    assert_eq!(path, [3, 2, 1, 0, 11].map(|x| at(GROUND, x, 0)));
 }
 
 #[test]
@@ -268,29 +247,6 @@ fn a_sphere_leaves_out_what_is_just_past_its_edge() {
     high.add_layer(flat(1), 1003.0).unwrap();
     let reached = [2.9995, 3.0].map(|r| high.sphere(at(GROUND, 0, 0), r, false).len());
     assert_eq!(reached, [1, 2], "a thousand up");
-}
-
-#[test]
-fn a_layer_hides_nothing_where_it_has_no_cells() {
-    let patch = |x, z, side| NavGrid::new(CellPos::new(x, z), side, side, 1.0, TileCost(10));
-    let mut nav = LayeredNav::default();
-    nav.add_layer(flat(10), 0.0).unwrap();
-    let (here, there) = (at(GROUND, 1, 1), at(GROUND, 5, 1));
-    let alone = nav.sphere(here, 3.0, true);
-    let wing = nav.add_layer(patch(100, 100, 5), 0.0).unwrap();
-    assert!(nav.visible(here, there));
-    assert_eq!(nav.sphere(here, 3.0, true), alone);
-    assert!(nav.visible(here, at(wing, 100, 100)), "a gap is clear");
-
-    let balcony = nav.add_layer(patch(10, 3, 5), 3.0).unwrap();
-    let roof = nav.add_layer(flat(10), 6.0).unwrap();
-    assert!(nav.visible(at(GROUND, 5, 5), at(balcony, 10, 5)));
-    assert!(nav.visible(at(GROUND, 1, 5), at(roof, 3, 5)));
-    assert!(!nav.visible(at(GROUND, 5, 5), at(balcony, 9, 5)));
-    assert!(!nav.visible(at(GROUND, 10, 5), at(balcony, 10, 5)));
-    nav.set_cost(at(balcony, 11, 5), TileCost::IMPASSABLE);
-    assert!(nav.visible(at(GROUND, 5, 5), at(balcony, 10, 5)));
-    assert!(!nav.visible(at(GROUND, 5, 5), at(balcony, 12, 5)));
 }
 
 #[test]

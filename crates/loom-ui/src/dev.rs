@@ -68,8 +68,9 @@ impl FrameTimes {
                     self.mean(),
                     self.worst()
                 ));
+                let wide = f32::from(u16::try_from(Self::KEPT).unwrap_or(u16::MAX));
                 let (rect, _) =
-                    ui.allocate_exact_size(egui::vec2(240.0, 60.0), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::vec2(wide, 60.0), egui::Sense::hover());
                 let painter = ui.painter_at(rect);
                 painter.rect_filled(rect, 2.0, egui::Color32::from_black_alpha(120));
                 let top = 2.0 * 1000.0 / 60.0;
@@ -80,12 +81,11 @@ impl FrameTimes {
                     let line = [egui::pos2(rect.left(), at), egui::pos2(rect.right(), at)];
                     painter.line_segment(line, egui::Stroke::new(1.0, colour.gamma_multiply(0.5)));
                 }
-                let step = rect.width() / f32::from(u16::try_from(Self::KEPT).unwrap_or(u16::MAX));
                 let points = self
                     .ms
                     .iter()
                     .zip(0_u16..)
-                    .map(|(ms, i)| egui::pos2(rect.left() + f32::from(i) * step, y(*ms)));
+                    .map(|(ms, i)| egui::pos2(rect.left() + f32::from(i), y(*ms)));
                 let stroke = egui::Stroke::new(1.5, egui::Color32::WHITE);
                 painter.add(egui::Shape::line(points.collect(), stroke));
             });
@@ -199,7 +199,7 @@ impl Dev {
 
 impl Module for Dev {
     fn record(&mut self, frame: &mut Frame<'_>) {
-        if !self.shown || self.jobs.is_empty() {
+        if self.jobs.is_empty() {
             return;
         }
         let out = frame.output();
@@ -230,11 +230,12 @@ impl Module for Dev {
             .forget_lifetime();
         self.renderer.render(&mut pass, &self.jobs, &self.screen);
         drop(pass);
-        if !commands.is_empty() {
-            frame.queue().submit(commands);
-        }
+        frame.queue().submit(commands);
         for id in self.free.drain(..) {
             self.renderer.free_texture(&id);
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

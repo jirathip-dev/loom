@@ -65,8 +65,8 @@ impl Module for Lit {
         let mut reads = vec![self.map, self.occlusion];
         let mut pass = &mut self.plain;
         if let Some([paint, lamps, contact]) = effects {
-            let paint = (features.decals > 0).then_some(paint);
-            let lamps = (features.lamps > 0).then_some(lamps);
+            let paint = (1..).contains(&features.decals).then_some(paint);
+            let lamps = (1..).contains(&features.lamps).then_some(lamps);
             let contact = features.look.contact.map(|_| contact);
             reads.push(paint.unwrap_or(self.occlusion));
             reads.push(lamps.unwrap_or(self.map));

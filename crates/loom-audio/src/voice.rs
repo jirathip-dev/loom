@@ -42,10 +42,13 @@ impl Voice {
     }
 
     pub(crate) fn stop(&mut self, frames: u32) {
-        if !self.stopping || frames < self.level.left() {
-            self.stopping = true;
-            self.level.aim(0.0, frames);
-        }
+        let frames = if self.stopping {
+            frames.min(self.level.left())
+        } else {
+            frames
+        };
+        self.stopping = true;
+        self.level.aim(0.0, frames);
     }
 
     pub(crate) fn done(&self) -> bool {

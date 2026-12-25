@@ -1,11 +1,12 @@
+use crate::effects::look;
 use crate::shape::{BAKE, shape};
-use crate::stage;
+use crate::stage::{self, gpu};
 use loom_core::Seed;
 use loom_procgen::fibre_map;
 use loom_render::{
-    ContactShadows, Cutaway, Decal, DepthOfField, Emitter, EnvironmentLight, Gpu, Instance,
-    LampShadows, Light, LightBounce, Look, Mat4, Material, MaterialId, PointLight, Scene,
-    SmoothEdges, Stylised, SunShafts, Triplanar, Vec2, Vec3, Vertex, Visibility,
+    ContactShadows, Decal, DepthOfField, Emitter, EnvironmentLight, Gpu, Instance, LampShadows,
+    Light, LightBounce, Look, Mat4, Material, MaterialId, PointLight, Scene, SmoothEdges, Stylised,
+    SunShafts, Triplanar, Vec2, Vec3, Vertex, Visibility,
 };
 
 const SIZE: (u32, u32) = (1920, 1080);
@@ -16,18 +17,9 @@ const BUDGET_MS: f32 = 16.6;
 #[test]
 #[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf::"]
 fn two_hundred_baked_shapes_draw_at_60_fps_at_1080p() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let scene = crowd(&mut gpu);
-    let mut times: Vec<f32> = (0..WARM + FRAMES)
-        .map(|_| {
-            let stats = gpu.render(&scene).unwrap();
-            stats.cpu_ms + stats.gpu_ms
-        })
-        .skip(WARM)
-        .collect();
-    times.sort_by(f32::total_cmp);
+    let times = timed(&mut gpu, &scene, FRAMES);
     let p99 = times[FRAMES * 99 / 100];
     eprintln!(
         "200 shapes: p50 {:.2} ms, p99 {p99:.2} ms, max {:.2} ms",
@@ -35,6 +27,16 @@ fn two_hundred_baked_shapes_draw_at_60_fps_at_1080p() {
         times[FRAMES - 1]
     );
     assert!(p99 <= BUDGET_MS, "frame p99 {p99} ms");
+}
+
+fn timed(gpu: &mut Gpu, scene: &Scene, frames: usize) -> Vec<f32> {
+    let frame = |_| {
+        let stats = gpu.render(scene).unwrap();
+        stats.cpu_ms + stats.gpu_ms
+    };
+    let mut times: Vec<f32> = (0..WARM + frames).map(frame).skip(WARM).collect();
+    times.sort_by(f32::total_cmp);
+    times
 }
 
 fn crowd(gpu: &mut Gpu) -> Scene {
@@ -69,14 +71,14 @@ fn crowd(gpu: &mut Gpu) -> Scene {
     };
     let mut scene = Scene::new(eye, light, [0.4, 0.6, 0.9], [0.3; 3]);
     scene.draw(body, cloth, &crowd);
-    scene.draw(ground, floor, &[Instance::new(Mat4::IDENTITY, [1.0; 4])]);
+    scene.draw(ground, floor, &stage::once(Vec3::ZERO));
     scene
 }
 
 fn materials(gpu: &mut Gpu) -> (MaterialId, MaterialId) {
     let map = fibre_map(Seed(113), 64);
     let fibre = gpu.texture(&map.rgba, map.size);
-    let cloth = gpu.material(&Material {
+    let mut cloth = Material {
         colour: [0.7, 0.5, 0.4],
         sheen: [0.3; 3],
         roughness: 0.8,
@@ -87,16 +89,11 @@ fn materials(gpu: &mut Gpu) -> (MaterialId, MaterialId) {
             triplanar: Some(Triplanar { tiles: 8.0 }),
             ..Stylised::default()
         },
-    });
-    let floor = gpu.material(&Material {
-        colour: [0.4, 0.4, 0.35],
-        sheen: [0.0; 3],
-        roughness: 0.9,
-        fuzz: 0.5,
-        fibre,
-        stylised: Stylised::default(),
-    });
-    (cloth, floor)
+    };
+    let soft = gpu.material(&cloth);
+    (cloth.colour, cloth.sheen) = ([0.4, 0.4, 0.35], [0.0; 3]);
+    (cloth.roughness, cloth.fuzz, cloth.stylised) = (0.9, 0.5, Stylised::default());
+    (soft, gpu.material(&cloth))
 }
 
 type Finish = (&'static str, fn(&mut Scene));
@@ -133,10 +130,7 @@ const FINISHES: [Finish; 13] = [
         }
     }),
     ("cutaway", |scene| {
-        scene.cutaway(Cutaway {
-            points: vec![Vec3::new(0.0, 0.0, -5.0)],
-            ..Cutaway::default()
-        });
+        scene.cutaway(stage::cut(Vec3::new(0.0, 0.0, -5.0)));
     }),
     ("visibility mask", |scene| {
         let texels = vec![Visibility::SEEN; 256 * 256];
@@ -151,21 +145,11 @@ const FINISHES: [Finish; 13] = [
 ];
 
 fn finish(scene: &mut Scene, set: fn(&mut Look)) {
-    let mut look = Look::default();
-    set(&mut look);
-    scene.look(look);
+    scene.look(stage::look(set));
 }
 
 fn whole(scene: &mut Scene) {
-    scene.look(Look {
-        environment: Some(EnvironmentLight::default()),
-        contact: Some(ContactShadows::default()),
-        bounce: Some(LightBounce::default()),
-        shafts: Some(SunShafts::default()),
-        soft_occlusion: true,
-        edges: Some(SmoothEdges::default()),
-        focus: Some(DepthOfField::default()),
-    });
+    scene.look(look::whole());
 }
 
 fn lamps(scene: &mut Scene) {
@@ -189,22 +173,13 @@ fn fires(scene: &mut Scene) {
 #[test]
 #[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf:: --nocapture"]
 fn each_effect_costs_this_much_at_1080p() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let mut bare = 0.0;
     let more: [Finish; 2] = [("20 fires and smokes", fires), ("the whole look", whole)];
     for (name, set) in FINISHES.into_iter().chain(more) {
         let mut scene = crowd(&mut gpu);
         set(&mut scene);
-        let mut times: Vec<f32> = (0..WARM + 200)
-            .map(|_| {
-                let stats = gpu.render(&scene).unwrap();
-                stats.cpu_ms + stats.gpu_ms
-            })
-            .skip(WARM)
-            .collect();
-        times.sort_by(f32::total_cmp);
+        let times = timed(&mut gpu, &scene, 200);
         let p50 = times[times.len() / 2];
         if name == "nothing" {
             bare = p50;
@@ -219,9 +194,7 @@ const DESK: (u32, u32) = (1440, 900);
 #[test]
 #[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf:: --nocapture"]
 fn a_coat_costs_this_much_at_1440_by_900() {
-    let Some(mut gpu) = stage::gpu(DESK) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(DESK) else { return };
     let plush = stage::plush::plush(&mut gpu);
     let from = Vec3::new(0.0, 0.8, 0.0);
     let crowd = |count: u8, far: f32, coat: bool| {

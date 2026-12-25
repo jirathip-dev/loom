@@ -115,29 +115,35 @@ fn a_glowing_silhouette_is_never_brighter_or_darker_than_both_its_sides() {
 #[test]
 fn a_bright_silhouette_glows_over_the_sky_as_it_does_unblended() {
     let Some(mut set) = set() else { return };
-    let mut scene = unlit(0.02, &[]);
-    cliff(&mut set, &mut scene, 6.0);
-    expose(&mut set.gpu, 1.0);
-    let dark = ends(&green(&mut set.gpu, &scene))[1];
-    set.gpu.modules.bloom.intensity = 0.2;
-    let width = usize::try_from(SIZE.0).unwrap();
-    let mut row = |look, frames| {
-        scene.look(look);
-        for _ in 1..frames {
-            set.gpu.render_ahead(&scene).unwrap();
+    for (gain, most_edge, most_rise) in [(1.0, 255, 3), (0.004, 169, 255)] {
+        let mut scene = unlit(0.02, &[]);
+        cliff(&mut set, &mut scene, 6.0);
+        expose(&mut set.gpu, gain);
+        let dark = ends(&green(&mut set.gpu, &scene))[1];
+        set.gpu.modules.bloom.intensity = 0.2;
+        let width = usize::try_from(SIZE.0).unwrap();
+        let mut row = |look, frames| {
+            scene.look(look);
+            for _ in 1..frames {
+                set.gpu.render_ahead(&scene).unwrap();
+            }
+            let image = green(&mut set.gpu, &scene);
+            image[image.len() / 2..][..width].to_vec()
+        };
+        let plain = row(Look::default(), 1);
+        let near = width / 2 + 20;
+        assert!(plain[near] > dark + 40, "no glow: {plain:?}");
+        for (what, look, frames) in blends() {
+            let got = row(look, frames);
+            let apart = got[near].abs_diff(plain[near]);
+            assert!(apart <= 8, "{what}: {got:?} for {plain:?}");
+            let edge = got[width / 2 - 5];
+            let rise = got.windows(4).map(|w| w[3].saturating_sub(w[0])).max();
+            assert!(
+                edge <= most_edge && rise <= Some(most_rise),
+                "{what}: edge {edge}, rises by {rise:?} in {got:?}"
+            );
         }
-        let image = green(&mut set.gpu, &scene);
-        image[image.len() / 2..][..width].to_vec()
-    };
-    let plain = row(Look::default(), 1);
-    let near = width / 2 + 20;
-    assert!(plain[near] > dark + 40, "no glow: {plain:?}");
-    for (what, look, frames) in blends() {
-        let got = row(look, frames);
-        let apart = got[near].abs_diff(plain[near]);
-        assert!(apart <= 8, "{what}: {got:?} for {plain:?}");
-        let rise = got.windows(4).map(|w| w[3].saturating_sub(w[0])).max();
-        assert!(rise <= Some(3), "{what}: rises by {rise:?} in {got:?}");
     }
 }
 
@@ -197,7 +203,7 @@ fn shafts_that_stop_leave_no_light_behind() {
             shafts,
             ..Look::default()
         });
-        gpu.render(&scene).unwrap();
+        gpu.render_ahead(&scene).unwrap();
         let passes = ran(&gpu.device).len();
         let frame = gpu.device.frame(&scene).unwrap().unwrap();
         (passes, frame.wrote(light), frame.last_wrote(light))

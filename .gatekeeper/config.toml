@@ -28,6 +28,7 @@ paths = ["crates/loom-core/**", "crates/loom-streams/**", "crates/loom-audio/**"
 [rust.mutants]
 cap_secs = 7200
 paths = [
+  "crates/loom-core/src/body.rs",
   "crates/loom-core/src/canonical.rs",
   "crates/loom-core/src/economy.rs",
   "crates/loom-core/src/ids.rs",
@@ -51,6 +52,10 @@ platform = "macos"
 setup = ["rust"]
 
 [legs.coverage]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants]
 platform = "linux"
 setup = ["rust"]
 

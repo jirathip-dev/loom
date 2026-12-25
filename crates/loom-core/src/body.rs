@@ -99,15 +99,14 @@ impl Solid {
         let off = at - self.centre;
         let own = Vec2::new(off.dot(self.along), off.dot(aside));
         let over = own.abs() - self.half;
-        let sign = Vec2::new(own.x.signum(), own.y.signum());
-        let (far, out) = if over.x > 0.0 || over.y > 0.0 {
-            let past = over.max(Vec2::ZERO);
-            (past.length(), past.normalize_or(Vec2::X) * sign)
+        let (far, out) = if over.min_element() > 0.0 {
+            (over.length(), over.normalize_or(Vec2::X))
         } else if over.x > over.y {
-            (over.x, Vec2::X * sign)
+            (over.x, Vec2::X)
         } else {
-            (over.y, Vec2::Y * sign)
+            (over.y, Vec2::Y)
         };
+        let out = out.copysign(own);
         (far - self.round, self.along * out.x + aside * out.y)
     }
 }
@@ -216,11 +215,8 @@ impl Body {
         }
         let (feet, rise) = self.risen(to, stride.most(), gait, around, dt);
         self.at = Vec3::new(to.x, feet, to.y);
-        let kept = if moved.length() < flat.length() {
-            moved
-        } else {
-            flat
-        };
+        let slower = |a: &Vec2, b: &Vec2| a.length().total_cmp(&b.length());
+        let kept = [flat, moved].into_iter().min_by(slower).unwrap_or(flat);
         self.velocity = Vec3::new(kept.x, rise, kept.y);
     }
 
@@ -247,8 +243,9 @@ impl Body {
                 }
             }
         }
-        if feet > self.at.y && feet > top {
-            (feet, rise) = (top.max(self.at.y), rise.min(0.0));
+        let most = top.max(self.at.y);
+        if feet > most {
+            (feet, rise) = (most, rise.min(0.0));
         }
         if feet <= floor {
             feet = floor;

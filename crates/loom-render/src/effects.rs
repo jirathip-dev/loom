@@ -1,6 +1,5 @@
 #[cfg(kani)]
 mod proofs;
-
 use crate::emitter::Emitter;
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit, settings};
 use crate::scene::Draw;
@@ -55,7 +54,7 @@ impl Decal {
             && volume.abs() > LEAST_VOLUME
             && self.place.inverse().is_finite();
         let mut place = self.place;
-        if volume < 0.0 {
+        if volume.is_sign_negative() {
             place.y_axis = -place.y_axis;
         }
         let colour = self.colour.map(finite_unit);
@@ -243,3 +242,6 @@ impl Scene {
         });
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

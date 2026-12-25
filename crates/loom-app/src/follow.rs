@@ -1,4 +1,4 @@
-use std::f32::consts::{FRAC_PI_4, PI, TAU};
+use std::f32::consts::{FRAC_PI_4, TAU};
 
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Vec2, Vec3};
@@ -55,7 +55,8 @@ impl FollowCamera {
 
     /// Turns to the right by `yaw` and raises the eye by `pitch`, both in radians. The eye stops short of straight above.
     pub fn turn(&mut self, yaw: f32, pitch: f32) {
-        self.yaw = (self.yaw + sound(yaw) + PI).rem_euclid(TAU) - PI;
+        let yaw = self.yaw % TAU + sound(yaw) % TAU;
+        self.yaw = yaw - TAU * (yaw / TAU).round();
         self.pitch = (self.pitch + sound(pitch)).clamp(LOWEST, HIGHEST);
     }
 
@@ -108,15 +109,12 @@ impl FollowCamera {
         let enough = CLOSE.min(wanted);
         let rise = RISES.into_iter().find(|by| free(*by) >= enough);
         let rise = rise.unwrap_or(0.0);
-        let rate = if rise > self.lift { 24.0 } else { 5.0 };
-        let lift = self.lift + (rise - self.lift) * share(rate, dt);
+        let way = rise - self.lift;
+        let lift = self.lift + way.max(0.0) * share(24.0, dt) + way.min(0.0) * share(5.0, dt);
         let free = free(lift);
         self.lift = lift;
-        self.back = if free < self.back {
-            free
-        } else {
-            self.back + (free - self.back) * share(4.0, dt)
-        };
+        let near = self.back.min(free);
+        self.back = near + (free - near) * share(4.0, dt);
     }
 
     /// The point it looks at, a little behind the real target while that moves.

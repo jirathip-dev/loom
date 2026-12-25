@@ -1,5 +1,5 @@
 use crate::shape::{BAKE, WGSL, shape};
-use crate::stage;
+use crate::stage::device;
 use loom_procgen::Samples;
 use loom_render::{SdfError, SdfModule};
 
@@ -8,9 +8,7 @@ const TOLERANCE: f32 = 0.25;
 #[test]
 fn the_wgsl_test_shape_bakes_to_the_cpu_bakes_mesh() {
     let module = SdfModule::new(WGSL).unwrap();
-    let Some(device) = stage::device((8, 8)) else {
-        return;
-    };
+    let Some(device) = device((8, 8)) else { return };
     let lattice = BAKE.lattice().unwrap();
     let size = lattice.size.map(u32::from);
     let d = module

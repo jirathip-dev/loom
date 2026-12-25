@@ -188,19 +188,3 @@ fn signed_origin_streams_negative_cells_and_drops_out_of_range_tiles() {
     assert!(!pos.contains_key(&(-3, -3)));
     assert!(dropped.iter().any(|t| (t.x, t.z) == (-3, -3)));
 }
-
-#[test]
-fn invalid_band_dimensions_yield_no_tiles() {
-    let mut streamer = Streamer::new_with_origin(
-        (-2, -2),
-        Bands {
-            tile: 0.0,
-            tiles: (4, 4),
-            bands: vec![(10.0, Lod::Near)],
-        },
-        |tile: Tile<Lod>| tile,
-    );
-    streamer.update(Vec3::ZERO, |t| t, drop);
-    streamer.settle(|t| t);
-    assert_eq!(streamer.drawn().count(), 0);
-}

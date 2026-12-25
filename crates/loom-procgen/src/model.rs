@@ -67,7 +67,12 @@ impl SoftPart {
 fn hull(centre: Vec3, radius: Vec3, stretch: f32) -> MeshData {
     let mut mesh = MeshData::default();
     let mut point = |dir: Vec3| {
-        let local = radius * dir + Vec3::X * stretch * dir.x.signum();
+        let end = if dir.x.is_sign_negative() {
+            -stretch
+        } else {
+            stretch
+        };
+        let local = radius * dir + Vec3::X * end;
         mesh.push(
             centre + local,
             (dir / radius).normalize_or(dir),

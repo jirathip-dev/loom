@@ -6,6 +6,7 @@ use glam::{Vec2, Vec3};
 use crate::mesh::{MeshData, byte};
 
 const PAD: f32 = 2.0;
+const PAD_POINTS: f32 = 5.0;
 const MOST_SAMPLES: usize = 1 << 23;
 const SNAPS: u8 = 2;
 const TAPS: u8 = 5;
@@ -116,7 +117,7 @@ impl Bake {
         if !(self.low.is_finite() && self.high.is_finite() && self.high.cmpgt(self.low).all()) {
             return Err(BakeError::Bad("low, high"));
         }
-        let size = ((self.high - self.low) / self.cell).ceil() + Vec3::splat(2.0 * PAD + 1.0);
+        let size = ((self.high - self.low) / self.cell).ceil() + Vec3::splat(PAD_POINTS);
         let [Some(x), Some(y), Some(z)] = size.to_array().map(count) else {
             return Err(BakeError::TooFine);
         };
@@ -267,7 +268,7 @@ impl Samples {
         let mut count = 0.0;
         for along in [1, 2, 4] {
             for from in (0..8).filter(|from| from & along == 0) {
-                let (a, b) = (corner(cell, from), corner(cell, from | along));
+                let (a, b) = (corner(cell, from), corner(cell, from + along));
                 let (da, db) = (self.get(a), self.get(b));
                 if da.is_finite() && db.is_finite() && (da < 0.0) != (db < 0.0) {
                     let t = (da / (da - db)).clamp(0.0, 1.0);
@@ -286,7 +287,7 @@ impl Sdf for Samples {
         let top = Vec3::from(size.map(f32::from)) - Vec3::ONE;
         let inside = ((at - origin) / cell).clamp(Vec3::ZERO, top);
         let outside = length(at - (origin + inside * cell));
-        let base = inside.floor().min(top - Vec3::ONE).max(Vec3::ZERO);
+        let base = inside.floor();
         let first = base.to_array().map(|n| count(n + 1.0).map_or(0, |n| n - 1));
         let (after, before) = (inside - base, Vec3::ONE - (inside - base));
         let weighed = |bits: u16| {
@@ -295,7 +296,11 @@ impl Sdf for Samples {
             let weight = share(1, after.x, before.x)
                 * share(2, after.y, before.y)
                 * share(4, after.z, before.z);
-            self.get(corner(first, bits)) * weight
+            if weight > 0.0 {
+                self.get(corner(first, bits)) * weight
+            } else {
+                0.0
+            }
         };
         (0..8).map(weighed).sum::<f32>() + outside
     }
@@ -339,7 +344,7 @@ fn crevice(field: &impl Fn(Vec3) -> f32, p: Vec3, n: Vec3, reach: f32) -> f32 {
     reason = "the value is checked to be a whole number from 1 to u16::MAX first"
 )]
 fn count(n: f32) -> Option<u16> {
-    (n.is_finite() && (1.0..=f32::from(u16::MAX)).contains(&n)).then_some(n as u16)
+    (1.0..=f32::from(u16::MAX)).contains(&n).then_some(n as u16)
 }
 
 #[inline]

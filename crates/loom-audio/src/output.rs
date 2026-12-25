@@ -12,9 +12,6 @@ mod device;
     allow(dead_code, reason = "only a device pulls the queue")
 )]
 mod queue;
-#[cfg(test)]
-mod tests;
-
 use crate::level::{clean, frames};
 use crate::mixer::Mixer;
 use device::Device;
@@ -108,3 +105,6 @@ impl Output {
         mixer.fill(&mut self.unheard);
     }
 }
+
+#[cfg(test)]
+mod tests;

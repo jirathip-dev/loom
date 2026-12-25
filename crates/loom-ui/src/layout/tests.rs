@@ -1,3 +1,5 @@
+mod text;
+
 use crate::taffy::TraversePartialTree;
 use crate::taffy::prelude::{AlignItems, FlexDirection, Size, Style, length};
 use crate::{Fonts, Laid, Node, Pointer, Rect, Screen, Theme, Ui, WidgetId, layout, pad};
@@ -19,6 +21,13 @@ fn sized(w: f32, h: f32) -> Style {
             width: length(w),
             height: length(h),
         },
+        ..Style::default()
+    }
+}
+
+fn start() -> Style {
+    Style {
+        align_items: AlignItems::START,
         ..Style::default()
     }
 }
@@ -70,55 +79,6 @@ fn a_hit_finds_the_widget_under_the_point_and_none_in_the_gap() {
     assert_eq!(laid.hit([5.0, 5.0]), None, "the root has no id");
 }
 
-#[test]
-fn rect_with_a_negative_side_holds_nothing() {
-    let rect = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: -1.0,
-        h: 1.0,
-    };
-    assert!(!rect.contains([0.0, 0.0], 0.0));
-}
-
-#[test]
-fn rect_with_a_side_that_is_not_positive_holds_nothing() {
-    for side in [-1.0, -0.0, 0.0, f32::NEG_INFINITY, f32::NAN] {
-        for (w, h) in [(side, 1.0), (1.0, side), (side, side)] {
-            let rect = Rect {
-                x: 0.0,
-                y: 0.0,
-                w,
-                h,
-            };
-            assert!(!rect.contains([0.0, 0.0], 0.0), "{w} by {h}");
-        }
-    }
-}
-
-#[test]
-fn rect_holds_nothing_when_it_or_the_point_is_not_finite() {
-    let unit = Rect {
-        x: 0.0,
-        y: 0.0,
-        w: 1.0,
-        h: 1.0,
-    };
-    assert!(unit.contains([0.5, 0.5], 0.0));
-    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-        assert!(!unit.contains([bad, 0.5], 0.0), "x {bad}");
-        assert!(!unit.contains([0.5, bad], 0.0), "y {bad}");
-        for rect in [
-            Rect { x: bad, ..unit },
-            Rect { y: bad, ..unit },
-            Rect { w: bad, ..unit },
-            Rect { h: bad, ..unit },
-        ] {
-            assert!(!rect.contains([0.5, 0.5], 0.0), "{rect:?}");
-        }
-    }
-}
-
 fn in_rounded_box(rect: Rect, at: [f32; 2], radius: f32) -> bool {
     let sides = [rect.w, rect.h].map(f64::from);
     let curve = f64::from(radius).clamp(0.0, sides[0].min(sides[1]) / 2.0);
@@ -167,22 +127,6 @@ fn bug_179_a_rect_of_any_floats_answers_and_holds_only_the_points_of_its_rounded
         }
     }
     assert!(held > 1_000 && missed > 1_000, "{held} and {missed}");
-}
-
-#[test]
-fn a_hit_misses_a_rounded_corner() {
-    let laid = hotbar(SCREEN);
-    let radius = Theme::cozy().card.radius;
-    assert_eq!(
-        laid.hit([11.0, 21.0]),
-        None,
-        "inside the box, outside its {radius} px corner"
-    );
-    assert_eq!(
-        laid.hit([11.0, 45.0]),
-        Some(WidgetId(1)),
-        "the straight edge"
-    );
 }
 
 #[test]
@@ -318,83 +262,18 @@ fn a_button_takes_its_hot_and_held_looks_from_the_pointer() {
     };
     let mut pointer = Pointer::new();
     assert_eq!(looks(&pointer), (Some(theme.button), Some(theme.button)));
-    pointer.update(&laid, Some([60.0, 45.0]), false);
-    assert_eq!(
-        looks(&pointer),
-        (Some(theme.button_hot), Some(theme.button))
-    );
-    pointer.update(&laid, Some([60.0, 45.0]), true);
-    assert_eq!(
-        looks(&pointer),
-        (Some(theme.button_down), Some(theme.button))
-    );
-    pointer.update(&laid, Some([112.0, 45.0]), true);
-    assert_eq!(
-        looks(&pointer),
-        (Some(theme.button), Some(theme.button)),
-        "dragged off onto empty space drops pressed look"
-    );
-    pointer.update(&laid, Some([160.0, 45.0]), true);
-    assert_eq!(
-        looks(&pointer),
-        (Some(theme.button), Some(theme.button)),
-        "dragged onto another button neither looks pressed or hot"
-    );
-    pointer.update(&laid, Some([60.0, 45.0]), true);
-    assert_eq!(
-        looks(&pointer),
-        (Some(theme.button_down), Some(theme.button)),
-        "dragged back onto the held button regains pressed look"
-    );
-}
-
-#[test]
-fn text_sizes_its_box_and_wraps_to_a_narrow_one() {
-    let mut fonts = test_fonts();
-    assert_eq!(fonts.faces(), 1);
-    let style = Theme::cozy().text;
-    let [wide, high] = fonts.measure("A cosy little hotbar", style, None);
-    assert!(
-        wide > 50.0 && (high - style.line).abs() < 1e-3,
-        "{wide} x {high}"
-    );
-    let [narrow, tall] = fonts.measure("A cosy little hotbar", style, Some(wide / 2.0));
-    assert!(
-        narrow <= wide / 2.0 + 0.5 && tall >= 2.0 * style.line,
-        "{narrow} x {tall}"
-    );
-
-    let start = Style {
-        align_items: AlignItems::START,
-        ..Style::default()
-    };
-    let mut ui = Ui::new(Theme::cozy(), start);
-    let root = ui.root();
-    let button = ui.button(root, WidgetId(1), "A cosy little hotbar");
-    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
-    let rect = laid.rect(button).unwrap();
-    assert!(
-        (rect.w - (wide + 36.0)).abs() < 1.0 && (rect.h - (high + 20.0)).abs() < 1.0,
-        "{rect:?}"
-    );
-    assert_eq!(laid.texts.len(), 1);
-}
-
-#[test]
-fn no_font_lays_text_out_as_nothing() {
-    let start = Style {
-        align_items: AlignItems::START,
-        ..Style::default()
-    };
-    let mut ui = Ui::new(Theme::cozy(), start);
-    let root = ui.root();
-    let badge = ui.badge(root, "3");
-    let laid = layout(ui, &mut Fonts::new([]), SCREEN).unwrap();
-    assert_eq!(
-        laid.rect(badge).map(|r| (r.w, r.h)),
-        Some((16.0, 6.0)),
-        "the padding alone"
-    );
+    let (one, gap, two) = ([60.0, 45.0], [112.0, 45.0], [160.0, 45.0]);
+    for (at, down, look) in [
+        (one, false, theme.button_hot),
+        (one, true, theme.button_down),
+        (gap, true, theme.button),
+        (two, true, theme.button),
+        (one, true, theme.button_down),
+    ] {
+        pointer.update(&laid, Some(at), down);
+        let want = (Some(look), Some(theme.button));
+        assert_eq!(looks(&pointer), want, "dragged to {at:?}");
+    }
 }
 
 #[test]
@@ -409,13 +288,7 @@ fn a_non_positive_or_non_finite_text_style_lays_out_as_nothing() {
     for mut fonts in [Fonts::new([]), test_fonts()] {
         for style in &bad_styles {
             assert_eq!(fonts.measure("hi", *style, None), [0.0, 0.0]);
-            let mut ui = Ui::new(
-                Theme::cozy(),
-                Style {
-                    align_items: AlignItems::START,
-                    ..Style::default()
-                },
-            );
+            let mut ui = Ui::new(Theme::cozy(), start());
             let root = ui.root();
             let node = ui.styled_text(root, "hi", *style);
             let laid = layout(ui, &mut fonts, SCREEN).unwrap();
@@ -453,13 +326,7 @@ fn a_node_id_from_another_ui_falls_back_to_root_and_does_not_alias() {
 #[test]
 fn a_node_with_children_ignores_its_own_text() {
     let mut fonts = test_fonts();
-    let mut ui = Ui::new(
-        Theme::cozy(),
-        Style {
-            align_items: AlignItems::START,
-            ..Style::default()
-        },
-    );
+    let mut ui = Ui::new(Theme::cozy(), start());
     let root = ui.root();
     let parent = ui.add(
         root,

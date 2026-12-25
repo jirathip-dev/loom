@@ -112,10 +112,10 @@ pub(crate) fn sanitize_time(time: f32) -> f32 {
         return 0.0;
     }
     let wrapped = clean - (clean / TIME_WRAP_SECS).floor() * TIME_WRAP_SECS;
-    if wrapped >= TIME_WRAP_SECS || wrapped < 0.0 {
-        0.0
-    } else {
+    if (0.0..TIME_WRAP_SECS).contains(&wrapped) {
         wrapped
+    } else {
+        0.0
     }
 }
 
@@ -151,7 +151,7 @@ impl PointLight {
 }
 
 /// Atmospheric sky scattering, aerial-perspective distance fog and high-altitude clouds.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Atmosphere {
     pub horizon: [f32; 3],
     pub fog_density: f32,
@@ -159,6 +159,12 @@ pub struct Atmosphere {
     pub fog_height_falloff: f32,
     pub sun_glow: f32,
     pub cloud_cover: f32,
+}
+
+impl Default for Atmosphere {
+    fn default() -> Self {
+        Self::none()
+    }
 }
 
 impl Atmosphere {
@@ -292,3 +298,6 @@ impl Scene {
         });
     }
 }
+
+#[cfg(test)]
+mod tests;

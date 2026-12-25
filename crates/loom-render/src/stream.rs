@@ -113,6 +113,20 @@ where
         if self.here.is_some() {
             self.pending.clear();
         }
+        let asks = self.asks(near);
+        let first = asks.first().copied();
+        for tile in asks {
+            if self.here.is_some() || self.jobs.send(tile).is_ok() {
+                self.pending.insert(tile);
+            }
+        }
+        if let (Some(build), Some(tile)) = (&self.here, first) {
+            let built = build(tile);
+            self.take((tile, built), &mut made);
+        }
+    }
+
+    fn asks(&self, near: Vec<(f32, Tile<L>)>) -> Vec<Tile<L>> {
         let mut asks: Vec<(bool, f32, Tile<L>)> = Vec::new();
         for (distance, tile) in near {
             for lod in [self.coarsest, Some(tile.lod)].into_iter().flatten() {
@@ -124,16 +138,7 @@ where
         }
         asks.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
         asks.dedup_by_key(|ask| ask.2);
-        let first = asks.first().map(|ask| ask.2);
-        for (_, _, tile) in asks {
-            if self.here.is_some() || self.jobs.send(tile).is_ok() {
-                self.pending.insert(tile);
-            }
-        }
-        if let (Some(build), Some(tile)) = (&self.here, first) {
-            let built = build(tile);
-            self.take((tile, built), &mut made);
-        }
+        asks.into_iter().map(|(_, _, tile)| tile).collect()
     }
 
     /// Waits for every tile asked for so far, as a loading screen does before its first frame.

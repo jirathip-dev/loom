@@ -77,6 +77,10 @@ pub struct FrameStats {
     pub triangles: u32,
 }
 
+fn milliseconds(took: std::time::Duration) -> f32 {
+    took.as_secs_f32() * 1000.0
+}
+
 /// Why the GPU could not do what was asked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GpuError {
@@ -104,3 +108,7 @@ impl std::fmt::Display for GpuError {
 }
 
 impl std::error::Error for GpuError {}
+
+#[cfg(test)]
+#[path = "../../loom-core/tests/core/cases.rs"]
+mod cases;

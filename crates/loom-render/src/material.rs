@@ -193,7 +193,7 @@ impl PbrSurface {
             colour_roughness: lit(self.colour, finite_unit(self.roughness)),
             warm_wrap: lit(warm, 0.0),
             cool_tiles: lit(cool, 0.0),
-            terms: [PBR_SURFACE | tinted, 0, 0, 0],
+            terms: [PBR_SURFACE + tinted, 0, 0, 0],
             deep: lit(self.emissive, finite_unit(self.metallic)),
             foam: [tiles, finite_unit(self.bump), 0.0, 0.0],
             ..SurfaceUniform::default()
@@ -248,3 +248,6 @@ pub(crate) fn rim_term(n_v: f32) -> f32 {
 pub(crate) fn fuzzed_shade(fuzz: f32) -> f32 {
     0.93 + 0.12 * finite_unit(fuzz)
 }
+
+#[cfg(test)]
+mod tests;

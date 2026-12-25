@@ -5,7 +5,6 @@ use loom_app::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Act {
     Jump,
-    Steer,
     Look,
 }
 
@@ -17,8 +16,6 @@ fn actions() -> Actions<Act> {
     Actions::new(Binds(vec![
         (Act::Jump, bind(Source::Key(KeyCode::Space))),
         (Act::Jump, bind(Source::Mouse(MouseButton::Left))),
-        (Act::Jump, bind(Source::Pad(PadButton::South))),
-        (Act::Steer, bind(Source::Stick(PadAxis::LeftX))),
         (
             Act::Look,
             Bind {
@@ -29,73 +26,21 @@ fn actions() -> Actions<Act> {
     ]))
 }
 
-fn jumps_once(down: Input, up: Input) {
-    let mut actions = actions();
-    actions.step();
-    assert!(!actions.held(Act::Jump));
-    actions.feed(down);
-    actions.step();
-    assert_eq!(actions.value(Act::Jump), 1.0);
-    assert!(actions.pressed(Act::Jump));
-    actions.step();
-    assert!(actions.held(Act::Jump));
-    assert!(!actions.pressed(Act::Jump));
-    actions.feed(up);
-    actions.step();
-    assert!(!actions.held(Act::Jump));
-}
-
 #[test]
-fn a_key_a_mouse_button_and_a_pad_button_drive_one_action() {
-    jumps_once(
-        Input::Key(KeyCode::Space, true),
-        Input::Key(KeyCode::Space, false),
-    );
-    jumps_once(
-        Input::Mouse(MouseButton::Left, true),
-        Input::Mouse(MouseButton::Left, false),
-    );
-    jumps_once(
-        Input::Pad(PadButton::South, 1.0),
-        Input::Pad(PadButton::South, 0.0),
-    );
-}
-
-#[test]
-fn a_release_lets_go_of_the_keys_and_the_mouse_but_not_of_a_pad() {
+fn a_mouse_button_presses_its_action_once_and_adds_up_with_a_key_to_no_more_than_one() {
     let mut actions = actions();
+    let button = |down| Input::Mouse(MouseButton::Left, down);
+    let seen = |actions: &Actions<Act>| (actions.value(Act::Jump), actions.pressed(Act::Jump));
+    actions.feed(button(true));
+    actions.step();
+    assert_eq!(seen(&actions), (1.0, true));
     actions.feed(Input::Key(KeyCode::Space, true));
-    actions.feed(Input::Mouse(MouseButton::Right, true));
-    actions.feed(Input::Stick(PadAxis::LeftX, 1.0));
     actions.step();
-    assert!(actions.held(Act::Jump));
-    actions.release();
-    actions.feed(Input::Moved(50.0, 0.0));
+    assert_eq!(seen(&actions), (1.0, false));
+    actions.feed(button(false));
+    actions.feed(Input::Key(KeyCode::Space, false));
     actions.step();
-    assert!(!actions.held(Act::Jump) && !actions.held(Act::Look));
-    assert_eq!(actions.value(Act::Steer), 1.0);
-}
-
-#[test]
-fn sources_add_up_and_clamp_to_one() {
-    let mut actions = actions();
-    actions.feed(Input::Key(KeyCode::Space, true));
-    actions.feed(Input::Pad(PadButton::South, 1.0));
-    actions.step();
-    assert_eq!(actions.value(Act::Jump), 1.0);
-}
-
-#[test]
-fn a_stick_inside_its_dead_zone_is_zero() {
-    let mut actions = actions();
-    actions.feed(Input::Stick(PadAxis::LeftX, 0.1));
-    actions.step();
-    assert_eq!(actions.value(Act::Steer), 0.0);
-    assert!(!actions.pressed(Act::Steer));
-    actions.feed(Input::Stick(PadAxis::LeftX, -1.0));
-    actions.step();
-    assert_eq!(actions.value(Act::Steer), -1.0);
-    assert!(actions.pressed(Act::Steer));
+    assert_eq!(seen(&actions), (0.0, false));
 }
 
 #[test]
@@ -118,55 +63,29 @@ fn a_drag_counts_only_while_its_button_is_held_and_only_for_its_frame() {
     assert_eq!(actions.value(Act::Look), 0.5);
 }
 
-fn rests_after(source: Source, scale: f32, inputs: &[Input]) {
-    let bind = Bind {
-        from: source,
-        scale,
-    };
-    let mut actions = Actions::new(Binds(vec![(0_u8, bind)]));
-    for input in inputs {
-        actions.feed(*input);
+#[test]
+fn a_release_lets_go_of_the_keys_and_the_mouse_but_not_of_a_pad() {
+    let binds = SOURCES.iter().copied().map(bind);
+    let mut actions = Actions::new(Binds((0_u8..).zip(binds).collect()));
+    for input in frame(1.0, 1.0) {
+        actions.feed(input);
     }
+    actions.release();
+    actions.feed(Input::Moved(50.0, 50.0));
     actions.step();
-    assert_eq!(actions.value(0), 0.0, "{inputs:?}");
-    assert!(!actions.held(0));
-    assert!(!actions.pressed(0));
+    let held = [0, 1, 2, 3, 4, 5].map(|action| actions.held(action));
+    assert_eq!(held, [false, true, false, false, true, true]);
 }
 
 #[test]
-fn a_nan_stick_leaves_the_action_at_rest() {
-    let stick = Source::Stick(PadAxis::LeftX);
-    rests_after(stick, 1.0, &[Input::Stick(PadAxis::LeftX, f32::NAN)]);
-}
-
-#[test]
-fn an_infinite_wheel_on_a_zero_scale_leaves_the_action_at_rest() {
-    for lines in [f32::INFINITY, f32::NEG_INFINITY] {
-        rests_after(Source::Wheel, 0.0, &[Input::Wheel(lines)]);
-    }
-}
-
-#[test]
-fn opposite_infinite_wheels_leave_the_action_at_rest() {
-    let turns = [Input::Wheel(f32::INFINITY), Input::Wheel(f32::NEG_INFINITY)];
-    rests_after(Source::Wheel, 1.0, &turns);
-}
-
-#[test]
-fn an_infinite_stick_is_a_full_push() {
-    let mut actions = actions();
-    actions.feed(Input::Stick(PadAxis::LeftX, f32::NEG_INFINITY));
+fn a_drag_starts_where_its_button_went_down_on_both_axes() {
+    let drag = |axis| bind(Source::Drag(MouseButton::Right, axis));
+    let mut actions = Actions::new(Binds(vec![(0_u8, drag(Axis::X)), (1, drag(Axis::Y))]));
+    actions.feed(Input::Moved(8.0, 16.0));
+    actions.feed(Input::Mouse(MouseButton::Right, true));
+    actions.feed(Input::Moved(0.25, 0.5));
     actions.step();
-    assert_eq!(actions.value(Act::Steer), -1.0);
-}
-
-#[test]
-fn a_nan_source_leaves_the_actions_other_sources_working() {
-    let mut actions = actions();
-    actions.feed(Input::Pad(PadButton::South, f32::NAN));
-    actions.feed(Input::Key(KeyCode::Space, true));
-    actions.step();
-    assert_eq!(actions.value(Act::Jump), 1.0);
+    assert_eq!([0, 1].map(|axis| actions.value(axis)), [0.25, 0.5]);
 }
 
 const EDGES: [f32; 13] = [

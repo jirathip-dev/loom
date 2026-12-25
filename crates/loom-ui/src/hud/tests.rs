@@ -1,11 +1,15 @@
 use super::{Hud, text_color_mode};
-use crate::{Fonts, Rgba, Screen, TextStyle, Theme, Ui, UiError, layout, pad};
+use crate::{Fonts, Laid, Rgba, Screen, TextStyle, Theme, Ui, UiError, layout, pad};
 use glyphon::ColorMode;
 use loom_render::recipe::{extent, read_texture};
 use loom_render::wgpu;
 use loom_render::{Device, Eye, GpuError, Light, Mat4, Module, Scene, TargetSpec, Vec3};
-use taffy::prelude::{AlignItems, Size, Style, length};
+use taffy::prelude::{AlignItems, Style};
 
+const SCREEN: Screen = Screen {
+    size: (320, 180),
+    scale: 1.0,
+};
 const TEST_FONT: &[u8] = include_bytes!("../../tests/fixtures/block.ttf");
 
 fn test_fonts() -> Fonts {
@@ -28,104 +32,65 @@ fn scene() -> Scene {
 }
 
 fn required(e: &GpuError) {
-    assert_ne!(
-        std::env::var("LOOM_GPU").as_deref(),
-        Ok("required"),
-        "LOOM_GPU=required, but: {e}"
-    );
+    let must = std::env::var("LOOM_GPU").is_ok_and(|gpu| gpu == "required");
+    assert!(!must, "LOOM_GPU=required, but: {e}");
     eprintln!("GPU test skipped: {e}; set LOOM_GPU=required to fail instead");
 }
 
-fn two_layer_ui(cards: usize) -> Ui {
+fn cards(cards: u8, text: Option<TextStyle>) -> Laid {
     let mut ui = Ui::new(Theme::cozy(), Style::default());
-    let root = ui.root();
-    let box_style = Style {
-        size: Size {
-            width: length(40.0),
-            height: length(20.0),
-        },
-        ..Style::default()
-    };
     for _ in 0..cards {
-        ui.card(root, box_style.clone());
+        ui.card(ui.root(), Style::default());
     }
-    ui.tooltip([10.0, 10.0], "tip");
-    ui
+    let tip = ui.tooltip([10.0, 10.0], "tip");
+    if let Some(text) = text {
+        ui.styled_text(tip, "M", text);
+    }
+    layout(ui, &mut test_fonts(), SCREEN).unwrap()
+}
+
+fn passes(device: &mut Device, hud: &mut Hud) -> usize {
+    let mut frame = device.frame(&scene()).unwrap().unwrap();
+    hud.record(&mut frame);
+    frame.submit().unwrap();
+    device.recorded().len()
 }
 
 #[test]
-fn a_failed_prepare_midway_leaves_record_safe() {
-    let screen = Screen {
-        size: (320, 180),
-        scale: 1.0,
-    };
-    let mut device = Device::recording(screen.size).unwrap();
+fn a_failed_prepare_midway_leaves_record_safe_and_the_quads_only_grow() {
+    let mut device = Device::recording(SCREEN.size).unwrap();
     let mut hud = Hud::new(&device);
-    let mut fonts = Fonts::new([]);
-
-    let small = layout(two_layer_ui(1), &mut fonts, screen).unwrap();
-    hud.prepare(&device, &mut fonts, &small).unwrap();
-    let small_buf = hud.quads.clone();
-    assert!(small_buf.is_some());
-    hud.prepare(&device, &mut fonts, &small).unwrap();
-    assert_eq!(hud.quads, small_buf, "reuses quad buffer across frames");
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded().len(), 1);
-    assert!(hud.render_error().is_none());
-
+    let quads = |hud: &mut Hud, laid: &Laid| {
+        hud.prepare(&device, &mut test_fonts(), laid)?;
+        Ok::<_, UiError>(hud.quads.clone().unwrap())
+    };
+    let small = quads(&mut hud, &cards(1, None)).unwrap();
+    assert_eq!(quads(&mut hud, &cards(1, None)), Ok(small.clone()));
     let huge = TextStyle {
         size: 20_000.0,
         line: 20_000.0,
-        colour: Rgba::rgb(0, 0, 0),
+        colour: Rgba::CLEAR,
     };
-    let mut full = two_layer_ui(1);
-    let tip = full.tooltip([0.0, 0.0], "tip");
-    full.styled_text(tip, "M", huge);
-    let full = layout(full, &mut test_fonts(), screen).unwrap();
-    let err = hud.prepare(&device, &mut test_fonts(), &full).unwrap_err();
-    assert!(matches!(err, UiError::Text(_)), "{err:?}");
+    let failed = quads(&mut hud, &cards(1, Some(huge)));
+    assert!(matches!(failed, Err(UiError::Text(_))), "{failed:?}");
     assert_eq!(hud.drawn, 0);
-
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded(), &[]);
-
-    let bigger = layout(two_layer_ui(6), &mut fonts, screen).unwrap();
-    hud.prepare(&device, &mut fonts, &bigger).unwrap();
-    let big_buf = hud.quads.clone();
-    assert_ne!(big_buf, small_buf, "grows quad buffer when needed");
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded().len(), 1);
-
-    hud.prepare(&device, &mut fonts, &small).unwrap();
-    assert_eq!(
-        hud.quads, big_buf,
-        "keeps larger quad buffer for smaller frames"
-    );
+    let large = quads(&mut hud, &cards(6, None)).unwrap();
+    assert_ne!(large, small, "grown");
+    assert_eq!(quads(&mut hud, &cards(1, None)), Ok(large), "kept");
+    assert_eq!(passes(&mut device, &mut hud), 1);
+    let failed = hud.prepare(&device, &mut test_fonts(), &cards(1, Some(huge)));
+    assert!(failed.is_err());
+    assert_eq!(passes(&mut device, &mut hud), 0);
 }
 
 #[test]
 fn text_color_mode_matches_the_target_format() {
+    use wgpu::TextureFormat::{Bgra8Unorm, Bgra8UnormSrgb, Rgba8Unorm, Rgba8UnormSrgb};
+    let accurate = [Rgba8UnormSrgb, Bgra8UnormSrgb].map(text_color_mode);
+    assert_eq!(accurate, [ColorMode::Accurate; 2]);
     assert_eq!(
-        text_color_mode(wgpu::TextureFormat::Rgba8UnormSrgb),
-        ColorMode::Accurate
-    );
-    assert_eq!(
-        text_color_mode(wgpu::TextureFormat::Bgra8UnormSrgb),
-        ColorMode::Accurate
-    );
-    assert_eq!(
-        text_color_mode(wgpu::TextureFormat::Rgba8Unorm),
-        ColorMode::Web
-    );
-    assert_eq!(
-        text_color_mode(wgpu::TextureFormat::Bgra8Unorm),
-        ColorMode::Web
+        [Rgba8Unorm, Bgra8Unorm].map(text_color_mode),
+        [ColorMode::Web; 2]
     );
 }
 
@@ -194,9 +159,8 @@ fn non_srgb_target_renders_text_in_web_color_mode() {
             ..Style::default()
         },
     );
-    let root = ui.root();
     ui.styled_text(
-        root,
+        ui.root(),
         "MM",
         TextStyle {
             size: 40.0,
@@ -207,20 +171,62 @@ fn non_srgb_target_renders_text_in_web_color_mode() {
     let laid = layout(ui, &mut fonts, Screen { size, scale: 1.0 }).unwrap();
     hud.prepare(&device, &mut fonts, &laid).unwrap();
     let image = render_text_to_target(&device, &hud, size, format);
-    let solid = image
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|px| px[3] == 255)
-        .copied()
-        .collect::<Vec<_>>();
-    assert!(!solid.is_empty(), "expected solid glyph pixels");
-    assert!(
-        solid
-            .iter()
-            .all(|px| px.iter().zip(colour.0).all(|(a, b)| a.abs_diff(b) <= 2)),
-        "non-sRGB target keeps straight sRGB glyph colour {:?}, sample: {:?}",
-        colour.0,
-        solid[0]
+    let pixels = image.as_chunks::<4>().0.iter();
+    let solid: Vec<_> = pixels.filter(|px| px[3] == 255).collect();
+    assert_ne!(solid.len(), 0, "no solid glyph pixels");
+    let near = |px: &[u8; 4]| px.iter().zip(colour.0).all(|(a, b)| a.abs_diff(b) <= 2);
+    assert!(solid.iter().all(|px| near(px)), "{:?}", solid[0]);
+}
+
+#[test]
+fn text_is_placed_in_physical_pixels() {
+    let screen = Screen {
+        size: (320, 180),
+        scale: 2.0,
+    };
+    let mut fonts = test_fonts();
+    let root = Style {
+        padding: pad(12.0, 9.0),
+        ..Style::default()
+    };
+    let mut ui = Ui::new(Theme::cozy(), root);
+    ui.text(ui.root(), "Sow");
+    let laid = layout(ui, &mut fonts, screen).unwrap();
+    let area = super::text_area(&laid.texts[0], &laid);
+    assert_eq!((area.left, area.top, area.scale), (24.0, 18.0, 1.0));
+    let bounds = area.bounds;
+    assert_eq!(
+        (bounds.left, bounds.top, bounds.right, bounds.bottom),
+        (0, 0, 320, 180)
     );
+}
+
+#[test]
+fn the_last_records_error_is_there_to_read_until_the_next() {
+    let mut device = Device::recording((8, 8)).unwrap();
+    let mut hud = Hud::new(&device);
+    assert_eq!(hud.render_error(), None);
+    let failed = UiError::Text("no room".to_owned());
+    hud.render_error = Some(failed.clone());
+    assert_eq!(hud.render_error(), Some(&failed));
+    let mut frame = device.frame(&scene()).unwrap().unwrap();
+    hud.record(&mut frame);
+    assert_eq!(hud.render_error(), None);
+}
+
+#[test]
+fn a_skin_may_be_as_large_as_a_texture_and_no_larger() {
+    let device = Device::recording((8, 8)).unwrap();
+    let mut hud = Hud::new(&device);
+    let most = device.wgpu().limits().max_texture_dimension_2d;
+    let mut taken = |size: (u32, u32)| {
+        let bytes = usize::try_from(size.0 * size.1 * 4).unwrap();
+        hud.skin(&device, &vec![9; bytes], size)
+    };
+    assert_eq!(taken((most, 1)), Ok(()));
+    assert_eq!(taken((1, most)), Ok(()));
+    for (w, h) in [(most + 1, 1), (1, most + 1)] {
+        let told = format!("skin size {w}x{h} exceeds max texture size {most}");
+        assert_eq!(taken((w, h)), Err(UiError::Skin(told)));
+    }
 }

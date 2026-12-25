@@ -3,7 +3,7 @@ use crate::{Actions, App, Binds, Gpu, Handled, Input, Next, Pointer, Turn};
 use std::error::Error;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalPosition;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{
     DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase,
     WindowEvent,
@@ -13,10 +13,7 @@ use winit::keyboard::PhysicalKey;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
 #[cfg(not(target_family = "wasm"))]
-use {
-    crate::WindowSpec, std::process::ExitCode, std::time::Instant, winit::dpi::PhysicalSize,
-    winit::event_loop::EventLoop,
-};
+use {crate::WindowSpec, std::process::ExitCode, std::time::Instant, winit::event_loop::EventLoop};
 #[cfg(target_family = "wasm")]
 use {crate::web::locked, web_time::Instant};
 
@@ -88,6 +85,17 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> Run
     }
 }
 
+fn key(key: PhysicalKey, state: ElementState) -> Option<Input> {
+    match key {
+        PhysicalKey::Code(key) => Some(Input::Key(key, state.is_pressed())),
+        PhysicalKey::Unidentified(_) => None,
+    }
+}
+
+const fn seen(occluded: bool, size: PhysicalSize<u32>) -> bool {
+    !occluded && size.width > 0 && size.height > 0
+}
+
 fn fold<A: Copy + Ord>(
     actions: &mut Actions<A>,
     cursor: &mut Option<PhysicalPosition<f32>>,
@@ -99,9 +107,9 @@ fn fold<A: Copy + Ord>(
         return;
     }
     let input = match event {
-        WindowEvent::KeyboardInput { event, .. } => match event.physical_key {
-            PhysicalKey::Code(key) => Input::Key(key, event.state.is_pressed()),
-            PhysicalKey::Unidentified(_) => return,
+        WindowEvent::KeyboardInput { event, .. } => match key(event.physical_key, event.state) {
+            Some(key) => key,
+            None => return,
         },
         WindowEvent::MouseInput { state, button, .. } => Input::Mouse(*button, state.is_pressed()),
         WindowEvent::MouseWheel { delta, .. } => Input::Wheel(match delta {
@@ -170,6 +178,10 @@ fn looked(event: &DeviceEvent) -> Option<Input> {
     }
 }
 
+const fn held(focused: bool, asked: Pointer) -> Pointer {
+    if focused { asked } else { Pointer::Free }
+}
+
 impl<G: App> Live<G> {
     pub fn new(window: Arc<Window>, gpu: Gpu, app: G, binds: Binds<G::Action>) -> Self {
         Self {
@@ -188,8 +200,7 @@ impl<G: App> Live<G> {
     }
 
     fn shown(&self) -> bool {
-        let size = self.window.inner_size();
-        !self.occluded && size.width > 0 && size.height > 0
+        seen(self.occluded, self.window.inner_size())
     }
 
     fn has_mouse(&self) -> bool {
@@ -197,11 +208,7 @@ impl<G: App> Live<G> {
     }
 
     fn hold(&mut self, clicked: bool) {
-        let wanted = if self.focused {
-            self.app.pointer()
-        } else {
-            Pointer::Free
-        };
+        let wanted = held(self.focused, self.app.pointer());
         if let Some(wanted) = grab(self.pointer, wanted, clicked) {
             let taken = match wanted {
                 Pointer::Free => self.window.set_cursor_grab(CursorGrabMode::None),
@@ -313,34 +320,114 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> App
 
 #[cfg(test)]
 mod tests {
-    use super::{fold, grab, looked, touched, unfocused};
+    use super::{fold, grab, held, key, looked, seen, touched, unfocused};
     use crate::{
         Actions, Axis, Bind, Binds, Handled, Input, KeyCode, MouseButton, Pointer, Source,
     };
-    use winit::event::{DeviceEvent, DeviceId, ElementState, Touch, TouchPhase, WindowEvent};
+    use winit::dpi::{PhysicalPosition, PhysicalSize};
+    use winit::event::{
+        DeviceEvent, DeviceId, ElementState, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
+    };
+    use winit::keyboard::{NativeKeyCode, PhysicalKey};
 
-    fn clicked(handled: Handled) -> bool {
-        let mut actions = Actions::new(Binds(vec![(
-            0_u8,
-            Bind {
-                from: Source::Mouse(MouseButton::Left),
-                scale: 1.0,
-            },
-        )]));
-        let click = WindowEvent::MouseInput {
+    const HELD: MouseButton = MouseButton::Left;
+
+    fn hand() -> Actions<u8> {
+        let binds = [
+            Source::Mouse(HELD),
+            Source::Wheel,
+            Source::Drag(HELD, Axis::X),
+            Source::Drag(HELD, Axis::Y),
+        ];
+        let bind = |from| Bind { from, scale: 0.01 };
+        Actions::new(Binds((0..).zip(binds.map(bind)).collect()))
+    }
+
+    fn click() -> WindowEvent {
+        WindowEvent::MouseInput {
             device_id: DeviceId::dummy(),
             state: ElementState::Pressed,
-            button: MouseButton::Left,
-        };
-        fold(&mut actions, &mut None, None, handled, &click);
+            button: HELD,
+        }
+    }
+
+    fn wheel(delta: MouseScrollDelta) -> WindowEvent {
+        WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta,
+            phase: TouchPhase::Moved,
+        }
+    }
+
+    fn cursor(x: f64, y: f64) -> WindowEvent {
+        WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(x, y),
+        }
+    }
+
+    fn told(events: &[WindowEvent]) -> [f32; 4] {
+        let (mut actions, mut at) = (hand(), None);
+        for event in events {
+            fold(&mut actions, &mut at, None, Handled::No, event);
+        }
         actions.step();
-        actions.pressed(0)
+        [0, 1, 2, 3].map(|action| (actions.value(action) * 100.0).round())
     }
 
     #[test]
     fn an_event_the_app_handled_drives_no_action() {
-        assert!(!clicked(Handled::Yes));
-        assert!(clicked(Handled::No));
+        for (handled, pressed) in [(Handled::Yes, false), (Handled::No, true)] {
+            let mut actions = hand();
+            fold(&mut actions, &mut None, None, handled, &click());
+            actions.step();
+            assert_eq!(actions.pressed(0), pressed);
+        }
+    }
+
+    #[test]
+    fn a_wheel_turns_by_the_line_and_twenty_pixels_are_one() {
+        let lines = wheel(MouseScrollDelta::LineDelta(7.0, 3.0));
+        let pixels = wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+            90.0, -100.0,
+        )));
+        assert_eq!(told(std::slice::from_ref(&lines)), [0.0, 3.0, 0.0, 0.0]);
+        assert_eq!(told(std::slice::from_ref(&pixels)), [0.0, -5.0, 0.0, 0.0]);
+        assert_eq!(told(&[lines, pixels]), [0.0, -2.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_drag_is_how_far_the_cursor_went_since_it_was_first_seen() {
+        let first = cursor(40.0, 90.0);
+        assert_eq!(told(&[click(), first.clone()]), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(
+            told(&[click(), first, cursor(47.0, 81.0), cursor(52.0, 79.0)]),
+            [1.0, 0.0, 12.0, -11.0]
+        );
+    }
+
+    #[test]
+    fn a_key_with_a_code_is_told_by_it_and_any_other_is_not() {
+        let code = PhysicalKey::Code(KeyCode::KeyW);
+        assert_eq!(
+            [ElementState::Pressed, ElementState::Released].map(|state| key(code, state)),
+            [true, false].map(|down| Some(Input::Key(KeyCode::KeyW, down)))
+        );
+        let nameless = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
+        assert_eq!(key(nameless, ElementState::Pressed), None);
+    }
+
+    #[test]
+    fn a_window_is_seen_while_it_has_an_area_and_nothing_hides_it() {
+        for (occluded, width, height, want) in [
+            (false, 1, 1, true),
+            (true, 1, 1, false),
+            (false, 0, 1, false),
+            (false, 1, 0, false),
+            (false, 0, 0, false),
+        ] {
+            assert_eq!(seen(occluded, PhysicalSize::new(width, height)), want);
+        }
     }
 
     #[test]
@@ -349,18 +436,20 @@ mod tests {
         let mut actions = Actions::new(Binds(vec![
             (0_u8, bind(Source::Mouse(MouseButton::Left))),
             (1, bind(Source::Drag(MouseButton::Left, Axis::X))),
+            (2, bind(Source::Drag(MouseButton::Left, Axis::Y))),
         ]));
         let mut finger = None;
         let mut touch = |id, phase, x, handled| {
             let touch = Touch {
                 device_id: DeviceId::dummy(),
                 phase,
-                location: (x, 0.0).into(),
+                location: (x, 100.0 - x).into(),
                 force: None,
                 id,
             };
             touched(&mut actions, &mut finger, handled, &touch);
             actions.step();
+            assert_eq!(actions.value(2), -actions.value(1));
             (actions.held(0), actions.value(1))
         };
         let (no, yes) = (Handled::No, Handled::Yes);
@@ -371,6 +460,7 @@ mod tests {
         assert_eq!(touch(7, TouchPhase::Moved, 80.0, yes), (true, 0.0));
         assert_eq!(touch(7, TouchPhase::Cancelled, 80.0, yes), (false, 0.0));
         assert_eq!(touch(9, TouchPhase::Started, 1.0, yes), (false, 0.0));
+        assert_eq!(touch(9, TouchPhase::Moved, 26.0, no), (false, 0.0));
     }
 
     #[test]
@@ -455,18 +545,20 @@ mod tests {
             scale: 0.01,
         };
         let mut actions = Actions::new(Binds(vec![(0_u8, bind(Axis::X)), (1, bind(Axis::Y))]));
-        let moved = |x, y| looked(&DeviceEvent::MouseMotion { delta: (x, y) });
-        for input in [moved(12.0, -4.0), moved(8.0, -6.0)] {
-            assert!(input.is_some_and(|input| {
-                actions.feed(input);
-                true
-            }));
+        for delta in [(12.0, -4.0), (8.0, -6.0)] {
+            actions.feed(looked(&DeviceEvent::MouseMotion { delta }).unwrap());
         }
-        actions.step();
-        assert!((actions.value(0) - 0.2).abs() < 1e-6);
-        assert!((actions.value(1) + 0.1).abs() < 1e-6);
-        actions.step();
-        assert!(!actions.held(0) && !actions.held(1));
+        for want in [[20.0, -10.0], [0.0, 0.0]] {
+            actions.step();
+            assert_eq!([0, 1].map(|at| (actions.value(at) * 100.0).round()), want);
+        }
         assert!(looked(&DeviceEvent::Added).is_none());
+    }
+
+    #[test]
+    fn a_window_out_of_focus_lets_the_mouse_go() {
+        let ask = |focused| [Pointer::Free, Pointer::Held].map(|asked| held(focused, asked));
+        assert_eq!(ask(true), [Pointer::Free, Pointer::Held]);
+        assert_eq!(ask(false), [Pointer::Free; 2]);
     }
 }

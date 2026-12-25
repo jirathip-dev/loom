@@ -1,8 +1,8 @@
 use loom_render::{Device, Eye, Gpu, GpuError, Light, Mat4, Module, Scene, Vec3};
 use loom_ui::taffy::prelude::{AlignItems, FlexDirection, Size, Style, length};
 use loom_ui::{
-    Fonts, Hud, Laid, Look, Rgba, Screen, Shadow, Slice, TextStyle, Theme, Ui, UiError, WidgetId,
-    fontdb, layout, pad,
+    Fonts, Hud, Laid, Look, Node, Rgba, Screen, Shadow, Slice, TextStyle, Theme, Ui, UiError,
+    WidgetId, fontdb, layout, pad,
 };
 
 const TEST_FONT: &[u8] = include_bytes!("fixtures/block.ttf");
@@ -11,47 +11,73 @@ const SCREEN: Screen = Screen {
     size: SIZE,
     scale: 1.0,
 };
-
-fn test_fonts() -> Fonts {
-    Fonts::new([TEST_FONT.to_vec()])
-}
+const WHITE: Rgba = Rgba::rgb(255, 255, 255);
 
 fn required(e: &GpuError) {
-    assert_ne!(
-        std::env::var("LOOM_GPU").as_deref(),
-        Ok("required"),
-        "LOOM_GPU=required, but: {e}"
-    );
+    let must = std::env::var("LOOM_GPU").is_ok_and(|gpu| gpu == "required");
+    assert!(!must, "LOOM_GPU=required, but: {e}");
     eprintln!("GPU test skipped: {e}; set LOOM_GPU=required to fail instead");
 }
 
 fn scene() -> Scene {
-    let eye = Eye {
-        view: Mat4::IDENTITY,
-        proj: Mat4::IDENTITY,
-    };
+    let (view, proj) = (Mat4::IDENTITY, Mat4::IDENTITY);
     let light = Light {
         towards: Vec3::Y,
         colour: [1.0; 3],
     };
-    Scene::new(eye, light, [0.0; 3], [0.0; 3])
+    Scene::new(Eye { view, proj }, light, [0.0; 3], [0.0; 3])
 }
 
-fn hotbar(fonts: &mut Fonts) -> Laid {
-    let root = Style {
-        padding: pad(20.0, 20.0),
+fn padded(by: f32) -> Style {
+    Style {
+        padding: pad(by, by),
         align_items: AlignItems::START,
-        ..Style::default()
-    };
-    let mut ui = Ui::new(Theme::cozy(), root);
-    let bar = Style {
-        flex_direction: FlexDirection::Row,
-        padding: pad(12.0, 12.0),
         gap: Size {
-            width: length(8.0),
+            width: length(20.0),
             height: length(0.0),
         },
         ..Style::default()
+    }
+}
+
+fn sized(w: f32, h: f32) -> Style {
+    Style {
+        size: Size {
+            width: length(w),
+            height: length(h),
+        },
+        ..Style::default()
+    }
+}
+
+fn flat(fill: Rgba) -> Look {
+    Look {
+        fill,
+        border: Rgba::CLEAR,
+        border_width: 0.0,
+        radius: 0.0,
+        shadow: Shadow::default(),
+        stitch: None,
+        skin: None,
+    }
+}
+
+fn skinned(uv: [f32; 4], margin: f32, inset: f32) -> Look {
+    Look {
+        skin: Some(Slice {
+            uv,
+            margin: [margin, 0.0],
+            inset,
+        }),
+        ..flat(WHITE)
+    }
+}
+
+fn hotbar(fonts: &mut Fonts) -> Laid {
+    let mut ui = Ui::new(Theme::cozy(), padded(20.0));
+    let bar = Style {
+        flex_direction: FlexDirection::Row,
+        ..padded(12.0)
     };
     let card = ui.card(ui.root(), bar);
     ui.badge(card, "3");
@@ -61,542 +87,283 @@ fn hotbar(fonts: &mut Fonts) -> Laid {
     layout(ui, fonts, SCREEN).unwrap()
 }
 
+fn record(device: &mut Device, module: &mut impl Module) -> usize {
+    let mut frame = device.frame(&scene()).unwrap().unwrap();
+    module.record(&mut frame);
+    frame.submit().unwrap();
+    device.recorded().len()
+}
+
+fn drawn(ui: Ui, skin: (&[u8], (u32, u32))) -> Option<Vec<u8>> {
+    let mut device = Device::offscreen(SIZE).map_err(|e| required(&e)).ok()?;
+    let mut fonts = Fonts::new([TEST_FONT.to_vec()]);
+    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
+    let mut hud = Hud::new(&device);
+    hud.skin(&device, skin.0, skin.1).unwrap();
+    hud.prepare(&device, &mut fonts, &laid).unwrap();
+    record(&mut device, &mut hud);
+    assert_eq!(hud.render_error(), None);
+    Some(device.pixels().unwrap())
+}
+
+fn plainly(ui: Ui) -> Option<Vec<u8>> {
+    drawn(ui, (&[255; 4], (1, 1)))
+}
+
+fn pixel(image: &[u8], at: (u32, u32)) -> [u8; 4] {
+    let i = usize::try_from(at.1 * SIZE.0 + at.0).unwrap();
+    image.as_chunks().0[i]
+}
+
+fn near(image: &[u8], at: (u32, u32), want: [u8; 4]) {
+    let got = pixel(image, at);
+    let close = got.iter().zip(want).all(|(x, y)| x.abs_diff(y) <= 2);
+    assert!(close, "{got:?} at {at:?}, not {want:?}");
+}
+
 #[test]
 fn the_hud_records_one_pass_into_the_output_after_tone() {
     let mut gpu = Gpu::recording(SIZE).unwrap();
     let mut hud = Hud::new(&gpu.device);
-    let mut fonts = test_fonts();
+    let mut fonts = Fonts::new([TEST_FONT.to_vec()]);
     let laid = hotbar(&mut fonts);
     hud.prepare(&gpu.device, &mut fonts, &laid).unwrap();
     let mut frame = gpu.device.frame(&scene()).unwrap().unwrap();
     gpu.modules.tone.record(&mut frame);
     hud.record(&mut frame);
     frame.submit().unwrap();
-    let passes: Vec<_> = gpu
-        .device
-        .recorded()
-        .iter()
-        .map(|p| (p.pass, p.colour, p.draws))
-        .collect();
+    let passes = gpu.device.recorded().iter();
+    let passes: Vec<_> = passes.map(|p| (p.pass, p.colour, p.draws)).collect();
     assert_eq!(
         passes,
-        vec![("tone", Some("output"), 1), ("hud", Some("output"), 2)],
+        [("tone", Some("output"), 1), ("hud", Some("output"), 2)],
         "one quad draw a layer: the card, badge and buttons, then the tooltip"
     );
 }
 
 #[test]
-fn an_empty_hud_records_nothing() {
+fn a_hud_of_nothing_to_draw_records_nothing() {
     let mut device = Device::recording(SIZE).unwrap();
     let mut hud = Hud::new(&device);
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded(), &[], "never prepared");
-
-    let mut fonts = Fonts::new([]);
-    let mut empty = Ui::new(Theme::cozy(), Style::default());
-    let root = empty.root();
-    empty.group(root, Style::default());
-    let empty_laid = layout(empty, &mut fonts, SCREEN).unwrap();
-    hud.prepare(&device, &mut fonts, &empty_laid).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded(), &[], "prepared with no boxes or text");
-
-    let full = hotbar(&mut fonts);
-    hud.prepare(&device, &mut fonts, &full).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded().len(), 1);
-
-    hud.prepare(&device, &mut fonts, &empty_laid).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded(), &[], "cleared back to empty");
-
-    let text_only = || {
-        let mut ui = Ui::new(Theme::cozy(), Style::default());
-        ui.text(ui.root(), "hello");
-        ui
-    };
-    let no_glyphs = layout(text_only(), &mut fonts, SCREEN).unwrap();
-    hud.prepare(&device, &mut fonts, &no_glyphs).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded(), &[], "text with no font draws nothing");
-
+    assert_eq!(record(&mut device, &mut hud), 0, "never prepared");
+    let mut none = Fonts::new([]);
     let mut db = fontdb::Database::new();
     db.load_font_data(TEST_FONT.to_vec());
     db.set_sans_serif_family("Block");
-    let mut loaded = Fonts::from_db(db);
-    assert_eq!(loaded.faces(), 1);
-    let with_glyphs = layout(text_only(), &mut loaded, SCREEN).unwrap();
-    hud.prepare(&device, &mut loaded, &with_glyphs).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(
-        device.recorded().len(),
-        1,
-        "text-only HUD with a font still records a pass"
+    let mut block = Fonts::from_db(db);
+    assert_eq!(block.faces(), 1);
+    let bare = |fonts: &mut Fonts, text: &str| {
+        let mut ui = Ui::new(Theme::cozy(), Style::default());
+        ui.group(ui.root(), Style::default());
+        ui.text(ui.root(), text);
+        layout(ui, fonts, SCREEN).unwrap()
+    };
+    let mut passes = |fonts: &mut Fonts, laid: &Laid| {
+        hud.prepare(&device, fonts, laid).unwrap();
+        record(&mut device, &mut hud)
+    };
+    let (empty, full, unshaped) = (
+        bare(&mut none, ""),
+        hotbar(&mut none),
+        bare(&mut none, "hello"),
     );
+    assert_eq!(passes(&mut none, &empty), 0, "no boxes or text");
+    assert_eq!(passes(&mut none, &full), 1);
+    assert_eq!(passes(&mut none, &empty), 0, "cleared back to empty");
+    assert_eq!(passes(&mut none, &unshaped), 0, "text with no font");
+    let shaped = bare(&mut block, "hello");
+    assert_eq!(passes(&mut block, &shaped), 1, "text alone");
 }
 
 #[test]
-fn a_skin_is_taken_and_drawn_with() {
-    let mut device = Device::recording(SIZE).unwrap();
+fn a_skin_of_no_size_or_too_few_bytes_is_refused() {
+    let device = Device::recording(SIZE).unwrap();
     let mut hud = Hud::new(&device);
-    assert!(matches!(
-        hud.skin(&device, &[], (0, 4)),
-        Err(UiError::Skin(_))
-    ));
-    assert!(matches!(
-        hud.skin(&device, &[], (4, 0)),
-        Err(UiError::Skin(_))
-    ));
-    assert!(matches!(
-        hud.skin(&device, &[200; 12], (4, 4)),
-        Err(UiError::Skin(_))
-    ));
-    hud.skin(&device, &[200; 4 * 4 * 4], (4, 4)).unwrap();
-    let mut fonts = Fonts::new([]);
-    let laid = hotbar(&mut fonts);
-    hud.prepare(&device, &mut fonts, &laid).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert_eq!(device.recorded().len(), 1);
-}
-
-fn pixel(image: &[u8], at: (u32, u32)) -> [u8; 4] {
-    let i = usize::try_from((at.1 * SIZE.0 + at.0) * 4).unwrap();
-    [image[i], image[i + 1], image[i + 2], image[i + 3]]
+    for (bytes, size) in [(0, (0, 4)), (0, (4, 0)), (12, (4, 4))] {
+        let taken = hud.skin(&device, &vec![200; bytes], size);
+        assert!(matches!(taken, Err(UiError::Skin(_))), "{size:?}");
+    }
+    assert_eq!(hud.skin(&device, &[200; 4 * 4 * 4], (4, 4)), Ok(()));
 }
 
 #[test]
 fn a_card_is_its_fill_inside_its_border_and_the_screen_outside() {
-    let mut device = match Device::offscreen(SIZE) {
-        Ok(device) => device,
-        Err(e) => return required(&e),
-    };
-    let fill = Rgba::rgb(40, 160, 90);
     let look = Look {
-        fill,
         border: Rgba::rgb(200, 20, 20),
         border_width: 4.0,
         radius: 10.0,
-        shadow: Shadow::default(),
-        stitch: None,
-        skin: None,
+        ..flat(Rgba::rgb(40, 160, 90))
     };
-    let mut ui = Ui::new(
-        Theme::cozy(),
-        Style {
-            padding: pad(100.0, 50.0),
-            ..Style::default()
-        },
-    );
-    let root = ui.root();
-    ui.add(
-        root,
-        loom_ui::Node::new(Style {
-            size: Size {
-                width: length(120.0),
-                height: length(80.0),
-            },
-            ..Style::default()
-        })
-        .look(look),
-    );
-    let mut fonts = Fonts::new([]);
-    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
-    let mut hud = Hud::new(&device);
-    hud.prepare(&device, &mut fonts, &laid).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    let image = device.pixels().unwrap();
-    let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2);
-    assert!(
-        near(pixel(&image, (160, 90)), fill.0),
-        "the centre: {:?}",
-        pixel(&image, (160, 90))
-    );
-    assert!(
-        near(pixel(&image, (102, 90)), [200, 20, 20, 255]),
-        "the border: {:?}",
-        pixel(&image, (102, 90))
-    );
-    assert_eq!(
-        pixel(&image, (20, 20)),
-        [0; 4],
-        "the screen, cleared and not drawn over"
-    );
-    assert_eq!(pixel(&image, (101, 51)), [0; 4], "a rounded corner");
-}
-
-fn skin_look(uv: [f32; 4]) -> Look {
-    Look {
-        fill: Rgba::rgb(255, 255, 255),
-        border: Rgba::CLEAR,
-        border_width: 0.0,
-        radius: 0.0,
-        shadow: Shadow::default(),
-        stitch: None,
-        skin: Some(Slice {
-            uv,
-            margin: [0.0, 0.0],
-            inset: 0.0,
-        }),
-    }
-}
-
-fn skinned_ui() -> Ui {
-    let mut ui = Ui::new(
-        Theme::cozy(),
-        Style {
-            flex_direction: FlexDirection::Row,
-            padding: pad(20.0, 20.0),
-            gap: Size {
-                width: length(20.0),
-                height: length(0.0),
-            },
-            ..Style::default()
-        },
-    );
-    let root = ui.root();
-    let box_style = Style {
-        size: Size {
-            width: length(80.0),
-            height: length(80.0),
-        },
+    let root = Style {
+        padding: pad(100.0, 50.0),
         ..Style::default()
     };
-    ui.add(
-        root,
-        loom_ui::Node::new(box_style.clone()).look(skin_look([0.0, 0.0, 0.25, 1.0])),
-    );
-    ui.add(
-        root,
-        loom_ui::Node::new(box_style).look(skin_look([0.75, 0.0, 1.0, 1.0])),
-    );
-    ui
-}
-
-fn render_skinned(device: &mut Device, ui: Ui, skin: &[u8], size: (u32, u32)) -> Vec<u8> {
-    let mut fonts = Fonts::new([]);
-    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
-    let mut hud = Hud::new(device);
-    hud.skin(device, skin, size).unwrap();
-    hud.prepare(device, &mut fonts, &laid).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    device.pixels().unwrap()
-}
-
-fn near(a: [u8; 4], b: [u8; 4]) -> bool {
-    a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2)
+    let mut ui = Ui::new(Theme::cozy(), root);
+    ui.add(ui.root(), Node::new(sized(120.0, 80.0)).look(look));
+    let Some(image) = plainly(ui) else { return };
+    near(&image, (160, 90), [40, 160, 90, 255]);
+    near(&image, (102, 90), [200, 20, 20, 255]);
+    let clear = [(20, 20), (101, 51)].map(|at| pixel(&image, at));
+    assert_eq!(clear, [[0; 4]; 2], "the screen, and a rounded corner");
 }
 
 #[test]
 fn a_semi_transparent_skin_blends_premultiplied() {
-    let mut device = match Device::offscreen(SIZE) {
-        Ok(device) => device,
-        Err(e) => return required(&e),
+    let mut ui = Ui::new(Theme::cozy(), padded(20.0));
+    for from in [0.0, 0.75] {
+        let look = skinned([from, 0.0, from + 0.25, 1.0], 0.0, 0.0);
+        ui.add(ui.root(), Node::new(sized(80.0, 80.0)).look(look));
+    }
+    let (half, none) = ([255, 255, 255, 128], [255, 255, 255, 0]);
+    let skin = [half, half, none, none].concat();
+    let Some(image) = drawn(ui, (&skin, (4, 1))) else {
+        return;
     };
-    let skin = [
-        255, 255, 255, 128, 255, 255, 255, 128, 255, 255, 255, 0, 255, 255, 255, 0,
+    near(&image, (60, 60), [188, 188, 188, 128]);
+    assert_eq!(pixel(&image, (160, 60)), [0; 4], "no white rim");
+}
+
+#[test]
+fn a_box_covers_what_is_under_it_by_its_alpha() {
+    let mut ui = Ui::new(Theme::cozy(), Style::default());
+    let filled = |fill| Node::new(sized(200.0, 100.0)).look(flat(fill));
+    let under = ui.add(ui.root(), filled(Rgba::rgb(255, 0, 0)));
+    ui.add(under, filled(Rgba::rgb(0, 0, 255).alpha(128)));
+    if let Some(image) = plainly(ui) {
+        near(&image, (100, 50), [187, 0, 188, 255]);
+    }
+}
+
+#[test]
+fn an_error_says_what_failed() {
+    let why = || "too wide".to_owned();
+    let told = [
+        (UiError::Layout(why()), "the layout failed: too wide"),
+        (
+            UiError::Text(why()),
+            "the text could not be prepared: too wide",
+        ),
+        (UiError::Skin(why()), "the skin image is invalid: too wide"),
     ];
-    let image = render_skinned(&mut device, skinned_ui(), &skin, (4, 1));
-    assert!(
-        near(pixel(&image, (60, 60)), [188, 188, 188, 128]),
-        "50% alpha straight-white skin premultiplies in linear light: {:?}",
-        pixel(&image, (60, 60))
-    );
-    assert_eq!(
-        pixel(&image, (160, 60)),
-        [0, 0, 0, 0],
-        "0% alpha straight-white skin leaves no white rim"
-    );
+    for (error, text) in told {
+        assert_eq!(error.to_string(), text);
+    }
 }
 
 #[test]
 fn a_skin_edge_does_not_bleed_clear_texel_colour() {
-    let mut device = match Device::offscreen(SIZE) {
-        Ok(device) => device,
-        Err(e) => return required(&e),
-    };
+    let mut ui = Ui::new(Theme::cozy(), padded(20.0));
+    let whole = skinned([0.0, 0.0, 1.0, 1.0], 0.0, 0.0);
+    ui.add(ui.root(), Node::new(sized(200.0, 80.0)).look(whole));
     let skin = [0, 0, 0, 255, 255, 255, 255, 0];
-    let mut ui = Ui::new(
-        Theme::cozy(),
-        Style {
-            padding: pad(20.0, 20.0),
-            ..Style::default()
-        },
-    );
-    let root = ui.root();
-    ui.add(
-        root,
-        loom_ui::Node::new(Style {
-            size: Size {
-                width: length(200.0),
-                height: length(80.0),
-            },
-            ..Style::default()
-        })
-        .look(skin_look([0.0, 0.0, 1.0, 1.0])),
-    );
-    let image = render_skinned(&mut device, ui, &skin, (2, 1));
-    assert_eq!(
-        pixel(&image, (40, 60)),
-        [0, 0, 0, 255],
-        "opaque black texel"
-    );
-    assert!(
-        near(pixel(&image, (120, 60)), [0, 0, 0, 128]),
-        "filtered edge across opaque black and clear white carries no hidden white: {:?}",
-        pixel(&image, (120, 60))
-    );
-    assert_eq!(pixel(&image, (200, 60)), [0, 0, 0, 0], "clear white texel");
+    let Some(image) = drawn(ui, (&skin, (2, 1))) else {
+        return;
+    };
+    assert_eq!(pixel(&image, (40, 60)), [0, 0, 0, 255], "opaque black");
+    near(&image, (120, 60), [0, 0, 0, 128]);
+    assert_eq!(pixel(&image, (200, 60)), [0; 4], "clear white");
 }
 
 #[test]
 fn a_skinned_atlas_region_does_not_bleed_into_its_neighbour() {
-    let mut device = match Device::offscreen(SIZE) {
-        Ok(device) => device,
-        Err(e) => return required(&e),
-    };
-    let skin = [
-        0, 200, 0, 255, 0, 200, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255,
-    ];
     let look = Look {
-        fill: Rgba::rgb(255, 255, 255),
-        border: Rgba::CLEAR,
-        border_width: 0.0,
         radius: 12.0,
-        shadow: Shadow::default(),
-        stitch: None,
-        skin: Some(Slice {
-            uv: [0.0, 0.0, 0.5, 1.0],
-            margin: [0.1, 0.0],
-            inset: 10.0,
-        }),
+        ..skinned([0.0, 0.0, 0.5, 1.0], 0.1, 10.0)
     };
-    let mut ui = Ui::new(
-        Theme::cozy(),
-        Style {
-            padding: pad(20.3, 20.3),
-            ..Style::default()
-        },
-    );
-    let root = ui.root();
-    ui.add(
-        root,
-        loom_ui::Node::new(Style {
-            size: Size {
-                width: length(80.0),
-                height: length(80.0),
-            },
-            ..Style::default()
-        })
-        .look(look),
-    );
-    let image = render_skinned(&mut device, ui, &skin, (4, 1));
+    let mut ui = Ui::new(Theme::cozy(), padded(20.3));
+    ui.add(ui.root(), Node::new(sized(80.0, 80.0)).look(look));
+    let (green, red) = ([0, 200, 0, 255], [255, 0, 0, 255]);
+    let skin = [green, green, red, red].concat();
+    let Some(image) = drawn(ui, (&skin, (4, 1))) else {
+        return;
+    };
+    near(&image, (60, 60), green);
+    let bled = image.as_chunks::<4>().0.iter().any(|px| px[0] != 0);
     assert!(
-        near(pixel(&image, (60, 60)), [0, 200, 0, 255]),
-        "centre is green: {:?}",
-        pixel(&image, (60, 60))
-    );
-    assert!(
-        image.as_chunks::<4>().0.iter().all(|px| px[0] == 0),
-        "no pixel on the box or its antialiased fringe bleeds red from the neighbouring atlas region"
+        !bled,
+        "red of the neighbouring region on the box or its fringe"
     );
 }
 
 #[test]
 fn text_draws_glyphs_in_the_requested_srgb_colour() {
-    let mut device = match Device::offscreen(SIZE) {
-        Ok(device) => device,
-        Err(e) => return required(&e),
+    let style = TextStyle {
+        size: 40.0,
+        line: 40.0,
+        colour: Rgba::rgb(128, 200, 60),
     };
-    let colour = Rgba::rgb(128, 200, 60);
-    let mut ui = Ui::new(
-        Theme::cozy(),
-        Style {
-            padding: pad(40.0, 40.0),
-            align_items: AlignItems::START,
-            ..Style::default()
-        },
-    );
-    let root = ui.root();
-    ui.styled_text(
-        root,
-        "MM",
-        TextStyle {
-            size: 40.0,
-            line: 40.0,
-            colour,
-        },
-    );
-    let mut fonts = test_fonts();
-    let laid = layout(ui, &mut fonts, SCREEN).unwrap();
-    let mut hud = Hud::new(&device);
-    hud.prepare(&device, &mut fonts, &laid).unwrap();
-    let mut frame = device.frame(&scene()).unwrap().unwrap();
-    hud.record(&mut frame);
-    frame.submit().unwrap();
-    assert!(hud.render_error().is_none());
-    let image = device.pixels().unwrap();
-    let solid: Vec<[u8; 4]> = image
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|px| px[3] == 255)
-        .copied()
-        .collect();
-    assert!(!solid.is_empty(), "expected solid glyph pixels");
-    assert!(
-        solid.iter().all(|px| near(*px, colour.0)),
-        "sRGB output renders glyph in {:?}, sample: {:?}",
-        colour.0,
-        solid[0]
-    );
-    assert_eq!(
-        pixel(&image, (10, 10)),
-        [0, 0, 0, 0],
-        "outside the text stays cleared"
-    );
+    let mut ui = Ui::new(Theme::cozy(), padded(40.0));
+    ui.styled_text(ui.root(), "MM", style);
+    let Some(image) = plainly(ui) else { return };
+    let solid = (0..SIZE.1).flat_map(|y| (0..SIZE.0).map(move |x| (x, y)));
+    let solid: Vec<_> = solid.filter(|at| pixel(&image, *at)[3] == 255).collect();
+    assert_ne!(solid.len(), 0, "no solid glyph pixels");
+    for at in solid {
+        near(&image, at, style.colour.0);
+    }
+    assert_eq!(pixel(&image, (10, 10)), [0; 4], "outside the text");
 }
 
 #[cfg(feature = "dev")]
 mod dev {
-    use super::{SCREEN, SIZE, pixel, required, scene};
-    use loom_render::{Attach, Device, Gpu, Module};
+    use super::{SCREEN, SIZE, near, pixel, record, required};
+    use loom_render::{Attach, Device, Frame, Module, Target};
     use loom_ui::{Dev, FrameTimes, egui};
+
+    struct OverClear<'a>(&'a mut Dev, Target);
+
+    impl Module for OverClear<'_> {
+        fn record(&mut self, frame: &mut Frame<'_>) {
+            let _ = frame.pass("clear", Some(Attach::clear(self.1)), None);
+            self.0.record(frame);
+        }
+    }
+
+    fn drawn(device: &mut Device, dev: &mut Dev) -> Vec<u8> {
+        let output = device.output();
+        record(device, &mut OverClear(dev, output));
+        device.pixels().unwrap()
+    }
+
+    fn swatch(dev: &mut Dev) {
+        let at = egui::Rect::from_min_size(egui::pos2(200.0, 20.0), egui::vec2(60.0, 60.0));
+        dev.run(egui::RawInput::default(), SCREEN, |ctx| {
+            ctx.debug_painter().rect_filled(at, 0.0, egui::Color32::RED);
+        });
+    }
 
     #[test]
     fn hidden_the_overlay_runs_and_records_nothing() {
-        let mut gpu = Gpu::recording(SIZE).unwrap();
-        let mut dev = Dev::new(&gpu.device, None);
-        assert!(!dev.shown());
+        let mut device = Device::recording(SIZE).unwrap();
+        let mut dev = Dev::new(&device, None);
         dev.run(egui::RawInput::default(), SCREEN, |_| {
             panic!("a hidden overlay ran a panel")
         });
         assert_eq!(dev.ctx.cumulative_pass_nr(), 0);
-        let mut frame = gpu.device.frame(&scene()).unwrap().unwrap();
-        dev.record(&mut frame);
-        frame.submit().unwrap();
-        assert!(!dev.wants_pointer());
+        record(&mut device, &mut dev);
+        assert!(!dev.shown() && !dev.wants_pointer());
     }
 
     #[test]
-    fn shown_the_overlay_runs_its_panels_and_records_over_the_frame() {
-        let mut gpu = Gpu::recording(SIZE).unwrap();
-        let mut dev = Dev::new(&gpu.device, None);
-        dev.toggle();
-        dev.times.push(16.0);
-        let mut ran = 0;
-        for _ in 0..2 {
-            dev.run(egui::RawInput::default(), SCREEN, |ctx| {
-                egui::Window::new("light").show(ctx, |ui| ui.label("sun"));
-                ran += 1;
-            });
-            let mut frame = gpu.device.frame(&scene()).unwrap().unwrap();
-            gpu.modules.tone.record(&mut frame);
-            dev.record(&mut frame);
-            frame.submit().unwrap();
-        }
-        assert_eq!((ran, dev.ctx.cumulative_pass_nr()), (2, 2));
-        dev.toggle();
-        assert!(!dev.shown());
-    }
-
-    fn render_dev(device: &mut Device, dev: &mut Dev) -> Vec<u8> {
-        let output = device.output();
-        let mut frame = device.frame(&scene()).unwrap().unwrap();
-        let _ = frame.pass("clear", Some(Attach::clear(output)), None);
-        dev.record(&mut frame);
-        frame.submit().unwrap();
-        device.pixels().unwrap()
-    }
-
-    #[test]
-    fn shown_the_overlay_draws_into_the_output_and_hiding_stops_it() {
+    fn the_overlay_draws_while_it_is_shown_even_after_a_skipped_frame() {
         let mut device = match Device::offscreen(SIZE) {
             Ok(device) => device,
             Err(e) => return required(&e),
         };
         let mut dev = Dev::new(&device, None);
-        let hidden = render_dev(&mut device, &mut dev);
-        assert!(
-            hidden.iter().all(|&b| b == 0),
-            "hidden overlay leaves output untouched"
-        );
-
+        assert!(drawn(&mut device, &mut dev).iter().all(|byte| *byte == 0));
         dev.toggle();
         dev.times.push(16.0);
-        let swatch = egui::Color32::from_rgb(200, 40, 120);
-        let mut ran = 0;
-        for _ in 0..2 {
-            dev.run(egui::RawInput::default(), SCREEN, |ctx| {
-                egui::Window::new("light").show(ctx, |ui| ui.label("sun"));
-                ctx.layer_painter(egui::LayerId::new(
-                    egui::Order::Foreground,
-                    egui::Id::unique("swatch"),
-                ))
-                .rect_filled(
-                    egui::Rect::from_min_size(egui::pos2(200.0, 20.0), egui::vec2(60.0, 60.0)),
-                    0.0,
-                    swatch,
-                );
-                ran += 1;
-            });
-            let image = render_dev(&mut device, &mut dev);
-            let near = |a: [u8; 4], b: [u8; 4]| a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= 2);
-            assert!(
-                near(pixel(&image, (230, 50)), [200, 40, 120, 255]),
-                "panel swatch drawn into the output: {:?}",
-                pixel(&image, (230, 50))
-            );
-            assert_eq!(
-                pixel(&image, (310, 170)),
-                [0, 0, 0, 0],
-                "outside overlay remains cleared"
-            );
+        swatch(&mut dev);
+        for passes in [2, 3] {
+            swatch(&mut dev);
+            assert_eq!(dev.ctx.cumulative_pass_nr(), passes);
+            let image = drawn(&mut device, &mut dev);
+            near(&image, (230, 50), [255, 0, 0, 255]);
+            assert_eq!(pixel(&image, (310, 170)), [0; 4], "outside the overlay");
         }
-        assert_eq!((ran, dev.ctx.cumulative_pass_nr()), (2, 2));
-
         dev.toggle();
-        let after_hide = render_dev(&mut device, &mut dev);
-        assert!(
-            after_hide.iter().all(|&b| b == 0),
-            "hiding the overlay stops Dev::record from drawing"
-        );
-    }
-
-    #[test]
-    fn an_overlay_run_on_a_skipped_frame_still_uploads_its_textures() {
-        let mut device = match Device::offscreen(SIZE) {
-            Ok(device) => device,
-            Err(e) => return required(&e),
-        };
-        let mut dev = Dev::new(&device, None);
-        dev.toggle();
-        let red = egui::Color32::RED;
-        let at = egui::Rect::from_min_size(egui::pos2(200.0, 20.0), egui::vec2(60.0, 60.0));
-        for _ in 0..2 {
-            dev.run(egui::RawInput::default(), SCREEN, |ctx| {
-                ctx.debug_painter().rect_filled(at, 0.0, red);
-            });
-        }
-        let image = render_dev(&mut device, &mut dev);
-        assert_eq!(pixel(&image, (230, 50)), [255, 0, 0, 255]);
+        assert!(drawn(&mut device, &mut dev).iter().all(|byte| *byte == 0));
     }
 
     #[test]

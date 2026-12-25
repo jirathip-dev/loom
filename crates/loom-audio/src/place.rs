@@ -67,22 +67,21 @@ impl Listener {
         let near = f64::from(place.near).max(0.0);
         let far = f64::from(place.far).max(near);
         let kept = kept(distance, near, far);
-        let side = if distance > 0.0 && length > 0.0 {
-            dot(away, right) / (length * distance.max(near))
-        } else {
+        let side = dot(away, right) / (length * distance.max(near));
+        let pan = if side.is_nan() {
             0.0
+        } else {
+            side.clamp(-1.0, 1.0)
         };
-        (narrow(kept * kept), narrow(side.clamp(-1.0, 1.0)))
+        (narrow(kept * kept), narrow(pan))
     }
 }
 
 fn kept(distance: f64, near: f64, far: f64) -> f64 {
     if distance <= near {
         1.0
-    } else if distance >= far {
-        0.0
     } else {
-        (far - distance) / (far - near)
+        ((far - distance) / (far - near)).max(0.0)
     }
 }
 

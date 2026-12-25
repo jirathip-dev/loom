@@ -60,17 +60,16 @@ pub fn height_normal_map(
 fn baked(size: u32, relief: f32, floor: f32, height: impl Fn(f32, f32) -> f32) -> Pixels {
     let span = metres(size);
     let cells = || (0..size).flat_map(move |y| (0..size).map(move |x| (x, y)));
-    let area = usize::try_from(u64::from(size) * u64::from(size)).unwrap_or(0);
-    let mut grid = Vec::with_capacity(area);
-    cells().for_each(|(x, y)| grid.push(height(metres(x) / span, metres(y) / span)));
+    let grid: Vec<f32> = cells()
+        .map(|(x, y)| height(metres(x) / span, metres(y) / span))
+        .collect();
     let at = |x: u32, y: u32| {
         let index = usize::try_from(u64::from(y % size) * u64::from(size) + u64::from(x % size));
         let sample = index.ok().and_then(|i| grid.get(i));
         sample.copied().unwrap_or(0.5)
     };
     let before = |v: u32| v.checked_sub(1).unwrap_or(size - 1);
-    let mut rgba = Vec::with_capacity(area * 4);
-    cells().for_each(|(x, y)| {
+    let pixel = |(x, y)| {
         let slope = Vec2::new(
             at(x + 1, y) - at(before(x), y),
             at(x, y + 1) - at(x, before(y)),
@@ -78,16 +77,16 @@ fn baked(size: u32, relief: f32, floor: f32, height: impl Fn(f32, f32) -> f32) -
             * 0.5;
         let normal = (-slope * relief).extend(1.0).normalize_or(Vec3::Z);
         let rgb = normal * 0.5 + 0.5;
-        rgba.extend([
+        [
             byte(rgb.x),
             byte(rgb.y),
             byte(rgb.z),
             shade(floor, at(x, y)),
-        ]);
-    });
+        ]
+    };
     Pixels {
         size: (size, size),
-        rgba,
+        rgba: cells().flat_map(pixel).collect(),
     }
 }
 

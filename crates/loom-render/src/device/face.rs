@@ -58,3 +58,6 @@ impl Face {
         runs
     }
 }
+
+#[cfg(test)]
+mod tests;

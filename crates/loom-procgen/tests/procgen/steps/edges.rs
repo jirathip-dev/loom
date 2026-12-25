@@ -1,9 +1,9 @@
-use super::GROUND;
+use super::{GROUND, go};
 use glam::{Vec2, Vec3};
-use loom_core::{Around, Body, Footing, Gait, Seed, StreamName, Streams, Wish};
+use loom_core::{Body, Footing, Gait};
+use loom_streams::{Seed, StreamName, Streams};
 
 const SIDE: i32 = 7;
-const TICK: f32 = 1.0 / 60.0;
 const LEVELS: [f32; 8] = [-1.2, 0.0, 0.0, 0.3, 0.6, 1.2, 1.5, 2.1];
 
 struct Field(Vec<f32>);
@@ -17,13 +17,7 @@ impl Field {
 
     fn step(&self, body: &mut Body, velocity: Vec2) {
         let ground = |at: Vec2| GROUND.height(|tile| self.level(tile), at);
-        let around = Around {
-            ground: &ground,
-            water: &|_| None,
-            solids: &[],
-        };
-        let jump = false;
-        body.step(Wish { velocity, jump }, &Gait::default(), &around, TICK);
+        go(body, &ground, velocity, 1);
     }
 
     fn walked_to(&self, from: [i32; 2]) -> Vec<[i32; 2]> {
@@ -74,21 +68,12 @@ fn a_body_stopped_at_any_edge_of_a_plateau_walks_back_onto_it() {
     for height in [0.5_f32, 1.0, 2.0, 4.0] {
         let plateau = |[x, _]: [i32; 2]| if x < 1 { height } else { 0.0 };
         let ground = |at: Vec2| GROUND.height(plateau, at);
-        let around = Around {
-            ground: &ground,
-            water: &|_| None,
-            solids: &[],
-        };
         let mut held = 0;
         for (speed, ticks) in [(0.5, 170), (3.0, 40)] {
             for stop in 0..ticks {
                 let mut body = Body::new(Vec3::new(0.0, height, 0.5));
                 let mut walk = |speed: f32, ticks: u8| {
-                    for _ in 0..ticks {
-                        let velocity = Vec2::X * speed;
-                        let jump = false;
-                        body.step(Wish { velocity, jump }, &Gait::default(), &around, TICK);
-                    }
+                    go(&mut body, &ground, Vec2::X * speed, ticks);
                     body
                 };
                 walk(speed, stop);
@@ -111,18 +96,9 @@ fn a_body_stopped_at_any_edge_of_a_plateau_walks_back_onto_it() {
 fn a_body_put_over_the_edge_of_a_plateau_walks_back_onto_it() {
     let plateau = |[x, _]: [i32; 2]| if x < 1 { 1.0 } else { 0.0 };
     let ground = |at: Vec2| GROUND.height(plateau, at);
-    let around = Around {
-        ground: &ground,
-        water: &|_| None,
-        solids: &[],
-    };
     for start in 0..=30_u8 {
         let mut body = Body::new(Vec3::new(0.975 + f32::from(start) * 0.005, 1.0, 0.5));
-        for _ in 0..120 {
-            let velocity = Vec2::X * -3.0;
-            let jump = false;
-            body.step(Wish { velocity, jump }, &Gait::default(), &around, TICK);
-        }
+        go(&mut body, &ground, Vec2::X * -3.0, 120);
         assert!(body.at.x < 0.0 && body.at.y > 0.999, "{start} {body:?}");
     }
 }

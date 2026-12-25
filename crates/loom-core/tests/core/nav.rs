@@ -1,18 +1,12 @@
 use glam::Vec2;
 use loom_core::{CellPos, NavGrid, TileCost};
 
+use crate::cases::Cases;
+
 const PLAIN: TileCost = TileCost(10);
 
 fn cell(x: i32, z: i32) -> CellPos {
     CellPos::new(x, z)
-}
-
-#[test]
-fn an_unreachable_goal_has_no_world_path() {
-    let mut grid = NavGrid::new(cell(0, 0), 8, 8, 1.0, PLAIN);
-    grid.fill_rect(cell(4, 0), cell(4, 7), TileCost::IMPASSABLE);
-    let ends = [1.5, 6.5].map(Vec2::splat);
-    assert_eq!(grid.find_world_path(ends[0], ends[1]), None);
 }
 
 #[test]
@@ -38,14 +32,9 @@ fn a_blocked_end_snaps_to_the_nearest_walkable_cell() {
 #[test]
 fn far_off_points_and_a_grid_at_the_edge_of_the_coordinates_do_not_overflow() {
     let grid = NavGrid::new(cell(0, 0), 4, 4, 1.0, PLAIN);
-    assert_eq!(
-        grid.find_world_path(Vec2::new(1e30, 0.0), Vec2::new(1.5, 1.5)),
-        None
-    );
-    assert_eq!(
-        grid.find_world_path(Vec2::new(-1e30, -1e30), Vec2::new(1.5, 1.5)),
-        None
-    );
+    for off in [Vec2::new(1e30, 0.0), Vec2::splat(-1e30)] {
+        assert_eq!(grid.find_world_path(off, Vec2::splat(1.5)), None);
+    }
     let edge = NavGrid::new(cell(i32::MAX - 3, i32::MAX - 3), 4, 4, 1.0, PLAIN);
     let far = cell(i32::MAX, i32::MAX);
     let path = edge.find_path(cell(i32::MAX - 3, i32::MAX - 3), far);
@@ -59,7 +48,7 @@ fn far_off_points_and_a_grid_at_the_edge_of_the_coordinates_do_not_overflow() {
 }
 
 #[test]
-fn a_world_path_turns_only_at_the_gap_in_a_wall() {
+fn a_world_path_turns_only_at_the_gap_in_a_wall_and_ends_without_one() {
     let mut grid = NavGrid::new(cell(0, 0), 8, 4, 1.0, PLAIN);
     grid.fill_rect(cell(3, 0), cell(3, 1), TileCost::IMPASSABLE);
     let from = Vec2::new(0.1, 0.9);
@@ -67,6 +56,8 @@ fn a_world_path_turns_only_at_the_gap_in_a_wall() {
     let route = grid.find_world_path(from, to).unwrap_or_default();
     assert_eq!(route, [from, grid.cell_to_world(cell(3, 2)), to]);
     assert_world_route_clear(&grid, &route);
+    grid.fill_rect(cell(3, 2), cell(3, 3), TileCost::IMPASSABLE);
+    assert_eq!(grid.find_world_path(from, to), None);
 }
 
 #[test]
@@ -88,18 +79,13 @@ fn a_world_path_between_centres_never_grazes_a_wall_whatever_the_cell_size() {
 }
 
 fn assert_world_route_clear(grid: &NavGrid, route: &[Vec2]) {
-    for pair in route.windows(2) {
-        if let [a, b] = pair {
-            let steps = 64_u16;
-            for i in 1..steps {
-                let t = f32::from(i) / f32::from(steps);
-                let sample = a.lerp(*b, t);
-                let c = grid.world_to_cell(sample);
-                assert!(
-                    grid.cost(c).walkable(),
-                    "leg {a} -> {b} clips impassable cell {c:?} at {sample}"
-                );
-            }
+    for leg in route.windows(2) {
+        for i in 1..64_u8 {
+            let at = leg[0].lerp(leg[1], f32::from(i) / 64.0);
+            assert!(
+                grid.cost(grid.world_to_cell(at)).walkable(),
+                "{leg:?} clips {at}"
+            );
         }
     }
 }
@@ -108,84 +94,37 @@ fn assert_world_route_clear(grid: &NavGrid, route: &[Vec2]) {
 fn an_off_centre_endpoint_does_not_cut_through_a_wall() {
     let mut grid = NavGrid::new(cell(0, 0), 6, 6, 1.0, TileCost(1));
     grid.set_cost(cell(0, 2), TileCost::IMPASSABLE);
-    let from = Vec2::new(0.05, 1.75);
-    let to = Vec2::new(5.5, 5.5);
-
-    let forward = grid.find_world_path(from, to).unwrap_or_default();
-    assert_eq!(forward.first().copied(), Some(from));
-    assert_eq!(forward.last().copied(), Some(to));
-    assert_world_route_clear(&grid, &forward);
-
-    let backward = grid.find_world_path(to, from).unwrap_or_default();
-    assert_eq!(backward.first().copied(), Some(to));
-    assert_eq!(backward.last().copied(), Some(from));
-    assert_world_route_clear(&grid, &backward);
-
+    let (a, b) = (Vec2::new(0.05, 1.75), Vec2::new(5.5, 5.5));
     let mut pinch = NavGrid::new(cell(0, 0), 4, 2, 1.0, TileCost(1));
     pinch.set_cost(cell(0, 1), TileCost::IMPASSABLE);
     pinch.set_cost(cell(3, 0), TileCost::IMPASSABLE);
-    let p0 = Vec2::new(0.05, 0.95);
-    let p1 = Vec2::new(3.95, 1.01);
-    let route = pinch.find_world_path(p0, p1).unwrap_or_default();
-    assert_eq!(route.first().copied(), Some(p0));
-    assert_eq!(route.last().copied(), Some(p1));
-    assert_world_route_clear(&pinch, &route);
+    let (c, d) = (Vec2::new(0.05, 0.95), Vec2::new(3.95, 1.01));
+    for (grid, from, to) in [(&grid, a, b), (&grid, b, a), (&pinch, c, d)] {
+        let route = grid.find_world_path(from, to).unwrap_or_default();
+        let ends = (route.first().copied(), route.last().copied());
+        assert_eq!(ends, (Some(from), Some(to)));
+        assert_world_route_clear(grid, &route);
+    }
 }
 
 #[test]
 fn world_paths_across_random_walled_grids_never_clip_a_wall() {
-    let mut state = 0x5EED_CAFE_1234_5678_u64;
-    let mut next_u32 = || -> u32 {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1_442_695_040_888_963_407);
-        u32::try_from(state >> 32).unwrap_or(0)
-    };
-    let mut checked = 0_u32;
-    for trial in 0..300_u32 {
-        let (ox, oz, cs) = if trial % 2 == 0 {
-            (0, 0, 1.0_f32)
-        } else {
-            (-6, -6, 2.0_f32)
-        };
-        let mut grid = NavGrid::new(cell(ox, oz), 12, 12, cs, TileCost(1));
+    let mut cases = Cases::new(0x5EED);
+    let mut checked = 0;
+    for (low, size) in [(0_i16, 1.0), (-6, 2.0)].repeat(150) {
+        let mut grid = NavGrid::new(cell(low.into(), low.into()), 12, 12, size, TileCost(1));
         for _ in 0..30 {
-            let wx = ox + i32::try_from(next_u32() % 12).unwrap_or(0);
-            let wz = oz + i32::try_from(next_u32() % 12).unwrap_or(0);
-            grid.set_cost(cell(wx, wz), TileCost::IMPASSABLE);
+            let [x, z] = [0, 0].map(|_| i32::from(low) + i32::from(cases.below(12)));
+            grid.set_cost(cell(x, z), TileCost::IMPASSABLE);
         }
-        let mut coord = |base: i32| {
-            let frac = f32::from(u16::try_from(next_u32() % 1200).unwrap_or(0)) / 100.0;
-            (f32::from(i16::try_from(base).unwrap_or(0)) + frac) * cs
-        };
-        let from = Vec2::new(coord(ox), coord(oz));
-        let to = Vec2::new(coord(ox), coord(oz));
+        let mut along = || (f32::from(low) + f32::from(cases.below(1200)) / 100.0) * size;
+        let [from, to] = [0, 0].map(|_| Vec2::new(along(), along()));
         if let Some(route) = grid.find_world_path(from, to) {
             assert_world_route_clear(&grid, &route);
             checked += 1;
         }
     }
     assert!(checked > 100, "expected plenty of reachable random routes");
-}
-
-#[test]
-fn reach_is_inclusive_and_frozen_when_the_grid_changes() {
-    let start = cell(-1, -1);
-    let mut grid = NavGrid::new(start, 3, 3, 1.0, PLAIN);
-    let goal = cell(0, 0);
-    assert_eq!(
-        grid.reachable(start, 0).cells().collect::<Vec<_>>(),
-        [(start, 0)]
-    );
-    assert_eq!(grid.reachable(start, 13).path_to(goal), None);
-    let saved = grid.reachable(start, 14);
-    assert_eq!(saved.path_to(goal), Some(vec![start, goal]));
-    grid.set_cost(cell(-1, 0), TileCost::IMPASSABLE);
-    assert_eq!(saved.cost(goal), Some(14));
-    assert_eq!(grid.reachable(start, 14).cost(goal), None);
-    assert_eq!(grid.reachable(start, 20).cost(goal), Some(20));
-    assert_eq!(grid.reachable(cell(-1, 0), 20).cells().len(), 0);
-    assert_eq!(grid.reachable(cell(-1, -2), u32::MAX).cells().len(), 0);
 }
 
 #[test]

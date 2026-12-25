@@ -1,5 +1,5 @@
-use crate::stage;
-use loom_render::recipe::{self, STYLE, wgsl};
+use crate::stage::device;
+use loom_render::recipe::{self, STYLE, group, wgsl};
 use loom_render::wgpu::{self, util::DeviceExt};
 
 const TOLERANCE: f32 = 1e-5;
@@ -81,20 +81,8 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<f32> {
         compilation_options: wgpu::PipelineCompilationOptions::default(),
         cache: None,
     });
-    let bound = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout: &pipeline.get_bind_group_layout(0),
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: input.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: output.as_entire_binding(),
-            },
-        ],
-    });
+    let buffers = [&input, &output].map(wgpu::Buffer::as_entire_binding);
+    let bound = group(device, &pipeline.get_bind_group_layout(0), &buffers);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
@@ -109,9 +97,7 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<f32> {
 
 #[test]
 fn the_four_terms_meet_looms_vectors() {
-    let Some(device) = stage::device((8, 8)) else {
-        return;
-    };
+    let Some(device) = device((8, 8)) else { return };
     let got = run(device.wgpu(), device.queue());
     assert_eq!(got.len(), VECTORS.len());
     for ((term, a, b, want), got) in VECTORS.iter().zip(got) {

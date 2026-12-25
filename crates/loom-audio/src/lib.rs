@@ -12,3 +12,7 @@ pub use mixer::{BusId, Mixer, Play, SoundId, VoiceId};
 pub use output::{Output, Status};
 pub use place::{Listener, Place};
 pub use recipe::{Envelope, Filter, Layer, Pass, Recipe, Source, Sway, Wave};
+
+#[cfg(test)]
+#[path = "../../loom-core/tests/core/cases.rs"]
+mod cases;

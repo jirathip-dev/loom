@@ -45,20 +45,6 @@ fn compare(agents: &mut [SteerAgent], margin: f32) {
 }
 
 #[test]
-fn moving_and_overlapping_crowds_match_a_full_scan_bit_for_bit() {
-    for count in [0, 1, 127, 128, 129, 512] {
-        let mut crowd: Vec<_> = (0..count).map(agent).collect();
-        for a in crowd.iter_mut().take(40) {
-            a.pos = Vec2::ZERO;
-            a.id = 1;
-        }
-        for margin in [1.4, 0.0, -0.1, 0.6, 1.4, 2.0] {
-            compare(&mut crowd, margin);
-        }
-    }
-}
-
-#[test]
 fn boundaries_and_out_of_range_cells_preserve_full_scan_results() {
     let mut crowd: Vec<_> = (0..192).map(agent).collect();
     for (a, i) in crowd.iter_mut().zip(-96_i16..96) {
@@ -79,28 +65,6 @@ fn boundaries_and_out_of_range_cells_preserve_full_scan_results() {
     }
     compare(&mut crowd, 1.4);
     compare(&mut crowd, f32::INFINITY);
-}
-
-#[test]
-fn a_spread_out_crowd_visits_only_local_candidates_in_slice_order() {
-    let mut crowd = Vec::new();
-    for y in 0_u16..100 {
-        for x in 0_u16..100 {
-            let mut a = agent(x);
-            a.pos = Vec2::new(f32::from(x), f32::from(y)) * 1.5;
-            a.radius = 0.45;
-            crowd.push(a);
-        }
-    }
-    let mut visits = 0;
-    let out = neighbors::solve(&crowd, 1.4, |(idx, a), nearby| {
-        assert!(nearby.windows(2).all(|w| w[0].0 < w[1].0));
-        assert!(nearby.iter().any(|&(i, _)| i == idx));
-        visits += nearby.len() - 1;
-        (a.pos, a.vel)
-    });
-    assert_eq!(out.len(), crowd.len());
-    assert!(visits < 32 * crowd.len(), "{visits} pair checks");
 }
 
 fn line(count: u16, gap: f32) -> Vec<SteerAgent> {

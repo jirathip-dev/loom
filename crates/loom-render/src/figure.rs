@@ -1,6 +1,5 @@
 #[cfg(kani)]
 mod proofs;
-
 use crate::{Bounds, CoatId, Instance, MaterialId, MeshId, Scene, Vertex};
 use glam::{Mat4, Vec3};
 
@@ -185,12 +184,12 @@ impl Hull {
 }
 
 fn corners(of: Bounds) -> [Vec3; 8] {
-    std::array::from_fn(|i| {
-        let pick = |bit: usize, low: f32, high: f32| if i & bit == 0 { low } else { high };
-        Vec3::new(
-            pick(1, of.min.x, of.max.x),
-            pick(2, of.min.y, of.max.y),
-            pick(4, of.min.z, of.max.z),
-        )
-    })
+    let (low, high) = (of.min, of.max);
+    let sheet = |z| [low.with_z(z), low.with_y(high.y).with_z(z)];
+    let [[a, b], [c, d]] = [sheet(low.z), sheet(high.z)];
+    let across = |at: Vec3| at.with_x(high.x);
+    [a, b, c, d, across(a), across(b), across(c), across(d)]
 }
+
+#[cfg(test)]
+mod tests;

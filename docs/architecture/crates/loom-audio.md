@@ -81,6 +81,13 @@ ends share only atomics, so neither waits for the other, and the callback alloca
 
 ## Laws under test
 
+`tests/laws/` plays seeded calls to a mixer and to a plain list of its voices, summed one sample at a time in `f64`, and
+compares the two after every call. `src/synth/tests.rs` holds each wave, filter, sway and envelope to its closed form,
+and `src/output/tests.rs` each resampled frame to the line between the two mixed ones around it.
+
 `tests/props/` plays histories of calls that `proptest` makes up, broken numbers among them. Every sample is from -1 to
 1, the voices in use stay within the limit, an ended voice never plays again, and the same calls give the same samples
 however many `fill` calls they are pulled in.
+
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+(`docs/architecture/crates/loom-core.md`, "Laws under test").

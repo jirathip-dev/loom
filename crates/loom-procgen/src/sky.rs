@@ -81,7 +81,7 @@ impl Sky {
         let (Some((back, from)), Some((ahead, to))) = (nearest(1.0), nearest(-1.0)) else {
             return [[0.0; 3]; 3];
         };
-        let t = if back + ahead > 0.0 {
+        let t = if back > 0.0 {
             back / (back + ahead)
         } else {
             0.0

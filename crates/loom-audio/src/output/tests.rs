@@ -55,55 +55,6 @@ fn steepest(samples: &[f32]) -> f32 {
 }
 
 #[test]
-fn at_the_devices_rate_the_queue_hands_over_the_mixers_own_samples() {
-    let (mut feed, mut speaker) = pair(RATE, 2);
-    let (mut queued, mut direct) = (hum(RATE, 440.0), hum(RATE, 440.0));
-    let mut heard = Vec::new();
-    for _ in 0..10 {
-        feed.pump(&mut queued);
-        heard.extend(pull(&mut speaker, CUSHION * 2));
-    }
-    let mut want = vec![0.0; heard.len()];
-    direct.fill(&mut want);
-    assert_eq!(heard[CUSHION * 2..], want[CUSHION * 2..]);
-    assert_eq!(feed.missed(), 0);
-}
-
-#[test]
-fn a_tone_keeps_its_pitch_and_level_at_every_pair_of_rates() {
-    for (mixed, device) in [
-        (48_000, 44_100),
-        (44_100, 48_000),
-        (16_000, 48_000),
-        (48_000, 8_000),
-        (8_000, 192_000),
-        (192_000, 11_025),
-    ] {
-        let (mut feed, mut speaker) = pair(device, 1);
-        let mut mixer = hum(mixed, 200.0);
-        let mut heard = Vec::new();
-        for _ in 0..100 {
-            feed.pump(&mut mixer);
-            heard.extend(pull(&mut speaker, usize::try_from(device).unwrap() / 100));
-        }
-        let turns = heard.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0);
-        let turns = turns.count();
-        assert!(
-            (199..=201).contains(&turns),
-            "{mixed} to {device}: {turns} turns"
-        );
-        let peak = heard[heard.len() / 2..]
-            .iter()
-            .fold(0.0, |a: f32, b| a.max(*b));
-        assert!(
-            (0.66..0.72).contains(&peak),
-            "{mixed} to {device}: peak {peak}"
-        );
-        assert_eq!(feed.missed(), 0);
-    }
-}
-
-#[test]
 fn stereo_reaches_any_number_of_channels() {
     for channels in [1, 2, 3, 6, 8] {
         let (mut feed, mut speaker) = pair(RATE, channels);
@@ -165,23 +116,6 @@ fn a_late_pump_fades_to_silence_counts_it_and_fades_back() {
     assert!(heard[CUSHION * 5..CUSHION * 6].iter().all(|s| *s == 0.0));
     assert!(*heard.last().unwrap() > 0.5);
     assert_eq!(feed.missed(), 960);
-}
-
-#[test]
-fn a_full_queue_leaves_the_mixer_where_it_is() {
-    let (mut feed, mut speaker) = pair(RATE, 1);
-    let mut mixer = hum(RATE, 440.0);
-    for _ in 0..100 {
-        feed.pump(&mut mixer);
-    }
-    let heard = pull(&mut speaker, CUSHION * 2);
-    assert_eq!(feed.missed(), 480, "only the cushion was queued");
-    let mut want = hum(RATE, 440.0);
-    let mut stereo = vec![0.0; CUSHION * 2];
-    want.fill(&mut stereo);
-    let at = CUSHION - 1;
-    let mono = f32::midpoint(stereo[at * 2], stereo[at * 2 + 1]);
-    assert!((heard[at] - mono).abs() < 1e-6);
 }
 
 #[test]
@@ -258,6 +192,91 @@ fn with_no_device_the_mixer_still_moves_and_its_sounds_end() {
 }
 
 #[test]
+fn with_no_device_a_second_of_the_game_is_a_second_of_the_mixer() {
+    let mut mixer = Mixer::new(RATE, 1, Seed(1));
+    let sound = mixer.add_clip(&vec![0.5; 4_800], RATE).unwrap();
+    let voice = mixer.play(Play::new(sound)).unwrap();
+    let mut output = Output::silent();
+    output.pump(&mut mixer, 0.099);
+    assert!(mixer.playing(voice));
+    output.pump(&mut mixer, 0.002);
+    assert!(!mixer.playing(voice));
+}
+
+#[test]
+fn every_resampled_frame_lies_on_the_line_between_two_mixed_ones() {
+    for (mixed, device) in [
+        (48_000, 44_100),
+        (16_000, 48_000),
+        (48_000, 8_000),
+        (11_025, 192_000),
+    ] {
+        let place = Place {
+            at: [3.0, 4.0, 0.0],
+            near: 5.0,
+            far: 6.0,
+        };
+        let placed = || {
+            let mut mixer = hum(mixed, 700.0);
+            assert!(mixer.set_place(VoiceId(0), place));
+            mixer
+        };
+        let (mut feed, mut speaker) = pair(device, 2);
+        let (mut queued, mut direct) = (placed(), placed());
+        let frames = usize::try_from(device / 100).unwrap();
+        let mut heard = Vec::new();
+        for _ in 0..4 {
+            feed.pump(&mut queued);
+            heard.extend(pull(&mut speaker, frames * 2));
+        }
+        let mut whole = vec![0.0; usize::try_from(mixed / 25 + 2).unwrap() * 2];
+        direct.fill(&mut whole);
+        let faded = frames * 2;
+        for (i, frame) in heard.as_chunks::<2>().0.iter().enumerate().skip(faded) {
+            let at = u64::try_from(i).unwrap() * u64::from(mixed);
+            let from = usize::try_from(at / u64::from(device)).unwrap() * 2;
+            let part =
+                f64::from(u32::try_from(at % u64::from(device)).unwrap()) / f64::from(device);
+            for (side, heard) in frame.iter().enumerate() {
+                let ends = [from + side, from + side + 2].map(|n| f64::from(whole[n]));
+                let want = ends[0] * (1.0 - part) + ends[1] * part;
+                assert!(
+                    (f64::from(*heard) - want).abs() < 1e-6,
+                    "{mixed} to {device}: frame {i} side {side}: {heard}, not {want}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_is_counted_in_frames_whatever_its_channels() {
+    let (mut feed, mut speaker) = pair(RATE, 2);
+    let mut mixer = level(0.5);
+    for _ in 0..3 {
+        feed.pump(&mut mixer);
+        pull(&mut speaker, CUSHION * 2);
+    }
+    feed.pump(&mut mixer);
+    assert_eq!(feed.missed(), 0);
+    pull(&mut speaker, CUSHION * 2 * 2);
+    assert_eq!(feed.missed(), 0, "the cushion and a block were queued");
+    pull(&mut speaker, 2);
+    assert_eq!(feed.missed(), 1, "and no more");
+    let (mut feed, mut speaker) = pair(RATE, 2);
+    feed.expect_block(960);
+    feed.pump(&mut mixer);
+    pull(&mut speaker, CUSHION * 3 * 2);
+    assert_eq!(
+        feed.missed(),
+        0,
+        "a block told of before the first is queued"
+    );
+    pull(&mut speaker, 2);
+    assert_eq!(feed.missed(), 1);
+}
+
+#[test]
 fn a_lost_device_is_reported_and_the_mixer_moves_on_without_it() {
     let (feed, mut speaker) = pair(44_100, 2);
     let mut output = Output {
@@ -268,6 +287,7 @@ fn a_lost_device_is_reported_and_the_mixer_moves_on_without_it() {
         device: None,
         unheard: Vec::new(),
     };
+    assert_eq!(output.rate(), 44_100);
     let mut mixer = Mixer::new(RATE, 1, Seed(1));
     let sound = mixer.add_clip(&vec![0.5; 4_800], RATE).unwrap();
     let voice = mixer.play(Play::new(sound)).unwrap();

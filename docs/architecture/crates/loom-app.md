@@ -176,3 +176,16 @@ impl App for Demo {
     }
 }
 ```
+
+## Laws under test
+
+`tests/app/camera.rs` holds the rig to its plain geometry over seeded cases: the ground point under the pointer stays
+under it, the eye stands off by its distance at its tilt and yaw, a framed sphere touches the view's edge and never
+crosses it, and a transition is one smooth step in every part. `tests/app/camera/follow.rs` holds the follow camera to a
+plain account of its lift, its distance and its wrapped yaw. `src/actions.rs` and `src/run.rs` check the tables from a
+key, a pad's button, a wheel and a drag to an input. What only a window system or a real pad can call is left out of the
+mutants.
+
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+(`docs/architecture/crates/loom-core.md`, "Laws under test"). That gate runs on Linux, where `pad_button` and `pad_axis`
+are not compiled, so it skips their mutants without a word: only `ci/mutants loom-app` on macOS or Windows judges them.

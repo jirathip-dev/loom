@@ -126,18 +126,15 @@ layer. egui ships no font here either: `Dev::new` takes one.
 
 ## Tests
 
-The unit tests in `src/layout/tests.rs` need no GPU: a padded row with a gap, hits in and between boxes and
-off a rounded corner, a box with a side that is not positive or not finite, a scale of 2 and a bad scale, a tooltip blocking clicks on a layer above, a drawn card
-covering the HUD while groups and text pass through, a click and a dragged-off press, a button's hot and held
-looks (including dragging off and back on), text measured and wrapped using the checked-in synthetic font
-fixture (`tests/fixtures/block.ttf`), non-positive/non-finite text styles laying out as nothing, foreign
-`NodeId` isolation across `Ui` instances, and non-leaf nodes ignoring their own text. `src/hud/tests.rs` tests
-that a failed `prepare` midway through layers leaves `record` safe, that the quad vertex buffer is reused
-across frames, that sRGB vs non-sRGB targets choose the matching glyphon colour mode, and on a GPU reads back
-glyph pixels rendered to a non-sRGB target. `tests/hud.rs` records the HUD after `Tone` on the recording device
-(decision 004) and checks its pass and draws (including `Fonts::from_db` and that an unprepared or prepared
-empty HUD records no pass), validates `Hud::skin` inputs, then on a GPU reads back a card's fill, border,
-rounded corner, outside screen, semi-transparent / transparent skin blending, filtered opaque/clear skin edges,
-nine-slice atlas region isolation, and sRGB text glyph rendering. With `dev`, the overlay runs nothing hidden,
-records over a frame shown, reads back rendered pixels on a GPU (and confirms hiding stops drawing), and
-`FrameTimes` keeps its last frames; the `local/test-ui-dev` gate runs them.
+`src/layout/tests.rs` needs no GPU: where a row puts its children, which widget a point hits (gaps, rounded corners, any
+floats, any scale), what covers the HUD and what lets a click through, and a click and a button's looks from press to
+release. `src/layout/tests/text.rs` checks that text lies in the box it was measured for, with the synthetic font
+`tests/fixtures/block.ttf`. `src/hud/tests.rs` checks that a `prepare` that fails midway leaves `record` safe, that the
+vertex buffer only grows, and the glyph colour mode of each target format.
+
+`tests/hud.rs` records the HUD after `Tone` on the recording device (decision 004), then on a GPU reads back a card, a skin's
+blending and its slices, and text. With `dev`, a hidden overlay draws nothing, a shown one does, and `FrameTimes` keeps
+its last frames; the `local/test-ui-dev` gate runs them.
+
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+(`docs/architecture/crates/loom-core.md`, "Laws under test").

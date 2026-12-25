@@ -1451,7 +1451,6 @@ version = "0.0.0"
 dependencies = [
  "gilrs",
  "glam",
- "loom-procgen",
  "loom-render",
  "web-time",
  "winit",

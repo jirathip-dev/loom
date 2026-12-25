@@ -1,7 +1,7 @@
 mod hull;
 mod scatter;
 
-use crate::stage::{self, assert_alike, ball, pixel, plush};
+use crate::stage::{self, assert_alike, ball, gpu, pixel, plush};
 use loom_render::{
     Coat, ContactShadows, Cutaway, Figure, Gpu, GpuError, Instance, LampShadows, Look, MAX_FIBRES,
     MAX_FIGURES, Mat4, PointLight, Scene, Skin, SmoothEdges, Vec3,
@@ -32,9 +32,7 @@ fn differ(a: [u8; 3], b: [u8; 3]) -> bool {
 
 #[test]
 fn a_bent_tube_has_no_gap_and_its_shadow_bends_with_it() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
     let empty = drawn(&mut gpu, &view(&plush, []));
     let eye = stage::eye(FROM, TO, SIZE);
@@ -66,9 +64,7 @@ fn a_bent_tube_has_no_gap_and_its_shadow_bends_with_it() {
 
 #[test]
 fn a_still_skinned_mesh_draws_as_the_rigid_one_does() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
     let (vertices, indices) = ball(0.6);
     let rigid = gpu.mesh(&vertices, &indices);
@@ -130,9 +126,7 @@ fn roughness(image: &[u8], empty: &[u8]) -> usize {
 
 #[test]
 fn a_coat_roughens_the_outline_and_its_mask_keeps_an_area_bare() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
     let from = TO + Vec3::Z * 2.4;
     let scene = |figures: Vec<Figure>| {
@@ -218,10 +212,7 @@ fn figures_join_every_pass_that_draws_the_scene() {
         ("lit", 5),
     ];
     assert_eq!(drew(&mut gpu, &scene), wanted);
-    scene.cutaway(Cutaway {
-        points: vec![TO],
-        ..Cutaway::default()
-    });
+    scene.cutaway(stage::cut(TO));
     scene.look(Look {
         contact: Some(ContactShadows::default()),
         edges: Some(SmoothEdges::default()),
@@ -245,9 +236,7 @@ fn figures_join_every_pass_that_draws_the_scene() {
 
 #[test]
 fn a_lamp_sees_the_bent_mesh() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
     let lamp = Vec3::new(-3.7, 1.6, 0.0);
     let mut lit = |angle: f32| {
@@ -272,9 +261,7 @@ fn a_lamp_sees_the_bent_mesh() {
 
 #[test]
 fn a_cutaway_opens_a_wall_a_body_and_its_coat_but_nothing_drawn_whole() {
-    let Some(mut gpu) = stage::gpu(SIZE) else {
-        return;
-    };
+    let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
     let [wall, ball] = [Vec3::new(1.4, 1.2, 0.0), Vec3::new(-1.9, 1.3, 0.0)];
     let empty = drawn(&mut gpu, &view(&plush, []));

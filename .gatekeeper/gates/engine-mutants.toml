@@ -1,0 +1,9 @@
+about = "weekly: no mutant of loom-app, loom-ui, loom-procgen, loom-audio or loom-render survives its crate's tests; ci/mutants builds a crate's mutants into one test binary and picks one at run time (rust/mutants holds loom-core and loom-streams)"
+fix = "a survivor names code no test checks: hold it to a law that fails under that mutant, or simplify the code if nothing can tell them apart"
+budget_secs = 7200
+when = "nightly"
+weekday = "sunday"
+leg = "mutants"
+setup = ["rust"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", ".cargo/**", "ci/mutants", "ci/lavapipe"]
+run = "ci/lavapipe ci/mutants loom-app loom-ui loom-procgen loom-audio loom-render"

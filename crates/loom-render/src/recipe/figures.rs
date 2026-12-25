@@ -33,7 +33,7 @@ pub fn skinned(device: &Device, recipe: Recipe) -> RenderPipeline {
     shaped(device, recipe, target.as_slice(), &shape)
 }
 
-/// A pipeline from `recipe` for `Pass::draw_coats`: its entry point `vs_coat` reads a `Strand` and the vertex index.
+/// A pipeline from `recipe` for `Pass::draw_coats`: its entry point `vs_coat` reads a `Strand` and the vertex index. A ribbon shows both its sides, whatever `recipe` culls.
 #[must_use]
 pub fn coated(device: &Device, recipe: Recipe) -> RenderPipeline {
     let strands = rows(STRAND_BYTES, VertexStepMode::Instance, &STRAND_ATTRIBUTES);
@@ -43,5 +43,9 @@ pub fn coated(device: &Device, recipe: Recipe) -> RenderPipeline {
         buffers: &[Some(strands)],
     };
     let target = recipe.target;
+    let recipe = Recipe {
+        cull: None,
+        ..recipe
+    };
     shaped(device, recipe, target.as_slice(), &shape)
 }

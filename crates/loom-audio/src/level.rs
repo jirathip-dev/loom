@@ -91,15 +91,13 @@ pub(crate) const fn float(n: u32) -> f32 {
 
 pub(crate) fn limit(sample: f32) -> f32 {
     const KNEE: f32 = 0.8;
-    let over = sample.abs() - KNEE;
+    let over = (sample.abs() - KNEE).max(0.0);
     if sample.is_nan() {
         0.0
-    } else if over <= 0.0 {
-        sample
     } else if over.is_infinite() {
         1.0_f32.copysign(sample)
     } else {
         let room = 1.0 - KNEE;
-        (KNEE + room * (over / (room + over))).copysign(sample)
+        (sample.abs().min(KNEE) + room * (over / (room + over))).copysign(sample)
     }
 }

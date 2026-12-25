@@ -201,7 +201,7 @@ fn count(n: usize) -> u64 {
 }
 
 fn packed([left, right]: [f32; 2]) -> u64 {
-    u64::from(left.to_bits()) << 32 | u64::from(right.to_bits())
+    (u64::from(left.to_bits()) << 32) + u64::from(right.to_bits())
 }
 
 fn unpacked(frame: u64) -> [f32; 2] {

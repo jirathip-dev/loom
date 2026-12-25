@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Tests every mutant of each crate named, from one build a crate.
+
+ci/mutants [--only REGEX] [--jobs N] <crate>...
+
+cargo-mutants names the mutants, and `.cargo/mutants.toml` leaves out those no test can meet. Each mutated function is
+copied once a mutant behind a `match` on a number read when the process starts, so one build holds them all. A first run
+notes which functions each test reaches; a mutant then meets only the tests that reach its function. One left alive by
+all of them is printed, and the exit code is 1.
+"""
+import argparse, collections, concurrent.futures, fcntl, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time, tomllib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+FLOOR_SECS = 20
+# A mutant that divides by zero is for a test to find, not for a lint. Allowed here and not by RUSTFLAGS, which would
+# build every dependency anew.
+ALLOWED = "\n".join(f'{lint} = "allow"' for lint in ("arithmetic_overflow", "unconditional_panic", "overflowing_literals"))
+RUNTIME = """
+pub mod mutant_switch {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::LazyLock;
+    static PICK: LazyLock<u32> =
+        LazyLock::new(|| std::env::var("MUTANT").ok().and_then(|n| n.parse().ok()).unwrap_or(0));
+    static TRACE: LazyLock<Option<String>> = LazyLock::new(|| std::env::var("MUTANT_TRACE").ok());
+    static SEEN: [AtomicBool; %d] = [const { AtomicBool::new(false) }; %d];
+    pub fn pick(function: usize) -> u32 {
+        if let Some(path) = &*TRACE {
+            if !SEEN[function].swap(true, Ordering::Relaxed) {
+                use std::io::Write;
+                let mut file = std::fs::OpenOptions::new().append(true).create(true).open(path).unwrap();
+                file.write_all(format!("{function}\\n").as_bytes()).unwrap();
+            }
+        }
+        *PICK
+    }
+}
+"""
+
+
+def sh(args, **kw):
+    return subprocess.run(args, text=True, capture_output=True, **kw)
+
+
+class Source:
+    def __init__(self, path):
+        self.text = path.read_text()
+        self.starts = [0]
+        for line in self.text.splitlines(keepends=True):
+            self.starts.append(self.starts[-1] + len(line))
+
+    def at(self, point):
+        return self.starts[point["line"] - 1] + point["column"] - 1
+
+    def span(self, span):
+        return self.at(span["start"]), self.at(span["end"])
+
+
+def body_start(text, start, end):
+    at, depth = text.index("fn ", start), 0
+    while at < end:
+        c = text[at]
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif c == "{" and depth == 0:
+            return at
+        at += 1
+    raise ValueError(text[start:end][:80])
+
+
+def probed(src, functions):
+    """The file's text with an error in each function, which the compiler gives only for one it builds."""
+    text = src.text
+    for f in sorted(functions, key=lambda f: -f["body"]):
+        at = f["body"] + 1
+        text = text[:at] + ' compile_error!("probe %d"); ' % f["index"] + text[at:]
+    return text
+
+
+def switched(src, functions, dropped, consts):
+    """The file's text with a switch in each function, and the mutant each line belongs to."""
+    out, owner = [], {}
+    line = 1
+
+    def put(text, mutant=None):
+        nonlocal line
+        out.append(text)
+        for n in range(line, line + text.count("\n") + 1):
+            if mutant:
+                owner[n] = mutant
+        line += text.count("\n")
+
+    def region(start, end, inside):
+        at = start
+        for f in inside:
+            if f["start"] < at:
+                continue
+            head = src.text[at:f["body"]]
+            if f["name"] not in consts:
+                named = src.text.index("fn ", f["start"]) + 3
+                head = (src.text[at:f["start"]] + re.sub(r"\bconst (?=(unsafe )?fn )", "", src.text[f["start"]:named])
+                        + src.text[named:f["body"]])
+            put(head)
+            alive = [] if f["lone"] or f["name"] in consts else [m for m in f["mutants"] if m["id"] not in dropped]
+            nested = [g for g in inside if f["body"] < g["start"] and g["end"] <= f["end"]]
+            if alive:
+                put("{ match crate::mutant_switch::pick(%d) {\n" % f["index"])
+                for m in alive:
+                    a, b = m["at"]
+                    put("%d => " % m["id"] + src.text[f["body"]:a] + m["replacement"] + src.text[b:f["end"]], m["id"])
+                    put("\n")
+                put("_ => ")
+            region(f["body"], f["end"], nested)
+            if alive:
+                put("\n} }")
+            at = f["end"]
+        put(src.text[at:end])
+
+    region(0, len(src.text), functions)
+    return "".join(out), owner
+
+
+class Crate:
+    def __init__(self, name, args):
+        self.args = args
+        self.name = name
+        self.dir = ROOT / "target" / "mutants" / self.name
+        self.tree, self.plain = self.dir / "tree", self.dir / "plain"
+        # Its own, as cargo would take a dependency another crate's run left mutated for this tree's.
+        self.env = dict(os.environ, CARGO_TARGET_DIR=str(self.dir / "target"),
+                        RUST_MIN_STACK="67108864", LOOM_GPU=os.environ.get("LOOM_GPU", "required"))
+        self.dropped, self.consts = set(), set()
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.lock = open(self.dir / "lock", "w")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"{name}: another run is using {self.dir}")
+
+    def copy(self, tree):
+        shutil.rmtree(tree, ignore_errors=True)
+        files = sh(["git", "ls-files", "-co", "--exclude-standard"], cwd=ROOT).stdout.split("\n")
+        for f in filter(None, files):
+            if (ROOT / f).is_file():
+                (tree / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / f, tree / f)
+        for path in [tree / "Cargo.toml", *tree.glob("crates/*/Cargo.toml")]:
+            path.write_text(re.sub(r"(?m)^(\[(workspace\.)?lints\.rust\])$", r"\1\n" + ALLOWED, path.read_text()))
+
+    def read(self):
+        listed = sh(["cargo", "mutants", "--list", "--json", "-p", self.name], cwd=ROOT)
+        if listed.returncode:
+            sys.exit(listed.stderr)
+        # cargo-mutants leaves out no deleted field by its name, so `exclude_re` is read again here.
+        out = tomllib.loads((ROOT / ".cargo" / "mutants.toml").read_text())["exclude_re"]
+        found = [m for m in json.loads(listed.stdout)
+                 if re.search(self.args.only, m["name"]) and not any(re.search(r, m["name"]) for r in out)]
+        self.mutants, self.files = {}, collections.defaultdict(dict)
+        self.sources = {}
+        index = 0
+        for n, m in enumerate(found, 1):
+            src = self.sources.setdefault(m["file"], Source(ROOT / m["file"]))
+            if m["function"] is None:
+                m.update(id=n, at=src.span(m["span"]), fn=None)
+                self.mutants[n] = m
+                self.files[m["file"]]
+                continue
+            start, end = src.span(m["function"]["span"])
+            f = self.files[m["file"]].get(start)
+            if f is None:
+                f = {"start": start, "end": end, "body": body_start(src.text, start, end), "mutants": [],
+                     "index": index, "name": m["function"]["function_name"].split("::")[-1]}
+                f["lone"] = "-> impl " in m["function"]["return_type"]
+                self.files[m["file"]][start] = f
+                index += 1
+            m.update(id=n, at=src.span(m["span"]), fn=f)
+            f["mutants"].append(m)
+            self.mutants[n] = m
+        self.functions = index
+
+    def probe(self):
+        """Leaves out the mutants this platform and these features never build, such as a proof's."""
+        for name, functions in self.files.items():
+            self.put(name, probed(self.sources[name], functions.values()))
+        _, _, errors = self.cargo("check", "--tests")
+        built = {int(m[1]) for m in (re.fullmatch(r"probe (\d+)", e["message"]) for e in errors) if m}
+        if not built:
+            sys.exit("the probe reached no function:\n" + "\n".join(e["rendered"] for e in errors))
+        out = [m for m in self.mutants.values() if m["fn"] and m["fn"]["index"] not in built]
+        for m in out:
+            del self.mutants[m["id"]]
+            m["fn"]["mutants"] = []
+        return len(out)
+
+    def write(self):
+        self.owners = {}
+        for name, functions in self.files.items():
+            text, owner = switched(self.sources[name], sorted(functions.values(), key=lambda f: f["start"]), self.dropped, self.consts)
+            self.owners[name] = owner
+            if name == f"crates/{self.name}/src/lib.rs":
+                text += RUNTIME % (self.functions, self.functions)
+            self.put(name, text)
+        lib = f"crates/{self.name}/src/lib.rs"
+        if lib not in self.files:
+            self.put(lib, (ROOT / lib).read_text() + RUNTIME % (self.functions, self.functions))
+
+    def put(self, name, text):
+        path = self.tree / name
+        if path.read_text() != text:
+            path.write_text(text)
+
+    def cargo(self, *extra, tree=None):
+        args = ["cargo", *extra, "--message-format=json", "--locked", "--all-features", "-p", self.name,
+                "-j", str(self.args.jobs)]
+        done = sh(args, cwd=tree or self.tree, env=self.env)
+        messages = [json.loads(line) for line in done.stdout.splitlines() if line.startswith("{")]
+        errors = [m["message"] for m in messages if m.get("reason") == "compiler-message" and m["message"]["level"] == "error"]
+        return done, messages, errors
+
+    @staticmethod
+    def tests(messages):
+        return [(m["executable"], m["target"]["name"]) for m in messages if m.get("executable") and m.get("profile", {}).get("test")]
+
+    def build(self):
+        """Builds, taking out the mutants the compiler refuses, until the rest compile."""
+        for _ in range(40):
+            self.write()
+            done, messages, errors = self.cargo("test", "--no-run")
+            if done.returncode == 0:
+                return self.tests(messages)
+            bad, consts, lost = set(), set(), []
+            for e in errors:
+                hit = {self.owners.get(s["file_name"], {}).get(n) for s in e["spans"] if s["is_primary"]
+                       for n in range(s["line_start"], s["line_end"] + 1)} - {None}
+                named = re.search(r"non-const (?:associated )?(?:function|method) `([^`]*)`", e["message"])
+                if named:
+                    consts.add(re.sub(r"::<.*?>", "", named[1]).split("::")[-1])
+                elif hit:
+                    bad |= hit
+                elif e["spans"]:
+                    lost.append(e["rendered"])
+            if not bad - self.dropped and not consts - self.consts:
+                sys.exit("cannot build the mutants:\n" + "\n".join(lost or [done.stderr[-4000:]]))
+            self.dropped |= bad
+            self.consts |= consts
+        sys.exit("the mutants did not settle into a build")
+
+    def run(self, exe, tests, env, limit, tree=None):
+        with tempfile.TemporaryFile("w+") as log:
+            child = subprocess.Popen([exe, "--exact", "--test-threads", "2", *tests], cwd=(tree or self.tree) / "crates" / self.name,
+                                     env={**self.env, **env}, stdout=log, stderr=log)
+            try:
+                return child.wait(timeout=limit) == 0
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+                return False
+
+    def trace(self, exes):
+        """The tests that reach each function, quickest first."""
+        found = []
+        for exe, _ in exes:
+            listed = sh([exe, "--list", "--format", "terse"], env=self.env, cwd=self.tree).stdout
+            ignored = set(sh([exe, "--list", "--ignored", "--format", "terse"], env=self.env, cwd=self.tree).stdout.split("\n"))
+            found += [(exe, line[:-6]) for line in listed.split("\n") if line.endswith(": test") and line not in ignored]
+        reach = collections.defaultdict(list)
+        traces = self.dir / "traces"
+        shutil.rmtree(traces, ignore_errors=True)
+        traces.mkdir(parents=True)
+
+        def one(item):
+            n, (exe, test) = item
+            started = time.monotonic()
+            ok = self.run(exe, [test], {"MUTANT_TRACE": str(traces / str(n))}, 600)
+            return n, exe, test, ok, time.monotonic() - started
+
+        with concurrent.futures.ThreadPoolExecutor(self.args.jobs) as pool:
+            done = list(pool.map(one, enumerate(found)))
+        broken = [test for _, _, test, ok, _ in done if not ok]
+        if broken:
+            sys.exit("fail with no mutant: " + ", ".join(broken))
+        for n, exe, test, _, secs in sorted(done, key=lambda d: d[4]):
+            path = traces / str(n)
+            for f in set(path.read_text().split()) if path.exists() else ():
+                reach[int(f)].append((exe, test, secs))
+        self.slowest = max((d[4] for d in done), default=0)
+        self.whole = sum(d[4] for d in done)
+        return reach
+
+    def judge(self, m, reach):
+        tests = reach.get(m["fn"]["index"], [])
+        while tests:
+            exe = tests[0][0]
+            batch, spent = [], 0.0
+            for t in tests:
+                if t[0] != exe or len(batch) == 12 or (batch and spent + t[2] > 2 * tests[0][2] + 0.5):
+                    break
+                batch.append(t)
+                spent += t[2]
+            tests = tests[len(batch):]
+            if not self.run(exe, [t[1] for t in batch], {"MUTANT": str(m["id"])}, FLOOR_SECS + 10 * spent):
+                return True
+        return False
+
+    def alone(self, m):
+        """A mutant of a constant, of a function a constant calls or of an `impl Trait` answer: one build for it."""
+        src, path = self.sources[m["file"]], self.plain / m["file"]
+        a, b = m["at"]
+        path.write_text(src.text[:a] + m["replacement"] + src.text[b:])
+        done, messages, errors = self.cargo("test", "--no-run", tree=self.plain)
+        limit = FLOOR_SECS + 2 * self.whole
+        if errors:
+            verdict = "unviable"
+        elif done.returncode:
+            sys.exit(f"cannot build {m['name']}:\n{done.stderr[-4000:]}")
+        else:
+            met = (self.run(exe, [], {}, limit, self.plain) for exe, _ in self.tests(messages))
+            verdict = "alive" if all(met) else "caught"
+        path.write_text(src.text)
+        return verdict
+
+
+def survivors(name, args):
+    crate = Crate(name, args)
+    started = time.monotonic()
+
+    def say(what):
+        print(f"{name}: {what}, after {time.monotonic() - started:.0f} s", flush=True)
+
+    crate.copy(crate.tree)
+    crate.read()
+    say(f"{len(crate.mutants)} mutants in {crate.functions} functions")
+    say(f"{crate.probe()} of them are in code this build leaves out")
+    exes = crate.build()
+    say(f"built; {len(crate.dropped)} do not compile")
+    reach = crate.trace(exes)
+    say(f"traced; the slowest test takes {crate.slowest:.1f} s")
+    lone = [m for m in crate.mutants.values() if m["fn"] is None or m["fn"]["lone"] or m["fn"]["name"] in crate.consts]
+    judged = [m for m in crate.mutants.values() if m["id"] not in crate.dropped and m not in lone]
+
+    def lives(m, dead):
+        if not dead:
+            print(("alive     " if m in lone or reach.get(m["fn"]["index"]) else "unreached ") + m["name"], flush=True)
+        return not dead
+
+    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
+        alive = sum(pool.map(lambda m: lives(m, crate.judge(m, reach)), judged))
+    if lone:
+        crate.copy(crate.plain)
+    alive += sum(lives(m, crate.alone(m) != "alive") for m in lone)
+    say(f"{len(judged)} judged together and {len(lone)} alone: {alive} alive")
+    return alive
+
+
+def main():
+    ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ask.add_argument("crates", nargs="+")
+    ask.add_argument("--only", default="", help="a regex over the mutants' names")
+    ask.add_argument("--jobs", type=int, default=4)
+    args = ask.parse_args()
+    return int(sum([survivors(name, args) for name in args.crates]) > 0)
+
+
+sys.exit(main())

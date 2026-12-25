@@ -153,27 +153,24 @@ fn cycle(wave: Wave, at: f32, step: f32) -> f32 {
         Wave::Sine => sine(at),
         Wave::Triangle => 1.0 - 4.0 * ((at + 0.25).fract() - 0.5).abs(),
         Wave::Saw => {
-            let jump = if at < step {
-                let x = 1.0 - at / step;
-                -x * x
-            } else if at > 1.0 - step {
-                let x = 1.0 - (1.0 - at) / step;
-                x * x
-            } else {
-                0.0
+            let near = |gone: f32| {
+                if step == 0.0 {
+                    0.0
+                } else {
+                    (1.0 - gone / step).max(0.0)
+                }
             };
-            2.0 * at - 1.0 - jump
+            let (after, before) = (near(at), near(1.0 - at));
+            2.0 * at - 1.0 - (before * before - after * after)
         }
     }
 }
 
 fn sine(turns: f32) -> f32 {
-    let x = if turns < 0.25 {
-        turns
-    } else if turns < 0.75 {
-        0.5 - turns
-    } else {
-        turns - 1.0
+    let x = match turns {
+        ..0.25 => turns,
+        ..0.75 => 0.5 - turns,
+        _ => turns - 1.0,
     };
     let s = x * x;
     x * (6.283_185_5 + s * (-41.341_7 + s * (81.605_25 + s * (-76.705_86 + s * 42.058_69))))
@@ -242,3 +239,6 @@ fn settle(state: f32) -> f32 {
         0.0
     }
 }
+
+#[cfg(test)]
+mod tests;

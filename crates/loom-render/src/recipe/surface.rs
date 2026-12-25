@@ -1,6 +1,6 @@
 use super::{Binding, Reads, Recipe, coated, depth, pipeline, skinned, wgsl};
 use crate::{Attach, Device, Frame, Pass, Target};
-use wgpu::{CompareFunction, Face, RenderPipeline, TextureFormat};
+use wgpu::{CompareFunction, RenderPipeline, TextureFormat};
 
 /// A pass over the scene's surfaces as data: its colour target, its depth test, its shaders as WGSL parts and what they read.
 #[derive(Clone, Copy, Debug)]
@@ -50,17 +50,16 @@ impl SurfacePass {
             layouts.extend([device.material_layout(), &reads.layout]);
         }
         layouts.extend(surface.effects.then(|| device.effects_layout()));
-        let kinds: [(Make, _, _); 3] = [
-            (pipeline, surface.solid, Some(Face::Back)),
-            (skinned, surface.coat, Some(Face::Back)),
-            (coated, surface.coat, None),
+        let kinds: [(Make, _); 3] = [
+            (pipeline, surface.solid),
+            (skinned, surface.coat),
+            (coated, surface.coat),
         ];
-        for ((slot, drawn), (make, parts, cull)) in self.made.iter_mut().zip(drawn).zip(kinds) {
+        for ((slot, drawn), (make, parts)) in self.made.iter_mut().zip(drawn).zip(kinds) {
             if drawn && slot.is_none() {
                 let depth = depth(surface.depth != CompareFunction::Equal, surface.depth);
                 let recipe = Recipe {
                     layouts: &layouts,
-                    cull,
                     ..Recipe::mesh(label, wgsl(label, parts), surface.target, depth)
                 };
                 *slot = Some(make(device.wgpu(), recipe));

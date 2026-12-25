@@ -1,64 +1,34 @@
 use super::{towards_the_sky, unlit};
 use crate::modules::SIZE;
-use crate::stage;
-use loom_render::recipe::{EFFECTS, Recipe, pipeline, wgsl};
+use crate::stage::{self, device};
+use loom_render::recipe::{FullscreenPass, Recipe, Shared};
 use loom_render::{
-    Ao, Attach, Cutaway, Device, Frame, Instance, Light, Lit, Mat4, Material, Module, Prepass,
-    Scene, Shadow, Stylised, Target, Tone, Vec2, Vec3, Visibility, wgpu,
+    Ao, Attach, Device, Frame, Light, Lit, Module, Prepass, Scene, Shadow, Target, Tone, Vec2,
+    Vec3, Visibility,
 };
 
-const VEIL: &str = "
-struct Frame {
-    view_proj: mat4x4<f32>,
-    eye: vec4<f32>,
-}
-@group(0) @binding(0) var<uniform> frame: Frame;
-@group(1) @binding(0) var<uniform> effects: Effects;
-@group(1) @binding(1) var sight: texture_2d<f32>;
-@group(1) @binding(2) var sight_sampler: sampler;
-@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
-    let uv = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
-    return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
-}
-@fragment fn fs_main() -> @location(0) vec4<f32> {
+const VEIL: &str = "@fragment fn fs_main() -> @location(0) vec4<f32> {
     let white = veiled(vec3<f32>(1.0), vec3<f32>(0.0));
     return vec4<f32>(white.r, effects.right.x, effects.up.y, 1.0);
 }";
 
-struct Veil {
-    output: Target,
-    pipeline: wgpu::RenderPipeline,
-}
-
-impl Veil {
-    fn new(device: &Device) -> Self {
-        let output = device.output();
-        let shader = wgsl("veil", &[EFFECTS, VEIL]);
-        let recipe = Recipe {
-            layouts: &[device.scene_layout(), device.effects_layout()],
-            ..Recipe::fullscreen("veil", shader, device.format(output))
-        };
-        let pipeline = pipeline(device.wgpu(), recipe);
-        Self { output, pipeline }
-    }
-}
+struct Veil(Target, FullscreenPass);
 
 impl Module for Veil {
     fn record(&mut self, frame: &mut Frame<'_>) {
-        let mut pass = frame.pass("veil", Some(Attach::clear(self.output)), None);
-        pass.set_pipeline(&self.pipeline);
-        pass.bind_scene(0);
-        pass.bind_effects(1);
-        pass.fullscreen();
+        self.1.record(frame, Attach::clear(self.0), &[]);
     }
 }
 
 #[test]
 fn a_callers_module_reads_this_frames_effects_and_never_the_last_ones() {
-    let Some(mut device) = stage::device(SIZE) else {
+    let Some(mut device) = device(SIZE) else {
         return;
     };
-    let mut veil = Veil::new(&device);
+    let output = device.output();
+    let recipe = Recipe::screen("veil", VEIL, device.format(output));
+    let pass = FullscreenPass::new(&device, &[], Shared::Effects, recipe);
+    let mut veil = Veil(output, pass);
     let bare = unlit(0.0, &[]);
     let mut masked = unlit(0.0, &[]);
     let unseen = vec![Visibility::UNSEEN];
@@ -99,22 +69,12 @@ fn lit_by(device: &mut Device, scene: &Scene, cuts: bool) -> [u8; 3] {
 
 #[test]
 fn a_lit_pass_without_effects_never_shows_a_far_surface_through_a_near_one() {
-    let Some(mut device) = stage::device(SIZE) else {
+    let Some(mut device) = device(SIZE) else {
         return;
     };
-    let (vertices, indices) = stage::ball(1.0);
-    let ball = device.mesh(&vertices, &indices);
-    let fibre = device.texture(&[128, 128, 255, 255], (1, 1));
-    let [red, green] = [[0.9, 0.0, 0.0], [0.0, 0.9, 0.0]].map(|colour| {
-        device.material(&Material {
-            colour,
-            sheen: [0.0; 3],
-            roughness: 0.9,
-            fuzz: 0.0,
-            fibre,
-            stylised: Stylised::default(),
-        })
-    });
+    let [_, ball] = stage::meshes(&mut device);
+    let [red, green] =
+        [[0.9, 0.0, 0.0], [0.0, 0.9, 0.0]].map(|colour| stage::felt(&mut device, colour, 0.0, 0.0));
     let balls = |cut: Option<f32>| {
         let light = Light {
             towards: Vec3::Z,
@@ -122,14 +82,10 @@ fn a_lit_pass_without_effects_never_shows_a_far_surface_through_a_near_one() {
         };
         let mut scene = Scene::new(towards_the_sky(), light, [0.0; 3], [0.2; 3]);
         for (material, z) in [(red, 0.0), (green, -4.0)] {
-            let place = Mat4::from_translation(Vec3::Z * z);
-            scene.draw(ball, material, &[Instance::new(place, [1.0; 4])]);
+            scene.draw(ball, material, &stage::once(Vec3::Z * z));
         }
         if let Some(z) = cut {
-            scene.cutaway(Cutaway {
-                points: vec![Vec3::new(0.0, 0.01, z)],
-                ..Cutaway::default()
-            });
+            scene.cutaway(stage::cut(Vec3::new(0.0, 0.01, z)));
         }
         scene
     };

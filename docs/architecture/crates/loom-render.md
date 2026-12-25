@@ -524,6 +524,13 @@ swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,
 the GPU tests report themselves skipped, and every shader still validates there.
 
+The `tests.rs` under each module of `src/` hold it to a second account of itself over seeded cases: a particle to its
+closed form, a coat's roots to the area of each triangle, the tiles in reach to a scan of the whole grid, a picking ray
+to a march along it, and a frame's figures, draws and passes to the lists written out by hand.
+
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+(`docs/architecture/crates/loom-core.md`, "Laws under test").
+
 Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`, a mesh's triangles, `Cutaway`,
 `Visibility`, `LampShadows` and an `Emitter`'s numbers (a `proofs.rs` under each module), and the laws in
 `src/invariant_proofs.rs` and `src/kani_proofs.rs`. The nightly `kani` gate runs them.

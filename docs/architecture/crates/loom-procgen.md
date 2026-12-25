@@ -162,3 +162,14 @@ let chunk: ChunkData = terrain.chunk(ChunkKey { x: 7, z: 8, lod: Lod::Near });  
 
 The same object answers the simulation's questions and builds the view's meshes, so what is walked on is what
 is drawn.
+
+## Laws under test
+
+`tests/procgen/ground_laws.rs` holds a terrain to a second account of it: four octaves of a lattice summed in `f64`, its
+hills, hem and river added up, the two nearest climates of a point, and a dry line asked at every half metre.
+`bake_laws.rs` holds a shape's distance to the nearest of its surface points, and a mesh to one vertex a crossed cell and
+one quad a crossed edge. `steps/mod.rs` holds stepped ground to its tiles mixed across each soft edge. `model.rs` and
+`light.rs` do the same for the stand-in models and the time of day.
+
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+(`docs/architecture/crates/loom-core.md`, "Laws under test").

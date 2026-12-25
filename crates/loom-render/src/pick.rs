@@ -6,9 +6,6 @@ const REFINE: u32 = 20;
 
 #[cfg(any(kani, test))]
 mod direction;
-#[cfg(test)]
-mod tests;
-
 /// A half-line in the world: where it starts and the unit direction it goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Ray {
@@ -136,3 +133,6 @@ fn refine(mut over: f32, mut under: f32, above: &impl Fn(f32) -> Option<f32>) ->
     }
     under
 }
+
+#[cfg(test)]
+mod tests;

@@ -127,16 +127,16 @@ impl SdfModule {
         }
         let gpu = device.wgpu();
         let bytes = u64::from(count) * 4;
-        if bytes > gpu.limits().max_storage_buffer_binding_size {
+        if !(..=gpu.limits().max_storage_buffer_binding_size).contains(&bytes) {
             return Err(GpuError::Readback("the lattice is too large".into()));
         }
         let pipeline = compute(gpu, wgsl("sdf", &[&self.source]), "loom_sample");
         let points = lattice(origin, cell, size);
         let points = bytemuck::bytes_of(&points);
         let points = filled(gpu, "sdf lattice", points, BufferUsages::UNIFORM);
-        let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
+        let usage = BufferUsages::STORAGE.union(BufferUsages::COPY_SRC);
         let distance = buffer(gpu, "sdf distance", bytes, usage);
-        let usage = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
+        let usage = BufferUsages::COPY_DST.union(BufferUsages::MAP_READ);
         let copy = buffer(gpu, "sdf readback", bytes, usage);
         let bound = group(
             gpu,
@@ -157,10 +157,9 @@ impl SdfModule {
     }
 }
 
-pub(crate) const fn dispatch_groups(count: u32) -> (u32, u32) {
+pub(crate) fn dispatch_groups(count: u32) -> (u32, u32) {
     let groups = count.div_ceil(GROUP);
-    let x = if groups < ROW { groups } else { ROW };
-    (x, groups.div_ceil(ROW))
+    (groups.min(ROW), groups.div_ceil(ROW))
 }
 
 fn lattice(origin: Vec3, cell: f32, [x, y, z]: [u32; 3]) -> [u32; 8] {

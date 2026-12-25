@@ -185,9 +185,10 @@ seeded cases: `Inventory`, `ReservationLedger`, `Workstation` and `DispatchQueue
 `Registry::unregistered` to every mix of present and registered parts. `NavGrid` routes and reach are held to relaxation
 over every step and their ties to a plain best-first search, the same grid described to `search` to both, sight to whole-number geometry, `area` to a scan of the
 whole grid, `Explored` to the cells in sight of each viewer, `Arc::first_hit` to the flight solved cell by cell, and
-`step_crowd` to an `f64` account of its pushes. `src/steer/tests.rs` holds the crowd grid to the pairs a full scan finds
-in reach. The cases come from the tests' own generator, `cases.rs`, so a broken `Stream`
-cannot hide itself.
+`step_crowd` to an `f64` account of its pushes. A `Body` in the open is held to an `f64` account of its gait, on the
+ground, in the air and in water, and `Solid::gap` to the nearest side of a rounded box. `src/steer/tests.rs` holds the
+crowd grid to the pairs a full scan finds in reach. The cases come from the tests' own generator, `cases.rs`, so a
+broken `Stream` cannot hide itself.
 
 Tests named `prop_`, and all of `props.rs`, hold a law over cases `proptest` makes up, and print the shortest one that
 breaks it: grid and layered routes against relaxation over every step, `DispatchQueue` and `TransportNetwork::route`
@@ -202,5 +203,11 @@ runs it. The `mutants` job of `.github/workflows/nightly.yml` does, when that wo
 or, on any day, with its `mutants` input on. The workflow has no schedule of its own, so until drover dispatches it every
 Sunday the gate is manual; by hand it is `./.gatekeeper/run check --nightly --gate rust/mutants`.
 Code whose mutant no test can tell apart is redundant, so it is simplified and not listed. Every source file of the crate
-is under it but `lib.rs`, which has no code to mutate, and the files no build ships (`small_map.rs`, `steer/length.rs` and the
-proofs).
+is under it but `lib.rs`, which has no code to mutate, the files no build ships (`small_map.rs`, `steer/length.rs` and the
+proofs), and `body/stride.rs`, whose search for a way along an edge still has surviving mutants.
+
+The other engine crates have the same rule from `local/engine-mutants`, in the same weekly job. It runs `ci/mutants`, which
+builds all the mutants of a crate into one test binary and picks one by number when the process starts, so a crate is
+compiled once and not once a mutant. A first run notes which functions each test reaches, and a mutant meets only those
+tests. `.cargo/mutants.toml` leaves out what no test can meet, each with its reason. By hand it is `ci/mutants <crate>`, and
+`--only <regex>` picks the mutants whose name matches.

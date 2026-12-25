@@ -275,3 +275,6 @@ impl Default for Theme {
         Self::cozy()
     }
 }
+
+#[cfg(test)]
+mod tests;

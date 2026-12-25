@@ -220,9 +220,7 @@ fn share_out(plans: &mut [Plan]) {
     let growths = || plans.iter().filter_map(|plan| plan.growth.as_ref());
     let wanted: u64 = growths().map(|growth| u64::from(growth.count)).sum();
     let most = u64::from(MAX_FIBRES);
-    if wanted <= most {
-        return;
-    }
+    let wanted = wanted.max(most);
     for growth in plans.iter_mut().filter_map(|plan| plan.growth.as_mut()) {
         let fair = u64::from(growth.count) * most / wanted;
         growth.count = u32::try_from(fair).unwrap_or(0);
@@ -389,3 +387,6 @@ impl Device {
         Ok(cast)
     }
 }
+
+#[cfg(test)]
+mod tests;

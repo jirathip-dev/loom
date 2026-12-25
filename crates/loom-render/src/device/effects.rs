@@ -234,3 +234,6 @@ fn bound(
     ];
     group(device, layout, &reads)
 }
+
+#[cfg(test)]
+mod tests;

@@ -95,3 +95,6 @@ impl Scene {
         self.look = look.sanitized();
     }
 }
+
+#[cfg(test)]
+mod tests;

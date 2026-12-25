@@ -565,3 +565,6 @@ impl DerefMut for Pass<'_> {
         &mut self.inner
     }
 }
+
+#[cfg(test)]
+mod tests;

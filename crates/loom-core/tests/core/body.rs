@@ -32,6 +32,12 @@ impl<'a> World<'a> {
         }
     }
 
+    fn walked(&self, from: Vec3, velocity: Vec2, ticks: usize) -> Body {
+        let mut body = Body::new(from);
+        self.walk(&mut body, velocity, ticks);
+        body
+    }
+
     fn tick(&self, body: &mut Body, velocity: Vec2, jump: bool) {
         let around = Around {
             ground: &self.ground,
@@ -45,6 +51,10 @@ impl<'a> World<'a> {
         self.solids = solids;
         self
     }
+}
+
+fn wall(centre: [f32; 2], half: [f32; 2], tall: [f32; 2]) -> Solid {
+    Solid::block(centre.into(), half.into(), Vec2::X, tall)
 }
 
 fn over(body: &Body) -> Vec2 {
@@ -62,21 +72,19 @@ fn ledge(height: f32) -> impl Fn(Vec2) -> f32 {
 #[test]
 fn it_walks_up_a_small_step_and_stops_at_a_tall_one() {
     let low = World::of(ledge(0.3));
-    let mut body = Body::new(Vec3::ZERO);
-    low.walk(&mut body, Vec2::X * 3.0, 60);
+    let body = low.walked(Vec3::ZERO, Vec2::X * 3.0, 60);
     assert!(
         body.at.x > 2.0 && (body.at.y - 0.3).abs() < 1e-4,
         "{body:?}"
     );
     let tall = World::of(ledge(0.6));
-    let mut body = Body::new(Vec3::ZERO);
-    tall.walk(&mut body, Vec2::X * 3.0, 60);
+    let body = tall.walked(Vec3::ZERO, Vec2::X * 3.0, 60);
     let edge = 1.0 - Gait::default().radius;
     assert!(
         body.at.x <= edge + 1e-3 && body.at.x > edge - 0.1,
         "{body:?}"
     );
-    assert!(body.at.y.abs() < 1e-6);
+    assert!(body.at.y.abs() < 1e-6 && body.velocity.x.abs() < 0.1);
 }
 
 #[test]
@@ -88,8 +96,7 @@ fn it_does_not_creep_up_a_tall_step_with_a_soft_edge() {
     let mut world = World::of(soft);
     (world.gait.radius, world.gait.step) = (0.24, 0.3);
     for way in [Vec2::X, Vec2::new(0.8, 0.6), Vec2::new(0.4, -0.9)] {
-        let mut body = Body::new(Vec3::ZERO);
-        world.walk(&mut body, way * 3.7, 240);
+        let body = world.walked(Vec3::ZERO, way * 3.7, 240);
         assert!(body.at.x < 1.0 && body.at.y < 0.2, "{body:?}");
     }
 }
@@ -111,8 +118,7 @@ fn a_jump_clears_a_ledge_that_a_walk_does_not() {
 #[test]
 fn it_slides_along_a_wall_and_round_a_post() {
     let world = World::of(ledge(3.0));
-    let mut body = Body::new(Vec3::ZERO);
-    world.walk(&mut body, Vec2::new(3.0, 2.0), 90);
+    let body = world.walked(Vec3::ZERO, Vec2::new(3.0, 2.0), 90);
     assert!(body.at.z > 2.0 && body.at.x < 1.0, "{body:?}");
     let mut open = World::of(flat);
     open.solids = vec![Solid::post(Vec2::new(2.0, 0.05), 0.4, [0.0, 3.0])];
@@ -138,24 +144,6 @@ fn it_stands_on_a_box_it_lands_on() {
     assert!((body.at.y - 0.7).abs() < 1e-4, "{body:?}");
     world.walk(&mut body, Vec2::X * 3.0, 60);
     assert!(body.at.x > 1.0 && body.at.y.abs() < 1e-4, "{body:?}");
-}
-
-#[test]
-fn it_swims_in_deep_water_and_wades_in_shallow() {
-    let mut pond = World::of(|at| if at.x > 1.0 { -3.0 } else { 0.0 });
-    pond.water = |at| (at.x > 1.0).then_some(-0.1);
-    let mut body = Body::new(Vec3::ZERO);
-    pond.walk(&mut body, Vec2::X * 3.0, 240);
-    assert_eq!(body.footing, Footing::Water);
-    let line = -0.1 - Gait::default().wade;
-    assert!((body.at.y - line).abs() < 0.05, "{body:?}");
-    let speed = body.velocity.x;
-    assert!((speed - 3.0 * Gait::default().swim).abs() < 0.05, "{speed}");
-    let mut brook = World::of(|_| -0.4);
-    brook.water = |_| Some(0.0);
-    let mut body = Body::new(Vec3::new(0.0, -0.4, 0.0));
-    brook.walk(&mut body, Vec2::X * 3.0, 30);
-    assert_eq!(body.footing, Footing::Ground);
 }
 
 #[test]
@@ -212,8 +200,7 @@ fn it_walks_down_steps_without_leaving_the_ground_and_falls_off_a_cliff() {
         assert_eq!(body.footing, Footing::Ground);
     }
     let cliff = World::of(ledge(-4.0));
-    let mut body = Body::new(Vec3::ZERO);
-    cliff.walk(&mut body, Vec2::X * 3.0, 40);
+    let mut body = cliff.walked(Vec3::ZERO, Vec2::X * 3.0, 40);
     assert_eq!(body.footing, Footing::Air);
     cliff.walk(&mut body, Vec2::X * 3.0, 90);
     assert!((body.at.y + 4.0).abs() < 1e-4, "{body:?}");
@@ -272,42 +259,14 @@ fn it_walks_off_a_lowbeside_a_wall_and_is_not_pushed_into_either() {
 #[test]
 fn ground_raised_over_its_feet_lifts_it_out_or_lets_it_leave() {
     let world = World::of(|at| if at.x.abs() < 0.5 { 1.0 } else { 0.0 });
-    let mut body = Body::new(Vec3::new(0.3, 0.0, 0.0));
-    world.walk(&mut body, Vec2::X * 3.0, 60);
+    let body = world.walked(Vec3::new(0.3, 0.0, 0.0), Vec2::X * 3.0, 60);
     assert!(body.at.x > 0.7, "{body:?}");
-}
-
-#[test]
-fn broken_numbers_never_reach_the_body() {
-    let mut world = World::of(|at| if at.x > 1.0 { f32::NAN } else { 0.0 });
-    world.solids = vec![
-        Solid::post(Vec2::splat(f32::NAN), 1.0, [0.0, 1.0]),
-        Solid::post(Vec2::ZERO, f32::INFINITY, [0.0, 1.0]),
-    ];
-    let mut body = Body::new(Vec3::ZERO);
-    for velocity in [
-        Vec2::X * 3.0,
-        Vec2::splat(f32::NAN),
-        Vec2::splat(f32::INFINITY),
-    ] {
-        world.walk(&mut body, velocity, 60);
-        assert!(body.at.is_finite() && body.velocity.is_finite(), "{body:?}");
-    }
-    let before = body;
-    world.dt = f32::NAN;
-    world.tick(&mut body, Vec2::ZERO, false);
-    assert_eq!(body, before);
 }
 
 #[test]
 fn a_jump_under_a_deck_stops_at_it_and_is_never_pushed_aside() {
     let deck = Solid::block(Vec2::ZERO, Vec2::new(2.0, 1.0), Vec2::X, [1.6, 1.8]);
-    let wall = Solid::block(
-        Vec2::new(0.0, 1.1),
-        Vec2::new(2.0, 0.1),
-        Vec2::X,
-        [0.0, 3.0],
-    );
+    let wall = wall([0.0, 1.1], [2.0, 0.1], [0.0, 3.0]);
     let gait = Gait::default();
     for solids in [vec![deck], vec![deck, wall], vec![wall, deck]] {
         let world = World::of(flat).with(solids);
@@ -328,12 +287,7 @@ fn a_jump_under_a_deck_stops_at_it_and_is_never_pushed_aside() {
 #[test]
 fn a_running_jump_under_a_deck_stays_on_its_side_of_a_wall() {
     let deck = Solid::block(Vec2::ZERO, Vec2::new(3.0, 1.0), Vec2::X, [1.6, 1.8]);
-    let wall = Solid::block(
-        Vec2::new(0.0, 1.1),
-        Vec2::new(3.0, 0.1),
-        Vec2::X,
-        [0.0, 3.0],
-    );
+    let wall = wall([0.0, 1.1], [3.0, 0.1], [0.0, 3.0]);
     let world = World::of(flat).with(vec![deck, wall]);
     let mut body = Body::new(Vec3::new(-2.0, 0.0, 0.6));
     let mut before = body.at.x;
@@ -350,13 +304,11 @@ fn a_running_jump_under_a_deck_stays_on_its_side_of_a_wall() {
 fn a_deck_with_no_room_over_a_ledge_or_raised_ground_does_not_throw_it() {
     let deck = Solid::block(Vec2::new(2.0, 0.0), Vec2::splat(1.5), Vec2::X, [1.5, 1.7]);
     let world = World::of(ledge(0.3)).with(vec![deck]);
-    let mut body = Body::new(Vec3::ZERO);
-    world.walk(&mut body, Vec2::X * 3.0, 60);
+    let body = world.walked(Vec3::ZERO, Vec2::X * 3.0, 60);
     assert!(body.at.x > 0.6 && body.at.x < 1.0, "{body:?}");
     assert_eq!((body.at.y, body.at.z), (0.0, 0.0));
     let lifted = World::of(|_| 0.3).with(vec![deck]);
-    let mut body = Body::new(Vec3::new(2.0, 0.0, 0.2));
-    lifted.walk(&mut body, Vec2::ZERO, 30);
+    let mut body = lifted.walked(Vec3::new(2.0, 0.0, 0.2), Vec2::ZERO, 30);
     assert_eq!(body.at, Vec3::new(2.0, 0.3, 0.2));
     lifted.tick(&mut body, Vec2::ZERO, true);
     assert_eq!(body.at, Vec3::new(2.0, 0.3, 0.2));
@@ -404,8 +356,7 @@ fn a_swimmer_comes_up_under_a_dock_and_stays_there() {
 fn it_slides_along_a_cliff_at_any_angle() {
     let diagonal = World::of(|at| if at.x + at.y > 1.0 { 3.0 } else { 0.0 });
     for wish in [Vec2::new(3.0, 0.0), Vec2::new(3.0, 1.0)] {
-        let mut body = Body::new(Vec3::ZERO);
-        diagonal.walk(&mut body, wish, 60);
+        let mut body = diagonal.walked(Vec3::ZERO, wish, 60);
         let first = over(&body);
         diagonal.walk(&mut body, wish, 120);
         let along = Vec2::new(1.0, -1.0).normalize();
@@ -423,8 +374,7 @@ fn it_slides_along_a_cliff_at_any_angle() {
         let way = Vec2::from(way).normalize();
         let world = World::of(cliff(way, 1.0));
         for along in [way.perp(), -way.perp()] {
-            let mut body = Body::new(Vec3::ZERO);
-            world.walk(&mut body, (way + along) * 2.0, 240);
+            let body = world.walked(Vec3::ZERO, (way + along) * 2.0, 240);
             assert!(over(&body).dot(along) > 6.0, "{way} {along} {body:?}");
             assert!(over(&body).dot(way) < 0.8 && body.at.y == 0.0, "{body:?}");
         }
@@ -434,8 +384,7 @@ fn it_slides_along_a_cliff_at_any_angle() {
 #[test]
 fn it_slides_round_the_inside_of_a_pit() {
     let pit = World::of(|at| if at.length() > 3.0 { 3.0 } else { 0.0 });
-    let mut body = Body::new(Vec3::new(-2.5, 0.0, 0.3));
-    pit.walk(&mut body, Vec2::Y * 3.0, 180);
+    let body = pit.walked(Vec3::new(-2.5, 0.0, 0.3), Vec2::Y * 3.0, 180);
     assert!(body.at.z > 2.6 && body.at.x.abs() < 0.6, "{body:?}");
 }
 
@@ -443,12 +392,7 @@ fn it_slides_round_the_inside_of_a_pit() {
 fn it_follows_a_bend_of_boxes_and_never_enters_one() {
     let turned = Vec2::new(0.866, 0.5);
     let world = World::of(flat).with(vec![
-        Solid::block(
-            Vec2::new(0.0, -0.5),
-            Vec2::new(2.0, 0.1),
-            Vec2::X,
-            [0.8, 3.0],
-        ),
+        wall([0.0, -0.5], [2.0, 0.1], [0.8, 3.0]),
         Solid::block(Vec2::new(3.6, 0.4), Vec2::new(2.0, 0.1), turned, [0.8, 3.0]),
     ]);
     let mut body = Body::new(Vec3::ZERO);
@@ -484,12 +428,7 @@ fn a_jump_just_before_a_small_ledge_is_kept() {
 
 #[test]
 fn no_accepted_tick_walks_through_a_thin_fence() {
-    let fence = Solid::block(
-        Vec2::new(2.0, 0.0),
-        Vec2::new(0.05, 9.0),
-        Vec2::X,
-        [0.0, 2.0],
-    );
+    let fence = wall([2.0, 0.0], [0.05, 9.0], [0.0, 2.0]);
     for dt in [TICK, 0.05, 0.1] {
         for speed in [3.0, 3.7, 8.0, 40.0, 1e6, 1e18] {
             for start in 0..50_u8 {
@@ -517,7 +456,6 @@ fn ground_that_is_not_finite_leaves_it_where_it_is() {
         }
     }
     let hole = World::of(|at| if at.length() < 1.0 { f32::NAN } else { 0.0 });
-    let mut body = Body::new(Vec3::ZERO);
-    hole.walk(&mut body, Vec2::X * 3.0, 60);
+    let body = hole.walked(Vec3::ZERO, Vec2::X * 3.0, 60);
     assert!(body.at.x > 2.0 && body.at.y == 0.0, "{body:?}");
 }

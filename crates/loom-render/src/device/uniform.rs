@@ -90,10 +90,10 @@ fn cascades(
         (near, inverse.project_point3(Vec3::new(x, y, 1.0)) - near)
     });
     let towards = towards.normalize_or(Vec3::Y);
-    let up = if towards.y.abs() > 0.99 {
-        Vec3::Z
-    } else {
+    let up = if (-0.99..=0.99).contains(&towards.y) {
         Vec3::Y
+    } else {
+        Vec3::Z
     };
     slices.map(|(from, to)| {
         let corners: Vec<Vec3> = edges
@@ -121,3 +121,6 @@ fn cascades(
         ) * view
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -18,7 +18,7 @@ fn a_point_is_seen_exactly_when_it_shows() {
     let (mut seen, mut hidden) = (0, 0);
     for i in 0..8_000_u16 {
         let along = |step: u16, span: f32| (f32::from(i / step % 20) / 19.0 - 0.5) * span;
-        let at = Vec3::new(along(1, 40.0), along(20, 30.0), along(400, 90.0));
+        let at = Vec3::new(along(1, 40.0), along(20, 30.0), along(400, 180.0));
         let want = shows(&eye(), at);
         assert_eq!(eye().sees(at, 0.0), want, "{at}");
         if want { seen += 1 } else { hidden += 1 }
@@ -32,10 +32,8 @@ fn a_ball_that_reaches_into_view_is_seen() {
     let outside = Vec3::new(1.0, 1.0, 12.0);
     assert!(!eye.sees(outside, 0.5));
     assert!(eye.sees(outside, 4.0));
-    let broken = Eye {
-        view: Mat4::from_cols_array(&[f32::NAN; 16]),
-        ..eye
-    };
+    let [cube, broken] = [Mat4::IDENTITY, Mat4::NAN].map(|view| Eye { view, proj: view });
+    assert!(cube.sees(Vec3::new(2.0, 0.0, 0.5), 1.0), "it touches");
     assert!(broken.sees(Vec3::ZERO, 1.0));
     assert!(eye.sees(Vec3::splat(f32::NAN), 1.0));
 }

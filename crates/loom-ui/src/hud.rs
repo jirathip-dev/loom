@@ -65,9 +65,6 @@ impl Quad {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 struct Layer {
     quads: std::ops::Range<u32>,
     text: TextRenderer,
@@ -269,7 +266,7 @@ impl Hud {
         let kept = self.quads.take().filter(|_| had >= needed);
         let quads = kept.unwrap_or_else(|| {
             let doubled = had.saturating_mul(2).min(gpu.limits().max_buffer_size);
-            let usage = BufferUsages::VERTEX | BufferUsages::COPY_DST;
+            let usage = BufferUsages::VERTEX.union(BufferUsages::COPY_DST);
             buffer(gpu, "hud quads", needed.max(doubled), usage)
         });
         queue.write_buffer(&quads, 0, bytes);
@@ -330,3 +327,6 @@ impl Module for Hud {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

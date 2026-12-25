@@ -96,7 +96,7 @@ pub async fn read_texture_async(
     let row = size.width * 4;
     let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let bytes = u64::from(padded) * u64::from(size.height);
-    let usage = BufferUsages::COPY_DST | BufferUsages::MAP_READ;
+    let usage = BufferUsages::COPY_DST.union(BufferUsages::MAP_READ);
     let copy = buffer(device, "readback", bytes, usage);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let layout = wgpu::TexelCopyBufferLayout {

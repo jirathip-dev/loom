@@ -1,6 +1,5 @@
 #[cfg(kani)]
 mod proofs;
-
 use crate::Vertex;
 use crate::material::{finite_non_neg, finite_unit, settings};
 use glam::Vec3;
@@ -100,7 +99,7 @@ fn patch(vertices: &[Vertex], mask: &[f32], corners: [u32; 3]) -> Option<Patch> 
     let [a, b, c] = own.map(|vertex| Vec3::from_array(vertex.at));
     let area = (b - a).cross(c - a).length() * 0.5;
     let bare = growth.iter().all(|&grows| grows < LEAST_GROWTH);
-    (area.is_finite() && area > 0.0 && !bare).then_some(Patch {
+    (area.is_normal() && !bare).then_some(Patch {
         corners,
         colours: own.map(|vertex| vertex.colour),
         growth,
@@ -166,3 +165,6 @@ pub(crate) fn thinned(total: u32, pixels: f32) -> u32 {
     }
     whole(float(total) * share)
 }
+
+#[cfg(test)]
+mod tests;

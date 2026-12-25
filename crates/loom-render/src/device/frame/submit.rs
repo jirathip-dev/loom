@@ -3,15 +3,10 @@ use crate::clock::Instant;
 use crate::device::Device;
 use crate::device::figures::Coated;
 use crate::recipe::failed;
-use crate::{FrameStats, GpuError};
-use std::ops::Range;
+use crate::{FrameStats, GpuError, milliseconds};
 
 /// The most frames the GPU may still be drawing when `Frame::submit_ahead` returns, its own among them.
 pub const FRAMES_IN_FLIGHT: usize = 2;
-
-fn ms(range: Range<Instant>) -> f32 {
-    range.end.duration_since(range.start).as_secs_f32() * 1000.0
-}
 
 impl Device {
     fn catch_up(&mut self, unfinished: usize) -> Result<(), GpuError> {
@@ -59,8 +54,8 @@ impl Frame<'_> {
             Some((mesh.count / 3).saturating_mul(span.instances.end - span.instances.start))
         };
         Ok(FrameStats {
-            cpu_ms: ms(self.start..submitted),
-            gpu_ms: ms(submitted..Instant::now()),
+            cpu_ms: milliseconds(submitted.duration_since(self.start)),
+            gpu_ms: milliseconds(submitted.elapsed()),
             draws: u32::try_from(draws.len() + coats.len()).unwrap_or(u32::MAX),
             triangles: draws
                 .iter()

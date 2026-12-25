@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use glam::{Vec2, Vec3};
+use glam::{DVec3, Vec2, Vec3};
 use loom_procgen::{Felt, MeshData, Model, Moves, Shape, SoftPart};
 
 const SLACK: f32 = 1e-4;
@@ -50,14 +50,6 @@ fn model() -> Model {
     }
 }
 
-fn half_extent(shape: Shape) -> Vec3 {
-    match shape {
-        Shape::Ball { radius } => radius,
-        Shape::Roll { radius, length } => Vec3::new(length / 2.0 + radius, radius, radius),
-        Shape::Patch { size } => (size / 2.0).extend(0.005),
-    }
-}
-
 fn triangles(mesh: &MeshData) -> Vec<[Vec3; 3]> {
     let at = |i: u32| mesh.at.get(usize::try_from(i).ok()?).copied();
     mesh.index
@@ -66,21 +58,6 @@ fn triangles(mesh: &MeshData) -> Vec<[Vec3; 3]> {
         .iter()
         .filter_map(|&[a, b, c]| Some([at(a)?, at(b)?, at(c)?]))
         .collect()
-}
-
-#[test]
-fn the_same_model_gives_the_same_vertices_twice() {
-    let first = model().meshes();
-    let again = model().meshes();
-    assert_eq!(first, again);
-    let bits = |meshes: &[(MeshData, Felt)]| -> Vec<u32> {
-        meshes
-            .iter()
-            .flat_map(|(mesh, _)| mesh.at.iter().chain(&mesh.normal))
-            .flat_map(|v| v.to_array().map(f32::to_bits))
-            .collect()
-    };
-    assert_eq!(bits(&first), bits(&again));
 }
 
 #[test]
@@ -104,9 +81,12 @@ fn every_edge_of_every_part_is_shared_by_two_triangles_wound_opposite_ways() {
 }
 
 #[test]
-fn normals_and_faces_point_outward() {
+fn each_part_is_its_own_mesh_whose_normals_and_faces_point_outward() {
     let model = model();
-    for ((mesh, _), part) in model.meshes().iter().zip(&model.parts) {
+    let meshes = model.meshes();
+    assert_eq!(meshes.len(), model.parts.len());
+    for ((mesh, felt), part) in meshes.iter().zip(&model.parts) {
+        assert_eq!(*felt, part.felt);
         assert_eq!(mesh.normal.len(), mesh.at.len());
         for (at, normal) in mesh.at.iter().zip(&mesh.normal) {
             assert!((normal.length() - 1.0).abs() < SLACK);
@@ -119,80 +99,6 @@ fn normals_and_faces_point_outward() {
             assert!(face.dot(middle - part.at) > 0.0, "{} face", part.name);
         }
     }
-}
-
-#[test]
-fn each_part_lies_inside_its_bounds() {
-    let model = model();
-    for ((mesh, _), part) in model.meshes().iter().zip(&model.parts) {
-        let half = half_extent(part.shape);
-        for at in &mesh.at {
-            let off = (*at - part.at).abs();
-            assert!(off.cmple(half + SLACK).all(), "{} at {at}", part.name);
-        }
-        let (low, high) = mesh.at.iter().fold(
-            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
-            |(low, high), at| (low.min(*at), high.max(*at)),
-        );
-        assert!(
-            (high - low).cmpgt(half).all(),
-            "{} fills its bounds",
-            part.name
-        );
-    }
-}
-
-#[test]
-fn each_part_has_its_own_mesh_that_moves_with_it_alone() {
-    let before = model();
-    let meshes = before.meshes();
-    assert_eq!(meshes.len(), before.parts.len());
-    for ((_, felt), part) in meshes.iter().zip(&before.parts) {
-        assert_eq!(*felt, part.felt);
-    }
-    let step = Vec3::new(0.1, -0.2, 0.3);
-    let mut after = before.clone();
-    if let Some(arm) = after.parts.get_mut(1) {
-        arm.at += step;
-    }
-    for (k, ((old, _), (new, _))) in meshes.iter().zip(&after.meshes()).enumerate() {
-        assert_eq!(old.index, new.index);
-        assert_eq!(old.normal, new.normal);
-        let shift = if k == 1 { step } else { Vec3::ZERO };
-        for (a, b) in old.at.iter().zip(&new.at) {
-            assert!((*a + shift - *b).length() < SLACK, "part {k}");
-        }
-    }
-}
-
-#[test]
-fn height_normal_map_is_deterministic_bounded_and_sanitizes_inputs() {
-    let wave = |u: f32, v: f32| {
-        0.5 + 0.5 * libm::sinf(u * std::f32::consts::TAU) * libm::cosf(v * std::f32::consts::TAU)
-    };
-    let first = loom_procgen::height_normal_map(16, 0.1, 0.5, wave);
-    let second = loom_procgen::height_normal_map(16, 0.1, 0.5, wave);
-    assert_eq!(first, second);
-    assert_eq!(first.size, (16, 16));
-    assert_eq!(first.rgba.len(), 16 * 16 * 4);
-    for px in first.rgba.as_chunks::<4>().0 {
-        assert!(
-            px[2] >= 128,
-            "tangent-space normal z should face +Z: {px:?}"
-        );
-        assert!(px[3] >= 127, "alpha should respect shade_floor 0.5: {px:?}");
-    }
-
-    let flat = loom_procgen::height_normal_map(2, f32::NAN, f32::INFINITY, |_, _| f32::NAN);
-    assert_eq!(flat.size, (4, 4));
-    assert_eq!(flat.rgba.len(), 4 * 4 * 4);
-    for px in flat.rgba.as_chunks::<4>().0 {
-        assert_eq!(&px[..3], &[128, 128, 255]);
-    }
-
-    let capped = loom_procgen::height_normal_map(u32::MAX, 0.0, 0.5, |_, _| 0.5);
-    assert_eq!(capped.size, (2048, 2048));
-    assert_eq!(capped.rgba.len(), 2048 * 2048 * 4);
 }
 
 fn assert_vertices_in_bounds(mesh: &MeshData, radius: f32) {
@@ -253,25 +159,52 @@ fn a_rounded_cubes_faces_point_out_and_stay_in_bounds() {
             assert!((volume - sphere_volume).abs() < 0.03);
         }
     }
+    for wrong in [-1.0, -0.0001, 0.5001, f32::NAN, f32::INFINITY] {
+        assert_eq!(MeshData::rounded_cube(wrong), None);
+    }
 }
 
 #[test]
-fn a_rounded_cube_repeats_and_refuses_invalid_radii() {
-    for radius in [0.0_f32, 0.12, 0.5] {
-        assert_eq!(
-            MeshData::rounded_cube(radius),
-            MeshData::rounded_cube(radius)
-        );
-    }
-    for invalid in [
-        -1.0_f32,
-        -0.0001,
-        0.5001,
-        1.0,
-        f32::NAN,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-    ] {
-        assert!(MeshData::rounded_cube(invalid).is_none());
+fn a_part_is_a_stretched_ball_in_nine_bands_of_sixteen() {
+    use std::f64::consts::PI;
+    for part in model().parts {
+        let (radius, stretch) = match part.shape {
+            Shape::Ball { radius } => (radius, 0.0),
+            Shape::Roll { radius, length } => (Vec3::splat(radius), f64::from(length) / 2.0),
+            Shape::Patch { size } => (Vec3::new(size.x / 2.0, size.y / 2.0, 0.005), 0.0),
+        };
+        let radius = radius.as_dvec3();
+        let ring = (1..9).flat_map(|band| (0..16).map(move |step| (band, step)));
+        let ends = [(0, 0)].into_iter().chain(ring).chain([(9, 0)]);
+        let model = Model {
+            parts: vec![part.clone()],
+        };
+        let (mesh, _) = &model.meshes()[0];
+        assert_eq!(mesh.at.len(), ends.clone().count());
+        for (n, (band, step)) in ends.enumerate() {
+            let (down, round) = (f64::from(band) * PI / 9.0, f64::from(step) * PI / 8.0);
+            let way = DVec3::new(
+                down.cos(),
+                down.sin() * round.cos(),
+                down.sin() * round.sin(),
+            );
+            let cap = DVec3::X * stretch * if band < 5 { 1.0 } else { -1.0 };
+            let local = way * radius + cap;
+            let name = format!("{} {band} {step}", part.name);
+            let at = mesh.at[n].as_dvec3();
+            assert!(
+                at.distance(part.at.as_dvec3() + local) < 1e-6,
+                "{name}: {at}"
+            );
+            let normal = mesh.normal[n].as_dvec3();
+            let want = (way / radius).normalize();
+            assert!(normal.distance(want) < 1e-4, "{name}: {normal}, not {want}");
+            let uv = mesh.uv[n].as_dvec2();
+            assert!(
+                (uv.x - local.x - local.z).abs() < 1e-6 && (uv.y - local.y).abs() < 1e-6,
+                "{name}: {uv}"
+            );
+            assert_eq!(mesh.colour[n], [255; 4]);
+        }
     }
 }
