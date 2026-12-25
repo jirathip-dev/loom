@@ -5,5 +5,5 @@ when = "nightly"
 needs = ["quiet-host"]
 leg = "bench"
 setup = ["rust"]
-paths = ["crates/loom-core/**", "crates/loom-procgen/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock"]
+paths = ["crates/loom-core/**", "crates/loom-streams/**", "crates/loom-procgen/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock"]
 run = "cargo run -p loom-core --example crowd_timing --release --locked && LOOM_GPU=required {tool:cargo-nextest} nextest run -p loom-render --release --locked --run-ignored only --no-fail-fast --no-capture -E 'test(/^perf::/)'"

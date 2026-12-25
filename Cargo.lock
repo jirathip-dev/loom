@@ -1461,7 +1461,7 @@ name = "loom-audio"
 version = "0.0.0"
 dependencies = [
  "cpal",
- "loom-core",
+ "loom-streams",
  "proptest",
 ]
 
@@ -1471,8 +1471,8 @@ version = "0.0.0"
 dependencies = [
  "bevy_ecs",
  "glam",
+ "loom-streams",
  "proptest",
- "rand_pcg",
  "serde",
  "serde_json",
  "xxhash-rust",
@@ -1485,6 +1485,7 @@ dependencies = [
  "glam",
  "libm",
  "loom-core",
+ "loom-streams",
  "serde",
 ]
 
@@ -1498,6 +1499,18 @@ dependencies = [
  "loom-procgen",
  "proptest",
  "wgpu",
+]
+
+[[package]]
+name = "loom-streams"
+version = "0.0.0"
+dependencies = [
+ "bevy_ecs",
+ "proptest",
+ "rand_pcg",
+ "serde",
+ "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]

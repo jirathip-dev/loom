@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use glam::Vec2;
-use loom_core::Seed;
+use loom_streams::Seed;
 
 use crate::noise::{Noise, lerp, smoothstep};
 use crate::recipe::{Biome, BiomeId, Climate, Hem, Map, RecipeError, Relief, River};

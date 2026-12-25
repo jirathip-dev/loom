@@ -3,7 +3,7 @@ fix = "fix the violated invariant or proof harness reported by Kani; rerun with 
 budget_secs = 900
 when = "nightly"
 setup = ["rust"]
-paths = ["crates/loom-procgen/**", "crates/loom-core/**", "Cargo.toml", "Cargo.lock"]
+paths = ["crates/loom-procgen/**", "crates/loom-streams/**", "Cargo.toml", "Cargo.lock"]
 run = "{tool:kani} kani -p loom-procgen -j 4 --output-format terse"
 
 [law]

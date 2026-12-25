@@ -1,6 +1,5 @@
 use crate::economy::{fits, reserved};
 use crate::nav::octile;
-use crate::streams::{bits_to_unit, unit_below};
 use crate::transport::{MAX_EDGE_COST, MIN_SPEED, edge_cost, first_due};
 use crate::{
     CellPos, HaulOrder, HaulOrderId, HaulState, Inventory, LinkKind, NavGrid, NodeId, Recipe,
@@ -364,23 +363,5 @@ fn octile_never_overestimates_a_step() {
         let here = u64::from(octile(at, goal, cheapest));
         let there = u64::from(octile(next, goal, cheapest));
         assert!(here <= there + u64::from(step));
-    }
-}
-
-#[kani::proof]
-fn chance_respects_its_probability_bounds() {
-    let bits: u64 = kani::any();
-    let p: f32 = kani::any();
-    let q: f32 = kani::any();
-    let unit = bits_to_unit(bits);
-    let hit = unit_below(bits, p);
-    if p <= 0.0 || p.is_nan() {
-        assert!(!hit);
-    }
-    if p >= 1.0 {
-        assert!(hit);
-    }
-    if hit && q >= p {
-        assert!(unit < q);
     }
 }

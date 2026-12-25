@@ -6,13 +6,13 @@ resumed. loom holds the parts; a game built on it checks the whole promise with 
 no simulation of its own: no world loop, and no primitive that runs unless the caller steps it. Identical
 results across platforms are not promised.
 
-"Simulation code" below is `loom-core`, `loom-procgen`, and the caller's own simulation crate.
+"Simulation code" below is `loom-core`, `loom-streams`, `loom-procgen`, and the caller's own simulation crate.
 
 ## The rules and their enforcers
 
 | # | Rule | Enforcer |
 |---|---|---|
-| D1 | All randomness comes from `Streams`: no ambient generator and no `RandomState` | sim-lints (`disallowed_types`: `std::hash::RandomState`), fixture `ambient-rng`; `loom-core` depends on no generator but `rand_pcg` (`.gatekeeper/deps.toml`, gatekeeper's `core/deps`) |
+| D1 | All randomness comes from `Streams`: no ambient generator and no `RandomState` | sim-lints (`disallowed_types`: `std::hash::RandomState`), fixture `ambient-rng`; `loom-streams` depends on no generator but `rand_pcg`, and `loom-core` on none (`.gatekeeper/deps.toml`, gatekeeper's `core/deps`) |
 | D2 | Systems visit entities in `SimId` order, through `in_order` | test `a_step_runs_each_system_once_in_order_then_advances_the_tick` (`crates/loom-core/tests/core/schedule.rs`) spawns ids out of order and asserts the visit order. A raw query iterator is not linted: `in_order` itself calls one |
 | D3 | No `HashMap`, `HashSet` or other unordered collection | sim-lints (`disallowed_types`), fixtures `hash-map`, `hash-set` |
 | D4 | Transcendental maths goes through `libm`; `glam` is built on `libm` | sim-lints (`disallowed_methods`: `sin`, `cos`, `tan`, `exp`, `ln`, `powf`, `atan2` and the rest of that family, for `f32` and `f64`), fixture `std-trig`; R6 for `glam` |
@@ -34,6 +34,8 @@ A caller runs the same runner on its own simulation crate, from the folder cargo
 one list and it lives here. A new banned call is a new list entry and a fixture line it refuses.
 
 ## The parts in `loom-core`
+
+`Streams` and `StreamName` live in `loom-streams`; `loom-core` re-exports them.
 
 | Part | What it guarantees |
 |---|---|

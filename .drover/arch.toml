@@ -38,7 +38,7 @@ reason = "a library takes and returns values; only a binary reads or writes a fi
 
 [[ban]]
 pattern = "loom_procgen"
-paths = ["crates/loom-render/src/**", "crates/loom-app/src/**", "crates/loom-core/src/**"]
+paths = ["crates/loom-render/src/**", "crates/loom-app/src/**", "crates/loom-core/src/**", "crates/loom-streams/src/**"]
 reason = "loom-render knows no procgen: only a game, or a test, names both"
 
 [[ban]]

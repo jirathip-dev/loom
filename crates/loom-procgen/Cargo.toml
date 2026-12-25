@@ -14,8 +14,11 @@ doctest = false
 [dependencies]
 glam = { version = "0.33.12", default-features = false, features = ["std", "libm", "serde"] }
 libm = "0.2.16"
-loom-core = { path = "../loom-core", version = "0.0.0" }
+loom-streams = { path = "../loom-streams", version = "0.0.0" }
 serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+loom-core = { path = "../loom-core", version = "0.0.0" }
 
 [[test]]
 name = "procgen"

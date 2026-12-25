@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use loom_core::{Seed, Stream, StreamName, Streams};
+use loom_streams::{Seed, Stream, StreamName, Streams};
 
 use crate::level::{Ramp, clean, frames, limit, volume};
 use crate::place::{Listener, Place};

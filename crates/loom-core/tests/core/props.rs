@@ -3,15 +3,13 @@ use std::collections::BTreeMap;
 use glam::Vec2;
 use loom_core::{
     CellPos, FORMAT, InputLog, LayerCell, LayerId, LayeredNav, LinkId, LogHeader, NavGrid, NavLink,
-    Obstacle, Seed, Stamped, SteerAgent, SteerParams, StreamName, Streams, Tick, TileCost,
-    canonical, step_crowd,
+    Obstacle, Stamped, SteerAgent, SteerParams, Tick, TileCost, canonical, step_crowd,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
 use serde::Serialize;
 
 const SIDE: i32 = 5;
-const NAMES: [&str; 3] = ["", "a", "ab"];
 
 type Costs = BTreeMap<LayerCell, u32>;
 
@@ -244,28 +242,6 @@ proptest! {
     }
 
     #[test]
-    fn a_stream_saved_after_any_draws_resumes_with_the_same_numbers_in_range(
-        seed: u64,
-        bounds in vec(prop_oneof![0_u32..8, any::<u32>()], 1..32),
-        cut: prop::sample::Index,
-    ) {
-        let name = StreamName("props");
-        let mut straight = Streams::new(Seed(seed));
-        let mut resumed = straight.clone();
-        let cut = cut.index(bounds.len());
-        for (i, &n) in bounds.iter().enumerate() {
-            if i == cut {
-                let saved = serde_json::to_string(&resumed).unwrap();
-                resumed = serde_json::from_str(&saved).unwrap();
-            }
-            let drawn = straight.of(name).below(n);
-            prop_assert!(drawn < n || (n, drawn) == (0, 0), "{} of {}", drawn, n);
-            prop_assert_eq!(resumed.of(name).below(n), drawn);
-        }
-        prop_assert_eq!(resumed, straight);
-    }
-
-    #[test]
     fn prop_a_grid_route_is_a_cheapest_one_or_there_is_none(
         tiles in tiles(),
         start in cell(1),
@@ -340,23 +316,6 @@ proptest! {
                 prop_assert_eq!(price(&edges, &path), Some(cost));
             }
             prop_assert!(reach.cells().eq(best));
-        }
-    }
-
-    #[test]
-    fn prop_a_stream_draws_the_same_however_the_others_are_used(
-        seed: u64,
-        draws in vec((0..NAMES.len(), any::<bool>()), 0..64),
-    ) {
-        let mut together = Streams::new(Seed(seed));
-        let mut alone = NAMES.map(|name| Streams::new(Seed(seed)).of(StreamName(name)).clone());
-        for (who, saved) in draws {
-            if saved {
-                let text = serde_json::to_string(&together).unwrap();
-                together = serde_json::from_str(&text).unwrap();
-            }
-            let drawn = together.of(StreamName(NAMES[who])).bits();
-            prop_assert_eq!(drawn, alone[who].bits());
         }
     }
 }

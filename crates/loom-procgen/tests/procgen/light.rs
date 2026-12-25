@@ -1,5 +1,5 @@
-use loom_core::Seed;
 use loom_procgen::{Sky, fibre_map};
+use loom_streams::Seed;
 
 fn blue_share(colour: [f32; 3]) -> f32 {
     colour[2] / colour.iter().sum::<f32>()

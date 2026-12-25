@@ -1,4 +1,4 @@
-use loom_core::Seed;
+use loom_streams::Seed;
 
 use super::queue::{Feed, Speaker, i16_sample, i32_sample, queue};
 use super::{Output, Status};

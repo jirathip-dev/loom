@@ -5,7 +5,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use loom_audio::{Envelope, Layer, Mixer, Output, Play, Recipe, Source, Wave};
-use loom_core::Seed;
+use loom_streams::Seed;
 
 fn main() -> io::Result<()> {
     let mut output = Output::open(0.04);

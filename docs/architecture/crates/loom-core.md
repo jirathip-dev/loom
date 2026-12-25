@@ -1,10 +1,10 @@
 # loom-core
 
-The engine's deterministic core: ticks and ids, seeded random streams, the canonical state hash, the state
-registry, the input log and save header, and the single-threaded schedule runner. Beside them, five sets of
-neutral simulation primitives: a body that walks, jumps and swims, a cost grid and its paths, local crowd steering, a transport graph with a
+The engine's deterministic core: ticks and ids, the canonical state hash, the state registry, the input log and save
+header, and the single-threaded schedule runner. Beside them, five sets of neutral simulation primitives: a body that
+walks, jumps and swims, a cost grid and its paths, local crowd steering, a transport graph with a
 queue of haul orders, and inventories with reservations and a workstation. It knows no game and depends on no
-other loom crate (R4). Its rules are in `../determinism.md`.
+other loom crate but `loom-streams` (R4), whose `Seed` and streams it re-exports. Its rules are in `../determinism.md`.
 
 ## Who owns what
 
@@ -171,9 +171,8 @@ cannot hide itself.
 
 Tests named `prop_`, and all of `props.rs`, hold a law over cases `proptest` makes up, and print the shortest one that
 breaks it: grid and layered routes against relaxation over every step, `DispatchQueue` and `TransportNetwork::route`
-against the models above, `Streams` against each stream drawn alone, a binned crowd against a full scan, `step_crowd`
-to finite, capped results under any `SteerParams`, a log of any text, a stream saved between any draws, and `canonical`
-to different bytes for different values. `rust/proptest` runs every test with `prop` in its name on a fixed seed when
+against the models above, a binned crowd against a full scan, `step_crowd` to finite, capped results under any
+`SteerParams`, a log of any text, and `canonical` to different bytes for different values. `rust/proptest` runs every test with `prop` in its name on a fixed seed when
 loom-core changes, and `rust/proptest-nightly` runs 10,000 cases. A failure is saved in
 `crates/loom-core/tests/proptest-regressions/`: commit it with the fix, and every run replays it.
 

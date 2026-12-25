@@ -1,20 +1,4 @@
-use crate::streams::{Stream, bits_to_unit};
-use crate::{FORMAT, MAGIC, NextId, Refused, SaveHeader, Seed, SimId, StateHash, StreamName, Tick};
-
-#[kani::proof]
-fn stream_unit_in_half_open_unit_interval() {
-    let bits: u64 = kani::any();
-    let value = bits_to_unit(bits);
-    assert!(value.is_finite());
-    assert!(value >= 0.0);
-    assert!(value < 1.0);
-}
-
-#[kani::proof]
-fn stream_below_zero_returns_zero() {
-    let mut stream = Stream::new(Seed(kani::any()), StreamName("sim"));
-    assert_eq!(stream.below(0), 0);
-}
+use crate::{FORMAT, MAGIC, NextId, Refused, SaveHeader, SimId, StateHash, Tick};
 
 #[kani::proof]
 fn tick_and_next_id_are_strictly_monotonic() {

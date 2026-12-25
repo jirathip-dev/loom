@@ -77,8 +77,9 @@ impl Graph {
         let mut found = Vec::new();
         for id in &self.members {
             let name = self.name(id);
+            let r4 = ["loom-core", "loom-streams"].contains(&name);
             for dep in self.deps(id) {
-                if name == "loom-core" && self.members.contains(&dep) {
+                if r4 && self.members.contains(&dep) && self.name(&dep) != "loom-streams" {
                     found.push(format!("R4: {name} depends on {}", self.name(&dep)));
                 }
             }
@@ -164,8 +165,9 @@ fn the_clean_fixture_passes() {
 }
 
 #[test]
-fn loom_core_depending_on_procgen_is_refused_by_r4() {
+fn loom_core_or_loom_streams_depending_on_more_is_refused_by_r4() {
     assert_refused("core-uses-procgen", "R4");
+    assert_refused("streams-uses-core", "R4");
 }
 
 #[test]

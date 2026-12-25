@@ -3,5 +3,5 @@ fix = "fix the violated invariant or proof harness reported by Kani; rerun with 
 budget_secs = 540
 when = "nightly"
 setup = ["rust"]
-paths = ["crates/loom-ui/**", "crates/loom-audio/**", "crates/loom-render/**", "crates/loom-core/**", "Cargo.toml", "Cargo.lock"]
+paths = ["crates/loom-ui/**", "crates/loom-audio/**", "crates/loom-render/**", "crates/loom-streams/**", "Cargo.toml", "Cargo.lock"]
 run = "{tool:kani} kani -p loom-ui -j 4 --output-format terse && {tool:kani} kani -p loom-audio -j 4 --output-format terse"

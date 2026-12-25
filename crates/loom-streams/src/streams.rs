@@ -7,7 +7,9 @@ use serde::de::Error as _;
 use serde::ser::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::Seed;
+/// The run's seed, from which every random stream is derived.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seed(pub u64);
 
 /// The name a system draws its random numbers under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

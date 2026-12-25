@@ -7,8 +7,9 @@ flowchart TD
     app[loom-app] --> render[loom-render]
     ui[loom-ui] --> render
     render --> core[loom-core]
-    procgen[loom-procgen] --> core
-    audio[loom-audio] --> core
+    procgen[loom-procgen] --> streams[loom-streams]
+    audio[loom-audio] --> streams
+    core --> streams
     game[a game] -.-> app
     game -.-> render
     game -.-> procgen
@@ -20,6 +21,8 @@ flowchart TD
 An arrow is "may depend on"; no arrow, no dependency. `loom-render` knows no terrain and `loom-procgen` knows
 no GPU: only a game, or a test, names both (`.drover/arch.toml` bans `loom_procgen` in the other crates'
 source). No arrow points from loom to a game: `deny.toml` allows no git source.
+`loom-core` re-exports all of `loom-streams`, so a game need not name it. `loom-procgen` and `loom-audio` name
+`loom-streams` and not `loom-core`, so cargo checks them beside `loom-core` and not after it.
 `xtask` links no workspace crate; it starts `cargo` and gatekeeper as processes.
 
 `loom-audio` mixes sound and plays it through the default output device on macOS and Windows
@@ -33,7 +36,7 @@ Rule numbers are given once and never reused; a gap is a rule that does not appl
 
 | # | Rule | Enforcer |
 |---|---|---|
-| R4 | `loom-core` depends on no other workspace crate | the graph test; fixture `core-uses-procgen` |
+| R4 | `loom-streams` depends on no other workspace crate, and `loom-core` on `loom-streams` alone | the graph test; fixtures `streams-uses-core`, `core-uses-procgen` |
 | R5 | `#![forbid(unsafe_code)]` in every crate root | the graph test reads each `loom-*` crate root for the attribute, fixture `forbid-missing`; `unsafe_code = "forbid"` workspace-wide (`Cargo.toml`, gatekeeper's `rust/bans`). `loom-render` is the one crate that lifts it, to `#![deny(unsafe_code)]`: the graph test's `R5_LIFTED` table and gatekeeper's `[rust] unsafe_crates` name it alike, and `rust/bans` fails each of its `unsafe` blocks without a `// SAFETY:` line |
 | R6 | `bevy_ecs` is built without its `multi_threaded` feature; `glam` with `libm` | the graph test, on resolved features; fixtures `ecs-multi-threaded`, `glam-without-libm` |
 | R7 | A source file is at most 600 lines | `.drover/arch.toml` `[[size]]` on `crates/*/src/**/*.rs` and `xtask/src/**/*.rs` |

@@ -1,5 +1,5 @@
 use glam::{Vec2, Vec3};
-use loom_core::Seed;
+use loom_streams::Seed;
 
 use crate::mesh::byte;
 use crate::noise::Noise;

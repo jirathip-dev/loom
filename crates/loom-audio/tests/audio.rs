@@ -4,7 +4,7 @@ use loom_audio::{
     BusId, Envelope, Filter, Layer, Listener, Mixer, Pass, Place, Play, Recipe, SoundId, Source,
     Sway, Wave,
 };
-use loom_core::Seed;
+use loom_streams::Seed;
 
 const RATE: u32 = 16_000;
 const SECOND: usize = 16_000;

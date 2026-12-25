@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use glam::Vec2;
-use loom_core::Seed;
+use loom_streams::Seed;
 
 use crate::fibre::shade;
 use crate::mesh::byte;

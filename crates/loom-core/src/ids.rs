@@ -8,10 +8,6 @@ use serde::{Deserialize, Serialize};
 /// One step of sim time; the world's current tick is a resource.
 pub struct Tick(pub u64);
 
-/// The run's seed, from which every random stream is derived.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Seed(pub u64);
-
 macro_rules! id_type {
     ($($(#[$meta:meta])* pub struct $name:ident(pub $number:ty);)+) => {$(
         $(#[$meta])*

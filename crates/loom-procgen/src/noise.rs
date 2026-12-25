@@ -1,5 +1,5 @@
 use glam::Vec2;
-use loom_core::Seed;
+use loom_streams::Seed;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Noise {

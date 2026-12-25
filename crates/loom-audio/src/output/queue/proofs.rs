@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use loom_core::Seed;
+use loom_streams::Seed;
 
 use super::{BLOCK, Feed, Shared, Speaker, i16_sample, i32_sample, packed, queue, unpacked};
 use crate::level::Ramp;

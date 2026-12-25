@@ -23,7 +23,7 @@ glam = "pins glam onto the libm feature across the workspace for cross-platform 
 "rust/mutants" = 7800
 
 [rust.proptest]
-paths = ["crates/loom-core/**", "crates/loom-audio/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock"]
+paths = ["crates/loom-core/**", "crates/loom-streams/**", "crates/loom-audio/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock"]
 
 [rust.mutants]
 cap_secs = 7200
@@ -42,8 +42,8 @@ paths = [
   "crates/loom-core/src/search.rs",
   "crates/loom-core/src/steer.rs",
   "crates/loom-core/src/steer/neighbors.rs",
-  "crates/loom-core/src/streams.rs",
   "crates/loom-core/src/transport.rs",
+  "crates/loom-streams/src/streams.rs",
 ]
 
 [legs.macos]

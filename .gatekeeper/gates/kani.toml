@@ -1,10 +1,10 @@
-about = "every Kani proof of loom-core (stock, claims, batches, haul orders, navigation, steering over the length contract, random streams, headers)"
+about = "every Kani proof of loom-core and loom-streams (stock, claims, batches, haul orders, navigation, steering over the length contract, random streams, headers)"
 fix = "fix the violated invariant or proof harness reported by Kani; rerun with -Z concrete-playback --concrete-playback=print for counterexamples"
 budget_secs = 600
 when = "nightly"
 setup = ["rust"]
-paths = ["crates/loom-core/**", "Cargo.toml", "Cargo.lock"]
-run = "{tool:kani} kani -p loom-core -j 4 --output-format terse"
+paths = ["crates/loom-core/**", "crates/loom-streams/**", "Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-core -p loom-streams -j 4 --output-format terse"
 
 [law]
-holds = ["crates/loom-core/src/kani_proofs.rs"]
+holds = ["crates/loom-core/src/kani_proofs.rs", "crates/loom-streams/src/kani_proofs.rs"]

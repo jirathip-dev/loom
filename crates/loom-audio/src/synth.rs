@@ -1,7 +1,7 @@
 #[cfg(kani)]
 mod proofs;
 
-use loom_core::Stream;
+use loom_streams::Stream;
 
 use crate::level::{Ramp, clean, float, frames, volume};
 use crate::recipe::{Filter, Layer, Pass, Source, Sway, Wave};

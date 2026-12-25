@@ -2,7 +2,7 @@ use loom_audio::{
     BusId, Envelope, Filter, Layer, Listener, Mixer, Pass, Place, Play, Recipe, SoundId, Source,
     Sway, VoiceId, Wave,
 };
-use loom_core::Seed;
+use loom_streams::Seed;
 use proptest::collection::vec;
 use proptest::prelude::*;
 
