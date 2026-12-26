@@ -6,7 +6,8 @@ pub use submit::FRAMES_IN_FLIGHT;
 use super::cut::{Opening, Parted};
 use super::effects::{EffectsUniform, Features, JITTERS, jitter};
 use super::face::{Ball, Bound, Sight, whole};
-use super::figures::{Bent, Coated};
+use super::figures::Bent;
+use super::moves::{Moves, Reach, Stood};
 use super::pass::Pass;
 use super::sheer::Sheer;
 use super::uniform::{CASCADES, SceneUniform};
@@ -94,12 +95,11 @@ pub struct Span {
 
 pub(super) struct Content {
     pub(super) scene: SceneUniform,
-    pub(super) draws: Vec<Span>,
+    pub(super) stood: Stood,
     pub(super) seen: Vec<Vec<Range<u32>>>,
     pub(super) parted: Vec<Parted>,
-    pub(super) coats: Vec<Coated>,
+    pub(super) moves: Moves,
     pub(super) instances: wgpu::Buffer,
-    pub(super) balls: Vec<Ball>,
     features: Features,
     effects: EffectsUniform,
     decals: Vec<Decal>,
@@ -130,6 +130,7 @@ pub(super) struct Last {
     pub(super) past: Option<Mat4>,
     smooth: bool,
     kept: Vec<[Target; 2]>,
+    stood: Stood,
 }
 
 /// The frame's encoder and its last image, lent to a module that begins its own passes after tone mapping.
@@ -162,14 +163,10 @@ impl Device {
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
         let start = Instant::now();
         self.hand_over();
-        let mut placed: Vec<Instance> = Vec::new();
-        let mut draws = self.spans(&scene.draws, scene, &mut placed)?;
-        let clear = self.spans(&scene.effects.translucent, scene, &mut placed)?;
         let mut encoder = self
             .wgpu
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        let cast = self.figures(scene, &mut placed, &mut encoder)?;
-        draws.extend(cast.draws);
+        let (stood, clear, bent) = self.stand(scene, &mut encoder)?;
         let edges = scene.look.edges.is_some();
         let mut uniform = SceneUniform::new(scene, self.step_aside(edges));
         let fresh = self.turns.next(&mut uniform.cascades);
@@ -177,25 +174,27 @@ impl Device {
         self.queue
             .write_buffer(&self.scene, 0, bytemuck::bytes_of(&uniform));
         let eye = Vec4::from_array(uniform.eye).truncate();
-        let sheer = Sheer::new(scene, &clear, &placed, eye);
+        let sheer = Sheer::new(scene, &clear, &stood.placed, eye);
         let past = self.last.past.map(|past| past * steady.inverse());
         let smooth = edges && self.last.smooth;
         let effects = EffectsUniform::new(scene, &uniform).settled(self.phase, past, smooth);
         let mask = scene.effects.visibility.as_ref();
         self.effects.write(&self.wgpu, &self.queue, &effects, mask);
-        let balls = self.balls(&draws, &placed);
-        let seen = seen(&draws, &balls, uniform.view_proj);
-        let parted = Opening::new(&uniform, &effects).part(&balls, &seen);
-        let rows = bytemuck::cast_slice(&placed);
+        let seen = seen(&stood.draws, &stood.balls, uniform.view_proj);
+        let parted = Opening::new(&uniform, &effects).part(&stood.balls, &seen);
+        let rows = bytemuck::cast_slice(&stood.placed);
+        let instances = filled(&self.wgpu, "instances", rows, wgpu::BufferUsages::VERTEX);
+        let last = (past.is_some() && smooth).then_some(&self.last.stood);
+        let reach = Reach::new(&scene.eye, self.drawn().1);
+        let moves = last.map(|last| Moves::new(self, last, &stood, &seen, reach));
         let content = Content {
             scene: uniform,
             seen,
             parted,
-            draws,
-            coats: cast.coats,
-            instances: filled(&self.wgpu, "instances", rows, wgpu::BufferUsages::VERTEX),
+            stood,
+            moves: moves.unwrap_or_default(),
+            instances,
             features: effects.features(!sheer.runs.is_empty(), scene.look),
-            balls,
             effects,
             decals: scene.effects.decals.clone(),
             sheer,
@@ -213,12 +212,32 @@ impl Device {
             smooth: edges,
             shown,
             encoder,
-            log: cast.log.into_iter().collect(),
+            log: bent.into_iter().collect(),
             wrote: Vec::new(),
             kept: Vec::new(),
             timed: Vec::new(),
             sun: None,
         }))
+    }
+
+    fn stand(
+        &mut self,
+        scene: &Scene,
+        encoder: &mut wgpu::CommandEncoder,
+    ) -> Result<(Stood, Vec<Span>, Option<Recorded>), GpuError> {
+        let mut placed: Vec<Instance> = Vec::new();
+        let mut draws = self.spans(&scene.draws, scene, &mut placed)?;
+        let clear = self.spans(&scene.effects.translucent, scene, &mut placed)?;
+        let cast = self.figures(scene, &mut placed, encoder)?;
+        draws.extend(cast.draws);
+        let stood = Stood {
+            balls: self.balls(&draws, &placed),
+            placed,
+            draws,
+            coats: cast.coats,
+            bones: cast.bones,
+        };
+        Ok((stood, clear, cast.log))
     }
 
     fn step_aside(&mut self, edges: bool) -> Option<Vec2> {
@@ -292,8 +311,16 @@ impl Frame<'_> {
     /// Whether the frame draws a skinned mesh, and whether it draws fibres.
     #[must_use]
     pub fn figures(&self) -> (bool, bool) {
-        let bent = self.content.draws.iter().any(|span| span.bent.is_some());
-        (bent, !self.content.coats.is_empty())
+        let Stood { draws, coats, .. } = &self.content.stood;
+        let bent = draws.iter().any(|span| span.bent.is_some());
+        (bent, !coats.is_empty())
+    }
+
+    /// Under smooth edges, whether something the eye sees has moved since the last frame, and whether a coat has.
+    #[must_use]
+    pub fn moved(&self) -> (bool, bool) {
+        let Moves { bodies, coats, .. } = &self.content.moves;
+        (!bodies.is_empty(), !coats.is_empty())
     }
 
     /// Whether a pass or a copy of this frame has written `target` yet: if not, it holds an older frame's image.

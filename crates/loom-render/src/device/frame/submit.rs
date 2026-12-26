@@ -2,6 +2,7 @@ use super::{Content, Frame, Last, Span};
 use crate::clock::Instant;
 use crate::device::Device;
 use crate::device::figures::Coated;
+use crate::device::moves::Stood;
 use crate::recipe::failed;
 use crate::{FrameStats, GpuError, milliseconds};
 
@@ -53,20 +54,23 @@ impl Frame<'_> {
         if let Some(clock) = &device.clock {
             device.times = clock.times(&device.wgpu, &self.timed)?;
         }
-        device.last = Last {
+        device.skinning.submitted(self.smooth);
+        let last = Last {
             recorded: self.log,
             past: Some(self.steady),
             smooth: self.smooth,
             kept: self.kept,
+            stood: Stood::default(),
         };
         device.targets.submitted(&self.wrote);
         device.turns.submitted(self.sun);
-        let Content { draws, coats, .. } = &self.content;
+        let Content { stood, .. } = self.content;
+        let Stood { draws, coats, .. } = &stood;
         let triangles = |span: &Span| {
             let mesh = device.uploaded(span.mesh)?;
             Some((mesh.count / 3).saturating_mul(span.instances.end - span.instances.start))
         };
-        Ok(FrameStats {
+        let stats = FrameStats {
             cpu_ms: milliseconds(submitted.duration_since(self.start)),
             gpu_ms: milliseconds(done.duration_since(submitted)),
             draws: u32::try_from(draws.len() + coats.len()).unwrap_or(u32::MAX),
@@ -75,6 +79,11 @@ impl Frame<'_> {
                 .filter_map(triangles)
                 .chain(coats.iter().map(Coated::triangles))
                 .fold(0, u32::saturating_add),
-        })
+        };
+        device.last = Last {
+            stood: if last.smooth { stood } else { Stood::default() },
+            ..last
+        };
+        Ok(stats)
     }
 }

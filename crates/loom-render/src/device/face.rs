@@ -22,7 +22,7 @@ pub struct Bound {
     middle: Vec3,
     half: Vec3,
     radius: f32,
-    reach: f32,
+    pub reach: f32,
 }
 
 /// The ball in the world that an instance stays inside, however it sways and blinks, and the height that no part of it is above.

@@ -33,6 +33,8 @@ pub struct Skinning {
     made: Option<[ComputePipeline; 2]>,
     pub posed: Option<wgpu::Buffer>,
     pub strands: Option<wgpu::Buffer>,
+    /// `posed` and `strands` of the last frame, while its successor needs them.
+    pub was: [Option<wgpu::Buffer>; 2],
 }
 
 fn made(gpu: &wgpu::Device) -> [ComputePipeline; 2] {
@@ -61,6 +63,17 @@ fn roomy(
 }
 
 impl Skinning {
+    /// Keeps what a submitted frame bent for the next one, which then fills the buffers of the frame before it, or lets those go.
+    pub fn submitted(&mut self, kept: bool) {
+        let [posed, strands] = &mut self.was;
+        if kept {
+            std::mem::swap(posed, &mut self.posed);
+            std::mem::swap(strands, &mut self.strands);
+        } else {
+            self.was = [None, None];
+        }
+    }
+
     /// Room for `count` bent vertices.
     pub fn posed(&mut self, gpu: &wgpu::Device, count: u32) -> wgpu::Buffer {
         roomy(gpu, &mut self.posed, count, size_of::<Vertex>())

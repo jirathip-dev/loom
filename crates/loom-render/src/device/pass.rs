@@ -101,8 +101,8 @@ impl Pass<'_> {
             return;
         }
         let content = self.content;
-        for span in content.draws.iter().filter(|span| wanted(span)) {
-            let runs = sight.seen(&content.balls, span.instances.clone());
+        for span in content.stood.draws.iter().filter(|span| wanted(span)) {
+            let runs = sight.seen(&content.stood.balls, span.instances.clone());
             self.put(span, &runs, None);
         }
     }
@@ -150,7 +150,7 @@ impl Pass<'_> {
             return;
         }
         let content = self.content;
-        let seen = content.draws.iter().zip(&content.seen);
+        let seen = content.stood.draws.iter().zip(&content.seen);
         for (span, runs) in seen.filter(|(span, _)| wanted(span)) {
             self.put(span, runs, material_slot);
         }
@@ -171,8 +171,50 @@ impl Pass<'_> {
             return;
         }
         let content = self.content;
-        for (span, parted) in content.draws.iter().zip(&content.parted) {
+        for (span, parted) in content.stood.draws.iter().zip(&content.parted) {
             self.put(span, part(parted), None);
+        }
+    }
+
+    /// Draws what `Frame::moved` tells of but coats, through a pipeline of `recipe::moved`.
+    pub fn draw_moved(&mut self) {
+        let content = self.content;
+        let Some(rows) = &content.moves.rows else {
+            return;
+        };
+        self.inner.set_vertex_buffer(1, rows.slice(..));
+        let skinning = &self.device.skinning;
+        let [was, _] = &skinning.was;
+        let posed = skinning.posed.as_ref().zip(was.as_ref());
+        for body in &content.moves.bodies {
+            let Some(mesh) = self.device.uploaded(body.mesh) else {
+                continue;
+            };
+            let rest = mesh.vertices.slice(..);
+            let bent = body.bent.zip(posed);
+            let [now, was] = bent.map_or([rest; 2], |([now, was], (posed, before))| {
+                [posed.slice(now..), before.slice(was..)]
+            });
+            self.inner.set_vertex_buffer(0, now);
+            self.inner.set_vertex_buffer(2, was);
+            self.inner
+                .set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            self.draw_indexed(0..mesh.count, 0, body.rows.clone());
+        }
+    }
+
+    /// Draws the coats that moved through a pipeline of `recipe::moved_coat`.
+    pub fn draw_moved_coats(&mut self) {
+        let skinning = &self.device.skinning;
+        let [_, was] = &skinning.was;
+        let Some((strands, before)) = skinning.strands.as_ref().zip(was.as_ref()) else {
+            return;
+        };
+        for coat in &self.content.moves.coats {
+            let [now, was] = coat.starts;
+            self.inner.set_vertex_buffer(0, strands.slice(now..));
+            self.inner.set_vertex_buffer(1, before.slice(was..));
+            self.draw(0..coat.corners, 0..coat.count);
         }
     }
 
@@ -182,7 +224,7 @@ impl Pass<'_> {
             return;
         };
         self.inner.set_vertex_buffer(0, strands.slice(..));
-        for coat in &self.content.coats {
+        for coat in &self.content.stood.coats {
             self.bind_material(coat.material, material_slot);
             self.draw(0..coat.corners, coat.fibres.clone());
         }

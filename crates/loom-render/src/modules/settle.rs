@@ -2,12 +2,16 @@ use crate::recipe::Binding::{self, Depth, Filtered, Sampler, Texels};
 use crate::recipe::{FullscreenPass, HDR, Read, Recipe, Shared, Step, Write};
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 
-const READS: [Binding; 7] = [Texels, Texels, Filtered, Filtered, Filtered, Depth, Sampler];
+const READS: [Binding; 8] = [
+    Texels, Texels, Filtered, Filtered, Filtered, Depth, Texels, Sampler,
+];
 
-/// Blends each jittered frame into the last ones where the eye saw the same place, held within the colours around it now.
+/// Blends each jittered frame into the last ones where the eye saw the same place of the same thing, held within the colours around it now.
 pub struct Settle {
     reads: [Target; 3],
     kept: [[Target; 2]; 3],
+    light: Target,
+    moved: Target,
     step: Step,
 }
 
@@ -16,6 +20,7 @@ impl Settle {
     pub fn new(device: &mut Device, hdr: Target, depth: Target, share: Target) -> Self {
         let recipe = Recipe::screen("settle", include_str!("../shaders/settle.wgsl"), HDR);
         let pass = FullscreenPass::on_use(device, &READS, Shared::Effects, recipe);
+        let none = device.blank();
         let mut kept = |label| device.target(TargetSpec::screen(label, HDR));
         let made = Self {
             reads: [hdr, share, depth],
@@ -24,19 +29,38 @@ impl Settle {
                 ["sky history", "settled sky"].map(&mut kept),
                 ["sheer history", "settled sheer"].map(&mut kept),
             ],
+            light: none,
+            moved: none,
             step: Step::new(pass, |features| features.look.edges.is_some()),
         };
-        let none = device.blank();
-        made.with_effects(device, none)
+        made.wired()
     }
 
     /// Settles the `light` that stands before the sky as the hdr that holds it, so `Tone` can still tell them apart.
     #[must_use]
     pub fn with_effects(self, _: &mut Device, light: Target) -> Self {
+        Self { light, ..self }.wired()
+    }
+
+    /// Looks for what moved where `moved`, a `Motion`'s, says it was; without it only the eye's own movement is known.
+    #[must_use]
+    pub fn with_motion(self, moved: Target) -> Self {
+        Self { moved, ..self }.wired()
+    }
+
+    fn wired(self) -> Self {
         let [hdr, share, depth] = self.reads;
+        let light = self.light;
         let [last_hdr, last_share, last_light] = self.kept.map(|[history, _]| history);
         let before = Read::last_wrote(last_light);
-        let past = [last_hdr.into(), last_share.into(), before, depth.into()];
+        let moved = Read::wrote(self.moved);
+        let past = [
+            last_hdr.into(),
+            last_share.into(),
+            before,
+            depth.into(),
+            moved,
+        ];
         let reads = [hdr.into(), Read::wrote(light)].into_iter().chain(past);
         let images = [hdr, share, light].into_iter().zip(self.kept);
         let writes = images.map(|(image, [history, settled])| Write {

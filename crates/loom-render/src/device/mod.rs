@@ -4,6 +4,7 @@ mod effects;
 mod face;
 mod figures;
 mod frame;
+mod moves;
 mod open;
 mod pass;
 mod sheer;

@@ -72,7 +72,7 @@ fn a_frame_lists_its_draws_its_figures_and_its_instances_in_one_row() {
     let scene = stage.scene();
     let [small, large] = stage.meshes;
     let frame = stage.device.frame(&scene).unwrap().unwrap();
-    let content = &frame.content;
+    let content = &frame.content.stood;
     let spans = content
         .draws
         .iter()

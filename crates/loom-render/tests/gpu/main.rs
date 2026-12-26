@@ -3,6 +3,7 @@ mod effects;
 mod figures;
 mod keep;
 mod modules;
+mod moving;
 mod night;
 mod perf;
 mod post;

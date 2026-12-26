@@ -321,7 +321,8 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Shafts` | hdr, depth, the shadow map, the `light` before the sky when given | its own, the screen halved | `shafts` twice: march, add into hdr and, before the sky, into `light`; nothing without `look.shafts` |
 | `Transparent` | hdr, depth, the shadow map | `light`: what stands before the sky, without the sky | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
 | `Reflections` | hdr | `seen`: the image as the frame leaves it here, for the water of the next frame's `Lit` (`Lit::with_reflections`) | no pass: `Frame::keep`; nothing without `look.reflections` |
-| `Settle` | hdr, depth, the sky's `share`, `light` when given | a settled image and the history of each | `settle`, one draw into all of them at once, each swapped with its image and kept as the next frame's history, `light` only when the frame has any; nothing without `look.edges` |
+| `Motion` | depth | `moved`: how far each pixel went since the last frame beyond what the eye's movement explains, as a part of the image's sides | `motion`, the instances the eye sees that moved, then their fibres, where the depth is equal; nothing without `look.edges`, or in a frame in which nothing moved |
+| `Settle` | hdr, depth, the sky's `share`, `light` and `moved` when given | a settled image and the history of each | `settle`, one draw into all of them at once, each swapped with its image and kept as the next frame's history, `light` only when the frame has any; nothing without `look.edges` |
 | `Focus` | hdr, depth, the sky's `share`, `light` when given | four images of half the size, a blurred image of each | `focus` twice: the blur gathered at half the size, then joined to the sharp image along the depth, all drawn at once and each swapped with its image, `light` only when the frame has any; nothing without `look.focus` |
 | `Falling` | hdr, depth, the cover map, `light`, the sky's `share` | `open`: how much of each pixel is sky | `falling` twice, after the hdr is settled: `open` from the hdr's alpha, then one draw for drops and one for flakes, into hdr, `light` and, when a pass wrote it, `share` at once; nothing unless it rains or snows |
 | `Bloom` | hdr, the sky's `share` when given | its own five targets, the screen halved 1 to 5 times, and a glowing image of each | `bloom` ten times: the threshold, four downsamples, four upsamples, then hdr with the glow added by `intensity`, and `share` when a pass wrote it, swapped with their images |
@@ -338,7 +339,7 @@ adapts per frame, not per second.
 ## Effects
 
 Every effect is off until the scene of the frame asks for it. A scene that asks for none records the default list
-above without `Lamps`, `Cover`, `Contact`, `Decals`, `Bounce`, `Shafts`, `Transparent`, `Reflections`, `Settle`, `Focus` and `Falling`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
+above without `Lamps`, `Cover`, `Contact`, `Decals`, `Bounce`, `Shafts`, `Transparent`, `Reflections`, `Motion`, `Settle`, `Focus` and `Falling`, through the plain prepass and lit pipelines (`recipe::LIT_PLAIN`):
 no pass, no target and no pipeline is made for an effect before its first use, and its first frame pays for them.
 `Prepass::with_effects` lets a cutaway cut the depth; a list that leaves it out draws the scene whole.
 `Lit::with_effects` hands the lit pass the targets it then reads; a list that leaves it out draws no decal,
@@ -432,8 +433,15 @@ pub struct WaterReflections { pub strength: f32, pub reach: f32 }
   `light` are sharpened by one factor, the largest that leaves no part of the light below 0. Multisampling
   would make every target and pipeline multisampled, a game's own modules too; a filter as SMAA needs lookup
   images and sees one frame only. This also averages the noise of the dithered passes. It takes some frames to
-  settle, and a moving thing smooths less, as only the camera's motion is known. FXAA still runs after it. A pixel
+  settle. FXAA still runs after it. A pixel
   that is not a finite number is left out, in the frame and in the history, so a shader's mistake lasts one frame.
+- **What moves is smoothed too**, with nothing asked of the caller: the device keeps the last frame's instances, bent
+  vertices and fibres, and `Motion` draws how far each pixel went, for `Settle` to look there for its history. It
+  draws only what may have gone more than 1/32 of a pixel, by its place, its bones, its blink or its lean in the
+  wind. An instance is known by its mesh, its material and its place among those of both: the same place in the list,
+  or whichever stood exactly where it stands, or the nearest within its own width among the 17 listed about there. One
+  that none of these finds, as in its first frame, smooths by the camera's motion alone. So keep the order of a list
+  from frame to frame. Shadows and translucent meshes that move are not followed.
 - **Depth of field** keeps `range` metres either side of `distance` sharp and blurs fully at twice that. A blurred
   far surface does not bleed over a sharp near one.
 
@@ -450,6 +458,7 @@ What each adds to a frame on an Apple M4 at 1920x1080, over 200 baked shapes at 
 | smooth edges | 1.2 | the whole `Look` at once | about 17 |
 | depth of field | 2.4 | water reflections, a quarter of the image water | about 1 |
 
+`Motion` adds 0.2 to 0.3 ms on an Apple M6 while 200 shapes or 12 coated figures move, and nothing while all is still.
 Smooth edges and depth of field each blend one image more in a frame with shafts, particles or translucent meshes.
 The whole `Look` at once takes that frame to about 26 ms, past the 60 frames a second target: a game picks from it.
 

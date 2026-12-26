@@ -18,7 +18,7 @@ const BUDGET_MS: f32 = 16.6;
 #[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf::"]
 fn two_hundred_baked_shapes_draw_at_60_fps_at_1080p() {
     let Some(mut gpu) = gpu(SIZE) else { return };
-    let scene = crowd(&mut gpu);
+    let scene = crowd(&mut gpu)(0.0);
     let times = timed(&mut gpu, &scene, FRAMES);
     let p99 = times[FRAMES * 99 / 100];
     eprintln!(
@@ -39,7 +39,7 @@ fn timed(gpu: &mut Gpu, scene: &Scene, frames: usize) -> Vec<f32> {
     times
 }
 
-fn crowd(gpu: &mut Gpu) -> Scene {
+fn crowd(gpu: &mut Gpu) -> impl Fn(f32) -> Scene + use<> {
     let mesh = BAKE.mesh(&shape).unwrap();
     let vertices: Vec<Vertex> = (0..mesh.at.len())
         .map(|i| Vertex {
@@ -55,21 +55,22 @@ fn crowd(gpu: &mut Gpu) -> Scene {
     let (vertices, indices) = stage::plane();
     let ground = gpu.mesh(&vertices, &indices);
     let (cloth, floor) = materials(gpu);
-    let crowd: Vec<Instance> = (0..200u16)
-        .map(|i| {
-            let at = Vec3::new(f32::from(i % 20) - 9.5, 0.0, -f32::from(i / 20) * 1.2);
+    move |across| {
+        let stand = |i: u16| {
+            let x = f32::from(i % 20) - 9.5 + across;
+            let at = Vec3::new(x, 0.0, -f32::from(i / 20) * 1.2);
             let mut one = Instance::new(Mat4::from_translation(at), [1.0; 4]);
             one.wobble = f32::from(i) * 0.37;
             one.sway = 0.1;
             one
-        })
-        .collect();
-    let eye = stage::eye(Vec3::new(0.0, 4.0, 8.0), Vec3::new(0.0, 0.0, -5.0), SIZE);
-    let light = stage::light(Vec3::new(-1.0, 1.0, 0.3), [3.0; 3]);
-    let mut scene = Scene::new(eye, light, [0.4, 0.6, 0.9], [0.3; 3]);
-    scene.draw(body, cloth, &crowd);
-    scene.draw(ground, floor, &stage::once(Vec3::ZERO));
-    scene
+        };
+        let eye = stage::eye(Vec3::new(0.0, 4.0, 8.0), Vec3::new(0.0, 0.0, -5.0), SIZE);
+        let light = stage::light(Vec3::new(-1.0, 1.0, 0.3), [3.0; 3]);
+        let mut scene = Scene::new(eye, light, [0.4, 0.6, 0.9], [0.3; 3]);
+        scene.draw(body, cloth, &(0..200).map(stand).collect::<Vec<_>>());
+        scene.draw(ground, floor, &stage::once(Vec3::ZERO));
+        scene
+    }
 }
 
 fn materials(gpu: &mut Gpu) -> (MaterialId, MaterialId) {
@@ -170,7 +171,7 @@ fn each_effect_costs_this_much_at_1080p() {
     let mut bare = 0.0;
     let more: [Finish; 2] = [("20 fires and smokes", fires), ("the whole look", whole)];
     for (name, set) in FINISHES.into_iter().chain(more) {
-        let mut scene = crowd(&mut gpu);
+        let mut scene = crowd(&mut gpu)(0.0);
         set(&mut scene);
         let times = timed(&mut gpu, &scene, 200);
         let p50 = times[times.len() / 2];
@@ -179,6 +180,55 @@ fn each_effect_costs_this_much_at_1080p() {
         }
         eprintln!("{name}: p50 {p50:.2} ms, {:+.2} ms", p50 - bare);
         assert!(p50 <= 2.0 * BUDGET_MS, "{name}: {p50} ms");
+    }
+}
+
+#[test]
+#[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf:: --nocapture"]
+fn smooth_edges_cost_this_much_on_what_moves_at_1080p() {
+    let Some(mut gpu) = gpu(SIZE) else { return };
+    let shapes = crowd(&mut gpu);
+    let plush = stage::plush::plush(&mut gpu);
+    let coated = |across: f32| {
+        let mut scene = plush.scene(Vec3::Y * 0.8, Vec3::new(0.0, 0.8, -1.0), SIZE);
+        for i in 0..12_u8 {
+            let aside = f32::from(i % 6) - 2.5 + across;
+            let at = Vec3::new(aside, 0.4, -6.0 - f32::from(i / 6) * 1.2);
+            let mut figure = plush.tube(at, across + 0.5, true);
+            figure.at.place *= Mat4::from_scale(Vec3::splat(0.55));
+            scene.figure(figure);
+        }
+        scene
+    };
+    if !gpu.time_passes() {
+        return;
+    }
+    let kinds: [(&str, &dyn Fn(f32) -> Scene); 2] =
+        [("200 shapes", &shapes), ("12 coated figures", &coated)];
+    for (what, made) in kinds {
+        for (how, step) in [("still", 0.0), ("moving", 0.0475)] {
+            let mut frame = |n: u16| {
+                let mut scene = made(f32::from(n % 20) * step);
+                scene.look(stage::smooth());
+                let cpu = gpu.render(&scene).unwrap().cpu_ms;
+                let spent = |pass: &str| {
+                    let own = gpu.pass_times().iter().filter(|time| time.pass == pass);
+                    own.map(|time| time.ms).sum::<f32>()
+                };
+                let all = gpu.pass_times().iter().map(|time| time.ms).sum();
+                [spent("settle"), spent("motion"), all, cpu]
+            };
+            let runs: Vec<_> = (0..330).map(&mut frame).skip(WARM).collect();
+            let [settle, motion, all, cpu] = [0, 1, 2, 3].map(|part| {
+                let mut times: Vec<f32> = runs.iter().map(|run| run[part]).collect();
+                times.sort_by(f32::total_cmp);
+                times[times.len() / 2]
+            });
+            eprintln!(
+                "{what} {how}: settle {settle:.3} ms, motion {motion:.3} ms, every pass {all:.2} ms; CPU {cpu:.2} ms"
+            );
+            assert!(all <= 2.0 * BUDGET_MS, "{what} {how}: {all} ms");
+        }
     }
 }
 

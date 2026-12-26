@@ -25,15 +25,17 @@ pub struct Fur {
     corners: u32,
 }
 
-/// Where a skinned figure's bent vertices start in the frame's, in bytes, and how far from its origin they reach.
+/// Where a skinned figure's bent vertices start in the frame's, in bytes, how far from its origin they reach, and its share of the frame's bones.
 #[derive(Clone, Copy)]
 pub struct Bent {
     pub start: u64,
     pub reach: f32,
+    pub bones: [u32; 2],
 }
 
-/// One figure's share of the frame's fibres: ribbons of `corners` vertices each.
+/// One figure's share of the frame's fibres: ribbons of `corners` vertices each, on the instance `figure`.
 pub struct Coated {
+    pub figure: usize,
     pub corners: u32,
     pub fibres: Range<u32>,
     pub material: MaterialId,
@@ -50,6 +52,7 @@ impl Coated {
 pub struct Cast {
     pub draws: Vec<Span>,
     pub coats: Vec<Coated>,
+    pub bones: Vec<Mat4>,
     pub log: Option<Recorded>,
 }
 
@@ -66,7 +69,7 @@ struct Plan<'a> {
 struct Bend<'a> {
     skins: &'a wgpu::Buffer,
     first: u32,
-    bones: u32,
+    bones: [u32; 2],
 }
 
 struct Growth<'a> {
@@ -214,6 +217,7 @@ impl Plan<'_> {
             bent: self.skin.map(|bend| Bent {
                 start: u64::from(bend.first) * bytes(size_of::<Vertex>()),
                 reach: self.reach,
+                bones: bend.bones,
             }),
             casts: true,
         }
@@ -300,14 +304,14 @@ impl Device {
             return Ok(None);
         }
         let skin = mesh.skins.as_ref().map(|skins| {
-            let own = Bend {
-                skins,
-                first: *bent,
-                bones: of(bones.len()),
-            };
+            let (first, start) = (*bent, of(bones.len()));
             bones.extend(mesh.hull.bones(&figure.palette).map(|(_, bone)| bone));
             *bent += mesh.corners;
-            own
+            Bend {
+                skins,
+                first,
+                bones: [start, of(bones.len())],
+            }
         });
         let mut plan = Plan {
             mesh,
@@ -349,7 +353,8 @@ impl Device {
         let mut cast = Cast::default();
         let posed = skinning.posed(&self.wgpu, bent);
         let strands = skinning.strands(&self.wgpu, fibres);
-        let bones = super::skinning::bones(&self.wgpu, &bones);
+        let palettes = super::skinning::bones(&self.wgpu, &bones);
+        cast.bones = bones;
         let (mut skins, mut combs) = (Vec::new(), Vec::new());
         let mut next = 0;
         for plan in &plans {
@@ -359,10 +364,10 @@ impl Device {
             if let Some(bend) = plan.skin {
                 skins.push(Job {
                     uniform: Uniform {
-                        counts: [plan.mesh.corners, bend.first, bend.bones, 0],
+                        counts: [plan.mesh.corners, bend.first, bend.bones[0], 0],
                         ..bytemuck::Zeroable::zeroed()
                     },
-                    reads: [rest, bend.skins, &bones],
+                    reads: [rest, bend.skins, &palettes],
                     to: &posed,
                 });
             }
@@ -373,6 +378,7 @@ impl Device {
                     to: &strands,
                 });
                 cast.coats.push(Coated {
+                    figure: placed.len(),
                     corners: u32::from(growth.segments()) * 2 + 2,
                     fibres: next..next + growth.count,
                     material: plan.figure.material,

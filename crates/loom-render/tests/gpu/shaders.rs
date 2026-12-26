@@ -1,7 +1,7 @@
 use loom_render::SceneUniform;
 use loom_render::recipe::{
-    COAT, EFFECTS, LIT_EFFECTS, LIT_PLAIN, MEASURE, PLACE, SCREEN, SHEER, STYLE, TENT, WEATHER,
-    WEATHER_NONE,
+    COAT, EFFECTS, LIT_EFFECTS, LIT_PLAIN, MEASURE, MOTION, PLACE, SCREEN, SHEER, STYLE, TENT,
+    WEATHER, WEATHER_NONE,
 };
 use std::path::Path;
 use wgpu::naga;
@@ -41,6 +41,7 @@ fn every_shader_validates_without_a_gpu() {
             "exposure_seen" => &[GRID, EFFECTS, MEASURE],
             "bloom_up" | "bloom_glow" => &[TENT],
             "prepass_cut" | "falling" => &[EFFECTS],
+            "motion" => &[EFFECTS, MOTION],
             "particles" | "translucent" => &[EFFECTS, SHEER],
             "add" | "ao_blur" | "bounce" | "bounce_spread" | "contact" | "focus" | "focus_join"
             | "falling_open" | "settle" | "shafts" | "shafts_add" => &[EFFECTS, SCREEN],
@@ -52,8 +53,8 @@ fn every_shader_validates_without_a_gpu() {
     let checked: Vec<_> = shaders.iter().map(|(name, _)| name).collect();
     assert_eq!(
         checked.len(),
-        31,
-        "add, ao's two, bloom's four, bounce's two, contact, decals, edges, enlarge, exposure's three, falling's two, focus's two, lit, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
+        32,
+        "add, ao's two, bloom's four, bounce's two, contact, decals, edges, enlarge, exposure's three, falling's two, focus's two, lit, motion, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
     );
 }
 
@@ -111,6 +112,7 @@ fn every_figure_shader_validates_with_the_parts_it_runs_with() {
     let sources = [
         vec![own("figure"), own("skin")],
         vec![own("figure"), PLACE.into(), own("comb")],
+        vec![EFFECTS.into(), MOTION.into(), COAT.into(), own("motion")],
         vec![own("depth_whole"), COAT.into(), own("depth")],
         vec![EFFECTS.into(), own("depth_cut"), COAT.into(), own("depth")],
         vec![

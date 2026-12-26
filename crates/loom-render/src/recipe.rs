@@ -1,10 +1,12 @@
 mod figures;
+mod moved;
 mod passes;
 mod readback;
 mod step;
 mod surface;
 
 pub use figures::{COAT, STRAND_BYTES, coated, skinned};
+pub use moved::{Shift, moved, moved_coat};
 pub use passes::*;
 pub use readback::*;
 pub use step::*;
@@ -36,6 +38,9 @@ const INSTANCE_ATTRIBUTES: [VertexAttribute; 6] = wgpu::vertex_attr_array![
 
 /// The vertex after an instance's blink and sway: `posed`, which every pass that draws the scene calls. Its `life` is the direction of the lean as an angle from the mesh's z towards its x, how far it leans, and the blink.
 pub const PLACE: &str = include_str!("shaders/shared/place.wgsl");
+
+/// How far each pixel moved since the last frame, beyond what the eye's own movement explains, as WGSL after `EFFECTS`: `went`, which a vertex shader gives a place now and then, and the fragment shader.
+pub const MOTION: &str = include_str!("shaders/shared/motion.wgsl");
 
 /// The four stylised lighting terms as plain functions: wrap diffuse, the hemisphere's blend, the rim and the fuzz.
 pub const STYLE: &str = include_str!("shaders/shared/style.wgsl");

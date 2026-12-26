@@ -4,7 +4,8 @@
 @group(0) @binding(3) var sky_history: texture_2d<f32>;
 @group(0) @binding(4) var front_history: texture_2d<f32>;
 @group(0) @binding(5) var depth: texture_depth_2d;
-@group(0) @binding(6) var linear: sampler;
+@group(0) @binding(6) var moved: texture_2d<f32>;
+@group(0) @binding(7) var linear: sampler;
 
 const LARGEST: f32 = 65504.0;
 
@@ -88,12 +89,17 @@ fn fs_main(@builtin(position) at: vec4<f32>) -> Shares {
     var low = vec4<f32>(LARGEST);
     var high = -low;
     var nearest = 1.0;
+    var foremost = pixel;
     var mean = Shares(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
     var weight = 0.0;
     for (var x = -1; x <= 1; x++) {
         for (var y = -1; y <= 1; y++) {
             let near = within(pixel + vec2<i32>(x, y), size);
-            nearest = min(nearest, textureLoad(depth, near, 0));
+            let far = textureLoad(depth, near, 0);
+            if far < nearest {
+                nearest = far;
+                foremost = near;
+            }
             let texel = seen(near);
             if !sound(texel) {
                 continue;
@@ -110,7 +116,8 @@ fn fs_main(@builtin(position) at: vec4<f32>) -> Shares {
     }
     let across = at.xy / vec2<f32>(size);
     let past = effects.past * vec4<f32>(across.x * 2.0 - 1.0, 1.0 - across.y * 2.0, nearest, 1.0);
-    let uv = vec2<f32>(0.5 + 0.5 * past.x / past.w, 0.5 - 0.5 * past.y / past.w);
+    let stood = vec2<f32>(0.5 + 0.5 * past.x / past.w, 0.5 - 0.5 * past.y / past.w);
+    let uv = stood + textureLoad(moved, within(foremost, textureDimensions(moved)), 0).xy;
     let inside = past.w > 0.0 && all(uv > vec2<f32>(0.0)) && all(uv < vec2<f32>(1.0));
     if effects.settle.z == 0.0 || !inside || weight == 0.0 {
         return now;
