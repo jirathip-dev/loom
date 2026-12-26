@@ -1,31 +1,54 @@
-/// Left and right samples at `rate` frames a second as the bytes of a wave file; half a frame at the end, and what is past 4 GiB, is left out, and a `rate` is held to 1 to 536,870,911, all the format can state.
+/// Left and right samples at `rate` frames a second as the bytes of a wave file, or of an RF64 file where they pass the 4 GiB a wave file can state; half a frame at the end is left out, and a `rate` is held to 1 to 536,870,911, all the format can state.
 #[must_use]
 pub fn wav(heard: &[f32], rate: u32) -> Vec<u8> {
-    let most = usize::try_from(MOST).unwrap_or(usize::MAX);
-    let rate = rate.clamp(1, FASTEST);
     let frames = heard.as_chunks::<2>().0;
-    let heard = frames.get(..most).unwrap_or(frames).as_flattened();
-    let long = u32::try_from(size_of_val(heard)).unwrap_or(0);
-    let mut bytes = Vec::with_capacity(size_of_val(heard) + 58);
-    bytes.extend(b"RIFF");
-    bytes.extend((long + HEAD).to_le_bytes());
-    bytes.extend(b"WAVEfmt ");
+    let mut bytes = head(u64::try_from(frames.len()).unwrap_or(u64::MAX), rate);
+    bytes.reserve_exact(size_of_val(frames));
+    bytes.extend(
+        frames
+            .as_flattened()
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes()),
+    );
+    bytes
+}
+
+fn head(frames: u64, rate: u32) -> Vec<u8> {
+    let rate = rate.clamp(1, FASTEST);
+    let long = frames * u64::from(FRAME);
+    let small = u32::try_from(long + HEAD).ok();
+    let mut bytes = Vec::with_capacity(94);
+    bytes.extend(if small.is_some() { b"RIFF" } else { b"RF64" });
+    bytes.extend(small.unwrap_or(ELSEWHERE).to_le_bytes());
+    bytes.extend(b"WAVE");
+    if small.is_none() {
+        bytes.extend(b"ds64");
+        bytes.extend(DS64.to_le_bytes());
+        bytes.extend(
+            [long + HEAD + 8 + u64::from(DS64), long, frames]
+                .map(u64::to_le_bytes)
+                .concat(),
+        );
+        bytes.extend(0_u32.to_le_bytes());
+    }
+    let stated = |count: u64| small.and(u32::try_from(count).ok()).unwrap_or(ELSEWHERE);
+    bytes.extend(b"fmt ");
     bytes.extend(18_u32.to_le_bytes());
     bytes.extend([3_u16, 2].map(u16::to_le_bytes).concat());
     bytes.extend([rate, rate * FRAME].map(u32::to_le_bytes).concat());
     bytes.extend([8_u16, 32, 0].map(u16::to_le_bytes).concat());
     bytes.extend(b"fact");
-    bytes.extend([4, long / FRAME].map(u32::to_le_bytes).concat());
+    bytes.extend([4, stated(frames)].map(u32::to_le_bytes).concat());
     bytes.extend(b"data");
-    bytes.extend(long.to_le_bytes());
-    bytes.extend(heard.iter().flat_map(|sample| sample.to_le_bytes()));
+    bytes.extend(stated(long).to_le_bytes());
     bytes
 }
 
-const HEAD: u32 = 50;
+const HEAD: u64 = 50;
 const FRAME: u32 = 8;
-const MOST: u32 = (u32::MAX - HEAD) / FRAME;
 const FASTEST: u32 = u32::MAX / FRAME;
+const DS64: u32 = 28;
+const ELSEWHERE: u32 = u32::MAX;
 
 #[cfg(test)]
 mod tests {
@@ -36,11 +59,50 @@ mod tests {
         Some(u32::from_le_bytes(*word))
     }
 
+    fn wide(bytes: &[u8], at: usize) -> Option<u64> {
+        let wide = bytes.get(at..at + 8)?.first_chunk::<8>()?;
+        Some(u64::from_le_bytes(*wide))
+    }
+
     #[test]
-    fn the_longest_file_still_says_how_long_it_is() {
-        let long = |frames: u32| u64::from(frames) * u64::from(FRAME) + u64::from(HEAD);
-        assert!(u32::try_from(long(MOST)).is_ok());
-        assert!(u32::try_from(long(MOST + 1)).is_err());
+    fn the_longest_wave_file_still_says_how_long_it_is() {
+        let bytes = head(536_870_905, 192_000);
+        assert_eq!(bytes.len(), 58);
+        assert_eq!(bytes.get(..4), Some(&b"RIFF"[..]));
+        let stated = [4, 46, 54].map(|at| word(&bytes, at));
+        assert_eq!(
+            stated,
+            [Some(4_294_967_290), Some(536_870_905), Some(4_294_967_240)]
+        );
+    }
+
+    #[test]
+    fn what_a_wave_file_cannot_state_becomes_an_rf64_file_that_can() {
+        let an_hour = 3_600 * 192_000;
+        for frames in [536_870_906, an_hour, 1 << 40] {
+            let bytes = head(frames, 192_000);
+            assert_eq!(bytes.len(), 94);
+            let small = head(1, 192_000);
+            let part = |bytes: &[u8], at: usize, long| bytes.get(at..at + long).map(<[u8]>::to_vec);
+            assert_eq!(part(&bytes, 0, 4), Some(b"RF64".to_vec()));
+            assert_eq!(part(&bytes, 8, 8), Some(b"WAVEds64".to_vec()));
+            assert_eq!(word(&bytes, 16), Some(28));
+            let stated = [20, 28, 36].map(|at| wide(&bytes, at));
+            assert_eq!(
+                stated,
+                [frames * 8 + 86, frames * 8, frames].map(Some),
+                "the file past its first eight bytes, its samples, its frames"
+            );
+            assert_eq!(word(&bytes, 44), Some(0), "no other chunk is that long");
+            assert_eq!(
+                part(&bytes, 48, 34),
+                part(&small, 12, 34),
+                "the same format"
+            );
+            assert_eq!(part(&bytes, 86, 4), Some(b"data".to_vec()));
+            let elsewhere = [4, 82, 90].map(|at| word(&bytes, at));
+            assert_eq!(elsewhere, [Some(u32::MAX); 3]);
+        }
     }
 
     #[test]

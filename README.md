@@ -30,6 +30,7 @@ A generic 3D engine in Rust: perspective cameras, meshes, streamed terrain, ligh
 | [`loom-physics`](docs/architecture/crates/loom-physics.md) | rigid pieces that fall, stack, roll and are pushed, stepped by the caller, saved and replayed bit for bit |
 | [`loom-audio`](docs/architecture/crates/loom-audio.md) | a pull-based stereo mixer: clips and procedural sounds, placed in space, on buses with fades; no device |
 | [`loom-render`](docs/architecture/crates/loom-render.md) | the GPU through `wgpu`: meshes, materials, a scene of draws, fixed passes, to a window, a web page's canvas or an image |
+| [`loom-film`](docs/architecture/crates/loom-film.md) | a list of shots to a video with sound: the frames, the mixed sound, a storyboard and the arguments for `ffmpeg` |
 | [`loom-brush`](docs/architecture/crates/loom-brush.md) | stock shapes and surfaces made by code, gathered and drawn in batches: blocks, stones, plants, wood, cloth |
 | [`loom-app`](docs/architecture/crates/loom-app.md) | the window, or a web page's canvas, and its event loop through `winit`, the tick pacer, input actions |
 

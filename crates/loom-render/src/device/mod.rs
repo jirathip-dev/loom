@@ -323,6 +323,14 @@ impl Device {
         }
     }
 
+    /// Forgets the frames before, so the next is drawn as a new device's first: smoothed edges, the exposure and reflections begin again.
+    pub fn cut(&mut self) {
+        self.last = frame::Last::default();
+        self.phase = 0;
+        self.turns.forget();
+        self.targets.forget();
+    }
+
     pub fn mesh(&mut self, vertices: &[Vertex], indices: &[u32]) -> MeshId {
         self.upload_mesh(vertices, indices, None, Hull::rigid(vertices))
     }

@@ -1489,6 +1489,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-film"
+version = "0.0.0"
+dependencies = [
+ "glam",
+ "loom-audio",
+ "loom-procgen",
+ "loom-render",
+ "loom-streams",
+]
+
+[[package]]
 name = "loom-physics"
 version = "0.0.0"
 dependencies = [

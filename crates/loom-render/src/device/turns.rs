@@ -29,6 +29,13 @@ impl Turns {
         fresh
     }
 
+    pub(super) fn forget(&mut self) {
+        *self = Self {
+            on: self.on,
+            ..Self::default()
+        };
+    }
+
     pub(super) fn submitted(&mut self, drawn: Option<[Mat4; CASCADES]>) {
         self.drawn = drawn;
         self.at = self.at % (CASCADES - 1) + 1;

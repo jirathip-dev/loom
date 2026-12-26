@@ -1,5 +1,5 @@
 frozen = ["docs/DECISIONS.md", "docs/architecture/crates.md"]
-generated = ["Cargo.lock", "crates/loom-render/src/modules.rs"]
+generated = ["Cargo.lock", "crates/loom-render/src/modules.rs", "crates/loom-film/examples/shapes/film/shots.rs"]
 generate = "ci/gen"
 shared = [".drover/arch.toml"]
 
@@ -22,6 +22,10 @@ glob = "*.rs"
 [[collect]]
 dir = "crates/loom-render/src/shaders"
 glob = "*.wgsl"
+
+[[collect]]
+dir = "crates/loom-film/examples/shapes/film/shots"
+glob = "*.rs"
 
 [[collect]]
 dir = "ci/sim-lints/fixture/src"

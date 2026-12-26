@@ -35,7 +35,7 @@ impl Module for Cover {
         }
         let above = frame.effects().above;
         let written = frame.written(self.map);
-        let made = written != self.recorded_after;
+        let made = written > 0 && written != self.recorded_after;
         self.age += 1;
         if made && self.drawn == Some(above) && self.age < HELD {
             return;

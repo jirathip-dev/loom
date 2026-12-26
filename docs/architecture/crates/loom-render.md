@@ -37,6 +37,7 @@ impl Device {
     pub fn blank(&self) -> Target;
     pub fn format(&self, target: Target) -> wgpu::TextureFormat;
     pub fn resize(&mut self, size: (u32, u32));
+    pub fn cut(&mut self);                               // the next frame is drawn as a new device's first
     pub fn render_scale(&mut self, share: f32);          // 0.5 to 1 of each side; the output keeps its size
     pub fn shadows_in_turn(&mut self, on: bool);         // the far cascades every other frame, by turns
     pub fn drawn(&self) -> (u32, u32);                   // what the scene is drawn at
@@ -128,6 +129,7 @@ pub struct Pickable { pub id: u64, pub place: Mat4, pub bounds: Bounds, pub pick
 pub enum Hit { Ground(Vec3), Instance { id: u64, at: Vec3 } }
 pub fn pick(ray: Ray, reach: f32, height: impl Fn(Vec2) -> Option<f32>, things: &[Pickable]) -> Option<Hit>;
 
+pub const TIME_WRAP_SECS: f32 = 4096.0; // after which Scene::with_time begins again
 pub struct Scene { /* eye, light, sky, ambient, atmosphere, shadow_range, time, point lights, draws */ }
 impl Scene {
     pub fn new(eye: Eye, light: Light, sky: [f32; 3], ambient: [f32; 3]) -> Self;
@@ -436,6 +438,8 @@ pub struct WaterReflections { pub strength: f32, pub reach: f32 }
   images and sees one frame only. This also averages the noise of the dithered passes. It takes some frames to
   settle. FXAA still runs after it. A pixel
   that is not a finite number is left out, in the frame and in the history, so a shader's mistake lasts one frame.
+- **A cut** to another view starts with `Device::cut`: the last frames are forgotten, so nothing of them shows in the
+  next, the exposure is there at once, and the frames after it are those a new device would draw.
 - **What moves is smoothed too**, with nothing asked of the caller: the device keeps the last frame's instances, bent
   vertices and fibres, and `Motion` draws how far each pixel went, for `Settle` to look there for its history. It
   draws only what may have gone more than 1/32 of a pixel, by its place, its bones, its blink or its lean in the

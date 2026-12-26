@@ -335,7 +335,7 @@ impl Frame<'_> {
         self.device.targets.last_wrote(target)
     }
 
-    /// The number of the last submitted frame that wrote `target`, counted from 1, or 0 for none: a frame dropped before `submit` leaves it as it was.
+    /// The number of the last submitted frame that wrote `target`, counted from 1, or 0 for none since the last `Device::cut`: a frame dropped before `submit` leaves it as it was.
     #[must_use]
     pub fn written(&self, target: Target) -> u64 {
         self.device.targets.written(target)

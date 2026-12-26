@@ -183,6 +183,13 @@ impl Table {
             .get_or_init(|| make(&self.device, (self.shown, self.drawn()), entry.spec))
     }
 
+    /// Leaves every target as if no frame had written it.
+    pub(super) fn forget(&mut self) {
+        for entry in &mut self.entries {
+            entry.written = 0;
+        }
+    }
+
     /// Counts a submitted frame, which wrote each of `wrote`.
     pub(super) fn submitted(&mut self, wrote: &[Target]) {
         self.submitted += 1;

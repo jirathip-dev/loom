@@ -92,7 +92,8 @@ impl Exposure {
     }
 
     fn arrived(&mut self, written: u64) -> bool {
-        if !self.fixed() || self.held.gain.to_bits() != self.max.to_bits() {
+        let same = self.held.gain.to_bits() == self.max.to_bits();
+        if written == 0 || !self.fixed() || !same {
             self.held = Held {
                 gain: self.max,
                 left: 1.0,

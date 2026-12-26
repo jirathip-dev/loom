@@ -3,22 +3,27 @@ set -eu
 export LC_ALL=C
 cd "$(dirname "$0")/.."
 ci/lock
-src=crates/loom-render/src
-out=$src/modules.rs
 tmp=$(mktemp)
-trap 'rm -f "$tmp"' EXIT
-stems=
-for f in "$src"/modules/*.rs; do
-    stem=$(basename "$f" .rs)
-    case $stem in
-    [a-z]*) ;;
-    *) echo "ci/gen: $f: a module's file name must match [a-z][a-z0-9_]*" >&2 && exit 1 ;;
-    esac
-    case $stem in
-    *[!a-z0-9_]*) echo "ci/gen: $f: a module's file name must match [a-z][a-z0-9_]*" >&2 && exit 1 ;;
-    esac
-    stems="$stems $stem"
-done
+trap 'rm -f "$tmp" "$tmp.rs"' EXIT
+
+stems() {
+    for f in "$1"/*.rs; do
+        stem=$(basename "$f" .rs)
+        case $stem in
+        [!a-z]* | *[!a-z0-9_]*) echo "ci/gen: $f: a file's name here must match [a-z][a-z0-9_]*" >&2 && return 1 ;;
+        esac
+        echo "$stem"
+    done
+}
+
+put() {
+    rustfmt --edition 2024 <"$tmp" >"$tmp.rs"
+    cmp -s "$tmp.rs" "$1" || cp "$tmp.rs" "$1"
+    rm -f "$tmp.rs"
+}
+
+src=crates/loom-render/src
+stems=$(stems "$src/modules")
 {
     for stem in $stems; do echo "mod $stem;"; done
     echo
@@ -26,5 +31,21 @@ done
         type=$(echo "$stem" | awk -F_ '{ for (i = 1; i <= NF; i++) printf "%s%s", toupper(substr($i, 1, 1)), substr($i, 2) }')
         echo "pub use $stem::$type;"
     done
-} | rustfmt --edition 2024 >"$tmp"
-cmp -s "$tmp" "$out" || cp "$tmp" "$out"
+} >"$tmp"
+put "$src/modules.rs"
+
+film=crates/loom-film/examples/shapes/film
+stems=$(stems "$film/shots")
+{
+    for stem in $stems; do echo "mod $stem;"; done
+    echo
+    echo "use super::Props;"
+    echo "use loom_audio::Mixer;"
+    echo "use loom_film::Shot;"
+    echo
+    echo "pub fn all(mixer: &mut Mixer) -> Vec<Shot<Props>> {"
+    echo "    vec!["
+    for stem in $stems; do echo "$stem::shot(mixer),"; done
+    echo "]}"
+} >"$tmp"
+put "$film/shots.rs"

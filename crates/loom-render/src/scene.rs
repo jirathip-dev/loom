@@ -98,7 +98,8 @@ pub struct Light {
     pub colour: [f32; 3],
 }
 
-const TIME_WRAP_SECS: f32 = 4096.0;
+/// The seconds after which `Scene::with_time` begins again.
+pub const TIME_WRAP_SECS: f32 = 4096.0;
 const TIME_EXACT_MULTIPLES: f32 = TIME_WRAP_SECS * 16_777_216.0;
 pub(crate) const DEFAULT_SHADOW_RANGE: f32 = 120.0;
 const MIN_SHADOW_RANGE: f32 = 12.0;

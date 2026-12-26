@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 target=wasm32-unknown-unknown
 [ -d "$(rustc --print sysroot)/lib/rustlib/$target" ] || rustup target add "$target"
-cargo build --quiet --locked --target "$target" -p loom-ui -p loom-brush -p loom-audio -p loom-core -p loom-procgen -p loom-physics
+cargo build --quiet --locked --target "$target" -p loom-ui -p loom-brush -p loom-audio -p loom-core -p loom-procgen -p loom-physics -p loom-film
 cargo build --quiet --locked --target "$target" -p loom-app --example web
 cargo check --quiet --locked --target "$target" -p loom-app --tests
 [ "$#" -gt 0 ] || exit 0

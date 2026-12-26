@@ -6,12 +6,14 @@
 flowchart TD
     app[loom-app] --> render[loom-render]
     ui[loom-ui] --> render
+    film[loom-film] --> render
+    film --> audio[loom-audio]
     brush[loom-brush] --> render
     brush --> procgen
     brush --> core
     render --> core[loom-core]
     procgen[loom-procgen] --> streams[loom-streams]
-    audio[loom-audio] --> streams
+    audio --> streams
     core --> streams
     game[a game] -.-> app
     game -.-> render
@@ -19,6 +21,7 @@ flowchart TD
     game -.-> audio
     game -.-> physics[loom-physics]
     game -.-> ui
+    game -.-> film
     game -.-> brush
     game -.-> core
 ```
@@ -35,6 +38,8 @@ that does not name it does not build it. No arrow points from loom to a game: `d
 asked (`../decisions/006-audio-output-dependency.md`, `../decisions/007-ios-and-linux-devices.md`); the mixer itself knows no device.
 `loom-physics` depends on no loom crate and none depends on it, so a game that does not name it does not build it
 (`../decisions/009-physics.md`).
+`loom-film` turns shots into a video with sound and starts no process itself (`../decisions/010-film.md`). Its example
+names `loom-procgen` for its shapes, as a game does.
 `loom-ui`, the in-game UI, came with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change
 that needs it, and its doc file with it, never before. Its rules below hold from the day it exists.
 

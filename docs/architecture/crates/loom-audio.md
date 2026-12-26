@@ -80,7 +80,8 @@ is found whatever was wrong with the one before. The mixer goes on unheard until
 frame is heard whole.
 
 `wav` gives samples as the bytes of a 32-bit float stereo file, with the format extension size and the `fact` chunk that
-RIFF asks of any format but PCM. Half a frame at the end is left out. A rate
+RIFF asks of any format but PCM. Past the 4 GiB that such a file can state it is an RF64 file, which states its sizes in 64
+bits and which `ffmpeg` reads the same way, so nothing is cut. Half a frame at the end is left out. A rate
 the format cannot state, zero or past 536,870,911, becomes the nearest it can. Writing them is the caller's.
 
 ## The output
