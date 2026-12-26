@@ -1,9 +1,10 @@
 # loom-app
 
 The window and its event loop through `winit`, the pacer that turns real time into simulation ticks, and an
-input layer that turns keys, mouse and gamepad into the caller's own actions. It knows no game type; the tick
-rate is handed in. Gamepads are read through `gilrs` on macOS and Windows; on Linux the layer builds with no
-device behind it, so CI needs no system package. It carries a strategy camera rig steered by those actions.
+input layer that turns keys, mouse, touch and gamepad into the caller's own actions. It knows no game type; the tick
+rate is handed in. It runs on macOS, Windows, Linux and iOS. Gamepads are read through `gilrs` on macOS and Windows, and
+on Linux when built with `--cfg linux_devices`; without it the layer has no device there, so CI needs no system package
+(`../../decisions/007-ios-and-linux-devices.md`). iOS has no gamepad yet. It carries a strategy camera rig steered by those actions.
 
 May use: `winit`, `gilrs`, `glam`, `loom-render`, and `web-time` in a browser. Never: any type of a game; the tick length is handed in.
 
@@ -13,9 +14,12 @@ May use: `winit`, `gilrs`, `glam`, `loom-render`, and `web-time` in a browser. N
 pub trait App {
     type Action: Copy + Ord;
     fn frame(&mut self, turn: &Turn<Self::Action>, gpu: &mut Gpu) -> Next;
+    fn window_event(&mut self, window: &Window, event: &WindowEvent) -> Handled { Handled::No }
+    fn pause(&mut self) {}                               // the player left: save now
     fn pointer(&self) -> Pointer { Pointer::Free }
 }
-pub struct Turn<'a, A> { pub actions: &'a Actions<A>, pub dt: f32, pub size: (u32, u32) }
+pub struct Turn<'a, A> { pub actions: &'a Actions<A>, pub dt: f32, pub size: (u32, u32), pub scale: f32, pub covered: Edges }
+pub struct Edges { pub left: u32, pub top: u32, pub right: u32, pub bottom: u32 }
 pub enum Next { Go, Quit }
 pub fn run<G: App>(window: WindowSpec, binds: Binds<G::Action>, start: impl FnOnce(&mut Gpu) -> G) -> ExitCode;
 // in a browser, in place of run
@@ -23,7 +27,7 @@ pub async fn run_on_canvas<G: App + 'static>(canvas: HtmlCanvasElement, binds: B
 
 pub enum Source {
     Key(KeyCode), Mouse(MouseButton), Wheel, Drag(MouseButton, Axis), Look(Axis),
-    Pad(PadButton), Stick(PadAxis),
+    Pad(PadButton), Stick(PadAxis), Slide(Axis), Pinch, Twist,
 }
 pub struct Bind { pub from: Source, pub scale: f32 }
 pub struct Binds<A>(pub Vec<(A, Bind)>);
@@ -32,6 +36,7 @@ impl<A: Copy + Ord> Actions<A> {
     pub fn value(&self, action: A) -> f32;
     pub fn held(&self, action: A) -> bool;
     pub fn pressed(&self, action: A) -> bool;
+    pub fn release(&mut self);                           // every key and mouse button; a pad stays
 }
 
 pub struct CameraRig { pub focus: Vec2, pub yaw: f32, pub zoom: f32 }
@@ -72,13 +77,19 @@ impl Pacer {
 - `Actions::feed` takes one raw `Input` (a key, a mouse button, the wheel, the cursor's move, a pad button
   or a stick) and `Actions::step` folds the frame's input into the values; the loop calls both, and a test can.
 - A window that loses the focus hears no key-up, so the loop calls `Actions::release` then: every key, mouse button and
-  finger is let go, and acts again from its next press. A pad is polled all the same and keeps its values.
+  finger is let go, and its next press is a new one, `pressed` also on the very next frame. A pad is polled all the
+  same and keeps its values.
+- All pads are one to the actions: of each button and each axis the pad furthest from rest counts. A pad that is unplugged
+  lets go of all it held, and what another pad holds stays.
 - `Pacer::add` returns the whole ticks now due, at most 8 a frame; time beyond that is dropped, so a slow
   frame slows the simulation and never freezes it. `alpha` is how far the clock is into the next tick, 0 to 1,
   for drawing between two ticks.
-- The first finger on a touch screen is the left mouse button and its move the cursor's, so a click or a drag works by
-  touch; a second finger does nothing. An app reads every finger in `window_event`. While a finger is down the cursor's own
-  move counts for nothing, since X11 reports a finger as both. A drag starts at its press: a move before it is no part of it.
+- One finger is the mouse and two are gestures: see [Touch](#touch). X11, and nothing else, moves the cursor to a finger right
+  before its `Touch`: to the first one down, as it lands and moves, not as it lifts. So a move waits for the event after
+  it: one that X11 made for a finger drags nothing, and the mouse's next one counts from there. Any other move is the
+  mouse's own and counts, also one that ends where a finger is. A drag runs from its press to its release: a move before or after is no part of
+  it, and the last move counts though the release comes in the same frame. A move that `window_event` handled is no
+  part of a drag either: the next one counts from where it went.
 - `CameraRig` looks down at `focus` on the ground from `yaw`. `zoom` runs 0 (close up) to 1 (the overview):
   distance runs from 6 to 360 m with it, and `yaw` is free.
   - **Automatic mode** (`tilt`, `eye`, `drive`): tilt stays on the zoom curve from 35 to 70 degrees (exact
@@ -123,8 +134,56 @@ stateDiagram-v2
     Live --> Live: resized or surface lost [configure again, skip this frame]
     Live --> Hidden: minimised or covered
     Hidden --> Live: shown [time owed is dropped, no burst of ticks]
+    Live --> Away: the player leaves the app [keys let go, app.pause(), no frame until resumed]
+    Away --> Live: resumed, not only visible again [time owed is dropped]
     Live --> [*]: close asked, or frame returned Quit
 ```
+
+## Touch
+
+One finger is the left mouse button, so what a game does with clicks and drags works on a phone unchanged. The app's
+`window_event` hears it as `CursorMoved` and `MouseInput`, after the `Touch` it comes from.
+
+| The fingers | What the game gets |
+|---|---|
+| a tap | the cursor goes there, then the left button for one frame |
+| taps faster than the frames | a click each, one after another, each where it landed |
+| one, moved by more than 8 points | the left button held from where it landed; the drag counts from there |
+| one, no further than that for a tenth of a second | the left button held from where it landed, then the cursor where the finger is by now |
+| a second, before any of these | no click at all |
+| a second, during a drag | the left button let go |
+| two, moving | `Slide` in pixels, `Pinch` (the log of how much wider they are, so bind it to a zoom with one scale) and `Twist` in radians clockwise |
+
+A finger and a real mouse each hold the button for themselves: it is down while either holds it, and each drags by its
+own moves alone. The tenth of a second is over when it is over, also when no frame came before the finger lifts or a
+second one lands. A finger's button changes at most once a frame, so no click is lost between two frames; what follows
+waits for the next frame. Where a finger lifts is its last move: a drag ends there. A finger that holds the button when
+the window loses the focus or the app is suspended lets it go, and `window_event` hears that too.
+
+A game that wants the fingers themselves takes `WindowEvent::Touch` and returns `Handled::Yes`: that finger then drives
+nothing else. `Handled::Yes` keeps a press from the actions, never a release: one that they hold always ends.
+
+## iOS
+
+`run` works as on a desktop. The surface covers the whole screen; `Turn::covered` says how much of each edge a notch or
+the home bar may hide, and `Turn::scale` how many pixels make a point, for the size of a HUD's text and buttons. The
+window's asked size is not used, and `Next::Quit` does nothing, since an app may not quit itself.
+
+A game builds with `cargo build --release --target aarch64-apple-ios` and puts the binary in a signed bundle. Its
+`Info.plist` needs `UILaunchScreen` (an empty dictionary will do; without it the app runs letterboxed),
+`UISupportedInterfaceOrientations`, `UIRequiresFullScreen`, `LSRequiresIPhoneOS` and `MinimumOSVersion`, and
+`CADisableMinimumFrameDurationOnPhone` for more than 60 frames a second. A phone gives a program no font by path, so the
+game carries its own, and it may write only under `$HOME/Documents`.
+
+iOS stops an app at launch when it was linked with the iOS 27 SDK or later and does not use the scene life cycle, and
+`winit` does not use it yet (rust-windowing/winit#4224). Until a `winit` release does, mark the binary as linked with an
+earlier SDK before signing it:
+
+```sh
+vtool -set-build-version ios 17.0 26.0 -replace -output "$APP/$NAME" "$BINARY"
+```
+
+The App Store may refuse such a build, so this is for running on a device, not for a release.
 
 ## In a browser
 
@@ -146,7 +205,8 @@ ci/web target/page                       # builds the example, its glue and its 
 python3 -m http.server -d target/page    # any static server; WebGPU needs https or localhost
 ```
 
-- `ci/web` alone builds every library crate and the example for the browser, as `local/web` does on each change. With a
+- `ci/web` alone builds every library crate and the example for the browser and checks that loom-app's tests compile there,
+  as `local/web` does on each change. With a
   folder it also needs `wasm-bindgen` of the version in `Cargo.lock`, and says how to install it. A host builds with
   `--release`.
 - Give the canvas its size in CSS; the loop follows it, in the screen's own pixels. Without one the canvas has the size
@@ -182,10 +242,10 @@ impl App for Demo {
 `tests/app/camera.rs` holds the rig to its plain geometry over seeded cases: the ground point under the pointer stays
 under it, the eye stands off by its distance at its tilt and yaw, a framed sphere touches the view's edge and never
 crosses it, and a transition is one smooth step in every part. `tests/app/camera/follow.rs` holds the follow camera to a
-plain account of its lift, its distance and its wrapped yaw. `src/actions.rs` and `src/run.rs` check the tables from a
-key, a pad's button, a wheel and a drag to an input. What only a window system or a real pad can call is left out of the
-mutants.
+plain account of its lift, its distance and its wrapped yaw. `src/pads.rs` and `src/run/tests.rs` check the tables
+from a key, a pad's button, a wheel and a drag to an input, and that an unplugged pad lets go; `src/touch.rs` checks the
+table of fingers. What only a window system or a real pad can call is left out of the mutants.
 
 Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
-(`docs/architecture/crates/loom-core.md`, "Laws under test"). That gate runs on Linux, where `pad_button` and `pad_axis`
-are not compiled, so it skips their mutants without a word: only `ci/mutants loom-app` on macOS or Windows judges them.
+(`docs/architecture/crates/loom-core.md`, "Laws under test"). That gate runs on Linux, where `src/pads.rs`
+is not compiled, so it skips its mutants without a word: only `ci/mutants loom-app` on macOS or Windows judges them.

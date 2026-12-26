@@ -8,7 +8,22 @@ mod follow;
 #[cfg(kani)]
 mod invariant_proofs;
 mod pacer;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", linux_devices)
+))]
+mod pads;
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", linux_devices)
+)))]
+#[path = "no_pads.rs"]
+mod pads;
 mod run;
+mod screen;
+mod touch;
 #[cfg(target_family = "wasm")]
 mod web;
 
@@ -34,6 +49,8 @@ pub trait App {
         Handled::No
     }
 
+    fn pause(&mut self) {}
+
     fn pointer(&self) -> Pointer {
         Pointer::Free
     }
@@ -54,21 +71,32 @@ pub enum Handled {
     No,
 }
 
-/// What one frame hands the app: the actions, the seconds since the last frame and the window's size.
+/// What one frame hands the app: the actions, the seconds since the last frame, the window's size, how many of its pixels make a point, and the edges a notch or a system bar may cover.
 pub struct Turn<'a, A> {
     pub actions: &'a Actions<A>,
     pub dt: f32,
     pub size: (u32, u32),
+    pub scale: f32,
+    pub covered: Edges,
 }
 
-/// Whether the loop goes on after a frame.
+/// How far in from each edge of the window, in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Edges {
+    pub left: u32,
+    pub top: u32,
+    pub right: u32,
+    pub bottom: u32,
+}
+
+/// Whether the loop goes on after a frame; iOS lets no app quit itself, so there it always does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
     Go,
     Quit,
 }
 
-/// The window to open: its title and its inner size in pixels.
+/// The window to open: its title and its inner size in pixels; a phone gives it the whole screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WindowSpec {
     pub title: String,

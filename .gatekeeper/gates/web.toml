@@ -1,4 +1,4 @@
-about = "every library crate and loom-app's page example build for a web browser, wasm32-unknown-unknown (ci/web)"
+about = "every library crate and loom-app's page example build for a web browser, wasm32-unknown-unknown, and loom-app's tests compile there (ci/web)"
 fix = "fix the build error the log names; ci/web runs the same build"
 budget_secs = 240
 setup = ["rust"]

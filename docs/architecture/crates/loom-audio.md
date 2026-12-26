@@ -4,7 +4,7 @@ Sounds in, stereo samples out. A caller adds sounds to a `Mixer`, starts voices,
 frames with `fill`. The `Mixer` knows no device, files, threads or clock. An `Output` takes its samples to the
 default output device.
 
-May use: `loom-streams` (`Seed`, `Stream`), and `cpal` in `src/output/device.rs` alone, on macOS and Windows
+May use: `loom-streams` (`Seed`, `Stream`), and `cpal` in `src/output/device.rs` alone, on macOS, Windows, iOS and flagged Linux
 (`../../decisions/006-audio-output-dependency.md`). Never: files, threads of its own, a clock.
 
 ## What it promises

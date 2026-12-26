@@ -303,7 +303,12 @@ fn a_lost_device_is_reported_and_the_mixer_moves_on_without_it() {
     assert!(!mixer.playing(voice));
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "ios",
+    all(target_os = "linux", linux_devices)
+))]
 #[test]
 fn only_an_error_that_ends_the_stream_loses_the_device() {
     use super::device::{ends, status};

@@ -26,8 +26,8 @@ source). No arrow points from loom to a game: `deny.toml` allows no git source.
 `loom-streams` and not `loom-core`, so cargo checks them beside `loom-core` and not after it.
 `xtask` links no workspace crate; it starts `cargo` and gatekeeper as processes.
 
-`loom-audio` mixes sound and plays it through the default output device on macOS and Windows
-(`../decisions/006-audio-output-dependency.md`); the mixer itself knows no device.
+`loom-audio` mixes sound and plays it through the default output device on macOS, Windows and iOS, and on Linux when
+asked (`../decisions/006-audio-output-dependency.md`, `../decisions/007-ios-and-linux-devices.md`); the mixer itself knows no device.
 `loom-physics` depends on no loom crate and none depends on it, so a game that does not name it does not build it
 (`../decisions/009-physics.md`).
 `loom-ui`, the in-game UI, came with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change

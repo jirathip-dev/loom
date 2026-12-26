@@ -8,12 +8,18 @@ exclude_re = [
   'loom-app/src/run\.rs.*(Runner|Live)<G',
   # Only a page can refuse the mouse.
   'loom-app/src/run\.rs.*replace locked',
+  # Only winit's loop knows whether it runs on X11; `Mouse` holds what is made of it.
+  'loom-app/src/run\.rs.*replace x11\b',
+  # What a window tells of itself, which only a display has; `around` holds what is made of it.
+  'loom-app/src/run\.rs.*replace scale\b',
+  'loom-app/src/screen\.rs.*(replace|in) (canvas|covered)\b',
   # `Pointer::Free`, which it already returns, is the default.
   'loom-app/src/lib\.rs.*replace App::pointer',
   # winit lets nobody else make a `KeyEvent`; `key` holds what the arm does.
   'loom-app/src/run\.rs.*KeyboardInput',
-  # Reads a gamepad; `pad_button` and `pad_axis` hold what it reads.
-  'loom-app/src/actions\.rs.*Pads::poll',
+  # Reads a gamepad; `hear` holds what is made of its events, but for a button or an axis, whose code only `gilrs` can make.
+  'loom-app/src/pads\.rs.*Pads::poll',
+  'loom-app/src/pads\.rs.*(ButtonChanged|AxisChanged)',
   # Opens a sound card; `queue` holds what is played on it.
   'loom-audio/src/output/device\.rs.*(replace|in) (open|build)\b',
   # An emitter nowhere or at no time has no particle either way; the early return saves the loop, which Kani's bound holds.

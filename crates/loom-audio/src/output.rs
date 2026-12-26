@@ -1,14 +1,29 @@
 #[cfg_attr(
-    any(target_os = "macos", target_os = "windows"),
+    any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "ios",
+        all(target_os = "linux", linux_devices)
+    ),
     path = "output/device.rs"
 )]
 #[cfg_attr(
-    not(any(target_os = "macos", target_os = "windows")),
+    not(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "ios",
+        all(target_os = "linux", linux_devices)
+    )),
     path = "output/silent.rs"
 )]
 mod device;
 #[cfg_attr(
-    not(any(target_os = "macos", target_os = "windows")),
+    not(any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "ios",
+        all(target_os = "linux", linux_devices)
+    )),
     allow(dead_code, reason = "only a device pulls the queue")
 )]
 mod queue;
