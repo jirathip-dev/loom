@@ -16,8 +16,8 @@ A generic 3D engine in Rust: perspective cameras, meshes, streamed terrain, ligh
 
 - It knows nothing about any character format: none appears in its code, history or names.
 - No game or app content.
-- No simulation of its own: no world loop, clock, rules or recipes. loom-core's navigation, steering,
-  transport and production primitives are pieces a game calls from its own systems, with its own data.
+- No simulation of its own: no world loop, clock, rules or recipes. loom-physics's world, and loom-core's navigation,
+  steering, transport and production primitives, are pieces a game calls from its own systems, with its own data.
 - The adapter from a character format to loom lives in a separate repo, not here.
 
 ## Crates
@@ -27,6 +27,7 @@ A generic 3D engine in Rust: perspective cameras, meshes, streamed terrain, ligh
 | [`loom-core`](docs/architecture/crates/loom-core.md) | ticks, ids, the canonical state hash, the state registry, the input log and save header, the single-threaded schedule runner; caller-driven navigation, steering, transport and production primitives |
 | [`loom-streams`](docs/architecture/crates/loom-streams.md) | the run's seed and its random streams, one a name; `loom-core` re-exports them |
 | [`loom-procgen`](docs/architecture/crates/loom-procgen.md) | terrain, chunk meshes, soft-part meshes, meshes baked from a signed distance field, a fibre texture and a sky, as plain data from a seed and a recipe |
+| [`loom-physics`](docs/architecture/crates/loom-physics.md) | rigid pieces that fall, stack, roll and are pushed, stepped by the caller, saved and replayed bit for bit |
 | [`loom-audio`](docs/architecture/crates/loom-audio.md) | a pull-based stereo mixer: clips and procedural sounds, placed in space, on buses with fades; no device |
 | [`loom-render`](docs/architecture/crates/loom-render.md) | the GPU through `wgpu`: meshes, materials, a scene of draws, fixed passes, to a window, a web page's canvas or an image |
 | [`loom-app`](docs/architecture/crates/loom-app.md) | the window, or a web page's canvas, and its event loop through `winit`, the tick pacer, input actions |

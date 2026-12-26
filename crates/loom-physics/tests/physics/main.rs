@@ -1,0 +1,49 @@
+mod cars;
+mod cliffs;
+mod cost;
+mod joints;
+mod kinds;
+mod laws;
+mod limits;
+mod loads;
+mod parked;
+mod parts;
+mod passing;
+mod pauses;
+mod rays;
+mod ropes;
+mod scenes;
+mod settling;
+mod stops;
+mod turning;
+mod waking;
+
+use loom_physics::{Kind, Part, Piece, Quat, Shape, Vec2, Vec3, World};
+
+pub const TICK: f32 = 1.0 / 60.0;
+
+pub(crate) fn flat(_: Vec2) -> f32 {
+    0.0
+}
+
+pub(crate) fn block(half: Vec3) -> Shape {
+    Shape::Block { half }
+}
+
+pub(crate) fn cube(half: f32) -> Shape {
+    block(Vec3::splat(half))
+}
+
+pub(crate) fn free(shape: impl Into<Part>, at: Vec3) -> Piece {
+    Piece::new(Kind::Free, [shape.into()]).placed(at, Quat::IDENTITY)
+}
+
+pub(crate) fn fixed(shape: impl Into<Part>, at: Vec3) -> Piece {
+    Piece::new(Kind::Fixed, [shape.into()]).placed(at, Quat::IDENTITY)
+}
+
+pub(crate) fn run(world: &mut World, ticks: usize, ground: &dyn Fn(Vec2) -> f32) {
+    for _ in 0..ticks {
+        world.step(TICK, ground);
+    }
+}

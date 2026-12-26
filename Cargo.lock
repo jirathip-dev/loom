@@ -1479,6 +1479,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-physics"
+version = "0.0.0"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "loom-procgen"
 version = "0.0.0"
 dependencies = [

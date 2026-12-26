@@ -1,9 +1,9 @@
-about = "the repo's benchmarks in release on macOS with a real Metal GPU: the crowd step's times printed (crowd_timing), then loom-render's frame times against their limits (tests/gpu/perf.rs)"
-fix = "make the frame the log names cheaper: tests/gpu/perf.rs prints what each effect adds and holds the limits"
+about = "the repo's benchmarks in release on macOS with a real Metal GPU: the crowd step's times printed (crowd_timing), loom-physics's step against its budget (heap_timing), then loom-render's frame times against their limits (tests/gpu/perf.rs)"
+fix = "make the step or the frame the log names cheaper: tests/gpu/perf.rs prints what each effect adds and holds the limits"
 budget_secs = 900
 when = "nightly"
 needs = ["quiet-host"]
 leg = "bench"
 setup = ["rust"]
-paths = ["crates/loom-core/**", "crates/loom-streams/**", "crates/loom-procgen/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock"]
-run = "cargo run -p loom-core --example crowd_timing --release --locked && LOOM_GPU=required {tool:cargo-nextest} nextest run -p loom-render --release --locked --run-ignored only --no-fail-fast --no-capture -E 'test(/^perf::/)'"
+paths = ["crates/loom-core/**", "crates/loom-streams/**", "crates/loom-physics/**", "crates/loom-procgen/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock"]
+run = "cargo run -p loom-core --example crowd_timing --release --locked && cargo run -p loom-physics --example heap_timing --release --locked && LOOM_GPU=required {tool:cargo-nextest} nextest run -p loom-render --release --locked --run-ignored only --no-fail-fast --no-capture -E 'test(/^perf::/)'"

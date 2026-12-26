@@ -6,7 +6,7 @@ resumed. loom holds the parts; a game built on it checks the whole promise with 
 no simulation of its own: no world loop, and no primitive that runs unless the caller steps it. Identical
 results across platforms are not promised.
 
-"Simulation code" below is `loom-core`, `loom-streams`, `loom-procgen`, and the caller's own simulation crate.
+"Simulation code" below is `loom-core`, `loom-streams`, `loom-physics`, `loom-procgen`, and the caller's own simulation crate.
 
 ## The rules and their enforcers
 

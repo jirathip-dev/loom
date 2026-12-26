@@ -1,0 +1,177 @@
+# loom-physics
+
+Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, and cars. A game that wants none of it leaves the crate out: nothing in
+loom depends on it. It is simulation code, so every rule in `../determinism.md` holds.
+
+May use: `glam`, `serde`. Never: another loom crate, a clock, a thread, randomness.
+
+## Shapes
+
+```rust
+pub enum Shape { Ball { radius }, Capsule { half, radius }, Block { half }, Drum { half, radius } }
+pub struct Part { pub shape: Shape, pub at: Vec3, pub turn: Quat, pub density: f32 }   // From<Shape>, 500 kg/m³
+pub enum Kind { Fixed, Moved, Free }
+pub struct Surface { pub friction: f32, pub bounce: f32, pub rolling: f32 }
+
+pub struct Piece { pub kind, pub surface, pub velocity, pub spin, pub drag, pub spin_drag, .. }
+impl Piece {
+    pub fn new(kind: Kind, parts: impl IntoIterator<Item = impl Into<Part>>) -> Self;
+    pub fn placed(self, at: Vec3, turn: Quat) -> Self;
+    pub fn matrix(&self) -> Mat4;                        // what its mesh is drawn with
+    pub fn asleep(&self) -> bool;
+}
+
+pub struct World { pub gravity: Vec3, pub ground: Surface, pub substeps: u8, .. }     // Serialize, Deserialize
+impl World {
+    pub fn add(&mut self, piece: Piece) -> PieceId;
+    pub fn remove(&mut self, id: PieceId) -> Option<Piece>;
+    pub fn piece(&self, id: PieceId) -> Option<&Piece>;
+    pub fn piece_mut(&mut self, id: PieceId) -> Option<&mut Piece>;                   // wakes it
+    pub fn push(&mut self, id: PieceId, impulse: Vec3, at: Vec3);
+    pub fn press(&mut self, id: PieceId, force: Vec3, at: Vec3);                      // for one step
+    pub fn put(&mut self, id: PieceId, at: Vec3, turn: Quat);
+    pub fn carry(&mut self, id: PieceId, at: Vec3, turn: Quat, dt: f32);
+    pub fn wake_near(&mut self, at: Vec3, reach: f32);
+    pub fn step(&mut self, dt: f32, ground: &dyn Fn(Vec2) -> f32);
+    pub fn knocks(&self) -> &[Knock];
+    pub fn ray(&self, from: Vec3, way: Vec3, reach: f32, but: Option<PieceId>) -> Option<Strike>;
+
+    pub fn join(&mut self, pieces: [PieceId; 2], at: Vec3, along: Vec3, hold: Hold) -> Option<JointId>;
+    pub fn tie(&mut self, pieces: [PieceId; 2], ends: [Vec3; 2], length: f32) -> Option<JointId>;
+    pub fn joint(&self, id: JointId) -> Option<&Joint>;                               // none once it broke
+    pub fn joint_mut(&mut self, id: JointId) -> Option<&mut Joint>;                   // wakes both pieces
+    pub fn unjoin(&mut self, id: JointId) -> Option<Joint>;
+}
+
+pub enum Hold {
+    Rope { length: f32 },
+    Ball { swing: f32, twist: f32, stiffness: f32 },
+    Hinge { limits: Option<[f32; 2]>, speed: f32, torque: f32 },
+    Weld,
+}
+pub struct Joint { pub hold: Hold, pub strength: Option<f32>, pub touch: bool, .. }
+
+pub struct Rope { pub length, pub links: u16, pub thick, pub density, pub bend, pub stiffness }
+impl Rope { pub fn hang(&self, world: &mut World, pieces: (PieceId, Option<PieceId>), ends: [Vec3; 2]) -> Option<Vec<PieceId>>; }
+
+pub struct Wheel { pub at: Vec3, pub radius: f32, pub steers: bool, pub drives: bool, .. }
+pub struct Drive { pub push: f32, pub steer: f32, pub brake: f32 }
+pub struct Car { pub body: PieceId, pub wheels: Vec<Wheel>, pub travel: f32, pub spring: f32, pub grip: f32 }
+impl Car { pub fn drive(&mut self, world: &mut World, ask: Drive, dt: f32, ground: &dyn Fn(Vec2) -> f32); }
+```
+
+| `Hold` | What it allows |
+|---|---|
+| `Rope` | anything, while the two ends are no further apart than `length` |
+| `Ball` | turning about one shared point; the second piece leans at most `swing` from the joint's line and turns at most `twist` about it, and `stiffness` newton metres resist both |
+| `Hinge` | turning about the joint's line, between `limits` if given; a motor of at most `torque` newton metres drives it at `speed` |
+| `Weld` | nothing |
+
+Angles are radians away from how the pieces stood when joined, at most half a turn either way, and a limit of half a turn
+holds like any other. How far a limb twists means nothing once it points straight back, so its `twist` is held less and
+less from a lean of 2.5 radians, and not at all from 2.9.
+
+`Joint::touch` says whether the two pieces still push each other away. A `Rope` starts with it on, since what is tied is
+apart: a crate on a tie stops at its post, and a sled does not run through the truck that tows it. The others start with it
+off, since a limb and its body, or a door and its frame, overlap where they are joined. Change it through `joint_mut`.
+
+## Using it
+
+- The caller owns the loop: it calls `step` once a tick with the tick's length, as with loom-core's primitives. The length
+  may change from step to step. More than a twentieth of a second counts as a twentieth, in `carry` too, and less than a
+  millionth as nothing: such a step moves nothing and drops what was pressed since the last one, so a paused game may go
+  on calling `press`, `drive` and `step(0.0)`.
+- **The ground** is a height at each place, the same function a walking body takes. Where it is not finite there is no
+  ground. When it changes, call `wake_near`: a sleeping piece does not look at the ground again by itself. A change of
+  `World::gravity` or `World::ground` wakes all, and a change of a piece's `surface` wakes what touches it.
+- **A character** is a `Kind::Moved` capsule. Move the character by its own rules, then `carry` the capsule there each
+  tick: it pushes what is in the way and nothing pushes it. The step ends at the very place and turn it was given, up to
+  half a turn away.
+- **Walls and floors** are `Kind::Fixed` pieces. One that is added or `put` where something sleeps wakes it, so what it
+  overlaps is pushed out. A piece may have many parts, so a table or a doorway is one piece.
+- **`kind` may change** at any time: a crate picked up becomes `Moved`, one nailed down `Fixed`. Only a free piece has
+  weight, and one made free again has the weight it had. A fixed piece has no speed, whatever it is given.
+- **Sounds and damage** come from `knocks`: what met in the last step and had not touched before, how fast, and how hard.
+- `piece.surface` sets the feel: 0 friction is ice, `bounce` of 0.8 is a rubber ball, more `rolling` is longer grass.
+- **A limp body** is one capsule a limb and a `Hold::Ball` at each joint, `along` the limb it holds. Give the pieces the
+  pose and the speed the body had, step, and draw each bone where its piece is. Some `stiffness` keeps it from jittering
+  like a chain.
+- **A door, a wheel of a mill, a lever** is a `Hold::Hinge`: `limits` stop it, `speed` and `torque` turn it, and `torque`
+  at speed 0 is friction. Change `hold` through `joint_mut` to open or stop it. A motor keeps its pieces awake, however
+  slow, until a limit stops it.
+- **A rope** is `Rope::hang`, which makes links and, between two pieces, a tie that takes the load, so a heavy thing
+  does not stretch it. The two pieces still meet, as with `World::tie`; a link does not meet what it is joined to. Both ends may be on one piece. If it gives none, it added nothing. Something dragged or towed
+  that needs no rope to be seen is one `tie`. Shorten its `length` for a winch.
+- **What breaks** has a `strength`: past it the joint is gone, its pieces are awake, and `joint` gives none. A jolt counts
+  as its push spread over the step it comes in: 10 newton seconds in a step of 1/60 s are 600 newtons.
+- **A copy** of a piece that `add` is given is awake and its own, whatever the first was doing.
+- **A car** is a free piece and a `Car` the caller keeps beside the world and saves with it. Call `drive` each tick
+  before `step`, asleep or not: it wakes when what it stands on moves or is taken away, and when what `drive` is
+  asked, `grip`, `spring` or `travel` changes, or something moves or is put under a wheel. Its wheels are springs, not
+  pieces, so they roll over rough ground without catching; draw them with `Wheel::matrix`. A cart is a car nothing drives, joined to what pulls it.
+
+## What it promises
+
+- The same calls give the same bits, and a saved world goes on as if it had not stopped.
+- What lies still for half a second falls asleep with all it touches, and costs almost nothing until something wakes it.
+  Something has to hold it up, a piece, a joint or the ground, unless `gravity` is zero: what is thrown up does not stop at
+  the top.
+- A piece does not pass a thin wall: contacts are found ahead along its way, and along the way it takes once it has
+  glanced off something, and every part is held back that a knock on another part may swing there. The tests hold every
+  shape, and pieces of two to five parts, to this at up to 150 m/s. From 70 m/s, one with some `bounce` that is thrown
+  about in a small room may still get out, about once in five hundred throws.
+- What a piece would miss does not slow it, however near it goes by.
+- A floor of flush pieces feels like one piece: nothing catches on the side of a tile it slides over. An edge that stands
+  up less than 5 mm is slid over in the same way.
+- Nor does it pass the ground, be it a cliff: the ground is looked at every 0.1 m along the way of its corners, face
+  middles and round ends. The tests hold a ball to this at up to 200 m/s, the most a piece can have, and every other
+  shape at up to 70 m/s. Faster than that, a block or drum may sink into a cliff for some ticks before it is pushed out.
+- A number that is not finite never gets into a world that has stepped, so it can be loaded again, and none stops the
+  game: `ray` finds nothing with a bad `reach`. Finite numbers past all use are held to a limit, and do no harm that lasts:
+
+  | What | Held to |
+  |---|---|
+  | density | 0.001 to a million kg/m³ |
+  | a part from its piece's origin, a piece from the world's | a million metres each way |
+  | speed and spin of a free piece | 200 m/s and 10,000 rad/s, and 0.6 rad in a sub-step |
+  | a force or impulse, a joint's `torque` or `stiffness` | 10¹⁸ |
+  | `friction` and `rolling`, `bounce`, of a piece and of `World::ground` | 0 to 1000, 0 to 1 |
+  | `gravity` | a million m/s² |
+
+- A ray meets a round piece it is aimed at from a kilometre away, and `normal` is one long. One that starts inside a shape
+  does not meet that shape.
+- A joint holds the same steady load whatever `dt` and `substeps` are, and breaks at the same jolt whatever `substeps`
+  is. The same jolt in a shorter step is a harder pull.
+- Energy does not grow: a heap comes to rest, and so do a stack of ten crates and a loaded rope when every step is of
+  another length. So does a roped load driven into its post at up to 40 m/s, with the links caught between, and a thin stick that
+  tumbles over a block. A `bounce` gives back no more than its share of what the pieces lost where they met, and a limb gains
+  nothing from its limits. Only a `bounce` near 1 between several walls at once may add some, up to a quarter.
+- How hard a piece is to turn is found in `f64` and kept about its own three axes, so a drum of 5 mm by a kilometre is
+  right to a thousandth however it lies in its piece.
+
+## What it does not do yet
+
+- A long beam of pieces welded end to end and held at one end sways for seconds, and may not stop while steps are of random
+  length.
+- No soft things: cloth and water are not pieces.
+- A chain of joints with a load far heavier than it stretches; `Rope::hang` ties its ends for that reason. Raise
+  `World::substeps` for a long chain of other joints.
+- A car's wheel meets what is under its hub, not what is ahead of it: it climbs a slope or a plank, and its body stops at
+  a step.
+- No hull or mesh of the caller's own; build from parts. A capsule or ball meets a drum as a twelve-sided one.
+- The ground is met at a piece's corners, face middles and round ends, so a spike thinner than that can poke in, and a
+  ridge under 0.1 m thick can be missed by what is fast. Make a thin wall a `Fixed` piece.
+- Two pieces moved by the caller do not see each other.
+- A drum that slides askew over tiles at 12 m/s or more may, at some angles, hop a few centimetres at a seam.
+- Two small loose pieces that meet corner to corner at 18 m/s or more may go through each other, since a step finds where
+  they meet once. A fixed post is not passed so, but a load on a rope of links thrown at one at 56 m/s or more may get deep
+  into it.
+- A light piece that is struck does not look ahead at its new speed until the next step, so it may be knocked through a
+  thin wall it all but touches.
+
+## Cost
+
+500 crates in one heap, all awake, took 5.5 to 6.5 ms a step on an M4 that other work was using. What sleeps costs its
+place in the search for pairs and no more. Every check limits how often 500 crates and one fast piece ask for the ground
+(`tests/physics/cost.rs`), and the nightly `bench` gate limits the 500 crates to 8 ms a step awake and 1 ms asleep
+(`examples/heap_timing.rs`). What goes further than 0.02 m in a step asks for the ground along its way as well as under it.

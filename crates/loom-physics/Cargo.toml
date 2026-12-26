@@ -1,0 +1,23 @@
+[package]
+name = "loom-physics"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+autotests = false
+
+[dependencies]
+glam = { version = "0.33.12", default-features = false, features = ["std", "libm", "serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1.0.149"
+
+[lints]
+workspace = true
+
+[[test]]
+name = "physics"
+path = "tests/physics/main.rs"

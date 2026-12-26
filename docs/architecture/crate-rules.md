@@ -14,6 +14,7 @@ flowchart TD
     game -.-> render
     game -.-> procgen
     game -.-> audio
+    game -.-> physics[loom-physics]
     game -.-> ui
     game -.-> core
 ```
@@ -27,6 +28,8 @@ source). No arrow points from loom to a game: `deny.toml` allows no git source.
 
 `loom-audio` mixes sound and plays it through the default output device on macOS and Windows
 (`../decisions/006-audio-output-dependency.md`); the mixer itself knows no device.
+`loom-physics` depends on no loom crate and none depends on it, so a game that does not name it does not build it
+(`../decisions/009-physics.md`).
 `loom-ui`, the in-game UI, came with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change
 that needs it, and its doc file with it, never before. Its rules below hold from the day it exists.
 
