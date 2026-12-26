@@ -197,7 +197,8 @@ fn place(
     if ui.nodes.child_count(at) == 0
         && let Some((text, style)) = &node.text
     {
-        let width = Some(layout.content_box_width() + 0.5);
+        let own = ui.wrap_at.get(&at.into()).copied();
+        let width = own.unwrap_or_else(|| Some(layout.content_box_width() + 0.5));
         let shaped = fonts.shape(text, *style, laid.screen.scale(), width);
         laid.texts.extend(shaped.map(|(buffer, _)| Shaped {
             buffer,
@@ -221,6 +222,7 @@ fn place(
 pub struct Pointer {
     hot: Option<WidgetId>,
     held: Option<WidgetId>,
+    key: Option<u64>,
     over: bool,
     down: bool,
 }
@@ -247,8 +249,18 @@ impl Pointer {
             (true, false) => self.held.take().filter(|held| self.hot == Some(*held)),
             _ => None,
         };
+        self.key = self.key.filter(|_| down);
         self.down = down;
         clicked
+    }
+
+    pub(crate) fn step_key(&mut self, hit: Option<&Placed>, key: Option<u64>, down: bool) -> bool {
+        let (was_down, held) = (self.down, self.key);
+        self.step(hit, down);
+        if down && !was_down {
+            self.key = key;
+        }
+        !down && held.is_some() && held == key
     }
 
     /// The widget under the pointer.

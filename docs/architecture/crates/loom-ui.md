@@ -99,6 +99,26 @@ the point. Any drawn box (such as a card or tooltip) blocks clicks to what is un
 A box placed with `Position::Absolute`, as `tooltip` is, starts a layer above its parent's: each layer draws
 its boxes, then its text, so a popup's box covers the text under it. Hits honour layers alike.
 
+## Papers and lists
+
+`Paper<S>` is for a screen drawn at fixed places instead of laid out: `card`, `pill`, `fill`, `key`, `picture`, `words` and
+`prose` each take where they go. It is always at least as many units wide and tall as asked, whatever the window, so
+the same numbers fit every screen. `Tints` colours its boxes. A `key` may carry an `S`, the caller's own word for what it
+does. `Sheet::hit` gives back the one under the pointer, and `Sheet::click` steps a `Pointer` as `Pointer::update` does and gives
+back the one pressed and released on. A game keeps one `Spots<S>` a kind of `S` next to its `Fonts` and hands it to
+`Paper::new` each frame: it numbers every `S`, by comparing and never by a hash, so a `Pointer` knows a key from frame to
+frame whatever else is drawn. No two `Spots` give out the same number, so a press on one screen is never a click on the next.
+A key has no `WidgetId`: every id is the caller's own, none can meet a key, and `Pointer::update` on `Sheet::laid` clicks
+nothing. Keys that do different things need different `S`. A `Sheet` lends its `Laid` to draw and never lets it be replaced,
+so its keys and its boxes stay one drawing's. A `Paper` does not round to whole units, as a `Ui` does: a unit may be many
+pixels, and a key of 0.4 of one is there to press. `prose` wraps at exactly the width it is given. A `Paper` measures all its
+text at the screen's scale, where it is drawn: at another scale the last bit of a float can move a word to the next line.
+
+`List<R>` keeps rows of which only some show, and one that is chosen. `step`, `scroll` and `choose` are the keys, the
+wheel and a click, and each keeps the chosen row in sight. Parts of a line add up in `f64`, and 1/1024 short of a line is one:
+0.9 and 0.1 of an `f32` are a little less than 1. After a change of the rows, `replace` takes the new ones, while `settle` moves no row that is
+there: one that is gone stays as its `Row::gone`, and new ones come last, so a second click never meets another row.
+
 ## Drawing
 
 `Hud` records one render pass, `hud`, into the device's output after `Tone`, so it is in `recorded()` with one

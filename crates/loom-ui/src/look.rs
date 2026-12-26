@@ -180,7 +180,17 @@ impl Fonts {
     /// The size of `text` in `style`, in logical pixels, wrapped at `width` when given.
     #[must_use]
     pub fn measure(&mut self, text: &str, style: TextStyle, width: Option<f32>) -> [f32; 2] {
-        self.shape(text, style, 1.0, width)
+        self.measure_at(1.0, text, style, width)
+    }
+
+    pub(crate) fn measure_at(
+        &mut self,
+        scale: f32,
+        text: &str,
+        style: TextStyle,
+        width: Option<f32>,
+    ) -> [f32; 2] {
+        self.shape(text, style, scale, width)
             .map_or([0.0, 0.0], |(_, size)| size)
     }
 }

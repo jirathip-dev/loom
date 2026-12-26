@@ -1,4 +1,5 @@
 use crate::{Look, Pointer, TextStyle, Theme};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use taffy::prelude::{
     AlignItems, FlexDirection, JustifyContent, LengthPercentage, Position, Rect, Size, Style,
@@ -64,6 +65,7 @@ impl Node {
 pub struct Ui {
     pub(crate) nodes: TaffyTree<NodeData>,
     pub(crate) root: NodeId,
+    pub(crate) wrap_at: BTreeMap<u64, Option<f32>>,
     pub theme: Theme,
     hot: Option<WidgetId>,
     held: Option<WidgetId>,
@@ -106,6 +108,7 @@ impl Ui {
         Self {
             nodes,
             root,
+            wrap_at: BTreeMap::new(),
             theme,
             hot: None,
             held: None,
