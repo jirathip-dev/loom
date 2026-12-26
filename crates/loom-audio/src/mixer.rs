@@ -1,3 +1,4 @@
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use loom_streams::{Seed, Stream, StreamName, Streams};
@@ -12,6 +13,7 @@ const MOST_VOICES: usize = 256;
 const MOST_BUSES: usize = 64;
 const MOST_LAYERS: usize = 16;
 const SMOOTH_SECS: f32 = 0.01;
+pub(crate) const PITCHES: RangeInclusive<f32> = 0.062_5..=16.0;
 
 /// A sound the mixer holds, in the order added.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -172,7 +174,7 @@ impl Mixer {
         if play.place.is_some_and(|place| !place.valid()) {
             return None;
         }
-        let pitch = clean(play.pitch, 0.062_5, 16.0);
+        let pitch = clean(play.pitch, *PITCHES.start(), *PITCHES.end());
         let playback = match sound {
             Sound::Clip { samples, rate } => {
                 let speed = f64::from(*rate) / f64::from(self.rate) * f64::from(pitch);
@@ -268,15 +270,22 @@ impl Mixer {
 
     /// Moves a voice to a place, also while it fades out; false for a broken place or an ended voice.
     pub fn set_place(&mut self, voice: VoiceId, place: Place) -> bool {
+        place.valid() && self.put(voice, Some(place))
+    }
+
+    /// Takes a voice's place away, so it is heard everywhere, also while it fades out; false for an ended voice.
+    pub fn clear_place(&mut self, voice: VoiceId) -> bool {
+        self.put(voice, None)
+    }
+
+    fn put(&mut self, voice: VoiceId, place: Option<Place>) -> bool {
         let (listener, smooth) = (self.listener, self.smooth());
-        place.valid()
-            && self
-                .held(voice)
-                .map(|v| {
-                    v.place = Some(place);
-                    v.hear(listener.hears(Some(&place)), smooth);
-                })
-                .is_some()
+        self.held(voice)
+            .map(|v| {
+                v.place = place;
+                v.hear(listener.hears(place.as_ref()), smooth);
+            })
+            .is_some()
     }
 
     /// Whether a voice still plays and has not been told to stop.

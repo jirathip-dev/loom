@@ -14,7 +14,7 @@ enum Call {
     Stop(usize, f32),
     Volume(usize, f32, f32),
     Bus(u32, f32, f32),
-    Place(usize, Place),
+    Place(usize, Option<Place>),
     Listen(Listener),
     Fill(usize),
 }
@@ -63,7 +63,7 @@ fn call() -> impl Strategy<Value = Call> {
         2 => (0..12_usize, seconds()).prop_map(|(v, fade)| Call::Stop(v, fade)),
         1 => (0..12_usize, number(), seconds()).prop_map(|(v, to, fade)| Call::Volume(v, to, fade)),
         1 => (0..3_u32, number(), seconds()).prop_map(|(bus, to, fade)| Call::Bus(bus, to, fade)),
-        1 => (0..12_usize, place()).prop_map(|(v, place)| Call::Place(v, place)),
+        1 => (0..12_usize, proptest::option::of(place())).prop_map(|(v, place)| Call::Place(v, place)),
         1 => ears.prop_map(|(at, right)| Call::Listen(Listener { at, right })),
         4 => (0..200_usize).prop_map(Call::Fill),
     ]
@@ -176,7 +176,11 @@ impl Desk {
                 assert_eq!(self.mixer.set_bus(BusId(bus), to, fade), bus < 2);
             }
             Call::Place(pick, place) => {
-                let _: bool = self.mixer.set_place(self.voice(pick), place);
+                let voice = self.voice(pick);
+                let _: bool = match place {
+                    Some(place) => self.mixer.set_place(voice, place),
+                    None => self.mixer.clear_place(voice),
+                };
             }
             Call::Listen(listener) => {
                 let _: bool = self.mixer.set_listener(listener);

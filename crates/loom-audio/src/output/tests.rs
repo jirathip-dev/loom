@@ -11,6 +11,28 @@ fn pair(rate: u32, channels: u16) -> (Feed, Speaker) {
     queue(rate, channels, 0.01).unwrap()
 }
 
+fn fed(feed: Feed) -> Output {
+    Output {
+        status: Status::Playing,
+        rate: feed.rate(),
+        missed: 0,
+        feed: Some(feed),
+        device: None,
+        unheard: Vec::new(),
+    }
+}
+
+impl Output {
+    pub(crate) fn simulated() -> (Self, impl FnMut(usize) -> Vec<f32>) {
+        let (feed, mut speaker) = pair(RATE, 2);
+        (fed(feed), move |frames| pull(&mut speaker, frames * 2))
+    }
+
+    pub(crate) fn unsupported() -> Self {
+        Self::from_device(Err(Status::Unsupported("0 channels".into())))
+    }
+}
+
 fn pull(speaker: &mut Speaker, samples: usize) -> Vec<f32> {
     let mut out = vec![9.0; samples];
     speaker.fill(&mut out, |s| s);
@@ -279,14 +301,7 @@ fn a_block_is_counted_in_frames_whatever_its_channels() {
 #[test]
 fn a_lost_device_is_reported_and_the_mixer_moves_on_without_it() {
     let (feed, mut speaker) = pair(44_100, 2);
-    let mut output = Output {
-        status: Status::Playing,
-        rate: feed.rate(),
-        missed: 0,
-        feed: Some(feed),
-        device: None,
-        unheard: Vec::new(),
-    };
+    let mut output = fed(feed);
     assert_eq!(output.rate(), 44_100);
     let mut mixer = Mixer::new(RATE, 1, Seed(1));
     let sound = mixer.add_clip(&vec![0.5; 4_800], RATE).unwrap();

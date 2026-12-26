@@ -358,12 +358,17 @@ impl Pair {
             }
             3..=5 => self.level(cases, id),
             6 => {
-                let (place, ears) = (any_place(cases), self.plain.ears);
-                let moved = self.plain.held(id).filter(|_| whole(&place)).map(|voice| {
-                    voice.play.place = Some(place);
+                let place = (cases.below(4) > 0).then(|| any_place(cases));
+                let (good, ears) = (place.as_ref().is_none_or(whole), self.plain.ears);
+                let moved = self.plain.held(id).filter(|_| good).map(|voice| {
+                    voice.play.place = place;
                     voice.hear(&ears);
                 });
-                (self.real.set_place(id, place), moved.is_some())
+                let real = match place {
+                    Some(place) => self.real.set_place(id, place),
+                    None => self.real.clear_place(id),
+                };
+                (real, moved.is_some())
             }
             _ => self.turn(cases),
         };

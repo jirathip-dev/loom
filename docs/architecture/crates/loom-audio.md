@@ -5,7 +5,8 @@ frames with `fill`. The `Mixer` knows no device, files, threads or clock. An `Ou
 default output device.
 
 May use: `loom-streams` (`Seed`, `Stream`), and `cpal` in `src/output/device.rs` alone, on macOS, Windows, iOS and flagged Linux
-(`../../decisions/006-audio-output-dependency.md`). Never: files, threads of its own, a clock.
+(`../../decisions/006-audio-output-dependency.md`). Never: files, a clock, or a thread but
+the one on which a `Speaker` opens the device.
 
 ## What it promises
 
@@ -42,7 +43,8 @@ A tone or filter plays at its `hz` times the `pitch`, held only then to 0.45 of 
 `play` starts a voice and gives its `VoiceId`. A `Place` is a position, a `near` distance of full volume and a
 `far` distance of silence; between them the level falls by the square of what is left. A `Listener` has a position
 and the direction right of it. Panning keeps equal power and closes to the centre inside `near`. A voice without
-a place is heard in the centre. Clips are mono, so a stereo recording is two voices.
+a place is heard in the centre, and `clear_place` makes it one. Clips are mono, so a stereo recording is two
+voices.
 
 Every bus feeds `BusId::MASTER`. Volumes, places and the listener move over at least 10 ms, so no call clicks.
 A fade or a glide is a straight line from where it starts to its target, however long. A second
@@ -53,6 +55,33 @@ and distance, then the oldest. A new voice weaker than all of them is refused. T
 10 ms beside the new one, so for that time up to twice the limit is mixed. One not heard yet is dropped at once.
 Past twice the limit the oldest fading voice is cut, and its last sample falls to zero over 10 ms in its place, so a
 burst of plays never clicks.
+
+## Songs, drones and the speaker
+
+`rows` writes a sound as a table that can be a constant: `hiss`, `crackle`, `slide` and `ring` are its rows, with
+`.through(..)` a filter, `.sways(..)` and `.again(..)` for one that repeats. `rows::layers` gives the `Layer`s of a
+`Recipe` or a `Part`.
+
+A `Song` keeps a tune's notes. Each `Part` has its `Layer`s, tuned to 440 Hz, and its notes as words, one a step: `.`
+rests, and `F3+A3` strikes both. `chord` reads one word, so a test can check that every word names a note. The notes are
+A0 to A8, the pitches the mixer can play; any other is no note, and a `Song` leaves its word out.
+`Song::strike(tick, ..)` plays what is due at a tick and says whether more is to come. The caller counts the ticks, so a
+song stops when the game does.
+
+A `Drone` is one looped sound that is there for as long as it is called for. Each frame the caller gives it the `Play`
+it wants, or `None`: it fades in, follows the volume and the place, and fades out. With no place it is heard everywhere
+again. Another sound or bus fades in while the one before fades out. The pitch and the priority are those it started
+with.
+
+A `Speaker` owns an `Output` and opens it on a thread, because a device can take a second to answer. When there is none,
+or it is unsupported, refused or lost, or the thread fails, it looks again every three seconds, so a new default device
+is found whatever was wrong with the one before. The mixer goes on unheard until then.
+`play` never waits for that thread, and takes up a device that has opened before it mixes, so a sound started on that
+frame is heard whole.
+
+`wav` gives samples as the bytes of a 32-bit float stereo file, with the format extension size and the `fact` chunk that
+RIFF asks of any format but PCM. Half a frame at the end is left out. A rate
+the format cannot state, zero or past 536,870,911, becomes the nearest it can. Writing them is the caller's.
 
 ## The output
 

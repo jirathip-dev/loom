@@ -69,6 +69,10 @@ impl Output {
         Self::from_device(Err(Status::Silent))
     }
 
+    pub(crate) fn refused(why: String) -> Self {
+        Self::from_device(Err(Status::Refused(why)))
+    }
+
     fn from_device(opened: Result<(Device, Feed), Status>) -> Self {
         let (status, device, feed) = match opened {
             Ok((device, feed)) => (Status::Playing, Some(device), Some(feed)),

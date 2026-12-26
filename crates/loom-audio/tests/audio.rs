@@ -4,7 +4,7 @@ mod laws;
 mod props;
 
 use loom_audio::{
-    BusId, Envelope, Filter, Layer, Mixer, Pass, Play, Recipe, SoundId, Source, Wave,
+    BusId, Envelope, Filter, Layer, Mixer, Pass, Place, Play, Recipe, SoundId, Source, Wave,
 };
 use loom_streams::Seed;
 
@@ -206,4 +206,32 @@ fn a_pitched_tone_or_filter_has_one_frequency_at_every_rate() {
         play(8_000, filter(2_500.0), 1.0),
     );
     assert!(pitched == plain, "a filter follows the pitch alike");
+}
+
+struct Spot(f32);
+
+impl From<Spot> for Place {
+    fn from(Spot(x): Spot) -> Self {
+        Self {
+            at: [x, 0.0, 0.0],
+            near: 1.0,
+            far: 10.0,
+        }
+    }
+}
+
+#[test]
+fn a_position_of_the_callers_own_moves_a_voice_until_its_place_is_cleared() {
+    let mut mixer = mixer(1);
+    let sound = mixer.add_clip(&[0.5], RATE).unwrap();
+    let voice = mixer.play(looped(sound)).unwrap();
+    let everywhere = pull(&mut mixer, 400)[798..].to_vec();
+    assert!(everywhere[0] > 0.3);
+    assert!(mixer.set_place(voice, Spot(20.0).into()));
+    assert_eq!(pull(&mut mixer, 400)[798..], [0.0; 2]);
+    assert!(mixer.clear_place(voice));
+    assert_eq!(pull(&mut mixer, 400)[798..], everywhere);
+    assert!(mixer.stop(voice, 0.0));
+    pull(&mut mixer, 400);
+    assert!(!mixer.clear_place(voice), "it has ended");
 }
