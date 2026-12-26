@@ -162,6 +162,65 @@ impl Sdf for Samples {}
   points, read between them trilinearly, and bakes through the same `mesh`.
 - loom has no rig and no skinning: a caller who wants several poses bakes each as its own field.
 
+## Blocks
+
+```rust
+pub struct Blocks { pub size: f32, pub soft: f32, pub strips: u8 }   // a block's width, how much of it the rounding takes, and in how many strips
+pub struct Spot { pub at: Vec3, pub normal: Vec3, pub block: IVec3, pub face: IVec3 }
+pub struct BlockHit { pub block: IVec3, pub face: IVec3, pub at: Vec3 }
+
+impl Blocks {
+    pub fn block_at(self, at: Vec3) -> IVec3;
+    pub fn centre(self, block: IVec3) -> Vec3;
+    pub fn mesh(self, low: IVec3, count: [u16; 3], solid: impl Fn(IVec3) -> bool, paint: impl Fn(&Spot) -> [u8; 4]) -> MeshData;
+    pub fn hit(self, from: Vec3, towards: Vec3, reach: f32, solid: impl Fn(IVec3) -> bool) -> Option<BlockHit>;
+}
+```
+
+- Ground that can be dug through: tunnels, caves and overhangs. The caller keeps the blocks and says which are
+  solid, so a dig needs no call here, only a new mesh of the pieces within two blocks of it.
+- A flat face stays exactly on its block. Outer edges are cut back and inner ones filled, `soft` of a block to
+  each side. Each vertex starts on the square blocks and slides to where a smooth blend of them is half. The
+  slide reads only where it starts and the eight blocks round the nearest grid point, so faces and pieces that
+  share a place agree and leave no crack.
+- Pieces may ask for different `strips`, so that far ground is cheaper. An edge on the outside of a piece gets two
+  strips whatever was asked, so both pieces put the same corners there, and each face beside it is woven from those
+  to its own. Two is the default, so a piece with the default costs nothing more. With three or four there, a piece
+  that has one strip would fold beside them.
+- The surface never folds or cuts itself, whatever the blocks are: the tests try all 256 ways eight blocks can
+  meet, near the origin and far out, in one piece and in eight with different strips. Where blocks, or gaps, touch
+  only at an edge or a point, the slide fades out and that spot stays sharp. The normals there are read from the
+  faces as they lie, not from the blend, so each looks out of its own sheet.
+- A corner's place is worked out in `f64` from its grid point and rounded once, so a flat face lies on its wall as nearly
+  as an `f32` can, and a block's `centre` never lies outside what is drawn of it.
+- Places are `f32` metres in the world, so far out there is less room between two of them. A strip is at least 32
+  of those steps wide, so rounding turns no triangle over: past that an edge gets fewer strips, then none and stays
+  square. Blocks a metre wide with the default `soft` keep both strips to 32 km and are square from 65 km. Each
+  grid line decides by where it lies, so pieces still agree. A side between two grid points that both stay square is
+  straight, so it gets no corner between them, whatever `strips` its piece or its neighbour asks for, and a face with
+  four such sides is two triangles. Past 2^23 blocks an `f32` starts to hold two corners as one: only such faces are
+  there, so a face that shrinks to a line loses both its triangles and leaves none that is a mere line.
+- `centre` is the place nearest the middle that an `f32` can hold, and lies in its block wherever any such place does.
+- A `size` that is not finite or not above zero counts as 1. One past `f32::MAX / 2^32` (about 8e28 metres) counts as
+  that, so every block an `i32` can number has a finite place.
+- Blocks past the ends of `i32` count as empty, so a box there meshes too.
+- A block with flat ground all round it costs two triangles a face, others up to fifty with two `strips` and eighteen with one, or a
+  few more at the outside of its piece.
+- To look inside, answer `solid` with false above a height: the mesh is closed there like any other top.
+- `hit` walks from block to block and treats them as square. It compares crossings without rounding, so it enters
+  each block the line enters, however far out and however briefly: the two crossings are put over one divisor, each
+  product keeps what rounding took from it, and the sum's sign comes from Shewchuk's growing expansion. A ray
+  through an edge or a corner crosses all its walls at once and passes the blocks it only touches; the face it
+  names is then the first of x, y and z that is open. It works at any block an `i32` can number, and a ray that
+  starts past them meets nothing. A wall exactly at `reach` counts and one the least bit past it does not: where rounding
+  could hide which, the squares of the two lengths are compared exactly. `reach` must be finite: `solid` is asked once
+  for each block on the way, so an endless reach is refused with None. Only a hit through an edge or a corner asks
+  more, once for each block beside it. `at` lies on the wall the ray came through, taken from the grid and not from
+  the way along the ray, and never outside the block: a wall an `f32` cannot hold is rounded into it. On the other axes the
+  start and the way to that wall are summed exactly before they are rounded, so a ray that comes from far off still
+  enters as near a wall as it does. A block does not
+  hold its upper walls, so for a ray that comes in through one that an `f32` holds, `block_at(at)` is the block before.
+
 ## Usage
 
 ```rust

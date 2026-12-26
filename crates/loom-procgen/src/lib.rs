@@ -4,6 +4,7 @@
     reason = "one doc line a public item; each error type names its failures"
 )]
 
+mod blocks;
 mod day;
 mod fibre;
 #[cfg(kani)]
@@ -17,6 +18,7 @@ mod sky;
 mod steps;
 mod terrain;
 
+pub use blocks::{BlockHit, Blocks, Spot};
 pub use day::{Day, DayKey, DayNow};
 pub use fibre::{Pixels, fibre_map, height_normal_map};
 pub use mesh::{CHUNK_METRES, ChunkData, ChunkKey, Lod, MeshData};
