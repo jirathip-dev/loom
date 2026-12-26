@@ -37,6 +37,19 @@ fn leans(speed: f32) -> f32 {
     speed / (BREEZE * (1.0 + speed / GALE))
 }
 
+impl Wind {
+    /// How far this wind may push an instance at its strongest, in world metres one unit above its mesh's origin, and by the square of the height at any other. Its own swing by `wobble` comes on top.
+    #[must_use]
+    pub fn pushes(self, one: &Instance) -> f32 {
+        let Self { speed, gusts, .. } = self.sanitized();
+        let axes = [one.place.x_axis, one.place.y_axis, one.place.z_axis];
+        let [x, y, z] = axes.map(Vec4::truncate);
+        let gust = (1.0 + gusts).hypot(ASIDE * gusts);
+        let skew = 1.0 + x.normalize_or_zero().dot(z.normalize_or_zero()).abs();
+        one.sway.abs() * leans(speed) * gust * y.length() * skew
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Air {
     wind: Wind,

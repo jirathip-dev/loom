@@ -104,6 +104,7 @@ pub struct Water { pub shallow: [f32; 3], pub deep: [f32; 3], pub foam: [f32; 3]
 pub struct Instance { pub place: Mat4, pub tint: [f32; 4], pub wobble: f32, pub sway: f32, pub blink: f32, pub pad: f32 }
 impl Instance { pub fn new(place: Mat4, tint: [f32; 4]) -> Self; }
 pub struct Wind { pub along: Vec2, pub speed: f32, pub gusts: f32 } // Scene::wind(Wind)
+impl Wind { pub fn pushes(self, one: &Instance) -> f32; } // the furthest it may push one, for a caller that leaves out what is not seen
 pub struct Weather { pub rain: f32, pub snow: f32, pub wet: f32, pub lying: f32 } // Scene::weather(Weather)
 
 pub const SDF_SIGNATURE: &str = "fn sdf(p: vec3<f32>) -> f32";

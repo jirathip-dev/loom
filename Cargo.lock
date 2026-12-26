@@ -1466,6 +1466,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-brush"
+version = "0.0.0"
+dependencies = [
+ "glam",
+ "loom-core",
+ "loom-procgen",
+ "loom-render",
+]
+
+[[package]]
 name = "loom-core"
 version = "0.0.0"
 dependencies = [

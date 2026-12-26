@@ -96,6 +96,40 @@ fn gusts_cross_the_ground_and_never_turn_the_wind_back() {
 }
 
 #[test]
+fn no_gust_pushes_further_than_a_wind_says_it_may() {
+    let mut cases = Cases::new(302);
+    let mut closest = 0.0_f32;
+    for _ in 0..4_000 {
+        let mut some = || f32::from(cases.below(100)) / 100.0;
+        let wind = Wind {
+            along: Vec2::from_angle(some() * TAU),
+            speed: some() * 45.0,
+            gusts: some(),
+        };
+        let scale = Vec3::new(some(), some(), some()) + 0.2;
+        let slant = Mat4::from_scale(Vec3::new(some() + 0.2, 1.0, 1.0));
+        let at = Vec3::new(some(), 0.0, some()) * 40.0;
+        let one = plant(some() * TAU, at, scale);
+        let one = Instance {
+            place: slant * one.place,
+            ..one
+        };
+        let bent = air(wind, some() * 900.0).bends(one);
+        let lean = Vec3::new(bent.wobble.sin(), 0.0, bent.wobble.cos()) * bent.sway;
+        let pushed = one.place.transform_vector3(lean).length();
+        let most = wind.pushes(&one);
+        assert!(pushed <= most * 1.0001, "{pushed} past {most} in {wind:?}");
+        closest = closest.max(pushed / most.max(1e-6));
+    }
+    assert!(closest > 0.8, "no looser than it must be: {closest}");
+    let bad = Wind {
+        speed: f32::NAN,
+        ..Wind::default()
+    };
+    assert_eq!(bad.pushes(&plant(0.0, Vec3::ZERO, Vec3::ONE)), 0.0);
+}
+
+#[test]
 fn a_wind_that_is_no_number_is_a_still_one() {
     for bad in [f32::NAN, f32::INFINITY, -3.0] {
         let wind = Wind {

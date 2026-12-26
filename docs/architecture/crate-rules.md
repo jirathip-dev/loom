@@ -6,6 +6,9 @@
 flowchart TD
     app[loom-app] --> render[loom-render]
     ui[loom-ui] --> render
+    brush[loom-brush] --> render
+    brush --> procgen
+    brush --> core
     render --> core[loom-core]
     procgen[loom-procgen] --> streams[loom-streams]
     audio[loom-audio] --> streams
@@ -16,12 +19,14 @@ flowchart TD
     game -.-> audio
     game -.-> physics[loom-physics]
     game -.-> ui
+    game -.-> brush
     game -.-> core
 ```
 
 An arrow is "may depend on"; no arrow, no dependency. `loom-render` knows no terrain and `loom-procgen` knows
-no GPU: only a game, or a test, names both (`.drover/arch.toml` bans `loom_procgen` in the other crates'
-source). No arrow points from loom to a game: `deny.toml` allows no git source.
+no GPU: `loom-brush` names both, to turn made shapes and textures into draws, and so may a game or a test
+(`.drover/arch.toml` bans `loom_procgen` in the other crates' source). No loom crate depends on `loom-brush`, so a game
+that does not name it does not build it. No arrow points from loom to a game: `deny.toml` allows no git source.
 `loom-core` re-exports all of `loom-streams`, so a game need not name it. `loom-procgen` and `loom-audio` name
 `loom-streams` and not `loom-core`, so cargo checks them beside `loom-core` and not after it.
 `xtask` links no workspace crate; it starts `cargo` and gatekeeper as processes.
