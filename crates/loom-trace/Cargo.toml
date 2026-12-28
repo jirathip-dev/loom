@@ -14,6 +14,13 @@ doctest = false
 [dependencies]
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl"] }
 
+[dev-dependencies]
+loom-streams = { path = "../loom-streams", version = "0.0.0" }
+
+[[example]]
+name = "wool"
+test = true
+
 [[test]]
 name = "rays"
 path = "tests/rays/main.rs"

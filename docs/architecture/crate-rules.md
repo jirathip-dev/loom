@@ -41,8 +41,8 @@ asked (`../decisions/006-audio-output-dependency.md`, `../decisions/007-ios-and-
 (`../decisions/009-physics.md`).
 `loom-film` turns shots into a video with sound and starts no process itself (`../decisions/010-film.md`). Its example
 names `loom-procgen` for its shapes, as a game does.
-`loom-trace` traces a film's light on the GPU's ray hardware (`../decisions/011-ray-tracing.md`). It names no loom crate yet, and
-no loom crate may ever name it (R11).
+`loom-trace` traces a film's light on the GPU's ray hardware (`../decisions/011-ray-tracing.md`). The crate names no loom crate,
+and no loom crate may ever name it (R11). Its example names `loom-streams` for its chances.
 `loom-ui`, the in-game UI, came with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change
 that needs it, and its doc file with it, never before. Its rules below hold from the day it exists.
 
