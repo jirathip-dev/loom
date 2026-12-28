@@ -9,7 +9,7 @@ publish.workspace = true
 autotests = false
 
 [dependencies]
-glam = { version = "0.33.12", default-features = false, features = ["std", "libm", "serde"] }
+glam = { version = "0.33.12", default-features = false, features = ["std", "libm", "serde", "f64"] }
 serde = { version = "1.0.229", features = ["derive"] }
 
 [dev-dependencies]

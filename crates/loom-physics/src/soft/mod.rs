@@ -1,25 +1,38 @@
+mod bind;
+mod blow;
 mod brace;
 mod find;
 mod form;
 mod give;
+mod lead;
+mod met;
 mod near;
 mod press;
+mod rail;
+mod row;
 mod sew;
+mod sheet;
 mod stretch;
+mod sweep;
 mod view;
 mod world;
 
+pub use bind::{Bound, Grip};
 pub use find::{Against, Dab, Dabs, Load};
 pub use give::Made;
+pub use lead::Led;
 pub use press::Press;
+pub use row::{POINTS, Row, Sail, Slice};
 pub use sew::{Seam, SeamId, Thing};
 pub use world::Softs;
 
-use crate::shape::{FURTHEST, at_most, finite_or, held_in, sound_part, unit};
+use crate::shape::{at_most, finite_or, held_in, sound_part, unit};
 use crate::solve::FASTEST;
 use crate::world::index;
 use crate::{Part, Shape, Surface};
-use form::{Bead, Cell, corners};
+use bind::pick;
+use blow::Air;
+use form::{Bead, Cell};
 use give::Give;
 use glam::{Mat3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -27,9 +40,11 @@ use stretch::{Firm, strain, swelling, turned};
 
 const SOFTEST: f32 = 100.0;
 const FIRMEST: f32 = 1e7;
+const STIFFEST: f32 = 1e10;
 const LIMPEST: f32 = 1e4;
 const FITS: u8 = 32;
 const SLOW: f32 = 0.06;
+const CREEP: f32 = 0.1;
 
 /// Names one soft piece of one world; it names nothing once the piece is gone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -38,47 +53,22 @@ pub struct SoftId {
     pub(crate) born: u32,
 }
 
-/// A place in a soft piece that goes where the piece goes, such as a corner of the mesh it is drawn with.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Bound {
-    pub(crate) nodes: [u32; 8],
-    pub(crate) shares: [f32; 8],
-}
-
-impl Bound {
-    pub(crate) fn blend(&self, all: &[Vec3]) -> Vec3 {
-        let each = self.nodes.iter().zip(self.shares);
-        each.map(|(node, share)| pick(all, *node) * share).sum()
-    }
-}
-
-fn pick(all: &[Vec3], node: u32) -> Vec3 {
-    all.get(index(node)).copied().unwrap_or(Vec3::ZERO)
-}
-
-/// The pose a caller leads a soft piece along, a step at a time.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Led {
-    pub from: Vec<Vec3>,
-    pub to: Vec<Vec3>,
-    pub speeds: Vec<Vec3>,
-    pub gives: f32,
-    pub asked: bool,
-}
-
 /// What bears on how a soft piece holds up what lies on it: its surface, its firmness, and how far it gives if it is led.
 pub type Feel = (Surface, f32, Option<f32>);
 
-/// One stuffed thing: it gives where it is pressed, keeps its volume and springs back.
+/// One soft thing: a stuffed one gives where it is pressed, keeps its volume and springs back; a bendy one bends and swings back.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Soft {
     pub surface: Surface,
-    /// What resists a stretch or a squeeze, in newtons a square metre: 5,000 is a pillow, 50,000 a tight ball of cloth.
+    /// What resists a stretch or a squeeze, in newtons a square metre: 5,000 is a pillow and 50,000 a tight ball of cloth; 100,000 a floppy ear, 1,000,000,000 a blade of grass.
     pub firmness: f32,
     /// The share of its wobble it loses a second.
     pub damping: f32,
-    /// The share of its speed it loses to the air a second.
+    /// The share of its speed against the air it loses a second.
     pub drag: f32,
+    /// For many at once in a live frame. Two that are rough do not meet each other, and a bendy one that nothing touches is solved once a step and not in each part of it, so it is slowed a little more than by its `damping`. A world saved before there were any has none.
+    #[serde(default)]
+    pub rough: bool,
     grain: f32,
     thin: f32,
     wide: f32,
@@ -90,6 +80,8 @@ pub struct Soft {
     masses: Vec<f32>,
     cells: Vec<Cell>,
     beads: Vec<Bead>,
+    row: Option<Row>,
+    air: Option<Air>,
     pub(crate) at: Vec<Vec3>,
     pub(crate) speeds: Vec<Vec3>,
     turn: Quat,
@@ -128,6 +120,7 @@ impl Soft {
             firmness: 10_000.0,
             damping: 6.0,
             drag: 0.1,
+            rough: false,
             grain: form.grain,
             thin: thin.fold(f32::MAX, f32::min),
             wide: wide.fold(0.0, f32::max).sqrt(),
@@ -141,6 +134,8 @@ impl Soft {
             masses: form.masses,
             cells: form.cells,
             beads: Vec::new(),
+            row: None,
+            air: None,
             turn: Quat::IDENTITY,
             led: None,
             still: 0.0,
@@ -153,16 +148,6 @@ impl Soft {
         let places = form::beads(&parts, soft.grain).into_iter();
         soft.beads = places.map(|place| soft.bead_at(place)).collect();
         soft
-    }
-
-    fn bead_at(&self, place: form::Place) -> Bead {
-        let rest = place.core + place.out * place.radius;
-        Bead {
-            on: self.bound(rest),
-            core: self.bound(place.core),
-            rest,
-            radius: place.radius,
-        }
     }
 
     /// Puts it at `at`, turned by `turn`, in the form it has at rest.
@@ -184,6 +169,9 @@ impl Soft {
         for cell in &mut self.cells {
             cell.turn = turn;
         }
+        if let Some(row) = &mut self.row {
+            row.turns.fill(turn);
+        }
         self.led = None;
         self.put = true;
     }
@@ -197,79 +185,16 @@ impl Soft {
         }
     }
 
-    /// Finds the place `at` of its own space, at rest, in it. Do it once for each corner of a mesh; one a little outside is bound to what is nearest.
-    #[must_use]
-    pub fn bind(&self, at: Vec3) -> Bound {
-        self.bound(at - self.origin)
-    }
-
-    fn bound(&self, at: Vec3) -> Bound {
-        let near = |cell: &&Cell| {
-            let from = cell
-                .nodes
-                .first()
-                .map_or(Vec3::ZERO, |n| pick(&self.rest, *n));
-            let within = at.clamp(from, from + self.grain);
-            within.distance_squared(at)
-        };
-        let nearest = self
-            .cells
-            .iter()
-            .min_by(|one, other| near(one).total_cmp(&near(other)));
-        nearest.map_or_else(Bound::default, |cell| {
-            let from = cell
-                .nodes
-                .first()
-                .map_or(Vec3::ZERO, |n| pick(&self.rest, *n));
-            shared(cell, (at - from) / self.grain)
-        })
-    }
-
-    /// Where a bound place is now.
-    #[must_use]
-    pub fn at(&self, bound: &Bound) -> Vec3 {
-        bound.blend(&self.at)
-    }
-
-    pub(crate) fn under(&self, at: Vec3) -> Bound {
-        let within = |cell: &Cell| {
-            let own = cell.nodes.map(|node| pick(&self.at, node));
-            let middle = own.iter().sum::<Vec3>() * 0.125;
-            let mut form = [Vec3::ZERO; 3];
-            for (at, corner) in own.iter().zip(corners()) {
-                let way = corner - 0.5;
-                for (axis, way) in form.iter_mut().zip(way.to_array()) {
-                    *axis += *at * (way * 0.5);
-                }
-            }
-            let form = Mat3::from_cols(form[0], form[1], form[2]);
-            let flat = form.determinant().abs() <= f32::MIN_POSITIVE;
-            let off = form.inverse() * (at - middle);
-            let off = if flat || !off.is_finite() {
-                Vec3::ZERO
-            } else {
-                off
-            };
-            off + 0.5
-        };
-        let out = |cell: &Cell| {
-            let at = within(cell);
-            at.distance_squared(at.clamp(Vec3::ZERO, Vec3::ONE))
-        };
-        let nearest = self
-            .cells
-            .iter()
-            .min_by(|one, other| out(one).total_cmp(&out(other)));
-        nearest.map_or_else(Bound::default, |cell| {
-            shared(cell, within(cell).clamp(Vec3::ZERO, Vec3::ONE))
-        })
-    }
-
     /// The places on its outside where the others meet it, each with the way out there.
     pub fn skin(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
-        self.beads
-            .iter()
-            .map(|bead| (self.at(&bead.on), self.out(bead)))
+        let marks = self.row.iter().flat_map(|row| &row.marks);
+        let marks = marks.flat_map(|mark| {
+            let (core, out) = (self.at(&mark.core), self.out(mark));
+            [out, -out].map(|out| (core + out * mark.radius, out))
+        });
+        let beads = self.beads.iter();
+        let beads = beads.map(|bead| (self.at(&bead.on), self.out(bead)));
+        beads.chain(marks)
     }
 
     /// Its middle by weight.
@@ -297,9 +222,12 @@ impl Soft {
         self.whole
     }
 
-    /// How many times the volume it has at rest it takes up now.
+    /// How many times the volume it has at rest it takes up now; a bendy one keeps it.
     #[must_use]
     pub fn volume(&self) -> f32 {
+        if self.row.is_some() {
+            return 1.0;
+        }
         let each = self
             .cells
             .iter()
@@ -331,23 +259,38 @@ impl Soft {
         &self.masses
     }
 
-    pub(crate) fn bead(&self, at: u32) -> Option<&Bead> {
+    fn bead(&self, at: u32) -> Option<&Bead> {
         self.beads.get(index(at))
     }
 
-    pub(crate) fn out(&self, bead: &Bead) -> Vec3 {
+    fn out(&self, bead: &Bead) -> Vec3 {
         (self.at(&bead.on) - self.at(&bead.core)).normalize_or_zero()
     }
 
-    pub(crate) fn dent(&self, at: u32) -> Vec3 {
-        let Some(bead) = self.bead(at) else {
-            return Vec3::ZERO;
+    pub(crate) const fn row(&self) -> Option<&Row> {
+        self.row.as_ref()
+    }
+
+    pub(crate) const fn row_mut(&mut self) -> Option<&mut Row> {
+        self.row.as_mut()
+    }
+
+    pub(crate) fn grasp(&self, bead: u32, at: Vec3, out: Vec3) -> Option<(Grip, bool)> {
+        match &self.row {
+            Some(row) => row.on_rail(bead, (at, out), (&self.at, &|place| self.holds(place))),
+            None => self.bead(bead).map(|bead| (bead.on.into(), false)),
+        }
+    }
+
+    pub(crate) fn dent(&self, on: &Bound) -> Vec3 {
+        let whole = if let Some(led) = &self.led {
+            on.blend(&led.to)
+        } else {
+            let rest = on.blend(&self.rest);
+            let free = || self.centre() + self.turn * (rest - self.middle);
+            self.beside_held(rest).unwrap_or_else(free)
         };
-        let whole = match &self.led {
-            Some(led) => bead.on.blend(&led.to),
-            None => self.centre() + self.turn * (bead.rest - self.middle),
-        };
-        self.at(&bead.on) - whole
+        self.at(on) - whole
     }
 
     pub(crate) fn free(&self) -> bool {
@@ -359,6 +302,14 @@ impl Soft {
         each.fold(0.0, f32::max).sqrt()
     }
 
+    pub(crate) fn creeps(&self) -> f32 {
+        if self.row.is_some() {
+            1.0 + self.damping * CREEP
+        } else {
+            1.0
+        }
+    }
+
     pub(crate) fn stirs(&self) -> bool {
         let led = |led: &Led| led.speeds.iter().any(|speed| *speed != Vec3::ZERO);
         let moved = self.led.as_ref().is_none_or(led);
@@ -366,6 +317,9 @@ impl Soft {
     }
 
     pub(crate) fn near(&self, at: Vec3, reach: f32) -> bool {
+        if self.row.is_some() {
+            return view::View::of(self, 0.0).reaches(at, reach);
+        }
         self.skin()
             .any(|(place, _)| place.distance(at) <= reach + self.grain)
     }
@@ -389,61 +343,14 @@ impl Soft {
 
     pub(crate) fn sane(&mut self) {
         self.surface = self.surface.sound();
-        self.firmness = finite_or(self.firmness, 10_000.0).clamp(SOFTEST, FIRMEST);
+        let most = if self.row.is_some() {
+            STIFFEST
+        } else {
+            FIRMEST
+        };
+        self.firmness = finite_or(self.firmness, 10_000.0).clamp(SOFTEST, most);
         self.damping = finite_or(self.damping, 0.0).clamp(0.0, LIMPEST);
         self.drag = finite_or(self.drag, 0.0).clamp(0.0, LIMPEST);
-    }
-
-    pub(crate) fn lead(&mut self, pose: &dyn Fn(Vec3) -> Vec3, gives: f32) {
-        let to: Vec<Vec3> = self
-            .rest
-            .iter()
-            .map(|own| pose(self.origin + *own))
-            .collect();
-        if gives.is_nan() || !to.iter().all(|at| at.is_finite()) {
-            return;
-        }
-        let to: Vec<Vec3> = to.into_iter().map(held_in).collect();
-        let gives = gives.clamp(0.0, FURTHEST);
-        if let Some(led) = &mut self.led {
-            (led.to, led.gives, led.asked) = (to, gives, true);
-            return;
-        }
-        let far = self.at.iter().zip(&to).any(|(a, b)| a.distance(*b) > gives);
-        if far {
-            self.at.clone_from(&to);
-            self.speeds.fill(Vec3::ZERO);
-            self.put = true;
-        }
-        for cell in &mut self.cells {
-            cell.turn = Quat::IDENTITY;
-        }
-        self.led = Some(Led {
-            from: to.clone(),
-            to,
-            speeds: vec![Vec3::ZERO; self.rest.len()],
-            gives,
-            asked: true,
-        });
-    }
-
-    pub(crate) fn follow(&mut self, dt: f32) {
-        let Some(led) = &mut self.led else {
-            return;
-        };
-        if !std::mem::take(&mut led.asked) {
-            self.led = None;
-            for cell in &mut self.cells {
-                cell.turn = self.turn;
-            }
-            return;
-        }
-        let ways = led.from.iter().zip(&led.to);
-        let to = ways.map(|(from, to)| (*to - *from) / dt);
-        for ((own, last), to) in self.speeds.iter_mut().zip(&mut led.speeds).zip(to) {
-            *own += to - *last;
-            *last = to;
-        }
     }
 
     pub(crate) fn settle(&mut self, before: Vec<Vec3>) {
@@ -461,6 +368,10 @@ impl Soft {
                 cell.turn = turn;
             }
         }
+        self.tidy();
+    }
+
+    pub(crate) fn tidy(&mut self) {
         for at in &mut self.at {
             *at = held_in(*at);
         }
@@ -482,12 +393,12 @@ impl Soft {
         let made = Made {
             h,
             most: firm.most() * self.brace,
-            held: if self.free() { 0.0 } else { self.hold() },
+            held: if self.free() { 0.0 } else { self.pull() },
         };
         self.give.fit(&self.masses, &self.cells, made);
     }
 
-    fn hold(&self) -> f32 {
+    fn pull(&self) -> f32 {
         let volume = self.grain * self.grain * self.grain;
         self.firmness * volume * 0.125 / (self.thin * self.thin)
     }
@@ -499,7 +410,7 @@ impl Soft {
     pub(crate) fn strained(&mut self, now: &[Vec3], share: f32) -> Vec<Vec3> {
         let mut out = vec![Vec3::ZERO; now.len()];
         let firm = Firm::new(self.firmness, self.grain);
-        let hold = self.hold();
+        let hold = self.pull();
         let Some(led) = &self.led else {
             strain(&mut self.cells, firm, (&self.rest, now), &mut out);
             return out;
@@ -515,17 +426,5 @@ impl Soft {
             }
         }
         out
-    }
-}
-
-fn shared(cell: &Cell, at: Vec3) -> Bound {
-    let mut shares = [0.0; 8];
-    for (share, corner) in shares.iter_mut().zip(corners()) {
-        let each = Vec3::ONE - corner + (corner * 2.0 - 1.0) * at;
-        *share = each.x * each.y * each.z;
-    }
-    Bound {
-        nodes: cell.nodes,
-        shares,
     }
 }

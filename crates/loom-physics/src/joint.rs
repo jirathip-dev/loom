@@ -252,6 +252,12 @@ impl World {
         self.drop_where(|_, joint| joint.pieces.contains(&id));
     }
 
+    pub(crate) fn unburden(&mut self) {
+        for joint in self.joints.iter_mut().flatten() {
+            joint.borne = 0.0;
+        }
+    }
+
     pub(crate) fn snap(&mut self, dt: f32) {
         self.drop_where(|world, joint| {
             let torn = |strength: f32| joint.borne > strength * dt;

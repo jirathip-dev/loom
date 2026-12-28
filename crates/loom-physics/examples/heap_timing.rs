@@ -1,9 +1,10 @@
 #![forbid(unsafe_code)]
 
+use std::f32::consts::FRAC_PI_2;
 use std::io::{self, Write};
 use std::time::Instant;
 
-use loom_physics::{Kind, Piece, Quat, Shape, Soft, Vec3, World};
+use loom_physics::{Kind, Piece, Quat, Shape, Slice, Soft, SoftId, Vec3, World};
 
 const TICK: f32 = 1.0 / 60.0;
 const BUSY_MS: f32 = 8.0;
@@ -14,6 +15,10 @@ const MANY: u16 = 1000;
 const GROWS: f32 = 20.0;
 const MIXED: u16 = 400;
 const MORE_MS: f32 = 0.5;
+const WINDY_MS: f32 = 6.0;
+const SHEETS: [u16; 2] = [200, 800];
+const TURNED_MS: f32 = 50.0;
+const TURNED: f32 = 10.0;
 
 fn heap() -> World {
     let mut world = World::default();
@@ -76,6 +81,78 @@ fn one_awake(count: u16) -> f32 {
     }
 }
 
+fn meadow(gap: f32) -> (World, Vec<SoftId>) {
+    let mut world = World::default();
+    let blade = [(0.0, 0.006, 6e-4), (0.15, 0.005, 5e-4), (0.3, 0.001, 2e-4)];
+    let blade = blade.map(|(up, wide, thick)| Slice {
+        at: Vec3::new(0.0, up, up * up * 0.8),
+        wide,
+        thick,
+    });
+    let mut blade = Soft::bendy(blade, Vec3::X, 700.0, 3).held(Vec3::ZERO);
+    (blade.firmness, blade.rough) = (5e9, true);
+    let ids = (0..MANY).map(|i| {
+        let [x, z] = [i % 32, i / 32].map(f32::from);
+        let turn = Quat::from_rotation_y(f32::from(i));
+        world.add_soft(blade.clone().placed(Vec3::new(x, 0.0, z) * gap, turn))
+    });
+    let ids = ids.collect();
+    (world, ids)
+}
+
+fn windy(gap: f32) -> [f32; 2] {
+    let (mut world, ids) = meadow(gap);
+    let gust = |world: &mut World, wind: Vec3| {
+        for id in &ids {
+            world.blow(*id, &|at| wind * (1.0 + at.x));
+        }
+    };
+    let awake = |world: &World| world.softs().filter(|(_, soft)| !soft.asleep()).count();
+    let mut blown = f32::MAX;
+    for i in 0..30_u16 {
+        let wind = Vec3::new((f32::from(i) * 0.3).sin() * 2.0, 0.0, 1.0);
+        gust(&mut world, wind);
+        blown = blown.min(fastest(&mut world, 1));
+    }
+    if awake(&world) != ids.len() {
+        blown = f32::INFINITY;
+    }
+    gust(&mut world, Vec3::ZERO);
+    fastest(&mut world, 600);
+    let calm = fastest(&mut world, 15);
+    [
+        blown,
+        if awake(&world) == 0 {
+            calm
+        } else {
+            f32::INFINITY
+        },
+    ]
+}
+
+fn turned(count: u16) -> f32 {
+    let ends = [0.0, 0.3].map(|up| Slice {
+        at: Vec3::Y * up,
+        wide: 0.3,
+        thick: 0.004,
+    });
+    let mut sheet = Soft::bendy(ends, Vec3::X, 500.0, 3);
+    (sheet.firmness, sheet.rough) = (1e9, true);
+    let mut world = World::default();
+    let ids: Vec<SoftId> = (0..count).map(|_| world.add_soft(sheet.clone())).collect();
+    let mut took = f32::MAX;
+    for i in 0..20_u16 {
+        let turn = Quat::from_rotation_y(f32::from(i) * FRAC_PI_2);
+        for (at, id) in (0..count).zip(&ids) {
+            let at = Vec3::new(f32::from(at) * 2.0, 1.0, 0.0);
+            world.lead(*id, &|own| turn * own + at, 0.0);
+        }
+        let own = fastest(&mut world, 1);
+        took = if i > 0 { took.min(own) } else { took };
+    }
+    took
+}
+
 fn main() -> io::Result<()> {
     let mut out = io::stdout().lock();
     let mut world = heap();
@@ -112,6 +189,25 @@ fn main() -> io::Result<()> {
         "one pillow awake: {alone:.3} ms a step at best alone, {among:.3} among {MIXED} of which the others sleep, limit {MORE_MS} ms more"
     )?;
     if among > alone + MORE_MS {
+        return Err(io::Error::other("the step is over its budget"));
+    }
+    for (name, gap) in [("a meadow", 0.05), ("one tuft", 0.001)] {
+        let [blown, calm] = windy(gap);
+        writeln!(
+            out,
+            "{MANY} blades of grass in {name}: {blown:.2} ms a step at best in the wind, limit {WINDY_MS} ms, and {calm:.3} once calm, limit {CALM_MS} ms"
+        )?;
+        if blown > WINDY_MS || calm > CALM_MS {
+            return Err(io::Error::other("the step is over its budget"));
+        }
+    }
+    let [few, many] = SHEETS.map(turned);
+    writeln!(
+        out,
+        "sheets that poses turn by a quarter a step: {few:.2} ms a step at best for {}, {many:.2} for {}, limit {TURNED_MS} ms and {TURNED} times as much",
+        SHEETS[0], SHEETS[1]
+    )?;
+    if many > TURNED_MS || many > few * TURNED {
         return Err(io::Error::other("the step is over its budget"));
     }
     Ok(())

@@ -42,16 +42,9 @@ pub fn most(gap: f32, moves_on: bool, pushed: f32) -> f32 {
 }
 
 impl Dab {
-    /// `ends` are those of the dab, `posed` what stands for each where its pose has it, and how much further it may give.
+    /// `ends` are those of the dab, `posed` what stands for each where its pose has it, and how much further it may give. A pose that sets off takes along what does not go as fast yet, so the two come together as fast as the faster of these does.
     pub fn ready(&mut self, field: &Field, ends: [End; 2], posed: [Option<(End, f32)>; 2]) {
         let rest = self.gap - field.apart(ends).dot(self.normal);
-        let speed = field.parting(ends);
-        self.live = Live {
-            coming: -speed.dot(self.normal),
-            began: field.place(ends[1]),
-            slides: speed - self.normal * speed.dot(self.normal),
-            ..Live::default()
-        };
         let [one, other] = posed;
         let behind = |posed: Option<(End, f32)>, at: usize| {
             let (end, gives) = posed?;
@@ -60,7 +53,18 @@ impl Dab {
             let rest = rest + gives;
             Some(Line { ends, rest })
         };
-        self.live.lines = [Some(Line { ends, rest }), behind(one, 0), behind(other, 1)];
+        let lines = [Some(Line { ends, rest }), behind(one, 0), behind(other, 1)];
+        let speeds = lines.iter().flatten().map(|line| field.parting(line.ends));
+        let closes = |speed: &Vec3| -speed.dot(self.normal);
+        let speed = speeds.max_by(|a, b| closes(a).total_cmp(&closes(b)));
+        let speed = speed.unwrap_or(Vec3::ZERO);
+        self.live = Live {
+            lines,
+            coming: closes(&speed),
+            began: field.place(ends[1]),
+            slides: speed + self.normal * closes(&speed),
+            ..Live::default()
+        };
         for (load, line) in self.loads.iter_mut().zip(&self.live.lines) {
             if line.is_none() {
                 *load = Load::default();

@@ -1,3 +1,4 @@
+use crate::rod::Rod;
 use glam::{Mat3, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -203,7 +204,7 @@ pub struct Hull {
 
 #[derive(Clone, Debug)]
 pub enum Placed {
-    Round { from: Vec3, to: Vec3, radius: f32 },
+    Round(Rod),
     Hull(Hull),
 }
 
@@ -358,16 +359,11 @@ impl Placed {
     pub fn new(shape: Shape, at: Vec3, turn: Quat) -> Self {
         let axes = Mat3::from_quat(turn);
         match shape {
-            Shape::Ball { radius } => Self::Round {
-                from: at,
-                to: at,
-                radius,
-            },
-            Shape::Capsule { half, radius } => Self::Round {
-                from: at - axes.y_axis * half,
-                to: at + axes.y_axis * half,
-                radius,
-            },
+            Shape::Ball { radius } => Self::Round(Rod::even(at, at, radius)),
+            Shape::Capsule { half, radius } => {
+                let half = axes.y_axis * half;
+                Self::Round(Rod::even(at - half, at + half, radius))
+            }
             Shape::Block { half } => Self::Hull(Hull::block(at, axes, half)),
             Shape::Drum { half, radius } => Self::Hull(Hull::drum(at, axes, half, radius)),
         }
@@ -376,11 +372,7 @@ impl Placed {
     /// The same shape, further on by `by`.
     pub fn moved(&self, by: Vec3) -> Self {
         match self {
-            Self::Round { from, to, radius } => Self::Round {
-                from: *from + by,
-                to: *to + by,
-                radius: *radius,
-            },
+            Self::Round(rod) => Self::Round(rod.moved(by)),
             Self::Hull(hull) => Self::Hull(hull.moved(by)),
         }
     }
@@ -388,7 +380,7 @@ impl Placed {
     /// From its core to its outside at `at`, met along `way` out of it, where it is round there; none where it is not.
     pub fn round(&self, at: Vec3, way: Vec3) -> Vec3 {
         match self {
-            Self::Round { radius, .. } => way * *radius,
+            Self::Round(rod) => way * rod.thick(rod.under(at)),
             Self::Hull(hull) => hull.tube.map_or(Vec3::ZERO, |tube| {
                 let off = at - hull.centre;
                 let out = (off - tube.along * off.dot(tube.along)).normalize_or_zero();
@@ -402,7 +394,7 @@ impl Placed {
     pub fn swing(&self, centre: Vec3, turn: Vec3) -> f32 {
         let far = |at: Vec3| turn.cross(at - centre).length();
         match self {
-            Self::Round { from, to, .. } => far(*from).max(far(*to)),
+            Self::Round(rod) => far(rod.from).max(far(rod.to)),
             Self::Hull(hull) => hull.tube.map_or_else(
                 || hull.corners.iter().copied().map(far).fold(0.0, f32::max),
                 |tube| {
@@ -413,28 +405,29 @@ impl Placed {
         }
     }
 
-    /// The points it is the hull of, and how thick it is about them.
-    pub fn points(&self) -> (Vec<Vec3>, f32) {
+    /// The points it is the hull of, and how thick it is about each.
+    pub fn points(&self) -> Vec<(Vec3, f32)> {
         match self {
-            Self::Round { from, to, radius } if from == to => (vec![*from], *radius),
-            Self::Round { from, to, radius } => (vec![*from, *to], *radius),
-            Self::Hull(hull) => (hull.corners.clone(), 0.0),
+            Self::Round(rod) if rod.is_ball() => vec![(rod.from, rod.radius)],
+            Self::Round(rod) => vec![(rod.from, rod.radius), (rod.to, rod.thick(1.0))],
+            Self::Hull(hull) => hull.corners.iter().map(|at| (*at, 0.0)).collect(),
         }
     }
 
     /// How far out it goes along `way`.
     pub fn level(&self, way: Vec3) -> f32 {
         match self {
-            Self::Round { from, to, radius } => from.dot(way).max(to.dot(way)) + radius,
+            Self::Round(rod) => rod.from.dot(way).max(rod.to.dot(way) + rod.more) + rod.radius,
             Self::Hull(hull) => hull.support(way).dot(way),
         }
     }
 
     pub fn bounds(&self) -> [Vec3; 2] {
         match self {
-            Self::Round { from, to, radius } => {
-                let round = Vec3::splat(*radius);
-                [from.min(*to) - round, from.max(*to) + round]
+            Self::Round(rod) => {
+                let (round, more) = (Vec3::splat(rod.radius), Vec3::splat(rod.more));
+                let low = rod.from.min(rod.to - more) - round;
+                [low, rod.from.max(rod.to + more) + round]
             }
             Self::Hull(hull) => {
                 let start = [Vec3::INFINITY, Vec3::NEG_INFINITY];

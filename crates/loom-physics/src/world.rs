@@ -50,7 +50,7 @@ pub struct World {
     #[serde(default)]
     pub(crate) softs: Softs,
     #[serde(skip)]
-    knocks: Vec<Knock>,
+    pub(crate) knocks: Vec<Knock>,
 }
 
 impl Default for World {
@@ -256,10 +256,21 @@ impl World {
         let dt = finite_or(dt, 0.0).clamp(0.0, LONGEST);
         self.knocks.clear();
         self.sane();
+        self.unburden();
         if dt < SHORTEST {
             self.let_go();
-            return;
+        } else if let Some(sweep) = self.sweep(dt) {
+            self.go_along(&sweep, dt, ground);
+        } else {
+            self.advance((dt, Some(dt)), ground);
         }
+    }
+
+    pub(crate) fn advance(
+        &mut self,
+        (dt, whole): (f32, Option<f32>),
+        ground: &dyn Fn(Vec2) -> f32,
+    ) {
         self.rouse_joined();
         self.rouse_leaning();
         self.ready_soft(dt);
@@ -278,7 +289,9 @@ impl World {
             .partition(|touch| awake(&self.pieces, touch.pair()));
         let held = (self.joints.as_mut_slice(), &mut self.softs);
         run(&mut self.pieces, &mut touching, held, &step);
-        self.snap(dt);
+        if let Some(whole) = whole {
+            self.snap(whole);
+        }
         self.feel(dt);
         self.knocks = self.heard(&touching);
         for touch in &mut touching {

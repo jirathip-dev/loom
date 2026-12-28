@@ -202,11 +202,16 @@ impl World {
                 continue;
             };
             soft.follow(dt);
+            let calmed = soft.calmed();
             soft.lie();
             let feels = soft.feels();
             let changed = std::mem::replace(&mut soft.felt, feels) != feels || soft.put;
+            let calmed = calmed && soft.asleep();
             if let Some(id) = self.softs.name(slot).filter(|_| changed) {
                 self.rouse_beside(id.into());
+            }
+            if let Some(id) = self.softs.name(slot).filter(|_| calmed) {
+                self.rouse_thing(id.into());
             }
         }
         let seams: Vec<_> = self
@@ -228,15 +233,12 @@ impl World {
 
     pub(crate) fn let_go_soft(&mut self) {
         self.softs.presses.clear();
-        for led in self
-            .softs
-            .each
-            .iter_mut()
-            .flatten()
-            .filter_map(|soft| soft.led.as_mut())
-        {
-            led.asked = false;
-            led.to.clone_from(&led.from);
+        for soft in self.softs.each.iter_mut().flatten() {
+            soft.hold_breath();
+            if let Some(led) = &mut soft.led {
+                led.asked = false;
+                led.to.clone_from(&led.from);
+            }
         }
     }
 
@@ -290,6 +292,9 @@ impl World {
         });
         let seams = self.softs.seams.iter().flatten();
         let seams = seams.map(|seam| (seam.things().map(slot), true));
-        touching.chain(seams).collect()
+        let softs = (after..).zip(&self.softs.each);
+        let held = softs.filter(|(_, soft)| soft.as_ref().is_some_and(Soft::is_held));
+        let held = held.map(|(slot, _)| ([usize::MAX, slot], true));
+        touching.chain(seams).chain(held).collect()
     }
 }

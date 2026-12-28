@@ -40,21 +40,16 @@ fn tube(from: Vec3, way: Vec3, ends: (Vec3, Vec3), radius: f32) -> Option<(f32, 
     on.then_some((far, normal))
 }
 
+/// Where a ray meets a shape from outside; one that is round has to be as thick all along, as those of a piece are.
 pub fn cast(placed: &Placed, from: Vec3, way: Vec3) -> Option<(f32, Vec3)> {
     match placed {
-        Placed::Round {
-            from: a,
-            to: b,
-            radius,
-        } if nearest_on(*a, *b, from).distance(from) < *radius => None,
-        Placed::Round {
-            from: a,
-            to: b,
-            radius,
-        } => [
-            entry(from - *a, way, *radius),
-            entry(from - *b, way, *radius),
-            tube(from, way, (*a, *b), *radius),
+        Placed::Round(rod) if nearest_on(rod.from, rod.to, from).distance(from) < rod.radius => {
+            None
+        }
+        Placed::Round(rod) => [
+            entry(from - rod.from, way, rod.radius),
+            entry(from - rod.to, way, rod.radius),
+            tube(from, way, (rod.from, rod.to), rod.radius),
         ]
         .into_iter()
         .flatten()

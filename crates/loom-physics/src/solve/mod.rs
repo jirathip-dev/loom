@@ -1,18 +1,23 @@
+mod bent;
 mod body;
 mod dab;
 mod ends;
 mod join;
+mod link;
 mod pace;
+mod six;
 mod stitch;
 mod touch;
 mod yielding;
 
+pub use bent::Path;
 pub use dab::Live;
 pub use ends::End;
 pub use pace::Pace;
 pub use touch::{Touching, over};
 
-use body::Body;
+use bent::Bent;
+use body::{Body, Stuffed};
 use dab::springy;
 use ends::Field;
 use touch::Spent;
@@ -226,7 +231,6 @@ pub fn run(
         touch.prepare(&motions, step);
     }
     for joint in joints.iter_mut().flatten() {
-        joint.borne = 0.0;
         joint.fit(step);
     }
     let mut yielding = Yielding::of(softs, &mut motions, step);

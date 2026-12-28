@@ -58,7 +58,7 @@ impl Sleeper for Soft {
     }
 
     fn speed(&self) -> f32 {
-        self.swiftest()
+        self.swiftest() * self.creeps()
     }
 
     fn still(&mut self) -> &mut f32 {

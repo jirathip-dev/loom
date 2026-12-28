@@ -1,6 +1,6 @@
 # loom-physics
 
-Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, and cars. A game that wants none of it leaves the crate out: nothing in
+Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, and cars. A game that wants none of it leaves the crate out: nothing in
 loom depends on it. It is simulation code, so every rule in `../determinism.md` holds.
 
 May use: `glam`, `serde`. Never: another loom crate, a clock, a thread, randomness.
@@ -56,9 +56,12 @@ pub struct Joint { pub hold: Hold, pub strength: Option<f32>, pub touch: bool, .
 pub struct Rope { pub length, pub links: u16, pub thick, pub density, pub bend, pub stiffness }
 impl Rope { pub fn hang(&self, world: &mut World, pieces: (PieceId, Option<PieceId>), ends: [Vec3; 2]) -> Option<Vec<PieceId>>; }
 
-pub struct Soft { pub surface: Surface, pub firmness: f32, pub damping: f32, pub drag: f32, .. }
+pub struct Soft { pub surface: Surface, pub firmness: f32, pub damping: f32, pub drag: f32, pub rough: bool, .. }
+pub struct Slice { pub at: Vec3, pub wide: f32, pub thick: f32 }                      // a cut across a bendy thing
 impl Soft {
     pub fn stuffed(parts: impl IntoIterator<Item = impl Into<Part>>, grain: f32) -> Self;
+    pub fn bendy(slices: impl IntoIterator<Item = Slice>, across: Vec3, density: f32, links: u8) -> Self;
+    pub fn held(self, at: Vec3) -> Self;                                              // and hold, let_go; a bendy one only
     pub fn placed(self, at: Vec3, turn: Quat) -> Self;
     pub fn put(&mut self, at: Vec3, turn: Quat);
     pub fn throw(&mut self, velocity: Vec3, spin: Vec3);
@@ -70,6 +73,7 @@ impl Soft {
 impl World {
     pub fn add_soft(&mut self, soft: Soft) -> SoftId;                                 // and remove_soft, soft, soft_mut, softs
     pub fn lead(&mut self, id: SoftId, pose: &dyn Fn(Vec3) -> Vec3, gives: f32);      // for one step
+    pub fn blow(&mut self, id: SoftId, wind: &dyn Fn(Vec3) -> Vec3);                  // for one step
     pub fn sew(&mut self, one: impl Into<Thing>, other: impl Into<Thing>, at: Vec3) -> Option<SeamId>;
     pub fn unsew(&mut self, id: SeamId) -> bool;
     pub fn presses(&self) -> &[Press];
@@ -166,6 +170,27 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - `cargo run -p loom-physics --example stuffed -- <folder>` presses a pillow under a crate and throws a figure with limbs over an edge into a
   swinging board, says how both were pressed, and draws them in the folder.
 
+## Bendy things
+
+- **An ear, a tail, a leaf, a stem or a blade of grass** is `Soft::bendy`: `Slice`s along its middle, each as wide and as thick as it is there, and `across`,
+  the way its width lies. All that is said of a `Soft` above holds for it, but for what is said of parts, `grain` and volume.
+- **Its feel** is `firmness`, `density` and `damping`. It bends as a beam of that size does, so thickness counts most: twice as thick bends an eighth as
+  far under the same push. An ear 1 cm thick does with a `firmness` of 100,000 to 500,000 and a `density` of 100, a blade of grass half a
+  millimetre thick with 1,000,000,000 to 5,000,000,000 and 700. A higher `damping` brings it to rest sooner.
+- **`links`** is at how many places it bends: 12 for what is looked at closely, 2 or 3 for grass. How far it leans hardly depends on it; how fast it swings
+  does below 4 (see "What it promises"). It is met as wide and as thick as its `Slice`s say, and evenly from each to the next, however few they are.
+- **To fix it**, `held` holds the place nearest to a point; call it with one end, both, or any place between. That place stays where the thing was `put`, or goes just
+  where it is led. To let a piece or a stuffed thing carry it, `sew` it on there: three seams hold it as fast as a root.
+- **To lead it along a pose**, `lead` it as a stuffed one. The places it is held by go just where the pose has them; if it is held by none, its first does.
+  The rest lags and swings by its own weight and stiffness, no edge of it by more than `gives`. The first pose goes there from where the thing is, and at once if that is further off than `gives` for any of its outside. Gravity does not pull on what is led, so draw the pose as it hangs.
+- **Wind** is `blow`, each tick before `step`, with how fast the air goes at each place of the world. It catches the broad side most. One that is
+  given none is in still air, which slows it as it slows a leaf that falls. In a steady wind it leans and falls asleep; a change of more than 0.1 m/s wakes it. A stuffed thing goes along with a
+  wind by its `drag`.
+- **For many at once in a live frame** set `rough`, and few `links`. Two rough ones do not meet each other, but all else is met. Its swing dies down a little
+  sooner; where it comes to rest is the same.
+- `cargo run -p loom-physics --example bendy -- <folder>` shakes a head with two ears that are led, rolls a ball through a meadow in gusts, says how far each went,
+  and draws them in the folder.
+
 ## What it promises
 
 - The same calls give the same bits, and a saved world goes on as if it had not stopped.
@@ -197,16 +222,29 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - A ray meets a round piece it is aimed at from a kilometre away, and `normal` is one long. One that starts inside a shape
   does not meet that shape.
 - A joint holds the same steady load whatever `dt` and `substeps` are, and breaks at the same jolt whatever `substeps`
-  is. The same jolt in a shorter step is a harder pull.
+  is, also in a step that a pose elsewhere has made in parts. The same jolt in a shorter step is a harder pull.
 - Energy does not grow: a heap comes to rest, and so do a stack of ten crates and a loaded rope when every step is of
   another length. So does a roped load driven into its post at up to 40 m/s, with the links caught between, and a thin stick that
   tumbles over a block. A `bounce` gives back no more than its share of what the pieces lost where they met, and a limb gains
   nothing from its limits. Only a `bounce` near 1 between several walls at once may add some, up to a quarter.
 - A world with no soft piece takes the same time and gives the same bits as before there were any.
-- A soft piece keeps its volume within 2 % under what it can bear, and within 8 % for the few steps of a hard landing. What is pressed flat, even by
+- A stuffed piece keeps its volume within 2 % under what it can bear, and within 8 % for the few steps of a hard landing. What is pressed flat, even by
   two hundred times its weight, comes back once it is let go. The tests hold two very different ones to this, a pillow and a figure with thin limbs.
-- From 1,000 to 10,000,000 of `firmness` it does not pass a wall 4 cm thick at up to 60 m/s, whichever way it is turned, and gains no energy,
+- From 1,000 to 10,000,000 of `firmness` a stuffed one does not pass a wall 4 cm thick at up to 60 m/s, whichever way it is turned, and gains no energy,
   whatever the length of the steps. It falls asleep with all it touches.
+- A bendy thing hangs within 3 % as far as a beam of its size does, from 2 `links` to 64 and in steps of 4 to 50 ms. It swings within 5 % as fast from 4 `links`
+  to 64 in steps of 4 to 17 ms, and within 8 % in steps of up to 50 ms. With 3 `links` it swings up to 6 % slower and with 2 up to 12 %, in steps of up to
+  17 ms, as its weight is in few places. The tests hold a bar to this that swings seven times a second.
+- From 1,000 to 10,000,000,000 of `firmness` a bendy thing gains no energy where it falls and comes to rest. At up to 60 m/s it does not pass a wall 4 cm thick.
+  The tests hold two very different ones to this, a floppy ear and a blade of grass. What is heavy goes over it and is not thrown about.
+- A ball of any size does not go through a broad bendy thing between its edges, wherever it comes, held or led, from 1 `links` to 64, be it
+  as broad all along or only between two links. Nor does it if a pose turns that by up to
+  half a circle in one step, if it `gives` up to 10 cm. On the way from one pose to the next it keeps its length and goes round the point that it is turned about, be that its root or a
+  point beside it, so its tip strikes what it would in smaller steps. At just half a circle either way round is as short, and it takes one. Such a step costs more if anything is beside it, as all of it is made in parts, up to 64.
+- A bendy thing is met as its `Slice`s say, and alike from 1 `links` to 64: tapered, bowed, broad one way and then the other, or a hair-thin strip on a base 2 m thick. Between two slices it is what a ball
+  leaves behind that grows evenly as it goes, or a row of such balls side by side where it is broad. So it is round beyond its ends, and a little wider than told where its thickness
+  changes fast: by 1 % where its radius grows by 15 cm a metre, by 5 % at 30 cm a metre. Two slices at one place count as one, as wide and as thick as the greater of them.
+- A rod or strip 2 to 4 mm thick does not go through a broad one either, at up to 1 m/s, and lies still on it wherever it is laid.
 - A soft piece let go from a pose that only turned it, by however much, stays at rest. A ball thrown at a wall at up to 60 m/s keeps its volume within 20 %
   from 10,000 of `firmness` up, in steps of up to a twentieth of a second; tried with a radius of 5 cm to 1 m, a `grain` of a quarter of that to all of it and a
   `density` of 40 to 500. What is softer may be squashed flat for a moment. The harder it hits, the less it bounces.
@@ -217,7 +255,11 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 
 - A long beam of pieces welded end to end and held at one end sways for seconds, and may not stop while steps are of random
   length.
-- No bendy things, cloth or water.
+- No cloth or water.
+- A bendy thing does not break or stay bent, does not meet itself, and is not pushed within half a link of where it is held by what does not give way. A `rough` one is
+  pushed there by nothing, hard or soft.
+- A box, a rod or a stuffed thing that is fast and comes aslant may still get past a leaf that weighs next to nothing beside it.
+- The air goes by the wind it is given: nothing is in the lee of anything else, and a leaf does not lift as a wing does.
 - A soft piece does not meet itself: a long limb may be folded into the body it is part of.
 - A ray and a car's wheel do not see a soft piece; a car's body does.
 - What is narrower than a `grain` may sink in between the places where a soft piece is met.
@@ -249,6 +291,12 @@ A pillow of 162 lattice corners and 145 places on its skin, awake with a crate o
 the 500 crates took 12. What sleeps is held only against what may wake it: 1000 soft cubes asleep on one floor took 0.08 to 0.16 ms a step on a
 busy M4. Every check holds that sleepers make no pairs (`src/soft/near.rs`), and the nightly `bench` gate limits the 1000 to 1 ms and to 20 times
 what 125 take (`examples/heap_timing.rs`). One pillow awake among 400, of which the others sleep, takes as long as one alone; the gate limits it to 0.5 ms more.
+
+1000 `rough` blades of grass of 3 `links` each, all awake in a wind that changes, took 2.5 to 5.9 ms a step on a busy M4, and 0.03 to 0.05 ms once they slept. All
+in one tuft, each in the way of each, they took no longer. The nightly `bench` gate limits both to 6 ms and 1 ms, and every check holds that they make no pairs.
+
+A pose that turns something broad looks for what is beside it in the same way. 800 sheets of 3 `links`, 2 m apart and each turned by a quarter in one step,
+took 9 to 11 ms a step on a busy M4. The gate limits them to 50 ms and to 10 times what 200 take, and every check counts what they look at (`src/soft/sweep.rs`).
 
 Making the pillow took 3 ms. When the length of a step changes, what a soft piece looks ahead with is made again, which costs about as much, so
 keep `dt` the same where soft pieces are many. A hit harder than its spring can stop makes it again too, a few times until it is over: for a

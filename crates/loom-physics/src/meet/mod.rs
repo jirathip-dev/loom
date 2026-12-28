@@ -2,7 +2,8 @@ mod hulls;
 mod lines;
 mod round;
 
-pub use lines::nearest_on;
+pub use lines::{along, nearest_on};
+pub use round::rods_apart;
 
 use crate::shape::Placed;
 use glam::Vec3;
@@ -12,7 +13,7 @@ const SAME: f32 = 0.01;
 const DEEP: f32 = 4.0;
 
 const LIP: f32 = 0.005;
-const TOUCH: f32 = 0.0005;
+pub const TOUCH: f32 = 0.0005;
 /// How many steps ahead a meeting is looked for: the solver looks a part of a step past the end of this one.
 pub const STEPS: f32 = 2.0;
 const STILL: f32 = 0.0005;
@@ -52,7 +53,7 @@ impl Spot {
         [self.at - half - one, self.at + half - other]
     }
 
-    fn turned(self) -> Self {
+    pub fn turned(self) -> Self {
         let [one, other] = self.until;
         Self {
             normal: -self.normal,
@@ -177,12 +178,12 @@ fn tumbling(a: &Placed, b: &Placed, way: &Way, spots: &mut Vec<Spot>, swings: f3
     } else {
         (a, b, normal)
     };
-    let (points, thick) = own.points();
+    let points = own.points();
     if points.len() < 2 {
         return;
     }
     let side = -other.level(-out);
-    for at in points {
+    for (at, thick) in points {
         let low = at + out * thick;
         let gap = side - low.dot(out);
         let spot = Spot::here(low + out * (gap * 0.5), normal, gap);
@@ -226,19 +227,10 @@ pub fn meet(a: &Placed, b: &Placed, margin: f32, by: Vec3) -> Vec<Spot> {
 
 fn every(a: &Placed, b: &Placed, margin: f32, by: Vec3) -> Vec<Spot> {
     match (a, b) {
-        (
-            &Placed::Round { from, to, radius },
-            &Placed::Round {
-                from: start,
-                to: end,
-                radius: other,
-            },
-        ) => round::both((from, to, radius), (start, end, other), margin),
-        (&Placed::Round { from, to, radius }, Placed::Hull(hull)) => {
-            round::on_hull((from, to, radius), hull, margin, by)
-        }
-        (Placed::Hull(hull), &Placed::Round { from, to, radius }) => {
-            let spots = round::on_hull((from, to, radius), hull, margin, -by);
+        (Placed::Round(one), Placed::Round(other)) => round::both(one, other, margin),
+        (Placed::Round(rod), Placed::Hull(hull)) => round::on_hull(rod, hull, margin, by),
+        (Placed::Hull(hull), Placed::Round(rod)) => {
+            let spots = round::on_hull(rod, hull, margin, -by);
             spots.into_iter().map(Spot::turned).collect()
         }
         (Placed::Hull(a), Placed::Hull(b)) => hulls::meet(a, b, margin, by),

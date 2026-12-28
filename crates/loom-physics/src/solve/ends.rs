@@ -8,7 +8,7 @@ pub enum End {
     #[default]
     Still,
     Fixed(Vec3),
-    Piece(usize, Vec3),
+    Piece(usize, Vec3, Vec3),
     Soft(usize, usize),
     Posed(usize, usize),
 }
@@ -16,25 +16,26 @@ pub enum End {
 /// All that moves in one step, hard and soft.
 pub struct Field<'a, 'b> {
     pub motions: &'a mut Motions,
-    pub bodies: &'a mut [Option<Body<'b>>],
+    pub bodies: &'a mut [Option<Box<dyn Body + 'b>>],
 }
 
 impl Field<'_, '_> {
-    fn body(&self, at: usize) -> Option<&Body<'_>> {
-        self.bodies.get(at).and_then(Option::as_ref)
+    fn body(&self, at: usize) -> Option<&dyn Body> {
+        let body = self.bodies.get(at)?.as_ref()?;
+        Some(&**body)
     }
 
-    fn piece(&self, at: usize, on: Vec3) -> (Motion, Vec3) {
+    fn piece(&self, at: usize, (on, roll): (Vec3, Vec3)) -> (Motion, Vec3) {
         let motion = self.motions.get(at);
-        (motion, motion.turn * on)
+        (motion, motion.turn * on + roll)
     }
 
     pub fn place(&self, end: End) -> Vec3 {
         match end {
             End::Still => Vec3::ZERO,
             End::Fixed(at) => at,
-            End::Piece(at, on) => {
-                let (motion, arm) = self.piece(at, on);
+            End::Piece(at, on, roll) => {
+                let (motion, arm) = self.piece(at, (on, roll));
                 motion.at + arm
             }
             End::Soft(at, hook) => {
@@ -51,8 +52,8 @@ impl Field<'_, '_> {
     pub fn speed(&self, end: End) -> Vec3 {
         match end {
             End::Still | End::Fixed(_) => Vec3::ZERO,
-            End::Piece(at, on) => {
-                let (motion, arm) = self.piece(at, on);
+            End::Piece(at, on, roll) => {
+                let (motion, arm) = self.piece(at, (on, roll));
                 motion.speed_at(arm)
             }
             End::Soft(at, hook) => {
@@ -70,8 +71,8 @@ impl Field<'_, '_> {
     pub fn moves(&self, end: End, push: Vec3) -> Vec3 {
         match end {
             End::Still | End::Fixed(_) | End::Posed(..) => Vec3::ZERO,
-            End::Piece(at, on) => {
-                let (motion, arm) = self.piece(at, on);
+            End::Piece(at, on, roll) => {
+                let (motion, arm) = self.piece(at, (on, roll));
                 push * motion.lightness + (motion.ease * arm.cross(push)).cross(arm)
             }
             End::Soft(at, hook) => {
@@ -84,8 +85,8 @@ impl Field<'_, '_> {
     fn push(&mut self, end: End, push: Vec3) {
         match end {
             End::Still | End::Fixed(_) | End::Posed(..) => {}
-            End::Piece(at, on) => {
-                let (mut motion, arm) = self.piece(at, on);
+            End::Piece(at, on, roll) => {
+                let (mut motion, arm) = self.piece(at, (on, roll));
                 motion.push(push, arm);
                 self.motions.set(at, motion);
             }

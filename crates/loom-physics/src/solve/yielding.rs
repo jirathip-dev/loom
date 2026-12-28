@@ -1,26 +1,27 @@
-use super::{Body, End, FASTEST, Field, Motions, Step, over, springy};
+use super::{Bent, Body, End, FASTEST, Field, Motions, Step, Stuffed, over, springy};
 use crate::Soft;
-use crate::soft::{Against, Dabs, Seam, Softs};
+use crate::soft::{Against, Dabs, Grip, Seam, Softs};
 use crate::world::index;
 
 const SWEEPS: u8 = 32;
 const SETTLED: f32 = 1.0;
+const LEVEL: f32 = 0.001;
 
 /// The soft pieces of one step, as the solver moves them beside the hard ones.
 pub struct Yielding<'a> {
-    bodies: Vec<Option<Body<'a>>>,
+    bodies: Vec<Option<Box<dyn Body + 'a>>>,
     touching: Vec<&'a mut Dabs>,
     seams: Vec<&'a mut Seam>,
 }
 
-fn hold(bodies: &mut [Option<Body>], slot: u32, bead: u32) -> End {
-    let slot = index(slot);
+type Bodies<'a> = [Option<Box<dyn Body + 'a>>];
+
+fn hold(bodies: &mut Bodies, slot: usize, on: Grip) -> End {
     let body = bodies.get_mut(slot).and_then(Option::as_mut);
-    let hook = body.and_then(|body| body.hook_bead(bead));
-    hook.map_or(End::Still, |hook| End::Soft(slot, hook))
+    body.map_or(End::Still, |body| End::Soft(slot, body.hook(on)))
 }
 
-fn posed(bodies: &[Option<Body>], end: End) -> Option<(End, f32)> {
+fn posed(bodies: &Bodies, end: End) -> Option<(End, f32)> {
     let End::Soft(slot, hook) = end else {
         return None;
     };
@@ -70,7 +71,12 @@ impl<'a> Yielding<'a> {
         let hits = hits(softs, motions);
         let awake = |(soft, hit): (&'a mut Option<Soft>, f32)| {
             let soft = soft.as_mut().filter(|soft| !soft.asleep())?;
-            Some(Body::new(soft, step.h, (keeps, hit)))
+            let body: Box<dyn Body + 'a> = if soft.row().is_some() {
+                Box::new(Bent::new(soft, step)?)
+            } else {
+                Box::new(Stuffed::new(soft, step.h, (keeps, hit)))
+            };
+            Some(body)
         };
         let touching = softs.touching.iter_mut().filter(|dabs| !dabs.idle);
         let mut yielding = Self {
@@ -85,10 +91,7 @@ impl<'a> Yielding<'a> {
     fn take_hold(&mut self, motions: &mut Motions) {
         let bodies = &mut self.bodies;
         for seam in &mut self.seams {
-            let awake = seam.ends(|slot, on| {
-                let body = bodies.get_mut(slot).and_then(Option::as_mut);
-                body.map_or(End::Still, |body| End::Soft(slot, body.hook(on)))
-            });
+            let awake = seam.ends(|slot, on| hold(bodies, slot, on.into()));
             for (own, end) in seam.live.iter_mut().zip(awake) {
                 if !matches!(end, End::Still) {
                     *own = end;
@@ -101,14 +104,14 @@ impl<'a> Yielding<'a> {
             for dab in &dabs.each {
                 let other = match dabs.other {
                     Against::Ground => End::Still,
-                    Against::Soft(slot) => hold(bodies, slot, dab.over),
+                    Against::Soft(slot) => hold(bodies, index(slot), dab.on[0]),
                     Against::Piece(slot, _) => {
                         let motion = motions.get(index(slot));
-                        let on = motion.turn.inverse() * (dab.ends[0] - motion.at);
-                        End::Piece(index(slot), on)
+                        let on = dab.ends[0] - dab.roll - motion.at;
+                        End::Piece(index(slot), motion.turn.inverse() * on, dab.roll)
                     }
                 };
-                ends.push([other, hold(bodies, dabs.soft, dab.bead)]);
+                ends.push([other, hold(bodies, index(dabs.soft), dab.on[1])]);
             }
         }
         for body in bodies.iter_mut().flatten() {
@@ -152,8 +155,11 @@ impl<'a> Yielding<'a> {
         }
         for _ in 0..SWEEPS {
             let each = self.touching.iter_mut();
-            let most = each.map(|dabs| dabs.solve(&mut field, step.h, soft));
-            if most.fold(0.0, f32::max) < SETTLED {
+            let settled = each.map(|dabs| {
+                let least = if dabs.bends { LEVEL } else { SETTLED };
+                dabs.solve(&mut field, step.h, soft) < least
+            });
+            if settled.fold(true, |all, own| all & own) {
                 break;
             }
         }

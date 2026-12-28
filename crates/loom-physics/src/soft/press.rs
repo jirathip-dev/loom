@@ -1,4 +1,4 @@
-use super::{Against, Dab, Dabs, Soft, SoftId, Softs, Thing};
+use super::{Against, Dab, Dabs, Grip, Soft, SoftId, Softs, Thing};
 use crate::World;
 use crate::solve::over;
 use crate::world::index;
@@ -15,7 +15,7 @@ pub struct Press {
     pub at: Vec3,
     /// The way into the soft piece there.
     pub normal: Vec3,
-    /// How far it has given at its deepest, in metres; of two soft pieces, both together.
+    /// How far it has given or bent at its deepest, in metres; of two soft pieces, both together.
     pub depth: f32,
     /// How fast they came together, and how fast the one slid along the other, in metres a second.
     pub speed: f32,
@@ -43,13 +43,14 @@ struct Sum {
 
 impl Softs {
     fn depth(&self, dabs: &Dabs, dab: &Dab) -> f32 {
-        let dent = |slot: u32, bead: u32, way: Vec3| {
+        let dent = |slot: u32, own: &Grip, way: Vec3| {
             let soft = self.each.get(index(slot)).and_then(Option::as_ref);
-            soft.map_or(0.0, |soft| soft.dent(bead).dot(way).max(0.0))
+            soft.map_or(0.0, |soft| soft.dent(&own.on).dot(way).max(0.0))
         };
-        let own = dent(dabs.soft, dab.bead, dab.normal);
+        let [beside, on] = &dab.on;
+        let own = dent(dabs.soft, on, dab.normal);
         match dabs.other {
-            Against::Soft(slot) => own + dent(slot, dab.over, -dab.normal),
+            Against::Soft(slot) => own + dent(slot, beside, -dab.normal),
             Against::Ground | Against::Piece(..) => own,
         }
     }

@@ -61,7 +61,7 @@ impl Seam {
 
     pub fn ends(&self, mut hook: impl FnMut(usize, Bound) -> End) -> [End; 2] {
         self.held.map(|held| match held {
-            Held::Piece(id, on) => End::Piece(index(id.slot), on),
+            Held::Piece(id, on) => End::Piece(index(id.slot), on, Vec3::ZERO),
             Held::Soft(id, on) => hook(index(id.slot), on),
         })
     }

@@ -1,3 +1,13 @@
+mod bendy;
+mod bendy_gaps;
+mod bendy_knocked;
+mod bendy_led;
+mod bendy_meets;
+mod bendy_round;
+mod bendy_sizes;
+mod bendy_strict;
+mod bendy_sure;
+mod bendy_turned;
 mod cars;
 mod cliffs;
 mod cost;

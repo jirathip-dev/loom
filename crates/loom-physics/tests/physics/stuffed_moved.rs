@@ -225,3 +225,32 @@ fn a_crate_that_sleeps_on_a_pillow_stays_there_beside_many_others() {
         serde_json::to_string(&resumed).unwrap()
     );
 }
+
+fn without(saved: &mut serde_json::Value, names: &[&str]) {
+    match saved {
+        serde_json::Value::Object(own) => {
+            own.retain(|name, _| !names.contains(&name.as_str()));
+            own.values_mut().for_each(|own| without(own, names));
+        }
+        serde_json::Value::Array(own) => own.iter_mut().for_each(|own| without(own, names)),
+        _ => {}
+    }
+}
+
+#[test]
+fn a_world_saved_before_there_were_bendy_things_goes_on_as_it_was() {
+    let (mut world, _) = lying(pillow());
+    world.add(free(cube(0.1), Vec3::Y * 0.6));
+    run(&mut world, 20, &flat);
+    let mut saved = serde_json::to_value(&world).unwrap();
+    without(&mut saved, &["rough", "row", "air"]);
+    let saved = saved.to_string();
+    assert!(!saved.contains("rough"));
+    let mut old: World = serde_json::from_str(&saved).unwrap();
+    assert!(old.softs().all(|(_, soft)| !soft.rough));
+    for world in [&mut world, &mut old] {
+        run(world, 60, &flat);
+    }
+    let [new, old] = [&world, &old].map(|world| serde_json::to_string(world).unwrap());
+    assert_eq!(new, old);
+}

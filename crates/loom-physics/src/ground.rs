@@ -1,4 +1,5 @@
 use crate::meet::{Spot, fewest};
+use crate::rod::Rod;
 use crate::shape::{Face, Hull, Placed};
 use glam::{Vec2, Vec3};
 
@@ -212,8 +213,8 @@ impl Over<'_> {
 fn below(placed: &Placed, over: &Over) -> Vec<Spot> {
     let (height, margin) = (over.height, over.margin);
     match placed {
-        Placed::Round { from, to, radius } => balls(*from, *to)
-            .flat_map(|at| ball(height, at, *radius, margin))
+        Placed::Round(rod) => balls(rod)
+            .flat_map(|(at, radius)| ball(height, at, radius, margin))
             .collect(),
         Placed::Hull(hull) => {
             let near = |at: Vec3| spot(height, hull.centre, at, margin);
@@ -235,8 +236,8 @@ fn below(placed: &Placed, over: &Over) -> Vec<Spot> {
 
 fn ahead(placed: &Placed, over: &Over, under: &[Spot]) -> Vec<Spot> {
     match placed {
-        Placed::Round { from, to, radius } => balls(*from, *to)
-            .flat_map(|at| over.ahead(at, under, |way| way * *radius))
+        Placed::Round(rod) => balls(rod)
+            .flat_map(|(at, radius)| over.ahead(at, under, |way| way * radius))
             .collect(),
         Placed::Hull(hull) => {
             let down = -upward(over.height, hull.centre).unwrap_or(Vec3::Y);
@@ -258,9 +259,11 @@ fn ahead(placed: &Placed, over: &Over, under: &[Spot]) -> Vec<Spot> {
     }
 }
 
-fn balls(from: Vec3, to: Vec3) -> impl Iterator<Item = Vec3> {
-    let along = if from == to { 1 } else { 3 };
-    [from, (from + to) * 0.5, to].into_iter().take(along)
+fn balls(rod: &Rod) -> impl Iterator<Item = (Vec3, f32)> {
+    let along = if rod.is_ball() { 1 } else { 3 };
+    let places = [rod.from, (rod.from + rod.to) * 0.5, rod.to];
+    let thick = [0.0, 0.5, 1.0].map(|share| rod.thick(share));
+    places.into_iter().zip(thick).take(along)
 }
 
 fn points(hull: &Hull) -> impl Iterator<Item = Vec3> + '_ {
