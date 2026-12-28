@@ -220,7 +220,7 @@ impl Device {
         }))
     }
 
-    fn stand(
+    pub(super) fn stand(
         &mut self,
         scene: &Scene,
         encoder: &mut wgpu::CommandEncoder,

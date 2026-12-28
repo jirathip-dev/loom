@@ -176,6 +176,27 @@ impl Table {
         }
     }
 
+    /// Leaves in the second of each pair what the first held, and in the first nothing that a frame wrote.
+    pub(super) fn give(&mut self, pairs: &[[Target; 2]]) {
+        for pair in pairs {
+            self.swap(*pair);
+        }
+        for [image, _] in pairs {
+            let given = pairs.iter().any(|[_, history]| history == image);
+            let entry = self.entries.get_mut(image.0).filter(|_| !given);
+            if let Some(entry) = entry {
+                entry.written = 0;
+            }
+        }
+    }
+
+    /// The texture of `target` if it still holds what a frame wrote.
+    pub(super) fn left(&self, target: Target) -> Option<&wgpu::Texture> {
+        let entry = self.entry(target);
+        let made = entry.made.get().filter(|_| entry.written > 0);
+        made.map(|(texture, _)| texture)
+    }
+
     fn made(&self, target: Target) -> &(wgpu::Texture, wgpu::TextureView) {
         let entry = self.entry(target);
         entry

@@ -52,12 +52,17 @@ fn stored(raw: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(crate) fn png(file: &Path, [width, height]: [u32; 2], rows: &[Vec<V>]) -> io::Result<()> {
-    let mut raw = Vec::new();
-    for row in rows {
-        raw.push(0);
-        raw.extend(row.iter().flatten().map(|light| shown(*light)));
-    }
+pub(crate) fn png(file: &Path, size: [u32; 2], rows: &[Vec<V>]) -> io::Result<()> {
+    let row = |row: &Vec<V>| row.iter().flatten().map(|light| shown(*light)).collect();
+    encoded(file, size, rows.iter().map(row))
+}
+
+pub(crate) fn encoded(
+    file: &Path,
+    [width, height]: [u32; 2],
+    rows: impl Iterator<Item = Vec<u8>>,
+) -> io::Result<()> {
+    let raw: Vec<u8> = rows.flat_map(|row| [vec![0], row].concat()).collect();
     let size = [width.to_be_bytes(), height.to_be_bytes()].concat();
     let head = [size.as_slice(), &[8, 2, 0, 0, 0]].concat();
     let out = [

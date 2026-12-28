@@ -66,6 +66,9 @@ pub const WEATHER: &str = include_str!("shaders/shared/weather.wgsl");
 /// What the transparent pass's two shaders share, after `EFFECTS`: the sun's shadow, the haze and the two targets.
 pub const SHEER: &str = include_str!("shaders/shared/sheer.wgsl");
 
+/// The sky in every direction as WGSL, with the scene it reads at group 0: `sky_towards`.
+pub const HEAVENS: &str = include_str!("shaders/shared/heavens.wgsl");
+
 /// What every `Recipe::screen` shader shares, after `EFFECTS`: the covering triangle and `place_of`, a pixel's place in the world.
 pub const SCREEN: &str = include_str!("shaders/shared/screen.wgsl");
 
@@ -269,7 +272,9 @@ pub fn image(device: &Device, label: &str, format: TextureFormat, size: (u32, u3
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format,
-        usage: TextureUsages::TEXTURE_BINDING.union(TextureUsages::COPY_DST),
+        usage: TextureUsages::TEXTURE_BINDING
+            .union(TextureUsages::COPY_DST)
+            .union(TextureUsages::COPY_SRC),
         view_formats: &[],
     })
 }

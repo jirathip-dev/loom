@@ -5,17 +5,17 @@ use loom_render::Gpu;
 
 const ROUNDED_BYTES: usize = 64;
 
-fn alike(a: &[u8], b: &[u8]) -> bool {
+pub fn alike(a: &[u8], b: &[u8]) -> bool {
     let apart: Vec<u8> = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).collect();
     let differ = apart.iter().filter(|by| **by > 0).count();
     a.len() == b.len() && differ <= ROUNDED_BYTES && apart.iter().all(|by| *by <= 1)
 }
 
-fn shapes() -> Film<Props> {
+pub fn shapes() -> Film<Props> {
     film::film(SIZE, 5, &mut film::mixer()).unwrap()
 }
 
-fn drawn(film: &Film<Props>, gpu: &mut Gpu) -> Vec<Vec<u8>> {
+pub fn drawn(film: &Film<Props>, gpu: &mut Gpu) -> Vec<Vec<u8>> {
     let mut props = Props::new(gpu);
     film.pictures(gpu, &mut props).map(Result::unwrap).collect()
 }

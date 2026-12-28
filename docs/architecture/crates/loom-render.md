@@ -20,6 +20,10 @@ impl Gpu {
     pub async fn on_window_async(..) / offscreen_async(size) -> Result<Self, GpuError>;
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
     pub fn render_ahead(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
+    pub fn stops(&self) -> Result<f32, GpuError>;
+    pub fn settings(&self) -> Settings;                  // the exposure's limits, the bloom and the grade as they are set now
+    pub fn set(&mut self, to: &Settings);
+    pub fn develop(&mut self, picture: Exposed<'_>, stops: f32, by: &Settings) -> Result<Vec<u8>, GpuError>;
 }
 impl Deref and DerefMut for Gpu { type Target = Device; }  // gpu.mesh, gpu.resize, gpu.pixels and the rest are the device's
 
@@ -30,6 +34,7 @@ impl Device {
     pub async fn on_window_async(..) / offscreen_async(size) -> Result<Self, GpuError>;
     pub fn wgpu(&self) -> &wgpu::Device;
     pub fn queue(&self) -> &wgpu::Queue;
+    pub fn identity(&self) -> &Identity;                 // equal for one device alone; the ids of two devices collide
     pub fn scene_layout(&self) -> &wgpu::BindGroupLayout;
     pub fn material_layout(&self) -> &wgpu::BindGroupLayout;
     pub fn target(&mut self, spec: TargetSpec) -> Target;
@@ -59,6 +64,12 @@ impl Device {
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError>;
     pub fn recorded(&self) -> &[Recorded];
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError>;
+    pub fn hand_out(&mut self, scene: &Scene) -> Result<Handout, GpuError>;
+    pub fn sky_around(&self, scene: &SceneUniform, size: (u32, u32)) -> Result<Vec<[f32; 3]>, GpuError>;
+    pub fn mesh_back(&self, mesh: MeshId) -> Result<(Vec<Vertex>, Vec<u32>), GpuError>;
+    pub fn texture_back(&self, id: TextureId) -> Result<Option<HandedTexture>, GpuError>;
+    pub fn target_back(&self, target: Target) -> Result<Option<Vec<u8>>, GpuError>;
+    pub fn finish(&self, material: MaterialId) -> Result<Finish, GpuError>;
 }
 
 impl Deref for Frame<'_> { type Target = Device; }  // wgpu, queue, format and the layouts, while recording
@@ -691,6 +702,43 @@ four pixels around. Whatever a module draws into `Device::output` afterwards, a 
 `time_passes` turns on GPU timestamps for each render pass, and `recorded` counts the triangles of each: together
 they say where a frame goes. A tiled GPU overlaps passes, so a time counts from when the pass before ended.
 
+## Handing a scene out
+
+A renderer with a GPU of its own, for the final frames of a film, takes the scene that this crate draws as plain data. Only
+the device knows what a scene comes to: the wind leans its plants, bones bend its figures, and coats grow fibres on them.
+
+`Device::hand_out` gives a `Handout`: the scene's own `Eye`, with its view and its projection apart; the eye, the lights and the air as `SceneUniform`, the `Look` and the `Weather`, every
+copy as the wind leans it, each draw with its mesh and its material, a skinned figure's corners where its bones put them, the
+fibres of each coat as points in the world with the coat's material, the colour of its tips and the way the skin faces at each root, the particles, the rain and the snow in the air, the decals,
+and which lamps cast shadows. It runs the same compute passes that a frame does and
+reads back what they wrote, so there is no second account of a pose to drift. A fibre's middle line is worked out here from the
+combed strand, as `ribbon.wgsl` does, pressed, wet, drooping and blown ones too; tests lay the points over the drawn coat and hold each kind of
+fibre to its ribbon. It draws nothing, and the frame after it is the
+one that would have come anyway.
+
+- Coats are thinned for the size of the device's picture, and one that is out of view is left out, as when drawn.
+- `sway` and `blink` stay on each `Instance`, for the reader to bend the mesh by (`place.wgsl`).
+- `falling` has each drop and flake where `falling.wgsl` puts it, worked out here by the same sums; a test lays them over the drawn
+  ones. Those under a roof are there too, as only the GPU has the map of what stands above.
+- A cutaway and a visibility mask are only told of, by `cutaway` and `masked`. Whoever cannot draw them can then say so.
+- What passes a limit of one frame (`MAX_DECALS`, `MAX_PARTICLES` and the like) is missing here as it is in the picture.
+
+`mesh_back`, `texture_back` and `finish` give what was uploaded and what a material was made from; `sky_around` draws the whole
+sky with the shader of `Sky`, and refuses one that is too big for a buffer of this GPU to read back. `finish` gives each number of a
+material as the shader gets it, held to what is finite and in range, and not as the caller wrote it. None of them copies anything before it is asked, so a game pays nothing. On a recording device each
+is an error, as nothing was drawn there.
+
+`target_back` gives a target as the last frame left it. A history that `Frame::keep` gave an image to is read from that image until the next frame
+begins, so it is the same before and after. What a resize or a cut took gives None.
+
+`Gpu::develop` goes the other way: it takes light that another renderer drew and finishes it with this list's own bloom, grade and
+tone curve, so both pictures have one look. The exposure is given, as `stops`: `Gpu::stops` says what the last frame had.
+So are the bloom and the grade, as `Settings`, since the list may be set for another frame by then; it keeps its own after. `Exposed` has
+two parts of the light apart, as this list's own passes do: the `sky`, which is not exposed, and the `front`, which stands before the
+sky and covers nothing (a pane, smoke, sparks, sunlight in the air). Light that covers nothing and is not in `front` would come out black.
+The light goes into its targets by `Frame::fill`, which stands among the frame's passes and copies in the order it was called, and first saves a history that still waits
+for what the target held.
+
 ## Picking
 
 Picking runs on the CPU, with no GPU. `Ray::from_screen` turns a pixel, counted from the top left, into a world
@@ -789,6 +837,8 @@ bright ground to a similar mean and adapts over frames, an identity table leaves
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
 GPU adapter is found; CI sets it on the hosted macOS leg and the Windows job. Without it, as on the Linux leg,
 the GPU tests report themselves skipped, and every shader still validates there.
+
+`tests/gpu/handout.rs` draws what is handed out and holds it to the scene's own picture: a bent figure, a coat, the sky, a material of broken numbers, and light that goes out and is finished again, before an empty sky too. It also holds a fill to its turn among copies and passes, a kept image to its history before the next frame and after it, and every read of a recording device to an error.
 
 The `tests.rs` under each module of `src/` hold it to a second account of itself over seeded cases: a particle to its
 closed form, a coat's roots to the area of each triangle, the tiles in reach to a scan of the whole grid, a picking ray

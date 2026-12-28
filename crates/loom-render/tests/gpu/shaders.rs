@@ -1,7 +1,7 @@
 use loom_render::SceneUniform;
 use loom_render::recipe::{
-    COAT, EFFECTS, LIT_EFFECTS, LIT_PLAIN, MEASURE, MOTION, PLACE, SCREEN, SHEER, STYLE, TENT,
-    WEATHER, WEATHER_NONE,
+    COAT, EFFECTS, HEAVENS, LIT_EFFECTS, LIT_PLAIN, MEASURE, MOTION, PLACE, SCREEN, SHEER, STYLE,
+    TENT, WEATHER, WEATHER_NONE,
 };
 use std::path::Path;
 use wgpu::naga;
@@ -41,6 +41,7 @@ fn every_shader_validates_without_a_gpu() {
             "exposure_seen" => &[GRID, EFFECTS, MEASURE],
             "bloom_up" | "bloom_glow" => &[TENT],
             "prepass_cut" | "falling" => &[EFFECTS],
+            "around" | "sky" => &[HEAVENS],
             "motion" => &[EFFECTS, MOTION],
             "particles" | "translucent" => &[EFFECTS, SHEER],
             "add" | "ao_blur" | "bounce" | "bounce_spread" | "contact" | "focus" | "focus_join"
@@ -53,8 +54,8 @@ fn every_shader_validates_without_a_gpu() {
     let checked: Vec<_> = shaders.iter().map(|(name, _)| name).collect();
     assert_eq!(
         checked.len(),
-        32,
-        "add, ao's two, bloom's four, bounce's two, contact, decals, edges, enlarge, exposure's three, falling's two, focus's two, lit, motion, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
+        33,
+        "add, ao's two, around, bloom's four, bounce's two, contact, decals, edges, enlarge, exposure's three, falling's two, focus's two, lit, motion, particles, prepass's two, settle, shadow, shafts' two, sky, tone and translucent: {checked:?}"
     );
 }
 
@@ -77,7 +78,8 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
         "air: vec4<f32>,",
     ];
     let mut frame_shaders = 0;
-    for (name, source) in shaders() {
+    let heavens = [("heavens".to_owned(), HEAVENS.to_owned())];
+    for (name, source) in shaders().into_iter().chain(heavens) {
         let Some(after) = source.split("struct Frame {").nth(1) else {
             continue;
         };
@@ -100,7 +102,7 @@ fn scene_uniform_layout_matches_every_shader_frame_prefix() {
     }
     assert_eq!(
         frame_shaders, 10,
-        "lit, sky, ao, prepass's two, exposure_seen, decals, falling, particles and translucent declare Frame"
+        "lit, the heavens, ao, prepass's two, exposure_seen, decals, falling, particles and translucent declare Frame"
     );
 }
 

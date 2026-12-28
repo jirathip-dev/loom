@@ -12,13 +12,20 @@ autotests = false
 doctest = false
 
 [dependencies]
+loom-render = { path = "../loom-render", version = "0.0.0" }
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl"] }
 
 [dev-dependencies]
+loom-film = { path = "../loom-film", version = "0.0.0" }
 loom-streams = { path = "../loom-streams", version = "0.0.0" }
 
 [[example]]
 name = "wool"
+test = true
+
+[[example]]
+name = "frames"
+path = "examples/wool/frames.rs"
 test = true
 
 [[test]]

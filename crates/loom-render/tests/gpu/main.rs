@@ -2,6 +2,7 @@ mod ahead;
 mod cut;
 mod effects;
 mod figures;
+mod handout;
 mod keep;
 mod modules;
 mod moving;

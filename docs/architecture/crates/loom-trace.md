@@ -1,9 +1,10 @@
 # loom-trace
 
-The GPU's ray hardware, for the final frames of a film (`../../decisions/011-ray-tracing.md`). Today it opens the GPU; the path
-tracer comes on top of it, and `examples/wool` is the proof it grows from.
+The GPU's ray hardware, for the final frames of a film (`../../decisions/011-ray-tracing.md`). It opens the
+GPU and follows light through a scene given as plain data, or through the scenes of a `loom-film` shot (`Reel`).
+`examples/wool` is the proof it grew from.
 
-May use: `wgpu`. Nothing here may use it, and it does not compile for the web or for iOS (R11, `../crate-rules.md`): only a
+May use: `wgpu` and `loom-render`. Nothing here may use it, and it does not compile for the web or for iOS (R11, `../crate-rules.md`): only a
 film project names it. Never: files, a window, a clock. It holds the one `unsafe` block that turns on `wgpu`'s ray queries,
 and no other (R5).
 
@@ -24,6 +25,139 @@ pub enum TraceError { NoAdapter(String), NoRays(String), NoDevice(String) }
   Making a shape smaller counts as building it: `Queue::compact_blas` only notes the work down, and a wait does not start it. Submit
   first, if only an empty batch, then wait.
 - `wgpu` is exported again, so a caller builds its triangles, boxes and shaders with the version this crate has.
+
+## The painter
+
+```rust
+impl Painter {
+    pub fn new(tracer: Tracer, world: World) -> Result<Painter, PaintError>;
+    pub fn paint(&self, ask: &Frame) -> Result<Painted, PaintError>;
+}
+pub struct World { pub meshes: Vec<Mesh>, pub strands: Vec<Strands>, pub surfaces: Vec<Surface>, pub pictures: Vec<Picture> }
+pub struct Frame { pub size: [u32; 2], pub samples: u32, pub number: u32, pub moments: Vec<Moment> }
+pub struct Moment { pub lens: Lens, pub studio: Studio, pub things: Vec<Thing> }
+impl World, Frame { pub fn into_bytes(self) -> Result<Vec<u8>, PaintError>; pub fn from_bytes(bytes: &[u8]) -> Result<Self, PaintError>; }
+```
+
+A `World` is what stays the same through a film: meshes, fibres, surfaces and pictures. A `Moment` says what of it stands where, in which
+light and seen through which lens. `src/take.rs` has them all, as numbers and lists, and names no other crate. `Painted` has
+`into_bytes` and `from_bytes` too, and the frame's `number`, so one machine can draw a frame and another finish it.
+
+- **What it draws:** solid surfaces with a gloss, a metal's shine, a cloth's sheen, a glow and a picture; glass, water, smoke and sparks;
+  fibres that scatter light within them; marks thrown on what lies under them; haze, with the sun in it, and sunlight seen in the air;
+  wet ground, puddles, lying snow, rain and falling snow. **Its lights:** the sun, lamps, balls, a window, sun through a window, a dome
+  and a sky.
+- **A roof keeps things dry.** Whether the sky is open above a place is one ray straight up, so there is no map to be too coarse.
+- **The eye sees through a face from its back,** as in `loom-render`, however many there are. Where the eye meets a back, one more search
+  passes over every back and takes the nearest front, so a leaf with a face each way in one place is seen, and nothing past the far plane.
+- **What is clear is no bounce.** A path may go through any number of layers and still has its 96 bounces. Past 4,096 of them it meets only
+  what is solid, so clear things never hide the sky or a wall. What comes after a layer is found by the ray's own distances, and at one
+  distance by its number, so a wall a hundredth of a millimetre behind a pane is seen, a kilometre from the middle of the world too. Only where
+  nothing is that close does the ray start again behind the layer, so that a thousand layers do not each cost a search past all the others.
+- **What is clear covers nothing before the sky,** however much of the sky it hides, as in the draft, whose depth buffer never holds it. All the
+  light of a pane or a puff with nothing solid behind it is `front`, the light its own lamps throw on it too. Before a wall it is covered as the wall is.
+- **A particle fades** before what its own ray meets next: for the eye nothing past the far plane and no face from its back. Through a
+  parallel lens that room, and the edge of a pane, are seen from the eye's place, as in the draft.
+- **Water** takes the marks on it and grows rough with the wind (`Studio::wind`), as in the draft.
+- **Blur is sampled.** `Lens::opening` is a real opening: what is not at `focus` is blurred. The samples of a frame are shared among
+  its moments, so what moves while the shutter is open is smeared. Fewer samples than moments are spread evenly about the middle of
+  the shutter, so a quick test frame does not run ahead of a good one.
+- **A lens may be `parallel`:** all its rays go one way, so a thing is as large however far off it is. Its near end may lie behind the eye.
+- **The lens has two ends.** The eye sees nothing nearer than `Lens::near` or farther than `Lens::far`, two flat planes as the draft's
+  camera has. Only the eye's own ray stops there: what lies beyond still throws shadows and shows in a gloss.
+- **A lamp may cast no shadow** (`Lamp::casts`). Its light then goes through whatever stands before it.
+- **What moves out of shape** is given a moment at a time: `Body::Posed` has the corners of a bent mesh, `Body::Grown` the fibres on it.
+  Both are built for that moment and dropped after it, so fibres on a figure cost their memory once and not once a moment.
+- **Any frame alone.** A frame's chances fall by its `number`, and nothing is kept from the frame before.
+- **`PaintError::Lost`** names shapes that no ray finds. After it builds a scene, `Scene::lost` sends one ray at each shape in it, so a
+  shape that goes missing on Metal stops the frame and does not leave a hole in it. A test takes each shape out by turns and sees it named.
+  Posed copies of a mesh are one shape, and the ray goes to the widest triangle of any of them, so a copy bent flat hides no other.
+- **`Painted`** has the light in linear numbers, how much of each pixel things cover, the rays sent and the grain. Two parts of that
+  light are there apart too: the sky's (`open`), and what stands before the sky and covers nothing (`front`): panes, smoke, sparks
+  and sunlight in the air. The tone curve needs both: it leaves the one alone and exposes the other.
+- **A mark's picture ends at its edges,** and a surface's begins again there, as in the draft.
+- **Marks lie on fibres too,** in place of the fibre's colour from root to tip, and fade by the way the skin faces at its root (`Strands::normals`).
+  Fibres without normals take a mark from every side.
+- A face starts its next ray from the place its ray hit and not from the corners: on a triangle a kilometre wide those are off by enough
+  to shade itself. A ray that leaves a fibre first looks for the skin alone, nearer than a fibre may be.
+- **Posed copies are counted first.** How many corners, triangles and bytes they come to is held to the GPU's limits before one of them is
+  walked through, and their order goes straight into the GPU's memory, copy by copy.
+- **So are meshes and fibres,** before a buffer is made: the triangles and corners of one shape, the bytes of its indices, which `wgpu` counts
+  in 32 bits, and the bytes of all points and colours in one buffer, those that grow for a moment beside the world's own. No buffer passes
+  the 4 GiB that a shader reaches, though Metal offers larger ones.
+- What the world does not have, or a list too long for the GPU, is a `PaintError` that says so. So are bytes that are no film: a list
+  is held to the bytes that are left, by the fewest that each of its parts can take, before there is any room made for it.
+
+## A shot of `loom-film`
+
+```rust
+#[derive(Default)]
+pub struct Reel { pub world: World, pub missing: BTreeSet<Missing>, .. }
+impl Reel {
+    pub fn moment(&mut self, device: &mut Device, scene: &Scene) -> Result<Moment, GpuError>;
+    pub fn frame(&mut self, device: &Device, moments: Vec<Moment>, (number, samples): (u32, u32)) -> Frame;
+}
+pub enum Missing { Cutaway, Visibility, WrappedLight, TintedAmbient, Rim, WeatherOnFibres, PatternOnFibres, GlowOnFibres, ShineOnFibres, StretchedView, SkewedView, MirrorStrength }
+```
+
+A shot is written once. `Film::open` (`loom-film.md`) gives the scenes that a frame's shutter sees, one at a time; `Reel::moment` takes all
+that is drawn of one before the shot is asked for the next, which may free it, and puts each mesh, material and texture it meets into
+`world` once; `Reel::frame` makes a `Frame` of the moments; `Painter` draws it; `Film::finished` gives the light the
+draft's exposure, tone curve and titles.
+
+- **What is missing is told.** `missing` has what the scenes had and the frames lack, in words that can be printed. The code takes a
+  scene, its look, its weather and its materials apart field by field, so a new field does not compile until somebody has said what
+  becomes of it.
+- **One GPU.** The ids of two devices collide, so a `Reel` keeps to the device of its first moment and gives `GpuError::OtherGpu` for another.
+- **The camera** may be a perspective or a parallel one. Its lens comes from the eye's own view and projection (`Handout::eye`), in `f64` and
+  measured from the eye. Taken from the two multiplied, in `f32`, it lost its far plane 14 km from the middle of the world. One that is mirrored, or whose
+  middle or ends are not straight before the eye, is told (`SkewedView`).
+- **Lamps cast shadows as in the draft:** the first `LampShadows::count` of them, and none where the scene asks for none.
+- **Fibres that move stay with their frame,** also when it has one scene. Those that hold still from one moment to the next go to `world`,
+  once. A coat that changes after that has to hold still twice as long to go there again, so one that is held for a few frames at a time
+  does not fill it. A mesh always goes to `world`: a shot that uploads a new one for each scene has them all there.
+- **A picture from three sides stays on its mesh.** It lies by the mesh at rest, as the draft lays it (`vs_skinned` reads the unbent
+  corners), so it does not swim when bones bend the mesh.
+- **Mirrors have one strength.** A gloss mirrors what is there, so `EnvironmentLight::specular` has nothing to turn up or down. A scene
+  that sets it to anything but 1 is told so (`MirrorStrength`).
+- **A material is what the draft draws.** `Device::finish` gives its numbers as the draft's shader gets them, so a broken one looks the
+  same in both.
+- **What the draft fakes is gone:** ambient occlusion, contact shadows, bounced colour, water reflections, the sparkle of ripples too small to see and
+  smoothed edges are not taken over. The light and the samples give them.
+- **Softness the scene does not say:** the sun is 0.01 radians from middle to rim and a lamp a ball of 5 cm, so shadows are a little soft.
+- **The lens** opens as wide as gives, at twice the range from the focus, the largest blur the draft has there.
+- **Fibres** keep the colour of their coat. Among fibres light takes on a fibre's colour more than once, and wool came out up to a
+  quarter darker than its draft. So the colour `c` of a coat's fibre becomes `c + 0.45 c (1 - c)`. Measured on a ball of wool in six
+  greys, under the sky's light and under the sun: from a grey of 0.2 up within 10 % of the draft, below that within a quarter.
+- **Pressed, wet, drooping and tipped fibres** (`loom_render::Fibres`, `Worn`) are taken as the draft draws them, the colour of the tips by `StrandLook::tip`.
+- **A decal on a coat** colours it as in the draft, made brighter as the coat's own colour is (`StrandLook::lift`). It fades by the way the skin faces. The
+  draft's ribbons are rounded, so there a little more of a decal is left where the skin turns from it.
+- **A coat's material** gives its fibres its colour and the mean shade of its texture. A texture whose shade or bends are not even, a glow, and a metal's shine or water's waves
+  are told (`PatternOnFibres`, `GlowOnFibres`, `ShineOnFibres`). Its gloss and its sheen are the fibres' own here, as they scatter light within them.
+- **What stays different on purpose:** gold and wet ground mirror what is there, and water is lit by `EnvironmentLight`, which the draft
+  does not give it, so it is brighter then.
+
+A frame is the same bytes alone and in a range, though a range's `world` holds more: `tests/rays/shots.rs`.
+
+## The frames example
+
+```console
+$ cargo run --release -p loom-trace --example frames shot <film> 10 20          # frames 10 to 20 of a loom-film shot, as a film's folder
+$ cargo run --release -p loom-trace --example frames balls <fibres> <film>     # a frame of two woolly balls, as a film's folder
+$ cargo run --release -p loom-trace --example frames draw <film> <out> 10 20    # frames 10 to 20 of a film's folder
+$ cargo run --release -p loom-trace --example frames finish <out> <pictures>    # the shot's frames as its film finishes them
+```
+
+A film's folder holds all that its frames need: `world.bin` and a `frame-000010.bin` for each. `draw` opens no window and reads nothing
+else, so the folder can go to another machine. A folder takes one film: `shot` and `balls` refuse one that has frames or a world in it,
+whose frames would be read against the wrong world. A frame whose name is not as they write it, as `frame-1.bin`, is refused by name. It draws all frames, or those from the first number to the last; a last number sets the
+samples. If one frame of that range is not in the folder, or its file holds a frame of another number, `draw` names it and draws none; `finish`
+holds the drawn light to its name in the same way, and refuses a frame that its film does not have before it opens the GPU. Beside each picture it writes the frame's light, which `finish` takes: it gives
+that the draft's exposure and tone, and writes draft and final frame side by side. `examples/wool/shelf.rs` is the shot, written as any
+film project writes one.
+
+On an Apple M6 the two balls, 800,000 fibres at 1920x1080 and 320 samples, took 5.9 s to build and 82.6 s to draw, with 9.6 GB of
+memory at the most. It has not been run on Vulkan yet.
 
 ## The wool example
 
@@ -74,6 +208,27 @@ gives another pattern of grain; so may another GPU or driver.
 `tests/rays` sends six rays at one triangle and at one box that holds a ball of the test's own maths, and checks what each
 meets and how far away. It builds each shape in a submission of its own and waits for it. Without a GPU it is skipped, or fails under `LOOM_GPU=required`. On a GPU without ray hardware, such
 as a hosted runner's, it is always skipped and says so.
+
+`tests/rays/shots.rs` writes shots with `loom-film` and draws both the draft and the final frame of each. In blocks of eight pixels the
+two agree: moving things, plants, glass, a lamp, smoke and a mark; wool; a pond; misty air with sunlight in it; wet ground, lying snow, and
+rain and snow under and beside a roof; sparks, a glow and sunlight in the air before a black sky; a material of broken numbers; a mark
+on a pond in a gale; bands on a mesh that its bone bends; a parallel camera; a mesh replaced for each scene; a pane that shows at its edges alone, beside
+a parallel camera; half a pane and smoke before a black sky; wool under a dim texture; fur with another colour at its tips, pressed and wet on one side; a decal that meets nothing but wool or fur, and one from above on a ball of wool; a camera 17 km from the middle of the world; lamps of which none, one or all cast shadows. What is
+nearer or farther than the camera sees is in neither. A frame of another time does not agree. A frame has the same bytes alone and in a range, and a
+scene with all that cannot be drawn has it told. A second GPU with the same ids is refused.
+
+`tests/rays/through.rs` looks through things: thousands of clear layers before the sky, a glow and a wall; a wall micrometres behind one pane and eight; thousands of backs; haze
+before particles of several densities, by sums on paper; particles before a wall, its back and one past the far plane; a mark on water; wind; a
+parallel lens, its edges and soft spots by sums on paper; and a pane, a puff and a flake cover nothing before the sky and all of a wall.
+
+`tests/rays/frames.rs` draws small frames: one drawn twice, alone and among others has the same bytes; one kept in a file and read back too; fibres that
+grow for a moment look as the world's own; a fibre goes over to the colour of its tip, also within one step; a mark gives fibres its colour where their skin faces it, on a turned copy too; a leaf of two faces in one place is seen; matte faces, the sun, a ball, a window, a lamp, haze, a mark and glass give as much light as
+sums on paper say; an open shutter and an open lens blur what they should; the eye sees from its near plane to its far one; a lamp that casts no shadow shines through what stands before it; a posed copy with no room hides
+no other; a mark ends at its picture's edges; none of many shapes is lost; and what cannot be drawn is refused.
+
+`src/` tests without a GPU how samples are spread over a shutter, that a list too long for its bytes is refused before there is room for
+it, that fibres of a broken number of steps are, that posed copies, fibres and all points together are held to each limit of a GPU, that a lens far from the middle of the world keeps its ends, and which coats are kept for the whole
+film. The frames example tests that a range with a gap, a second film in one folder, a frame of another name, a file that holds another frame and light of a frame past the film's end are refused.
 
 The wool example tests itself: a hundred scenes of shapes just made smaller each draw what a scene that waited draws; the window's light is
 right with its edges in order; a ray along a fibre still gets three square axes; each search of the tree is counted once; a path that chance may cut short keeps its light

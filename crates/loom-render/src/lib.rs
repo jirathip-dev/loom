@@ -6,12 +6,14 @@
 
 mod clock;
 mod coat;
+mod develop;
 mod device;
 mod effects;
 mod emitter;
 mod fibres;
 mod figure;
 mod gpu;
+mod half;
 #[cfg(kani)]
 mod invariant_proofs;
 #[cfg(kani)]
@@ -31,6 +33,7 @@ mod weather;
 mod wind;
 
 pub use coat::*;
+pub use develop::{Exposed, Settings};
 pub use device::*;
 pub use effects::*;
 pub use emitter::*;
@@ -98,6 +101,7 @@ pub enum GpuError {
     FreedMesh(MeshId),
     UnknownMaterial(MaterialId),
     UnknownCoat(CoatId),
+    OtherGpu,
     Readback(String),
 }
 
@@ -110,6 +114,7 @@ impl std::fmt::Display for GpuError {
             Self::FreedMesh(mesh) => write!(f, "{mesh:?} was freed"),
             Self::UnknownMaterial(material) => write!(f, "{material:?} is not on this GPU"),
             Self::UnknownCoat(coat) => write!(f, "{coat:?} is not on this GPU, or was freed"),
+            Self::OtherGpu => write!(f, "this was made on another GPU"),
             Self::Readback(why) => write!(f, "reading the frame back failed: {why}"),
         }
     }

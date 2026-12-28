@@ -40,7 +40,11 @@ impl Pass<'_> {
 
     fn bind_material(&mut self, material: MaterialId, slot: Option<u32>) {
         if let Some(slot) = slot {
-            let material = self.device.materials.get(material.0);
+            let material = self
+                .device
+                .materials
+                .get(material.0)
+                .map(|(bound, _)| bound);
             self.inner.set_bind_group(slot, material, &[]);
         }
     }

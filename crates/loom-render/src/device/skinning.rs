@@ -72,7 +72,9 @@ fn roomy(
     let needed = u64::from(count.max(1)) * bytes(row);
     let kept = slot.take().filter(|made| made.size() >= needed);
     let made = kept.unwrap_or_else(|| {
-        let usage = BufferUsages::STORAGE.union(BufferUsages::VERTEX);
+        let usage = BufferUsages::STORAGE
+            .union(BufferUsages::VERTEX)
+            .union(BufferUsages::COPY_SRC);
         buffer(gpu, "figures", needed.div_ceil(GRAIN) * GRAIN, usage)
     });
     slot.insert(made).clone()

@@ -4,6 +4,7 @@ mod effects;
 mod face;
 mod figures;
 mod frame;
+mod handout;
 mod moves;
 mod open;
 mod pass;
@@ -17,6 +18,7 @@ pub use clock::PassTime;
 pub use effects::{EffectsUniform, Features, LAMP_AXES};
 pub use face::Face;
 pub use frame::{Attach, FRAMES_IN_FLIGHT, Frame, FrameTarget, Load, Module, Recorded};
+pub use handout::{Finish, HandedCoat, HandedDraw, HandedFall, HandedTexture, Handout};
 pub use pass::Pass;
 pub use target::{Extent, Target, TargetSpec};
 pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SHADOW_SIDE, SceneUniform};
@@ -31,6 +33,7 @@ use crate::{
 };
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use target::Table;
 use wgpu::{BufferUsages, TextureFormat};
 
@@ -46,8 +49,21 @@ struct Mesh {
     hull: Hull,
 }
 
+/// Which `Device` a thing was made on: no two have the same, though their meshes and materials have the same ids.
+#[derive(Clone, Debug, Default)]
+pub struct Identity(Arc<()>);
+
+impl PartialEq for Identity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Identity {}
+
 /// The caller's GPU: the wgpu device and queue, the uploaded meshes, textures and materials, and every target.
 pub struct Device {
+    identity: Identity,
     wgpu: wgpu::Device,
     queue: wgpu::Queue,
     recording: bool,
@@ -66,7 +82,7 @@ pub struct Device {
     coats: Vec<Option<figures::Fur>>,
     skinning: skinning::Skinning,
     textures: Vec<wgpu::TextureView>,
-    materials: Vec<wgpu::BindGroup>,
+    materials: Vec<(wgpu::BindGroup, Finish)>,
     window: Option<Window>,
     in_flight: VecDeque<wgpu::SubmissionIndex>,
     last: frame::Last,
@@ -205,6 +221,7 @@ impl Device {
         let blank = targets.add(TargetSpec::blank());
         let white = upload(&gpu, &queue, &[255; 4], (1, 1));
         Ok(Self {
+            identity: Identity::default(),
             effects: effects::Shared::new(&gpu, &white),
             white,
             flat: upload(&gpu, &queue, &[128, 128, 255, 255], (1, 1)),
@@ -236,6 +253,10 @@ impl Device {
 
     pub fn wgpu(&self) -> &wgpu::Device {
         &self.wgpu
+    }
+
+    pub fn identity(&self) -> &Identity {
+        &self.identity
     }
 
     pub fn queue(&self) -> &wgpu::Queue {
@@ -342,7 +363,7 @@ impl Device {
         skins: Option<&[Skin]>,
         hull: Hull,
     ) -> MeshId {
-        let read = BufferUsages::STORAGE;
+        let read = BufferUsages::STORAGE.union(BufferUsages::COPY_SRC);
         let (corners, order) = (
             bytemuck::cast_slice(vertices),
             bytemuck::cast_slice(indices),
@@ -354,7 +375,12 @@ impl Device {
                 corners,
                 BufferUsages::VERTEX.union(read),
             ),
-            indices: filled(&self.wgpu, "indices", order, BufferUsages::INDEX),
+            indices: filled(
+                &self.wgpu,
+                "indices",
+                order,
+                BufferUsages::INDEX.union(BufferUsages::COPY_SRC),
+            ),
             count: indices.len().try_into().unwrap_or(u32::MAX),
             bound: face::Bound::of(vertices),
             corners: vertices.len().try_into().unwrap_or(u32::MAX),
@@ -380,32 +406,35 @@ impl Device {
     }
 
     pub fn material(&mut self, material: &Material) -> MaterialId {
-        self.bind_material("material", &material.uniform(), Some(material.fibre))
+        let from = Finish::Material(material.sanitized());
+        self.bind_material(from, &material.uniform(), Some(material.fibre))
     }
 
     /// Registers a metallic, emissive and world-triplanar PBR surface material on this device.
     pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId {
-        self.bind_material("surface", &surface.uniform(), Some(surface.texture))
+        let from = Finish::Surface(surface.sanitized());
+        self.bind_material(from, &surface.uniform(), Some(surface.texture))
     }
 
     /// Uploads an animated water surface material (mesh vertex alpha × `tint[3]` encodes shallowness: `0` deep, `1` shoreline foam).
     pub fn water(&mut self, water: &Water) -> MaterialId {
-        self.bind_material("water", &water.uniform(), None)
+        self.bind_material(Finish::Water(water.sanitized()), &water.uniform(), None)
     }
 
     /// Registers a blended surface for `Scene::translucent`.
     pub fn translucent(&mut self, surface: &Translucent) -> MaterialId {
-        self.bind_material("translucent", &surface.uniform(), None)
+        let from = Finish::Translucent(surface.sanitized());
+        self.bind_material(from, &surface.uniform(), None)
     }
 
     fn bind_material(
         &mut self,
-        label: &str,
+        from: Finish,
         values: &[u32; 32],
         texture: Option<TextureId>,
     ) -> MaterialId {
         let values = bytemuck::bytes_of(values);
-        let uniform = filled(&self.wgpu, label, values, BufferUsages::UNIFORM);
+        let uniform = filled(&self.wgpu, "material", values, BufferUsages::UNIFORM);
         let view = texture
             .and_then(|id| self.textures.get(id.0))
             .unwrap_or(&self.flat);
@@ -415,7 +444,7 @@ impl Device {
             wgpu::BindingResource::Sampler(&self.sampler),
         ];
         let bound = group(&self.wgpu, &self.material_layout, &reads);
-        self.materials.push(bound);
+        self.materials.push((bound, from));
         MaterialId(self.materials.len() - 1)
     }
 

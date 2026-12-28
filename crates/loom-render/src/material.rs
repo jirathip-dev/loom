@@ -140,24 +140,70 @@ pub(crate) fn four([x, y, z]: [f32; 3], w: f32) -> [f32; 4] {
     [x, y, z, w]
 }
 
+impl Hemisphere {
+    fn kept(self, own: impl Fn(f32) -> f32) -> Self {
+        Self {
+            warm: self.warm.map(&own),
+            cool: self.cool.map(&own),
+        }
+    }
+}
+
 impl Translucent {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            colour: self.colour.map(finite_unit),
+            glow: self.glow.map(finite_non_neg),
+            edge: finite_unit(self.edge),
+        }
+    }
+
     pub(crate) fn uniform(&self) -> [u32; 32] {
+        let Self { colour, glow, edge } = self.sanitized();
         bytemuck::cast(SurfaceUniform {
-            colour_roughness: self.colour.map(finite_unit),
-            sheen_fuzz: four(self.glow.map(finite_non_neg), finite_unit(self.edge)),
+            colour_roughness: colour,
+            sheen_fuzz: four(glow, edge),
             ..SurfaceUniform::default()
         })
     }
 }
 
+impl Stylised {
+    fn sanitized(self) -> Self {
+        Self {
+            wrap: self.wrap.map(finite_non_neg),
+            hemisphere: self.hemisphere.map(|own| own.kept(finite_or_zero)),
+            rim: self.rim.map(|own| Rim {
+                colour: own.colour.map(finite_or_zero),
+                strength: finite_non_neg(own.strength),
+            }),
+            triplanar: self.triplanar.map(|own| Triplanar {
+                tiles: finite_non_neg(own.tiles),
+            }),
+        }
+    }
+}
+
 impl Material {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            colour: self.colour.map(finite_or_zero),
+            sheen: self.sheen.map(finite_or_zero),
+            roughness: finite_unit(self.roughness),
+            fuzz: finite_unit(self.fuzz),
+            fibre: self.fibre,
+            stylised: self.stylised.sanitized(),
+        }
+    }
+
     pub(crate) fn uniform(&self) -> [u32; 32] {
+        let own = self.sanitized();
         let Stylised {
             wrap,
             hemisphere,
             rim,
             triplanar,
-        } = self.stylised;
+        } = own.stylised;
         let on = [
             (wrap.is_some(), WRAP),
             (hemisphere.is_some(), HEMISPHERE),
@@ -167,14 +213,12 @@ impl Material {
         let terms = on.iter().map(|&(on, bit)| u32::from(on) * bit).sum();
         let (warm, cool) = hemisphere.map_or(([0.0; 3], [0.0; 3]), |h| (h.warm, h.cool));
         let (rim, strength) = rim.map_or(([0.0; 3], 0.0), |rim| (rim.colour, rim.strength));
-        let tiles = triplanar.map_or(0.0, |t| finite_non_neg(t.tiles));
-        let finite = |colour: [f32; 3], w| four(colour.map(finite_or_zero), w);
         bytemuck::cast(SurfaceUniform {
-            colour_roughness: finite(self.colour, finite_unit(self.roughness)),
-            sheen_fuzz: finite(self.sheen, finite_unit(self.fuzz)),
-            warm_wrap: finite(warm, wrap.map_or(0.0, finite_non_neg)),
-            cool_tiles: finite(cool, tiles),
-            rim: finite(rim, finite_non_neg(strength)),
+            colour_roughness: four(own.colour, own.roughness),
+            sheen_fuzz: four(own.sheen, own.fuzz),
+            warm_wrap: four(warm, wrap.unwrap_or(0.0)),
+            cool_tiles: four(cool, triplanar.map_or(0.0, |own| own.tiles)),
+            rim: four(rim, strength),
             terms: [terms, 0, 0, 0],
             ..SurfaceUniform::default()
         })
@@ -182,34 +226,57 @@ impl Material {
 }
 
 impl PbrSurface {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            colour: self.colour.map(finite_non_neg),
+            roughness: finite_unit(self.roughness),
+            metallic: finite_unit(self.metallic),
+            emissive: self.emissive.map(finite_non_neg),
+            texture: self.texture,
+            world_tiles: finite_non_neg(self.world_tiles),
+            bump: finite_unit(self.bump),
+            hemisphere: self.hemisphere.map(|own| own.kept(finite_non_neg)),
+        }
+    }
+
     pub(crate) fn uniform(&self) -> [u32; 32] {
-        let tinted = u32::from(self.hemisphere.is_some()) * HEMISPHERE;
-        let (warm, cool) = self
+        let own = self.sanitized();
+        let tinted = u32::from(own.hemisphere.is_some()) * HEMISPHERE;
+        let (warm, cool) = own
             .hemisphere
             .map_or(([1.0; 3], [1.0; 3]), |h| (h.warm, h.cool));
-        let lit = |colour: [f32; 3], w| four(colour.map(finite_non_neg), w);
-        let tiles = finite_non_neg(self.world_tiles);
         bytemuck::cast(SurfaceUniform {
-            colour_roughness: lit(self.colour, finite_unit(self.roughness)),
-            warm_wrap: lit(warm, 0.0),
-            cool_tiles: lit(cool, 0.0),
+            colour_roughness: four(own.colour, own.roughness),
+            warm_wrap: four(warm, 0.0),
+            cool_tiles: four(cool, 0.0),
             terms: [PBR_SURFACE + tinted, 0, 0, 0],
-            deep: lit(self.emissive, finite_unit(self.metallic)),
-            foam: [tiles, finite_unit(self.bump), 0.0, 0.0],
+            deep: four(own.emissive, own.metallic),
+            foam: [own.world_tiles, own.bump, 0.0, 0.0],
             ..SurfaceUniform::default()
         })
     }
 }
 
 impl Water {
+    pub(crate) fn sanitized(self) -> Self {
+        Self {
+            shallow: self.shallow.map(finite_non_neg),
+            deep: self.deep.map(finite_non_neg),
+            foam: self.foam.map(finite_non_neg),
+            wave_scale: finite_non_neg(self.wave_scale),
+            wave_speed: finite_non_neg(self.wave_speed),
+            clarity: finite_unit(self.clarity),
+        }
+    }
+
     pub(crate) fn uniform(&self) -> [u32; 32] {
-        let lit = |colour: [f32; 3], w| four(colour.map(finite_non_neg), w);
+        let own = self.sanitized();
         bytemuck::cast(SurfaceUniform {
-            colour_roughness: lit(self.shallow, 0.08),
-            rim: [0.0, 0.0, 0.0, finite_unit(self.clarity)],
+            colour_roughness: four(own.shallow, 0.08),
+            rim: [0.0, 0.0, 0.0, own.clarity],
             terms: [WATER, 0, 0, 0],
-            deep: lit(self.deep, finite_non_neg(self.wave_scale)),
-            foam: lit(self.foam, finite_non_neg(self.wave_speed)),
+            deep: four(own.deep, own.wave_scale),
+            foam: four(own.foam, own.wave_speed),
             ..SurfaceUniform::default()
         })
     }

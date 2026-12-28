@@ -81,8 +81,28 @@ still. `ffmpeg` is a program the caller has installed; it needs `libx264`.
   `Film::sound` gives at that rate.
 - `Export` sets the quality, the loudness and the peak.
 
+## Final frames
+
+A renderer that takes minutes for a frame asks for frames one by one. `Film::open` gives it those with the numbers it names, each
+as an `Opened`: the exposure of its draft, what its shot had set on the GPU for it (`Settings`: the exposure's limits, the bloom and the grade), and by `Opened::scenes` the scenes that its shutter sees. Those come one at a time, and the
+renderer takes what it needs of one before the shot is asked for the next, so a shot may free a mesh and upload another each time. A shot is written once, and neither it nor this
+crate knows which renderer that is.
+
+- **The shutter.** `Shutter::open` is the share of a frame's time that it is open, a half by default, about the frame's own moment, so
+  what moves is smeared about the place the draft shows it at. `Shutter::scenes` is how many scenes stand for that time. It never
+  leaves the shot. The closure of a shot is then asked for moments between two frames, and a world that only knows whole frames
+  must give the nearest.
+- **Any frame alone.** Exposure carries over from frame to frame, so `open` draws the shot's draft from its start up to the last
+  frame it was asked for, and gives each frame the exposure its draft had. A frame is so the same alone and in the whole film.
+  Each shot begins with the GPU set as the film was given it, in the draft, the stills and the final frames, so a grade that a shot sets
+  ends with it. `open` leaves the GPU set as it found it.
+- **One look.** `Film::finished` takes the light back, finishes it with the bloom and the grade that this frame's draft had, and the same tone curve
+  (`Gpu::develop`), and lays the titles over it.
+
 ## Tests
 
 `tests/film/` draws the example's own film small: twice on one GPU and once on another give the same frames, but for the
 rounding `loom-render`'s tests allow, and its sound is the same samples, as long as the picture and below 1. Clips of a few
-samples hold each cue to its exact frame. The arguments for `ffmpeg` are held as text; no test starts it.
+samples hold each cue to its exact frame. A frame is opened with the same exposure alone and among others, and
+finished as the same bytes when its shot changes the grade and the bloom from frame to frame. A
+shot that replaces its mesh for each scene is taken whole. The arguments for `ffmpeg` are held as text; no test starts it.

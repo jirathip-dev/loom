@@ -1,4 +1,4 @@
-use crate::recipe::{Recipe, depth, pipeline};
+use crate::recipe::{HEAVENS, Recipe, depth, pipeline, wgsl};
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::{CompareFunction, RenderPipeline};
 
@@ -13,7 +13,7 @@ pub struct Sky {
 
 impl Sky {
     pub fn new(device: &mut Device, hdr: Target, depth_target: Target) -> Self {
-        let shader = wgpu::include_wgsl!("../shaders/sky.wgsl");
+        let shader = wgsl("sky", &[HEAVENS, include_str!("../shaders/sky.wgsl")]);
         let recipe = Recipe {
             layouts: &[device.scene_layout()],
             depth: Some(depth(false, CompareFunction::LessEqual)),

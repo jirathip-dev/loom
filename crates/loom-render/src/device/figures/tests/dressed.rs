@@ -2,6 +2,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use super::combed::{Fibre, drawn, opened};
 use super::{seen_from, vertex};
+use crate::device::handout::combed as combed_rows;
 use crate::fibres::{Combed, RestSkin, Weathered};
 use crate::wind::Air;
 use crate::{Coat, Device, Fibres, Figure, Instance, Root, Touchable, Vertex, Water, Wind, Worn};
@@ -476,5 +477,52 @@ fn a_thin_straight_fibre_on_oblique_skin_stops_at_a_ball_right_ahead_of_it() {
             near += usize::from(far < 1e-3);
         }
         assert!(near > 300, "{lean} lean: {near} of 400 reach their ball");
+    }
+}
+
+#[test]
+fn each_fibre_is_handed_out_where_its_ribbon_is_drawn_and_in_its_colours() {
+    let Some(mut device) = opened() else { return };
+    let turned = Mat4::from_rotation_y(1.1) * Mat4::from_rotation_z(0.4);
+    let tip = [0.5, 1.0, 1.75];
+    for (name, fibres) in kinds() {
+        let vertices = skin();
+        let figure = Figure {
+            mesh: device.mesh(&vertices, &[0, 2, 1]),
+            material: device.water(&Water::default()),
+            at: Instance::new(turned, [1.0; 4]),
+            palette: Vec::new(),
+            coat: Some(device.fibres(&Fibres { tip, ..fibres }, &roots(&vertices))),
+        };
+        let blown = || {
+            let mut scene = seen_from(0.5).with_time(3.0);
+            scene.wind(BREEZE);
+            scene
+        };
+        let dressed = figure.worn(places());
+        let live = drawn(&device, dressed.clone(), blown());
+        let mut scene = blown();
+        scene.figure(dressed);
+        let out = device.hand_out(&scene).unwrap();
+        let rows = device.back(device.skinning.strands.as_ref()).unwrap();
+        let rings = live[0].line.len();
+        let corners = u32::try_from(rings * 2).unwrap();
+        let coat = combed_rows(&rows[..live.len()], corners, out.coats[0].material);
+        assert!(live.len() > 100, "{} fibres", live.len());
+        assert_eq!(out.coats[0].colours, coat.colours, "{name}");
+        let off = coat.tip.into_iter().zip(tip);
+        let off = off.map(|(got, wanted)| (got - wanted).abs());
+        assert!(off.fold(0.0, f32::max) < 0.005, "{name}: {:?}", coat.tip);
+        assert_eq!(coat.normals.len(), coat.colours.len(), "{name}");
+        for (normal, live) in coat.normals.iter().zip(&live) {
+            assert!(Vec3::from_array(*normal).distance(live.normal) < 1e-5);
+        }
+        for ((line, colour), live) in coat.points.chunks(rings).zip(&coat.colours).zip(&live) {
+            assert!(Vec3::from_array(*colour).distance(live.colour) < 1e-5);
+            for (own, drawn) in line.iter().zip(live.line) {
+                let off = Vec3::from_slice(own).distance(drawn) / live.long;
+                assert!(off < 1e-3, "{name}: {off} of a length apart");
+            }
+        }
     }
 }

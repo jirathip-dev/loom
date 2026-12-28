@@ -1,4 +1,5 @@
 use crate::{Device, Frame, Module, Target, TargetSpec};
+use std::sync::Arc;
 use wgpu::TextureFormat;
 
 /// Colour grading: a lookup table of sRGB colours, a scene's mood, that the tone pass applies by `strength`.
@@ -6,11 +7,11 @@ pub struct Grade {
     pub lut: Target,
     pub strength: f32,
     size: u32,
-    shifts: Vec<[f32; 3]>,
+    shifts: Arc<[[f32; 3]]>,
     written: Option<f32>,
 }
 
-fn shifts(size: u32, map: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<[f32; 3]> {
+fn shifts(size: u32, map: impl Fn([f32; 3]) -> [f32; 3]) -> Arc<[[f32; 3]]> {
     let float = |i: u32| f32::from(u16::try_from(i).unwrap_or(u16::MAX));
     let step = |i| float(i) / float(size - 1);
     (0..size)
@@ -39,8 +40,23 @@ impl Grade {
 
     /// Replaces the table with a new mood, each colour mapped by `map`.
     pub fn mood(&mut self, map: impl Fn([f32; 3]) -> [f32; 3]) {
-        self.shifts = shifts(self.size, map);
-        self.written = None;
+        self.put_on(shifts(self.size, map));
+    }
+
+    pub(crate) fn worn(&self) -> (f32, Arc<[[f32; 3]]>) {
+        (self.strength, Arc::clone(&self.shifts))
+    }
+
+    pub(crate) fn wear(&mut self, (strength, shifts): &(f32, Arc<[[f32; 3]]>)) {
+        self.strength = *strength;
+        self.put_on(Arc::clone(shifts));
+    }
+
+    fn put_on(&mut self, shifts: Arc<[[f32; 3]]>) {
+        if self.shifts != shifts {
+            self.shifts = shifts;
+            self.written = None;
+        }
     }
 }
 

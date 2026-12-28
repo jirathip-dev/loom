@@ -1,7 +1,7 @@
 use crate::film::{Film, Moment};
 use crate::number::{float, whole};
 use crate::title::Laid;
-use loom_render::{Gpu, GpuError};
+use loom_render::{Gpu, GpuError, Settings};
 
 /// One shot's picture for the storyboard, `pixels` as `Film::pictures` gives them.
 #[derive(Clone, Debug, PartialEq)]
@@ -12,16 +12,17 @@ pub struct Still {
 }
 
 impl<W> Film<W> {
-    /// Draws the film frame by frame as it is asked for: RGBA8 in sRGB, row by row from the top left, the alpha without a meaning. It sets the size of `gpu`, and ask for no more after an error.
+    /// Draws the film frame by frame as it is asked for: RGBA8 in sRGB, row by row from the top left, the alpha without a meaning. Each shot begins with `gpu` set as it was given. It sets the size of `gpu`, and ask for no more after an error.
     pub fn pictures<'a>(
         &'a self,
         gpu: &'a mut Gpu,
         world: &'a mut W,
     ) -> impl Iterator<Item = Result<Vec<u8>, GpuError>> + 'a {
-        let titles = self.laid();
+        let (titles, own) = (self.laid(), gpu.settings());
         let mut last = None;
         self.moments().map(move |moment| {
             let cut = last.replace(moment.shot) != Some(moment.shot);
+            let cut = cut.then_some(&own);
             self.picture((&mut *gpu, &mut *world), &titles, moment, cut)
         })
     }
@@ -32,12 +33,12 @@ impl<W> Film<W> {
         gpu: &'a mut Gpu,
         world: &'a mut W,
     ) -> impl Iterator<Item = Result<Still, GpuError>> + 'a {
-        let titles = self.laid();
+        let (titles, own) = (self.laid(), gpu.settings());
         let shots = self.takes().zip(self.shots());
         shots.map(move |(take, shot)| {
             let step = whole(shot.still * float(self.rate())).min(take.frames - 1);
             let moment = self.moment(take, step);
-            let pixels = self.picture((&mut *gpu, &mut *world), &titles, moment, true)?;
+            let pixels = self.picture((&mut *gpu, &mut *world), &titles, moment, Some(&own))?;
             Ok(Still {
                 id: shot.id.clone(),
                 moment,
@@ -46,7 +47,7 @@ impl<W> Film<W> {
         })
     }
 
-    fn laid(&self) -> Vec<Laid> {
+    pub(crate) fn laid(&self) -> Vec<Laid> {
         let laid = |title: &crate::Title| title.laid(self.size());
         self.titles.iter().map(laid).collect()
     }
@@ -56,10 +57,25 @@ impl<W> Film<W> {
         (gpu, world): (&mut Gpu, &mut W),
         titles: &[Laid],
         moment: Moment,
-        cut: bool,
+        cut: Option<&Settings>,
     ) -> Result<Vec<u8>, GpuError> {
+        self.draw((&mut *gpu, world), moment, cut)?;
+        let mut pixels = gpu.pixels()?;
+        for title in titles {
+            title.over(&mut pixels, moment.film);
+        }
+        Ok(pixels)
+    }
+
+    pub(crate) fn draw(
+        &self,
+        (gpu, world): (&mut Gpu, &mut W),
+        moment: Moment,
+        cut: Option<&Settings>,
+    ) -> Result<(), GpuError> {
         let mut times = 1;
-        if cut {
+        if let Some(own) = cut {
+            gpu.set(own);
             if gpu.shown() != self.size() {
                 gpu.resize(self.size());
             }
@@ -73,10 +89,6 @@ impl<W> Film<W> {
                 gpu.render_ahead(&scene)?;
             }
         }
-        let mut pixels = gpu.pixels()?;
-        for title in titles {
-            title.over(&mut pixels, moment.film);
-        }
-        Ok(pixels)
+        Ok(())
     }
 }

@@ -8,7 +8,7 @@ use wgpu::BufferUsages;
 
 const FIBRES: usize = 16;
 const POINTS: usize = 10;
-const ROW: usize = POINTS + 3;
+const ROW: usize = POINTS + 4;
 
 const KERNEL: &str = "
 @group(0) @binding(0) var<storage, read> strands: array<u32>;
@@ -27,15 +27,16 @@ fn cs_test(@builtin(global_invocation_id) id: vec3<u32>) {
         vec4<f32>(unpack2x16float(strands[own + 12u]), unpack2x16float(strands[own + 13u])),
         unpack4x8unorm(strands[own + 14u]), unpack4x8snorm(strands[own + 15u]),
     );
-    got[id.x * 13u] = vec4<f32>(v.at.w, v.rest.w, round(v.tip.w * 127.0), v.shape.z);
-    got[id.x * 13u + 1u] = v.direction;
-    got[id.x * 13u + 12u] = v.colour;
+    got[id.x * 14u] = vec4<f32>(v.at.w, v.rest.w, round(v.tip.w * 127.0), v.shape.z);
+    got[id.x * 14u + 1u] = v.direction;
+    got[id.x * 14u + 12u] = v.colour;
+    got[id.x * 14u + 13u] = vec4<f32>(normalize(v.normal.xyz), 0.0);
     v.tip.w = 9.0 / 127.0;
     for (var i = 0u; i < 10u; i++) {
         let one = ribbon(v, 2u * i).world;
         let other = ribbon(v, 2u * i + 1u).world;
         let far = max(distance(one, v.at.xyz), distance(other, v.at.xyz));
-        got[id.x * 13u + 2u + i] = vec4<f32>((one + other) * 0.5, far);
+        got[id.x * 14u + 2u + i] = vec4<f32>((one + other) * 0.5, far);
     }
 }
 ";
@@ -50,6 +51,8 @@ pub struct Fibre {
     /// How far from its root either edge of its ribbon gets.
     pub reach: f32,
     pub colour: Vec3,
+    /// The way its skin faces.
+    pub normal: Vec3,
 }
 
 struct Body<'a> {
@@ -202,6 +205,7 @@ pub fn drawn(device: &Device, dressed: Dressed, mut scene: Scene) -> Vec<Fibre> 
             .map(|at| at[3])
             .fold(0.0, f32::max),
         colour: Vec3::from_slice(&row[POINTS + 2]),
+        normal: Vec3::from_slice(&row[POINTS + 3]),
     });
     fibres.collect()
 }

@@ -1,0 +1,209 @@
+use super::least;
+use crate::Painted;
+use crate::take::{
+    Ball, Beam, Body, Copied, Corner, Decal, Frame, Kind, Laid, Lamp, Mesh, Moment, Pane, Picture,
+    Shafts, Sky, StrandLook, Strands, Studio, Sun, Surface, Thing, Weather, World,
+};
+
+fn surfaces() -> Vec<Surface> {
+    let surface = |kind, laid, picture| Surface {
+        kind,
+        laid,
+        picture,
+        sheen: [0.1, 0.2, 0.3],
+        ..Surface::default()
+    };
+    vec![
+        surface(Kind::Solid, Laid::Uv, None),
+        surface(
+            Kind::Sheer {
+                opacity: 0.25,
+                edge: 0.5,
+            },
+            Laid::Own(2.0),
+            Some(0),
+        ),
+        surface(
+            Kind::Puff {
+                adds: 1.0,
+                lit: 0.5,
+                soft: 0.25,
+            },
+            Laid::World(3.0),
+            None,
+        ),
+        surface(
+            Kind::Water {
+                deep: [0.1, 0.2, 0.3],
+                foam: [0.4, 0.5, 0.6],
+                waves: 0.7,
+                speed: 0.8,
+                clarity: 0.9,
+            },
+            Laid::Uv,
+            None,
+        ),
+        surface(Kind::Falling { flake: true }, Laid::Uv, None),
+    ]
+}
+
+fn world() -> World {
+    World {
+        meshes: vec![Mesh {
+            corners: vec![
+                Corner {
+                    at: [1.0, -2.0, 3.0],
+                    colour: [1, 2, 3, 4],
+                    ..Corner::default()
+                };
+                3
+            ],
+            indices: vec![0, 1, 2],
+        }],
+        strands: vec![Strands {
+            steps: 1,
+            points: vec![[0.0, 1.0, 2.0, 0.1]; 2],
+            colours: vec![[0.5; 3]],
+            normals: vec![[0.6, 0.0, -0.8]],
+            look: StrandLook {
+                lift: 0.3,
+                ..StrandLook::default()
+            },
+        }],
+        surfaces: surfaces(),
+        pictures: vec![Picture {
+            size: [2, 1],
+            texels: vec![[1, 2, 3, 4], [5, 6, 7, 8]],
+        }],
+    }
+}
+
+fn frame() -> Frame {
+    let thing = |body| Thing {
+        body,
+        surface: 1,
+        copies: vec![Copied {
+            place: [[1.0, 2.0, 3.0, 4.0]; 3],
+            tint: [0.5; 4],
+        }],
+        casts: true,
+    };
+    let studio = Studio {
+        balls: vec![Ball::default()],
+        pane: Some(Pane::default()),
+        beam: Some(Beam::default()),
+        sun: Some(Sun {
+            towards: [0.0, 1.0, 0.0],
+            light: [3.0, 2.0, 1.0],
+            half: 0.01,
+        }),
+        lamps: vec![Lamp::default(); 2],
+        sky: Some(Sky {
+            size: [1, 1],
+            texels: vec![[0.1, 0.2, 0.3]],
+        }),
+        decals: vec![Decal::default()],
+        shafts: Shafts {
+            density: 0.1,
+            reach: 40.0,
+        },
+        weather: Weather {
+            rain: 0.1,
+            wet: 0.2,
+            lying: 0.3,
+        },
+        time: 12.5,
+        ..Studio::default()
+    };
+    Frame {
+        size: [16, 9],
+        samples: 4,
+        number: 77,
+        moments: vec![Moment {
+            studio,
+            things: vec![
+                thing(Body::Mesh(0)),
+                thing(Body::Posed(0, vec![[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]; 3])),
+                thing(Body::Strands(0)),
+                thing(Body::Grown(world().strands.remove(0))),
+            ],
+            ..Moment::default()
+        }],
+    }
+}
+
+#[test]
+fn a_film_comes_back_from_its_bytes_as_it_was() {
+    let bytes = world().into_bytes().unwrap();
+    assert_eq!(World::from_bytes(&bytes).unwrap(), world());
+    let bytes = frame().into_bytes().unwrap();
+    assert_eq!(Frame::from_bytes(&bytes).unwrap(), frame());
+}
+
+#[test]
+fn bytes_that_are_cut_or_changed_are_refused() {
+    let bytes = frame().into_bytes().unwrap();
+    for end in 0..bytes.len() {
+        assert!(Frame::from_bytes(&bytes[..end]).is_err(), "{end} bytes");
+    }
+    assert!(Frame::from_bytes(&[bytes.as_slice(), &[0; 4]].concat()).is_err());
+    assert!(World::from_bytes(&bytes).is_err(), "a frame is no world");
+    let mut endless = world().into_bytes().unwrap();
+    endless[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(
+        World::from_bytes(&endless).is_err(),
+        "a list without an end"
+    );
+}
+
+#[test]
+fn a_list_that_the_bytes_cannot_hold_is_refused_before_there_is_room_for_it() {
+    let moment = least::<Moment>().unwrap();
+    for (words, room) in [
+        (moment, size_of::<Moment>()),
+        (least::<Thing>().unwrap(), size_of::<Thing>()),
+        (least::<Surface>().unwrap(), size_of::<Surface>()),
+        (least::<Mesh>().unwrap(), size_of::<Mesh>()),
+        (least::<Strands>().unwrap(), size_of::<Strands>()),
+        (least::<Picture>().unwrap(), size_of::<Picture>()),
+    ] {
+        assert!(room <= 8 * 4 * words, "{room} bytes for {words} words");
+    }
+    let words = |many: u32, words: usize| {
+        let mut bytes = Frame::default().into_bytes().unwrap();
+        let count = bytes.len() - 4;
+        bytes[count..].copy_from_slice(&many.to_le_bytes());
+        bytes.resize(bytes.len() + words * 4, 0);
+        Frame::from_bytes(&bytes)
+    };
+    let two = words(2, 2 * moment).unwrap();
+    assert_eq!(two.moments.len(), 2, "as short as moments can be");
+    for (many, left) in [(3, 2 * moment), (1000, 1000), (u32::MAX, 1 << 16)] {
+        let why = words(many, left).unwrap_err().to_string();
+        assert!(why.contains("longer than all"), "{many} moments: {why}");
+    }
+}
+
+#[test]
+fn a_drawn_frame_comes_back_from_its_bytes_as_it_was() {
+    let film = Painted {
+        number: 7,
+        size: [2, 1],
+        light: vec![[1.0, 2.0, 3.0, 1.0], [0.5, 0.25, 0.125, 0.0]],
+        front: vec![[0.5, 0.0, 0.25], [0.0; 3]],
+        open: vec![[0.0; 3], [0.5, 0.25, 0.125]],
+        rays: 5_000_000_007,
+        grain: Some(0.1),
+    };
+    for film in [
+        Painted {
+            grain: None,
+            ..film.clone()
+        },
+        film,
+    ] {
+        let bytes = film.clone().into_bytes().unwrap();
+        assert_eq!(Painted::from_bytes(&bytes).unwrap(), film);
+        assert!(Frame::from_bytes(&bytes).is_err(), "a picture is no frame");
+    }
+}

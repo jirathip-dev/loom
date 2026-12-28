@@ -1,3 +1,9 @@
+mod frames;
+mod scenes;
+mod shots;
+mod through;
+mod yard;
+
 use loom_trace::{TraceError, Tracer, wgpu};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{AccelerationStructureFlags, AccelerationStructureUpdateMode, BufferUsages};

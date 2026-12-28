@@ -3,6 +3,7 @@ mod camera;
 mod film;
 mod list;
 mod picture;
+mod shutter;
 mod sound;
 
 use loom_film::{Camera, Film, Shot};

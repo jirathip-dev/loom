@@ -7,11 +7,22 @@
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
 compile_error!("loom-trace draws films: it does not build for the web or for iOS (R11)");
 
+mod gpu;
+mod keep;
+mod paint;
 mod pick;
+mod reel;
+mod scene;
+mod shapes;
+mod take;
+mod words;
 
+pub use paint::{PaintError, Painted, Painter};
 use pick::RAYS;
+pub use reel::{Missing, Reel};
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
+pub use take::*;
 pub use wgpu;
 
 /// Why no GPU could be opened that traces rays; `NoRays` names those found, none with ray hardware we know.

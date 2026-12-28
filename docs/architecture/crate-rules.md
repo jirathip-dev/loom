@@ -25,6 +25,7 @@ flowchart TD
     game -.-> brush
     game -.-> core
     filmproject[a film project] -.-> trace[loom-trace]
+    trace --> render
 ```
 
 An arrow is "may depend on"; no arrow, no dependency. `loom-render` knows no terrain and `loom-procgen` knows
@@ -41,8 +42,9 @@ asked (`../decisions/006-audio-output-dependency.md`, `../decisions/007-ios-and-
 (`../decisions/009-physics.md`).
 `loom-film` turns shots into a video with sound and starts no process itself (`../decisions/010-film.md`). Its example
 names `loom-procgen` for its shapes, as a game does.
-`loom-trace` traces a film's light on the GPU's ray hardware (`../decisions/011-ray-tracing.md`). The crate names no loom crate,
-and no loom crate may ever name it (R11). Its example names `loom-streams` for its chances.
+`loom-trace` traces a film's light on the GPU's ray hardware (`../decisions/011-ray-tracing.md`). The crate names `loom-render`,
+for the scene, the materials and the camera a shot is written in, and no other loom crate; no loom crate may ever name it (R11).
+Its examples name `loom-film`, as a film project does, and `loom-streams` for their chances.
 `loom-ui`, the in-game UI, came with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change
 that needs it, and its doc file with it, never before. Its rules below hold from the day it exists.
 
