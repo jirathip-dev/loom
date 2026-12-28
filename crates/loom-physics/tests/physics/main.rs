@@ -6,6 +6,7 @@ mod kinds;
 mod laws;
 mod limits;
 mod loads;
+mod outlines;
 mod parked;
 mod parts;
 mod passing;

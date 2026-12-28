@@ -2,17 +2,24 @@
 mod proofs;
 use crate::Vertex;
 use crate::material::{finite_non_neg, finite_unit, settings};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
+use std::f32::consts::{PI, TAU};
 
 /// How many fibres one coat may hold.
 pub const MAX_ROOTS: u32 = 262_144;
 /// How many fibres one frame draws; past it every coat in the frame is thinned alike.
 pub const MAX_FIBRES: u32 = 524_288;
 
-const LEAST_GROWTH: f32 = 0.05;
+pub(crate) const LEAST_GROWTH: f32 = 0.05;
 const LONGEST: f32 = 10.0;
 const FULL_PIXELS: f32 = 14.0;
 const GONE_PIXELS: f32 = 1.5;
+
+const LYING: f32 = 0.2;
+const ARCH: f32 = 0.55;
+const SUNK: f32 = 0.08;
+const LOOSE: f32 = 0.17;
+const COILS: f32 = 1.5;
 
 settings! {
     /// Short curved fibres over a mesh: how each one is shaped and how many there are.
@@ -130,6 +137,32 @@ impl Patch {
 }
 
 impl Coat {
+    /// How far over the skin the tips of a middling fibre reach at full growth, in metres. One fibre may reach from 0.4 to 1.6 times as far, as they are not all as long; one of wool from 0.3 to 1.9 times, by how its coil is turned.
+    #[must_use]
+    pub fn tall(&self) -> f32 {
+        let own = self.sanitized();
+        let rise = 1.0 + (LYING - 1.0) * own.lean;
+        let top = |lift: &dyn Fn(f32) -> f32| {
+            let lifts = (0..=16_u8).map(|step| lift(f32::from(step) / 16.0));
+            lifts.fold(0.0, f32::max)
+        };
+        if own.wool > 0.0 {
+            let run = (1.0 - rise * rise).sqrt();
+            let coil = run * (LOOSE * own.wool / own.length).min(1.0);
+            let turned = |by: f32| {
+                top(&|t| {
+                    let part = (t / 0.35).min(1.0);
+                    let wide = coil * part * part * (3.0 - 2.0 * part);
+                    rise * t * 0.8 + wide * Vec2::from_angle(TAU * (COILS * t + by)).y
+                })
+            };
+            let tops = (0..8_u8).map(|by| turned(f32::from(by) / 8.0));
+            return own.length * tops.sum::<f32>() / 8.0;
+        }
+        let arch = |t: f32| Vec2::from_angle(PI * t).y * own.curl * ARCH;
+        own.length * top(&|t| rise * t + arch(t) - SUNK * (1.0 - t))
+    }
+
     /// Scatters the coat's roots evenly over a mesh, the same ones for the same input. `mask` holds a length a vertex, 0 bare to 1 full; a vertex past its end is full. Any first part of the list covers the mesh evenly too.
     #[must_use]
     pub fn roots(&self, vertices: &[Vertex], indices: &[u32], mask: &[f32]) -> Vec<Root> {

@@ -19,7 +19,9 @@ impl Piece {
     pub fn placed(self, at: Vec3, turn: Quat) -> Self;
     pub fn matrix(&self) -> Mat4;                        // what its mesh is drawn with
     pub fn asleep(&self) -> bool;
+    pub fn outlines(&self) -> impl Iterator<Item = Outline>;
 }
+pub struct Outline { pub points: Vec<Vec3>, pub triangles: Vec<[u32; 3]>, pub round: f32 }   // From<Part>
 
 pub struct World { pub gravity: Vec3, pub ground: Surface, pub substeps: u8, .. }     // Serialize, Deserialize
 impl World {
@@ -84,6 +86,9 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - **The ground** is a height at each place, the same function a walking body takes. Where it is not finite there is no
   ground. When it changes, call `wake_near`: a sleeping piece does not look at the ground again by itself. A change of
   `World::gravity` or `World::ground` wakes all, and a change of a piece's `surface` wakes what touches it.
+- **Where a piece meets what is no piece**, a bent mesh or a leaf, is for the caller to ask elsewhere: `Piece::outlines` gives each part as
+  plain points and triangles with a radius around them, and `matrix` puts them in place. `loom-render`'s `touch` takes them. A drum's
+  outline has 128 sides, within 0.04 % of its radius.
 - **A character** is a `Kind::Moved` capsule. Move the character by its own rules, then `carry` the capsule there each
   tick: it pushes what is in the way and nothing pushes it. The step ends at the very place and turn it was given, up to
   half a turn away.

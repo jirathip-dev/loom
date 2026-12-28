@@ -37,12 +37,12 @@ fn cs_test(@builtin(global_invocation_id) id: vec3<u32>) {
 ";
 
 pub struct Fibre {
-    long: f32,
+    pub long: f32,
     wide: f32,
     segments: f32,
     pub bend: f32,
     pub leans: Vec3,
-    line: [Vec3; POINTS],
+    pub line: [Vec3; POINTS],
 }
 
 struct Body<'a> {

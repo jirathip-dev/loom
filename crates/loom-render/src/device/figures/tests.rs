@@ -4,6 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 
 mod combed;
 mod locks;
+mod touched;
 
 use super::{Ball, Bend, Cast, FINE_PIXELS, Fur, Growth, Plan, View};
 use crate::cases::Cases;

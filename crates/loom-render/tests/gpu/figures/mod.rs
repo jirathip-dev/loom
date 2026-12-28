@@ -1,5 +1,6 @@
 mod hull;
 mod scatter;
+mod touched;
 mod wool;
 
 use crate::stage::{self, assert_alike, ball, gpu, pixel, plush, shot};

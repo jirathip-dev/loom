@@ -28,7 +28,7 @@ impl Skin {
         }
     }
 
-    fn sanitized(self) -> Self {
+    pub(crate) fn sanitized(self) -> Self {
         let weights = self
             .weights
             .map(|weight| if weight.is_nan() { 0.0 } else { weight }.clamp(0.0, 1.0));
@@ -183,7 +183,7 @@ impl Hull {
     }
 }
 
-fn corners(of: Bounds) -> [Vec3; 8] {
+pub(crate) fn corners(of: Bounds) -> [Vec3; 8] {
     let (low, high) = (of.min, of.max);
     let sheet = |z| [low.with_z(z), low.with_y(high.y).with_z(z)];
     let [[a, b], [c, d]] = [sheet(low.z), sheet(high.z)];

@@ -129,6 +129,31 @@ pub struct Pickable { pub id: u64, pub place: Mat4, pub bounds: Bounds, pub pick
 pub enum Hit { Ground(Vec3), Instance { id: u64, at: Vec3 } }
 pub fn pick(ray: Ray, reach: f32, height: impl Fn(Vec2) -> Option<f32>, things: &[Pickable]) -> Option<Hit>;
 
+pub struct Spot { pub triangle: u32, pub share: [f64; 2], pub out: Vec3 }
+pub struct SpotAt { pub at: Vec3, pub faces: Vec3, pub moves: Vec3 }
+impl Touchable {
+    pub fn mesh(vertices: &[Vertex], indices: &[u32]) -> Self;
+    pub fn skinned(vertices: &[Vertex], skins: &[Skin], indices: &[u32]) -> Self;
+    pub fn ground(vertices: &[Vertex], indices: &[u32]) -> Self;
+    pub fn heights(height: impl Fn(Vec2) -> Option<f32>, low: Vec2, high: Vec2, step: f32) -> Self;
+    pub fn hull(points: &[Vec3], triangles: &[[u32; 3]], round: f32) -> Self;
+    pub fn with_coat(self, coat: &Coat, mask: &[f32]) -> Self;
+    pub fn with_names(self, names: impl IntoIterator<Item = (impl Into<String>, Spot)>) -> Self;
+    pub fn named(&self, name: &str) -> Option<Spot>;
+    pub fn pose(&self, place: Mat4, palette: &[Mat4]) -> Option<Posed>;
+    pub fn drawn(&self, scene: &Scene, one: Instance, palette: &[Mat4]) -> Option<Posed>;
+    pub fn bent(&self, place: Mat4, vertices: &[Vertex]) -> Option<Posed>;
+}
+impl Posed {
+    pub fn after(self, before: &Posed, seconds: f32) -> Self;
+    pub fn at(&self, spot: Spot) -> Option<SpotAt>;
+    pub fn nearest(&self, point: Vec3) -> Option<Spot>;
+}
+pub enum Level { Exact, Within(f32) }                    // Level::LIVE is Within(0.005)
+pub struct Gap { pub spots: [Spot; 2], pub at: [Vec3; 2], pub gap: f32, pub way: Vec3 }
+pub struct Touch { pub skin: Gap, pub tips: Option<Gap> }
+pub fn touch(one: &Posed, other: &Posed, reach: f32, level: Level) -> Option<Touch>;
+
 pub const TIME_WRAP_SECS: f32 = 4096.0; // after which Scene::with_time begins again
 pub struct Scene { /* eye, light, sky, ambient, atmosphere, shadow_range, time, point lights, draws */ }
 impl Scene {
@@ -596,6 +621,56 @@ Kani proves that a ray has a start and a direction with no side over one, for ne
 off, over a contract for glam's `try_normalize` that a test holds the real one to (`src/pick/direction.rs`). A property
 test moves an eye about and checks that a `Streamer` draws exactly the tiles in reach and gives back all it made.
 
+## Touching
+
+`touch` finds where any two things meet, on the CPU and with nothing read back from the GPU
+(`../../decisions/012-touch.md`).
+
+```rust
+// once a thing
+let body = Touchable::skinned(&vertices, &skins, &indices).with_coat(&plush, &fur_mask);
+let palm = body.pose(Mat4::IDENTITY, &[])?.nearest(below_the_hand)?;
+let body = body.with_names([("palm", palm)]);            // the caller's own words
+let post = Touchable::hull(&outline.points, &outline.triangles, outline.round);   // a loom_physics::Outline
+// each frame
+let now = body.pose(place, &palette)?.after(&before, dt);
+let hand = now.at(body.named("palm")?)?;                 // where it is, the way it faces, how it moves
+let met = touch(&now, &leaf.drawn(&scene, one, &[])?, 0.5, Level::LIVE);
+```
+
+- **A `Spot`** is a triangle, by its number in the list the thing was made from, and the share of its corners, so it stays on the
+  thing however that bends. On a ball or a capsule, `out` says which way out of the core it is; it stays square to the core as that leans.
+- **A pose** is what is drawn: `pose` skins as the `figures` pass does, `drawn` adds the scene's wind, sway and blink, and `bent`
+  takes vertices the caller moved. `after` tells a pose what came before it, and then `SpotAt::moves` is in metres a second.
+- **Solid or sheet.** A mesh without an open edge is solid, seams aside, and in a pose that pulls a seam apart it is a sheet. One with an open edge is a sheet and has no inside: a
+  thing is deep in it only where the sheet is inside the thing. Under `ground` and `heights` all is inside, straight down, so make the
+  patch wider than what stands on it.
+- **`gap`** is metres apart, or below 0 how far the deepest place of either lies under the other's surface. `at[1]` is
+  `at[0] + way * gap`, and along `way` the second thing leaves the first, square to the faces that meet where two things just touch. Two sheets that cross are at 0. Of several
+  places equally near or deep, one is given, the same one each time.
+- **Two steps.** With fibres on either thing, `tips` is the gap between the outermost of both and `skin` the one under them; `reach`
+  counts from the tips. The tips are a surface `Coat::tall` above the skin, by the mask as `Coat::roots` mixes it and by how the skin stretched,
+  no more than the fibres drawn there grow with it ("A pulled skin keeps its fur short"), with a wall where the fibres begin and where the
+  mask differs across a seam. That is a middling fibre on flat skin: a single one reaches from 0.4 to 1.6 times as far, one of wool from 0.3 to 1.9 times by
+  how its coil is turned, and past a tight bend one that lies down stands out
+  further, to about twice its length.
+- **Two levels.** `Exact` is for film: a gap as right as an `f32` holds it, a depth within 0.1 mm or a thousandth of itself. `Within(e)` is for a
+  live frame and never wrong by more than `e` metres, or than an `f32` can hold there, in the gap or the depth of either
+  step. What has a corner just inside is so at both; where only edges cross, `Within(e)` may tell 0 for what is less than a third of `e` deep. The finer `e`, the longer it takes where two flat faces rest on each other: about ten
+  times the time for a tenth of the error. Its `at` and `way` are those of the place it found, which may lie elsewhere than the exact one.
+- **A ball or capsule** keeps its `round` under a turn and a move; of a scale that differs by axis, or a lean, it takes the longest axis.
+  Its place is always on its outside. Where its core runs right through a thing, that is beside the deepest place of the core and as far off.
+  Where several overlap in one hull, the gap is the way to the nearest outside of them all, from the place that is deepest under it. Such a crook
+  takes longer: a few milliseconds live for a handful of parts, and up to about half a second exact.
+
+An `f32` holds a tenth of a millimetre up to about a kilometre from the world's middle; past that both levels are as rough as the
+number. A pose with a corner past 1000 km is `None`.
+
+Cost, on a 4-core cloud machine (`cargo run --release -p loom-render --example touch`): a furred limb of about 12,000
+triangles is posed in 1 to 2 ms. Both steps of it against a leaf of 3200 took 1 to 4 ms live, and 1 to 40 ms exact, the most when the
+tips only graze. A capsule on mossy ground took under 0.1 ms either way. Give a live game a coarser mesh to touch than
+the one it draws.
+
 ## Streaming
 
 ```rust
@@ -625,7 +700,7 @@ the coarsest fallback.
 `tests/gpu/modules.rs` runs on the recording device everywhere, Linux included: the default list's passes, targets
 and draw counts in order, a test's own module between sky and tone, a list without bloom, exposure and grade, a resize then a second frame, and a
 miswired module failing with `wgpu`'s message. `tests/gpu/effects/mod.rs` holds each effect's passes,
-bounds and pixels, `tests/gpu/effects/look.rs` those of each `Look` field, `tests/gpu/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same picture before and after one with them. `tests/gpu/figures/` holds skinning, coats and the picking box. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
+bounds and pixels, `tests/gpu/effects/look.rs` those of each `Look` field, `tests/gpu/effects/apart.rs` that sky, surfaces and light stay apart through every blend, and that a scene without effects draws the same picture before and after one with them. `tests/gpu/figures/` holds skinning, coats, the picking box, and that a figure is touched where it is drawn, bent and in the wind. The pixel tests assert relations between pixels (the sunward side is brighter; two renders of one scene are
 alike, at most 64 bytes one level apart, since a busy GPU rounds the same light differently now and then; `tests/gpu/speed`: what each pass leaves out, the exposure that stops, the render scale and the pass times; `tests/gpu/post.rs`: bloom lights the pixels around a bright light only, exposure brings a dark and a
 bright ground to a similar mean and adapts over frames, an identity table leaves the frame and a swapping one
 swaps its channels), never a kept image, so they hold on any GPU. With `LOOM_GPU=required` a test fails when no
@@ -634,7 +709,7 @@ the GPU tests report themselves skipped, and every shader still validates there.
 
 The `tests.rs` under each module of `src/` hold it to a second account of itself over seeded cases: a particle to its
 closed form, a coat's roots to the area of each triangle, the tiles in reach to a scan of the whole grid, a picking ray
-to a march along it, and a frame's figures, draws and passes to the lists written out by hand.
+to a march along it, a touch to the distance of a box, to nets of places on both things and, for the rough level, to the exact one, and a frame's figures, draws and passes to the lists written out by hand.
 
 Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test").
