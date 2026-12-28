@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+targets="wasm32-unknown-unknown aarch64-apple-ios"
+fixtures=xtask/tests/fixtures/crate-rules
+scratch=${CARGO_TARGET_DIR:-$PWD/target}/films-only
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+refused() {
+    target=$1
+    shift
+    if cargo check --quiet --locked --target "$target" -p loom-trace "$@" >"$log" 2>&1; then
+        return 1
+    fi
+    grep -q '^error: .*(R11)' "$log" || { cat "$log" >&2; exit 1; }
+}
+for target in $targets; do
+    [ -d "$(rustc --print sysroot)/lib/rustlib/$target" ] || rustup target add "$target"
+done
+failed=0
+for target in $targets; do
+    refused "$target" || {
+        echo "ci/films-only: loom-trace builds for $target, which R11 forbids" >&2
+        failed=1
+    }
+done
+fixture() {
+    refused "$2" --manifest-path "$fixtures/$1/Cargo.toml" --target-dir "$scratch/$1" && answer=refused || answer=builds
+    [ "$answer" = "$3" ] || {
+        echo "ci/films-only: the fixture $1 on $2 should be: $3, but is: $answer" >&2
+        failed=1
+    }
+}
+fixture trace-everywhere wasm32-unknown-unknown builds
+fixture trace-everywhere aarch64-apple-ios builds
+fixture trace-on-ios wasm32-unknown-unknown refused
+fixture trace-on-ios aarch64-apple-ios builds
+exit "$failed"

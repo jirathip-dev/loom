@@ -11,7 +11,7 @@ ignore = ["docs/**", "**/*.md"]
 watch = [".cargo/config.toml", ".gatekeeper/config.toml"]
 
 [rust]
-unsafe_crates = ["loom-render"]
+unsafe_crates = ["loom-render", "loom-trace"]
 
 [rust.exported]
 "crates/loom-*/src/**" = "public library engine API consumed by external games"

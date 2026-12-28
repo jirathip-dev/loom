@@ -1,0 +1,6 @@
+about = "loom-trace refuses to build for the web and for iOS (R11): a real build for each target must stop at its compile_error!, and the fixtures that lack it are told apart (ci/films-only)"
+fix = "keep the compile_error! in crates/loom-trace/src/lib.rs true for wasm and iOS, with no other cfg above it; ci/films-only runs the same builds"
+budget_secs = 240
+setup = ["rust"]
+paths = ["crates/loom-trace/**", "xtask/tests/fixtures/crate-rules/trace-*/**", "Cargo.toml", "Cargo.lock", "ci/films-only"]
+run = "ci/films-only"

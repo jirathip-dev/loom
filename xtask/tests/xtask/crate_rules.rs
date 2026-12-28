@@ -1,16 +1,77 @@
+use crate::path_attribute;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FORBID_UNSAFE: &str = "#![forbid(unsafe_code)]";
-const R5_LIFTED: &[(&str, &str)] = &[("loom-render", "#![deny(unsafe_code)]")];
+const R5_LIFTED: &[(&str, &str)] = &[
+    ("loom-render", "#![deny(unsafe_code)]"),
+    ("loom-trace", "#![deny(unsafe_code)]"),
+];
+const TRACE: &str = "loom-trace";
+const TRACE_UNSAFE: &str = "unsafe { wgpu::ExperimentalFeatures::enabled() }";
 
 fn r5_root_attribute(name: &str) -> &'static str {
     R5_LIFTED
         .iter()
         .find(|(lifted, _)| *lifted == name)
         .map_or(FORBID_UNSAFE, |(_, attribute)| attribute)
+}
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+fn times(text: &str, word: &str) -> usize {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| *w == word)
+        .count()
+}
+
+fn trace_violations(dir: &Path, roots: &[PathBuf]) -> Vec<String> {
+    let files = files(dir);
+    let read = |path: &PathBuf| {
+        let text = std::fs::read(path).unwrap();
+        String::from_utf8_lossy(&text).into_owned() + "\n"
+    };
+    let source: String = files.iter().map(read).collect();
+    let count = times(&source, "unsafe");
+    let mut found = Vec::new();
+    for root in roots.iter().filter(|root| !files.contains(root)) {
+        found.push(format!(
+            "R5: {TRACE} is built from {}, outside its folder",
+            root.display()
+        ));
+    }
+    if times(&source, "include") > 0 {
+        found.push(format!(
+            "R5: {TRACE} says `include`, which may bring in code from outside its folder"
+        ));
+    }
+    let manifest = dir.join("Cargo.toml");
+    let code = files.iter().filter(|path| **path != manifest);
+    let code: String = code.map(read).collect();
+    if path_attribute::may_be_in(&code) {
+        found.push(format!(
+            "R5: {TRACE} may have a `path` attribute, which may bring in code from outside its folder"
+        ));
+    }
+    if count != 1 || !source.contains(TRACE_UNSAFE) {
+        found.push(format!(
+            "R5: {TRACE} says `unsafe` {count} times; it may once, as `{TRACE_UNSAFE}`"
+        ));
+    }
+    found
 }
 
 fn items(list: &Value) -> impl Iterator<Item = &Value> {
@@ -65,9 +126,18 @@ impl Graph {
                     found.push(format!("R4: {name} depends on {}", self.name(dep)));
                 }
             }
+            if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == TRACE) {
+                found.push(format!("R11: {name} depends on {TRACE}"));
+            }
+            if name == TRACE {
+                let manifest = Path::new(self.packages[id]["manifest_path"].as_str().unwrap());
+                let dir = manifest.parent().unwrap();
+                found.extend(trace_violations(dir, &self.sources(id, |_| true)));
+            }
             if name.starts_with("loom-") {
                 let attribute = r5_root_attribute(name);
-                for root in self.crate_roots(id) {
+                let is_root = |kind: &str| ["lib", "bin", "proc-macro"].contains(&kind);
+                for root in self.sources(id, is_root) {
                     let text = std::fs::read_to_string(&root).unwrap();
                     if !text.lines().any(|line| line.trim() == attribute) {
                         found.push(format!("R5: {} lacks {attribute}", root.display()));
@@ -90,11 +160,9 @@ impl Graph {
         found
     }
 
-    fn crate_roots(&self, id: &str) -> Vec<PathBuf> {
+    fn sources(&self, id: &str, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf> {
         items(&self.packages[id]["targets"])
-            .filter(|target| {
-                strings(&target["kind"]).any(|kind| ["lib", "bin", "proc-macro"].contains(&kind))
-            })
+            .filter(|target| strings(&target["kind"]).any(&wanted))
             .map(|target| PathBuf::from(target["src_path"].as_str().unwrap()))
             .collect()
     }
@@ -148,6 +216,38 @@ fn loom_core_or_loom_streams_depending_on_more_is_refused_by_r4() {
 #[test]
 fn a_crate_root_without_forbid_unsafe_is_refused_by_r5() {
     assert_refused("forbid-missing", "R5");
+}
+
+#[test]
+fn a_second_unsafe_block_in_loom_trace_is_refused_by_r5() {
+    assert_refused("trace-unsafe-twice", "R5");
+}
+
+#[test]
+fn another_call_in_loom_traces_unsafe_block_is_refused_by_r5() {
+    assert_refused("trace-unsafe-other", "R5");
+}
+
+#[test]
+fn unsafe_code_in_any_file_of_loom_traces_folder_is_refused_by_r5() {
+    assert_refused(
+        "trace-unsafe-in-target",
+        "R5: loom-trace says `unsafe` 2 times",
+    );
+}
+
+#[test]
+fn code_from_outside_loom_traces_folder_is_refused_by_r5() {
+    assert_refused("trace-includes-outside", "R5: loom-trace says `include`");
+    let path = "R5: loom-trace may have a `path` attribute";
+    assert_refused("trace-path-outside", path);
+    assert_refused("trace-root-outside", "R5: loom-trace is built from");
+}
+
+#[test]
+fn a_crate_that_depends_on_loom_trace_always_or_by_a_feature_is_refused_by_r11() {
+    assert_refused("film-uses-trace", "R11");
+    assert_refused("film-may-use-trace", "R11");
 }
 
 #[test]

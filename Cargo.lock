@@ -1545,6 +1545,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-trace"
+version = "0.0.0"
+dependencies = [
+ "wgpu",
+]
+
+[[package]]
 name = "loom-ui"
 version = "0.0.0"
 dependencies = [

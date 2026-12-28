@@ -3,7 +3,7 @@
 The GPU through `wgpu`, game-blind, offscreen or on a window: shadow cascades, point light shadows, a prepass,
 contact shadows, decals, ambient occlusion, the lit pass, light bounce, the sky, sun shafts, transparent effects,
 skinned figures with a coat of fibres, smoothed edges, depth of field, tone mapping with FXAA, each a module a caller can reorder or add to. It knows meshes,
-materials, a sun, an eye and a list of draws; it knows no terrain, no simulation and no window library. It is the one crate that may hold `unsafe` (R5,
+materials, a sun, an eye and a list of draws; it knows no terrain, no simulation and no window library. It is one of the two crates that may hold `unsafe` (R5,
 `../crate-rules.md`), and is expected to need none.
 
 May use: `wgpu`, `glam`, `bytemuck`, and `web-time` in a browser. Never: `winit`, `loom-procgen`, any type of a game. Its tests may name
