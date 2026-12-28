@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+nextest=${1:-cargo-nextest}
+tree() {
+    cargo tree --locked --target all --edges normal --prefix none "$@"
+}
+usual=$(tree -p loom-audio)
+echo "$usual" | grep -q '^cpal ' || {
+    echo "ci/no-device: loom-audio no longer plays through cpal by default, so games lose their sound, or this check names the wrong package" >&2
+    exit 1
+}
+failed=0
+for alone in "loom-film" "loom-audio --no-default-features"; do
+    # shellcheck disable=SC2086
+    found=$(tree -p $alone)
+    if echo "$found" | grep '^cpal ' >&2; then
+        echo "ci/no-device: $alone, built alone, brings the package above, which only a loudspeaker needs" >&2
+        failed=1
+    fi
+done
+[ "$failed" = 0 ] || exit 1
+cargo clippy --quiet --locked -p loom-audio --no-default-features -- -D warnings
+cargo clippy --quiet --locked -p loom-film -- -D warnings
+"$nextest" nextest run --locked -p loom-audio --no-default-features
+"$nextest" nextest run --locked -p loom-film

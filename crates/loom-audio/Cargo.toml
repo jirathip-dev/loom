@@ -10,11 +10,15 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[features]
+default = ["device"]
+device = ["dep:cpal"]
+
 [dependencies]
 loom-streams = { path = "../loom-streams", version = "0.0.0" }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "ios", all(target_os = "linux", linux_devices)))'.dependencies]
-cpal = { version = "0.18.2", default-features = false }
+cpal = { version = "0.18.2", default-features = false, optional = true }
 
 [dev-dependencies]
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

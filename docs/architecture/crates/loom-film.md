@@ -4,7 +4,7 @@ A list of shots in, a video out: the frames to draw, the sound they come with, a
 `ffmpeg` that puts them together. Films, characters and stories stay with the caller
 (`../../decisions/010-film.md`).
 
-May use: `loom-render`, `loom-audio`, and `glam` for the camera's matrices. Nothing here may use it. Never: files, a
+May use: `loom-render`, `loom-audio` without its `device` feature, and `glam` for the camera's matrices. Nothing here may use it. Never: files, a
 process, a clock. The binary that makes a film starts `ffmpeg` and writes what this crate gives it (R10,
 `../crate-rules.md`); `examples/shapes/main.rs` shows how, in about a hundred lines.
 
@@ -52,6 +52,10 @@ the film. A song is asked for one tick at a time and no more once it is over, so
 The film's `ending` fades all of it out, to silence at the last sample however short the film.
 
 The mixer's limiter holds every sample within 1, however many sounds play at once.
+
+A film goes to a file and needs no loudspeaker, so this crate brings no `cpal`. A film maker that names `loom-audio` too, for
+its `Mixer`, writes `default-features = false` there as well, or the default brings it back. `ci/no-device` holds this
+crate to it, built alone.
 
 ## Titles
 

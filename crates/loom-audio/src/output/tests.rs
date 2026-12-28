@@ -318,11 +318,26 @@ fn a_lost_device_is_reported_and_the_mixer_moves_on_without_it() {
     assert!(!mixer.playing(voice));
 }
 
-#[cfg(any(
-    target_os = "macos",
-    target_os = "windows",
-    target_os = "ios",
-    all(target_os = "linux", linux_devices)
+#[cfg(not(feature = "device"))]
+#[test]
+fn without_the_device_feature_an_output_is_silent_and_time_goes_on() {
+    let mut output = Output::open(0.04);
+    assert_eq!(output.status(), &Status::Silent);
+    let mut mixer = Mixer::new(RATE, 1, Seed(1));
+    let sound = mixer.add_clip(&vec![0.5; 4_800], RATE).unwrap();
+    let voice = mixer.play(Play::new(sound)).unwrap();
+    output.pump(&mut mixer, 0.2);
+    assert!(!mixer.playing(voice));
+}
+
+#[cfg(all(
+    feature = "device",
+    any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "ios",
+        all(target_os = "linux", linux_devices)
+    )
 ))]
 #[test]
 fn only_an_error_that_ends_the_stream_loses_the_device() {

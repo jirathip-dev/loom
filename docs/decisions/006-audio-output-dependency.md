@@ -20,3 +20,5 @@ Status: accepted, 2026-12-24 (#185).
   mixer from its only consumer.
 - The game's thread mixes and the device's callback only copies from a bounded queue of atomics. A mixer inside the
   callback would have to allocate there when a recipe starts, and one behind a lock would make the callback wait.
+- Since 2026-12-28 (#280) it is behind the feature `device`, which is on by default, so a game changes nothing. `loom-film`
+  turns it off, as a film writes its sound to a file. Without it `Output` opens no device and reports `Silent`, as on Linux.

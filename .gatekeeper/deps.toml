@@ -18,4 +18,4 @@ glyphon = "loom-ui: the HUD's text, shaped by cosmic-text and drawn on wgpu in t
 egui = "loom-ui, behind its dev feature: the developer's overlay of frame times and a game's own debug panels (decision 005)"
 egui-wgpu = "loom-ui, behind its dev feature: draws the egui overlay into loom-render's frame (decision 005)"
 web-time = "loom-render, loom-app, in a browser only: the clock, which std has none of there; winit already links it (decision 008)"
-cpal = "loom-audio: the default output device on macOS, Windows and iOS, and on Linux under cfg(linux_devices), so CI needs no ALSA headers (decisions 006, 007)"
+cpal = "loom-audio, behind its device feature, on by default: the default output device on macOS, Windows and iOS, and on Linux under cfg(linux_devices), so CI needs no ALSA headers (decisions 006, 007)"

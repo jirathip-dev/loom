@@ -4,8 +4,8 @@ Sounds in, stereo samples out. A caller adds sounds to a `Mixer`, starts voices,
 frames with `fill`. The `Mixer` knows no device, files, threads or clock. An `Output` takes its samples to the
 default output device.
 
-May use: `loom-streams` (`Seed`, `Stream`), and `cpal` in `src/output/device.rs` alone, on macOS, Windows, iOS and flagged Linux
-(`../../decisions/006-audio-output-dependency.md`). Never: files, a clock, or a thread but
+May use: `loom-streams` (`Seed`, `Stream`), and `cpal` in `src/output/device.rs` alone, on macOS, Windows, iOS and flagged Linux,
+behind the `device` feature (`../../decisions/006-audio-output-dependency.md`). Never: files, a clock, or a thread but
 the one on which a `Speaker` opens the device.
 
 ## What it promises
@@ -102,6 +102,9 @@ ends share only atomics, so neither waits for the other, and the callback alloca
   Samples go out as `f32`, `i16` or `i32`, and a device with any other format is asked to take `f32`.
 - **No device.** `open` never fails: `status` says `Silent`, `NoDevice`, `Unsupported`, `Refused` or `Lost`. `pump`
   then moves the mixer on by `dt` unheard, so sounds still end. On Linux it is always `Silent`.
+- **No `device` feature.** It is on by default. A caller that only writes its sound to a file names this crate with
+  `default-features = false`: `cpal` is then neither built nor linked, every type is still there, and `open` gives `Silent`. Cargo
+  adds features up, so one crate in the build that leaves it on brings it back for all. `ci/no-device` checks it off.
 - **A lost device.** The next `pump` reports `Lost` and closes it. The game calls `open` again when it likes; the
   mixer keeps playing across it, resampled if the rate changed. On macOS a stream follows a new default device by
   itself; on Windows that is a `Lost`.

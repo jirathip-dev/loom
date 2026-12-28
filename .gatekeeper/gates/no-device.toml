@@ -1,0 +1,6 @@
+about = "loom-film alone, and loom-audio without its device feature, pass clippy and their tests and bring no cpal on any platform; the workspace build turns the feature on and would hide a break (ci/no-device)"
+fix = "keep `default-features = false` on loom-film's loom-audio, and cpal behind the `device` feature; ci/no-device runs the same check"
+budget_secs = 240
+setup = ["rust"]
+paths = ["crates/loom-audio/**", "crates/loom-film/**", "crates/loom-render/**", "crates/loom-streams/**", "crates/loom-core/**", "crates/loom-procgen/**", "Cargo.toml", "Cargo.lock", "ci/lavapipe", "ci/no-device"]
+run = "ci/lavapipe ci/no-device {tool:cargo-nextest}"
