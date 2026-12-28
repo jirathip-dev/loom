@@ -1,6 +1,8 @@
 use crate::film;
 use crate::{RATE, SIZE, made, shot};
-use loom_audio::{Layer, Mixer, Part, Play, Song, SoundId, Source, Wave};
+use loom_audio::{
+    Contact, Layer, Mixer, Part, Play, Song, SoundId, Source, Touch, Touches, Wave, materials,
+};
 use loom_film::{Cue, Film};
 use loom_streams::Seed;
 
@@ -215,4 +217,60 @@ fn a_song_strikes_no_note_at_the_second_it_is_told_to_stop() {
     assert_eq!(first(Some(0.125)), None);
     let after = first(Some(0.126)).unwrap();
     assert!((5_513..5_520).contains(&after), "{after}");
+}
+
+#[test]
+fn touches_sound_the_same_in_a_film_as_live() {
+    let ready = || {
+        let mut mixer = Mixer::new(HZ, 64, Seed(297));
+        let mut touches = Touches::new(Seed(297));
+        let ids = [materials::WOOD, materials::WATER, materials::LEAF]
+            .map(|one| touches.add(&mut mixer, &one).unwrap());
+        (mixer, touches, ids)
+    };
+    let (mut mixer, mut touches, [wood, water, leaf]) = ready();
+    let due = |tick: u8| {
+        let place = [f32::from(tick) * 0.1 - 3.0, 0.0, 1.0];
+        let mut now = vec![Touch::new(
+            Contact::Brushed,
+            [wood, leaf],
+            place,
+            [1.0, 5.0],
+        )];
+        if tick.is_multiple_of(20) {
+            now.push(Touch::knock([wood, water], place, [2.0, 1.0]));
+        }
+        now.resize(
+            usize::from(tick % 7),
+            Touch::knock([wood; 2], place, [1.0, 0.01]),
+        );
+        now
+    };
+    let mut live = Vec::new();
+    for tick in 0..60 {
+        for play in touches.heard(1.0 / 60.0, &due(tick)) {
+            mixer.play(play).unwrap();
+        }
+        let mut more = vec![0.0; 1_600];
+        mixer.fill(&mut more);
+        live.append(&mut more);
+    }
+    let (mixer, mut touches, _) = ready();
+    let mut film = made(&[("one", 1.0)]);
+    film.ending = 0.0;
+    for tick in 0..60 {
+        let plays = touches.heard(1.0 / 60.0, &due(tick));
+        let at = f64::from(tick) / 60.0;
+        film.cues
+            .extend(plays.into_iter().map(|play| Cue::sound(at, play)));
+    }
+    let filmed = film.sound(&mixer);
+    assert_eq!(filmed.len(), live.len());
+    let ending = live.len() - 960;
+    assert!(live.iter().any(|sample| sample.abs() > 0.1));
+    let apart = filmed
+        .iter()
+        .zip(&live)
+        .position(|(one, other)| one.to_bits() != other.to_bits());
+    assert!(apart.is_none_or(|at| at >= ending), "{apart:?} of {ending}");
 }

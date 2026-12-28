@@ -2,6 +2,7 @@
 mod cases;
 mod laws;
 mod props;
+mod touches;
 
 use loom_audio::{
     BusId, Envelope, Filter, Layer, Mixer, Pass, Place, Play, Recipe, SoundId, Source, Wave,

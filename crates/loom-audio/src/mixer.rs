@@ -11,7 +11,6 @@ use crate::voice::{Playback, Voice};
 
 const MOST_VOICES: usize = 256;
 const MOST_BUSES: usize = 64;
-const MOST_LAYERS: usize = 16;
 const SMOOTH_SECS: f32 = 0.01;
 pub(crate) const PITCHES: RangeInclusive<f32> = 0.062_5..=16.0;
 
@@ -39,10 +38,14 @@ pub struct Play {
     pub bus: BusId,
     pub volume: f32,
     pub pitch: f32,
+    /// How many times as long a recipe takes, 0.1 to 10; a clip keeps its own time.
+    pub length: f32,
     pub fade_in: f32,
     pub looped: bool,
     pub priority: u8,
     pub place: Option<Place>,
+    /// Its own seed for a recipe's random numbers, so no other play changes them; without one it takes the mixer's next.
+    pub seed: Option<Seed>,
 }
 
 impl Play {
@@ -54,10 +57,12 @@ impl Play {
             bus: BusId::MASTER,
             volume: 1.0,
             pitch: 1.0,
+            length: 1.0,
             fade_in: 0.0,
             looped: false,
             priority: 0,
             place: None,
+            seed: None,
         }
     }
 }
@@ -73,6 +78,7 @@ enum Sound {
 pub struct Mixer {
     rate: u32,
     most: usize,
+    seed: Seed,
     seeds: Stream,
     listener: Listener,
     sounds: Vec<Sound>,
@@ -90,7 +96,8 @@ impl Mixer {
         Self {
             rate: rate.clamp(8_000, 192_000),
             most: voices.clamp(1, MOST_VOICES),
-            seeds: stream(seed),
+            seed,
+            seeds: stream(seed, "audio"),
             listener: Listener::default(),
             sounds: Vec::new(),
             buses: vec![Ramp::fixed(1.0)],
@@ -125,8 +132,7 @@ impl Mixer {
 
     /// Holds a procedural sound.
     pub fn add_recipe(&mut self, recipe: &Recipe) -> Option<SoundId> {
-        let layers = recipe.layers.iter().take(MOST_LAYERS).copied().collect();
-        self.add(Sound::Recipe(layers))
+        self.add(Sound::Recipe(recipe.kept().to_vec()))
     }
 
     fn add(&mut self, sound: Sound) -> Option<SoundId> {
@@ -175,6 +181,10 @@ impl Mixer {
             return None;
         }
         let pitch = clean(play.pitch, *PITCHES.start(), *PITCHES.end());
+        let mut own = play
+            .seed
+            .map(|seed| stream(Seed(self.seed.0 ^ seed.0), "play"));
+        let seeds = own.as_mut().unwrap_or(&mut self.seeds);
         let playback = match sound {
             Sound::Clip { samples, rate } => {
                 let speed = f64::from(*rate) / f64::from(self.rate) * f64::from(pitch);
@@ -184,8 +194,9 @@ impl Mixer {
                 layers
                     .iter()
                     .map(|layer| {
-                        let stream = stream(Seed(self.seeds.bits()));
-                        LayerVoice::new(layer, self.rate, pitch, play.looped, stream)
+                        let stream = stream(Seed(seeds.bits()), "audio");
+                        let layer = layer.lasting(play.length);
+                        LayerVoice::new(&layer, self.rate, pitch, play.looped, stream)
                     })
                     .collect(),
             ),
@@ -342,10 +353,10 @@ impl Mixer {
     }
 }
 
-fn slot(id: u32) -> Option<usize> {
+pub(crate) fn slot(id: u32) -> Option<usize> {
     usize::try_from(id).ok()
 }
 
-fn stream(seed: Seed) -> Stream {
-    Streams::new(seed).of(StreamName("audio")).clone()
+pub(crate) fn stream(seed: Seed, name: &'static str) -> Stream {
+    Streams::new(seed).of(StreamName(name)).clone()
 }

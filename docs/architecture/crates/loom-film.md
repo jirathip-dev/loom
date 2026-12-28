@@ -51,6 +51,8 @@ shot before. A cue that is given `secs` is told to stop after them. Its time is 
 the film. A song is asked for one tick at a time and no more once it is over, so a short one costs a long film nothing.
 The film's `ending` fades all of it out, to silence at the last sample however short the film.
 
+What `loom_audio::Touches` gives for a tick is a `Cue::sound` each at that tick's second, and is then heard as it is live.
+
 The mixer's limiter holds every sample within 1, however many sounds play at once.
 
 A film goes to a file and needs no loudspeaker, so this crate brings no `cpal`. A film maker that names `loom-audio` too, for

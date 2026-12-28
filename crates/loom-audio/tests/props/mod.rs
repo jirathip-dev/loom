@@ -37,18 +37,21 @@ fn place() -> impl Strategy<Value = Place> {
 }
 
 fn play() -> impl Strategy<Value = Play> {
-    let how = (number(), number(), seconds());
-    let kind = (any::<bool>(), 0..3_u8, proptest::option::of(place()));
+    let how = (number(), number(), number(), seconds());
+    let seed = proptest::option::of(any::<u64>().prop_map(Seed));
+    let kind = (any::<bool>(), 0..3_u8, proptest::option::of(place()), seed);
     (0..4_u32, 0..3_u32, how, kind).prop_map(
-        |(sound, bus, (volume, pitch, fade_in), (looped, priority, place))| Play {
+        |(sound, bus, (volume, pitch, length, fade_in), (looped, priority, place, seed))| Play {
             sound: SoundId(sound),
             bus: BusId(bus),
             volume,
             pitch,
+            length,
             fade_in,
             looped,
             priority,
             place,
+            seed,
         },
     )
 }

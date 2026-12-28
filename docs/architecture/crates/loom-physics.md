@@ -97,6 +97,7 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - **`kind` may change** at any time: a crate picked up becomes `Moved`, one nailed down `Fixed`. Only a free piece has
   weight, and one made free again has the weight it had. A fixed piece has no speed, whatever it is given.
 - **Sounds and damage** come from `knocks`: what met in the last step and had not touched before, how fast, and how hard.
+  `loom_audio::Touch::knock` takes just those numbers (`loom-audio.md`, "Touches").
 - `piece.surface` sets the feel: 0 friction is ice, `bounce` of 0.8 is a rubber ball, more `rolling` is longer grass.
 - **A limp body** is one capsule a limb and a `Hold::Ball` at each joint, `along` the limb it holds. Give the pieces the
   pose and the speed the body had, step, and draw each bone where its piece is. Some `stiffness` keeps it from jittering

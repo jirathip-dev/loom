@@ -1,3 +1,10 @@
+use std::ops::RangeInclusive;
+
+use crate::level::{LONGEST_SECS, clean, frames, volume};
+
+const MOST_LAYERS: usize = 16;
+const LENGTHS: RangeInclusive<f32> = 0.1..=10.0;
+
 /// The shape of one cycle of a tone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wave {
@@ -71,6 +78,12 @@ pub struct Recipe {
     pub layers: Vec<Layer>,
 }
 
+impl Recipe {
+    pub(crate) fn kept(&self) -> &[Layer] {
+        self.layers.get(..MOST_LAYERS).unwrap_or(&self.layers)
+    }
+}
+
 impl Source {
     /// A steady tone.
     #[must_use]
@@ -80,6 +93,30 @@ impl Source {
             hz,
             to_hz: hz,
             glide: 0.0,
+        }
+    }
+
+    fn first_heard(self, rate: u32, from: u32) -> Option<u32> {
+        let above = |one: f32| clean(one, 0.0, f32::MAX) > 0.0;
+        match self {
+            Self::Noise => Some(from),
+            Self::Crackle { per_second } => above(per_second).then_some(from),
+            Self::Tone {
+                wave,
+                hz,
+                to_hz,
+                glide,
+            } => {
+                let slides = frames(glide, rate) > 0;
+                let loud_at_rest = wave == Wave::Saw;
+                if above(if slides { hz } else { to_hz }) {
+                    Some(1)
+                } else if above(to_hz) {
+                    Some(if loud_at_rest && from == 0 { 0 } else { 2 })
+                } else {
+                    loud_at_rest.then_some(from)
+                }
+            }
         }
     }
 }
@@ -109,4 +146,47 @@ impl Layer {
             },
         }
     }
+
+    pub(crate) fn audible(self, rate: u32, length: f32) -> bool {
+        let layer = self.lasting(length);
+        let Envelope {
+            attack,
+            hold,
+            decay,
+            ..
+        } = layer.envelope;
+        let [attack, hold, decay] = [attack, hold, decay].map(|one| frames(one, rate));
+        let opens = attack.min(1);
+        let lingers = layer.filter.pass != Pass::All;
+        let first = layer
+            .source
+            .first_heard(rate, if lingers { 0 } else { opens });
+        let ends = attack + hold + decay;
+        volume(layer.level) > 0.0 && first.is_some_and(|first| first.max(opens) < ends)
+    }
+
+    pub(crate) fn lasting(self, length: f32) -> Self {
+        let times = clean(length, *LENGTHS.start(), *LENGTHS.end());
+        let long = |secs: f32| clean(secs, 0.0, LONGEST_SECS) * times;
+        let mut layer = self;
+        if let Source::Tone { glide, .. } = &mut layer.source {
+            *glide = long(*glide);
+        }
+        let Envelope {
+            delay,
+            attack,
+            hold,
+            decay,
+        } = self.envelope;
+        layer.envelope = Envelope {
+            delay: long(delay),
+            attack: long(attack),
+            hold: long(hold),
+            decay: long(decay),
+        };
+        layer
+    }
 }
+
+#[cfg(test)]
+mod tests;
