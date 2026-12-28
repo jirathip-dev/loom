@@ -16,6 +16,13 @@ mod ropes;
 mod scenes;
 mod settling;
 mod stops;
+mod stuffed;
+mod stuffed_fast;
+mod stuffed_hits;
+mod stuffed_led;
+mod stuffed_moved;
+mod stuffed_turned;
+mod stuffed_world;
 mod turning;
 mod waking;
 

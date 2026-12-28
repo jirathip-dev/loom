@@ -1,13 +1,25 @@
+mod body;
+mod dab;
+mod ends;
 mod join;
 mod pace;
+mod stitch;
 mod touch;
+mod yielding;
 
+pub use dab::Live;
+pub use ends::End;
 pub use pace::Pace;
-pub use touch::Touching;
+pub use touch::{Touching, over};
 
+use body::Body;
+use dab::springy;
+use ends::Field;
 use touch::Spent;
+use yielding::Yielding;
 
 use crate::shape::{at_most, held_in};
+use crate::soft::Softs;
 use crate::{Joint, Piece};
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::TAU;
@@ -194,10 +206,19 @@ fn settle(piece: &mut Piece, motion: &Motion) {
     }
 }
 
+fn bounce(touching: &mut [Touching], motions: &mut Motions, step: &Step) {
+    let spent = Spent::of(touching, motions);
+    for touch in touching {
+        touch.remember(step);
+        touch.bounce(motions, &spent);
+        touch.sane();
+    }
+}
+
 pub fn run(
     pieces: &mut [Option<Piece>],
     touching: &mut [Touching],
-    joints: &mut [Option<Joint>],
+    (joints, softs): (&mut [Option<Joint>], &mut Softs),
     step: &Step,
 ) {
     let mut motions = Motions(pieces.iter().map(|piece| moved(piece.as_ref())).collect());
@@ -208,43 +229,46 @@ pub fn run(
         joint.borne = 0.0;
         joint.fit(step);
     }
+    let mut yielding = Yielding::of(softs, &mut motions, step);
     let awake: Vec<bool> = pieces
         .iter()
         .map(|piece| piece.as_ref().is_some_and(|piece| !piece.asleep()))
         .collect();
-    for _ in 0..step.count {
+    for part in 0..step.count {
         let each = || pieces.iter().zip(&awake);
         for (motion, (piece, awake)) in motions.0.iter_mut().zip(each()) {
             if let Some(piece) = piece.as_ref().filter(|_| *awake) {
                 fall(motion, piece, step);
             }
         }
+        yielding.fall(step, part);
+        yielding.warm(&mut motions);
         for joint in joints.iter_mut().flatten() {
             joint.warm(&mut motions);
         }
         for touch in touching.iter_mut() {
             touch.warm(&mut motions);
         }
+        yielding.solve(&mut motions, step, true);
         solve(&mut motions, joints, touching, step.h, true);
         for (motion, (piece, awake)) in motions.0.iter_mut().zip(each()) {
             if let Some(piece) = piece.as_ref().filter(|_| *awake) {
                 go(motion, piece, step.h);
             }
         }
+        yielding.go(step.h);
         for touch in touching.iter_mut() {
             touch.part(&mut motions);
         }
+        yielding.solve(&mut motions, step, false);
         solve(&mut motions, joints, touching, step.h, false);
         for joint in joints.iter_mut().flatten() {
             joint.bear();
         }
+        yielding.bear(&mut motions);
     }
-    let spent = Spent::of(touching, &motions);
-    for touch in touching.iter_mut() {
-        touch.remember(step);
-        touch.bounce(&mut motions, &spent);
-        touch.sane();
-    }
+    yielding.end(step);
+    bounce(touching, &mut motions, step);
     for joint in joints.iter_mut().flatten() {
         joint.remember(step);
         joint.forget_bad();

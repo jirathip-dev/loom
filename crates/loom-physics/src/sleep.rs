@@ -1,4 +1,5 @@
-use crate::{Kind, Piece};
+use crate::{Kind, Piece, Soft};
+use glam::Vec3;
 use std::collections::{BTreeMap, BTreeSet};
 
 const SLOW: f32 = 0.06;
@@ -24,21 +25,71 @@ fn join(parents: &mut [usize], a: usize, b: usize) {
     }
 }
 
-fn free(pieces: &[Option<Piece>], at: usize) -> bool {
-    let piece = pieces.get(at).and_then(Option::as_ref);
-    piece.is_some_and(|piece| piece.kind == Kind::Free && !piece.asleep())
+trait Sleeper {
+    fn up(&self) -> bool;
+    fn speed(&self) -> f32;
+    fn still(&mut self) -> &mut f32;
+    fn rest(&mut self, group: u32);
 }
 
+impl Sleeper for Piece {
+    fn up(&self) -> bool {
+        self.kind == Kind::Free && !self.asleep()
+    }
+
+    fn speed(&self) -> f32 {
+        self.velocity.length() + self.spin.length() * self.reach
+    }
+
+    fn still(&mut self) -> &mut f32 {
+        &mut self.still
+    }
+
+    fn rest(&mut self, group: u32) {
+        self.asleep = Some(group);
+        self.velocity = Vec3::ZERO;
+        self.spin = Vec3::ZERO;
+    }
+}
+
+impl Sleeper for Soft {
+    fn up(&self) -> bool {
+        self.free() && !self.asleep()
+    }
+
+    fn speed(&self) -> f32 {
+        self.swiftest()
+    }
+
+    fn still(&mut self) -> &mut f32 {
+        &mut self.still
+    }
+
+    fn rest(&mut self, group: u32) {
+        self.asleep = Some(group);
+        self.speeds.fill(Vec3::ZERO);
+    }
+}
+
+fn beside<'a, T: Sleeper + 'a>(of: &'a mut Option<T>) -> Option<&'a mut (dyn Sleeper + 'a)> {
+    let own = of.as_mut().filter(|own| own.up())?;
+    Some(own)
+}
+
+/// Puts to sleep what has lain still for long enough with all it touches. In `held`, soft pieces are numbered on from the last hard one.
 pub fn settle(
-    pieces: &mut [Option<Piece>],
+    (pieces, softs): (&mut [Option<Piece>], &mut [Option<Soft>]),
     held: impl Iterator<Item = ([usize; 2], bool)>,
     (busy, floats): (&BTreeSet<usize>, bool),
     dt: f32,
 ) {
-    let mut parents: Vec<usize> = (0..pieces.len()).collect();
+    let hard = pieces.len();
+    let each = pieces.iter_mut().map(beside);
+    let mut each: Vec<_> = each.chain(softs.iter_mut().map(beside)).collect();
+    let mut parents: Vec<usize> = (0..each.len()).collect();
     let (mut bearers, mut stands) = (parents.clone(), Vec::new());
     for ([a, b], bears) in held {
-        let both = [a, b].map(|at| free(pieces, at));
+        let both = [a, b].map(|at| each.get(at).is_some_and(Option::is_some));
         if both == [true, true] {
             join(&mut parents, a, b);
             if bears {
@@ -53,31 +104,34 @@ pub fn settle(
         .map(|at| root(&mut bearers, at))
         .collect();
     let mut calm: BTreeMap<usize, f32> = BTreeMap::new();
-    for (at, piece) in pieces.iter_mut().enumerate() {
-        let Some(piece) = piece.as_mut() else {
+    for (at, own) in each.iter_mut().enumerate() {
+        let Some(own) = own else {
             continue;
         };
-        if piece.kind != Kind::Free || piece.asleep() {
-            continue;
-        }
-        let speed = piece.velocity.length() + piece.spin.length() * piece.reach;
         let borne = floats || stands.contains(&root(&mut bearers, at));
-        let still = speed < SLOW && borne && !busy.contains(&at);
-        piece.still = if still { piece.still + dt } else { 0.0 };
+        let calms = own.speed() < SLOW && borne && !busy.contains(&at);
+        let still = own.still();
+        *still = if calms { *still + dt } else { 0.0 };
         let least = calm.entry(root(&mut parents, at)).or_insert(f32::MAX);
-        *least = least.min(piece.still);
+        *least = least.min(*still);
     }
-    for (at, piece) in pieces.iter_mut().enumerate() {
-        let Some(piece) = piece.as_mut() else {
+    for (at, own) in each.iter_mut().enumerate() {
+        let Some(own) = own else {
             continue;
         };
         let group = root(&mut parents, at);
-        let rested = calm.get(&group).is_some_and(|still| *still >= PATIENCE);
-        if rested && piece.kind == Kind::Free && !piece.asleep() {
-            piece.asleep = u32::try_from(group).ok();
-            piece.velocity = glam::Vec3::ZERO;
-            piece.spin = glam::Vec3::ZERO;
+        if calm.get(&group).is_some_and(|still| *still >= PATIENCE) {
+            own.rest(named(group, hard));
         }
+    }
+}
+
+fn named(group: usize, hard: usize) -> u32 {
+    let own = |at: usize| u32::try_from(at).unwrap_or(0);
+    if group < hard {
+        own(group)
+    } else {
+        u32::MAX - own(group - hard)
     }
 }
 

@@ -50,8 +50,12 @@ fn wide(of: Vec3) -> Line {
     clippy::cast_possible_truncation,
     reason = "std has no other way from f64 to f32, and rounding is what is wanted"
 )]
+pub fn rounded(of: f64) -> f32 {
+    of as f32
+}
+
 fn narrow(of: Line) -> Vec3 {
-    Vec3::from(of.map(|of| of as f32))
+    Vec3::from(of.map(rounded))
 }
 
 fn columns(turn: Quat) -> [Line; 3] {

@@ -177,8 +177,11 @@ fn tumbling(a: &Placed, b: &Placed, way: &Way, spots: &mut Vec<Spot>, swings: f3
     } else {
         (a, b, normal)
     };
-    let side = -other.level(-out);
     let (points, thick) = own.points();
+    if points.len() < 2 {
+        return;
+    }
+    let side = -other.level(-out);
     for at in points {
         let low = at + out * thick;
         let gap = side - low.dot(out);

@@ -68,7 +68,7 @@ pub struct Touching {
     taken: Option<f32>,
 }
 
-fn over(give: f32) -> f32 {
+pub fn over(give: f32) -> f32 {
     if give > 0.0 { 1.0 / give } else { 0.0 }
 }
 

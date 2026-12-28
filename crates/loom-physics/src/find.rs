@@ -2,7 +2,6 @@ use crate::ground::{Height, Over, on_ground};
 use crate::meet::{STEPS, Spot, Way, on_way, start};
 use crate::path::{Mover, Near, follow};
 use crate::shape::Placed;
-use crate::sleep;
 use crate::solve::Touching;
 use crate::world::{index, number};
 use crate::{Kind, Piece, World};
@@ -155,7 +154,7 @@ impl World {
                 other.solids.iter().any(touches)
             });
             if close {
-                sleep::wake(&mut self.pieces, group);
+                self.rouse_group(group);
             }
         }
     }

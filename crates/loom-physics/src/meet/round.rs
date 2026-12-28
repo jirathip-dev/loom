@@ -1,5 +1,5 @@
 use super::lines::{along, cut, nearest_in, nearest_on, nearest_two, within};
-use super::{LIP, STILL, Spot};
+use super::{LIP, STILL, Spot, TOUCH};
 use crate::shape::{Face, Hull};
 use glam::Vec3;
 
@@ -112,12 +112,15 @@ fn lying((a, b, radius): Line, face: &Face, margin: f32) -> Option<Vec<Spot>> {
     Some(ends.into_iter().filter(|spot| spot.gap <= margin).collect())
 }
 
+/// A bare point that touches a hull is met by a face: so near, the way between the two is mostly rounding.
 pub fn on_hull((a, b, radius): Line, hull: &Hull, margin: f32, by: Vec3) -> Vec<Spot> {
     let planes = hull
         .faces
         .iter()
         .filter_map(|face| Some((*face.corners.first()?, face.normal)));
-    let inside = cut(a, b, planes).is_some();
+    let bare = radius <= 0.0 && a == b;
+    let on_it = || hull.faces.iter().all(|face| height(face, a) <= TOUCH);
+    let inside = cut(a, b, planes).is_some() || (bare && on_it());
     let mut slid = None;
     let spot = if inside {
         let shallow = |face: &Face| height(face, a).min(height(face, b));

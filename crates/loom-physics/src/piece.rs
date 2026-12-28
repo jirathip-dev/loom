@@ -1,11 +1,11 @@
 use crate::inertia::{Ease, Inertia};
-use crate::shape::{FIRMEST, FURTHEST, Part, Placed, Shape, at_most, finite_or, held_in, unit};
+use crate::shape::{
+    FIRMEST, FURTHEST, Part, Placed, Shape, at_most, finite_or, held_in, sound_part, unit,
+};
 use crate::solve::FASTEST;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-const LIGHTEST: f32 = 0.001;
-const HEAVIEST: f32 = 1e6;
 const ROUGHEST: f32 = 1000.0;
 const CARRIED: f32 = 1e9;
 const SPUN: f32 = 1e4;
@@ -85,9 +85,12 @@ impl Piece {
     /// A piece of `parts` at rest where its own space is the world's; one without parts is a small ball.
     #[must_use]
     pub fn new<P: Into<Part>>(kind: Kind, parts: impl IntoIterator<Item = P>) -> Self {
-        let mut parts: Vec<Part> = parts.into_iter().map(|part| sound(part.into())).collect();
+        let mut parts: Vec<Part> = parts
+            .into_iter()
+            .map(|part| sound_part(part.into()))
+            .collect();
         if parts.is_empty() {
-            parts.push(sound(Shape::Ball { radius: 0.05 }.into()));
+            parts.push(sound_part(Shape::Ball { radius: 0.05 }.into()));
         }
         let weighed: Vec<(f32, Vec3)> = parts
             .iter()
@@ -292,18 +295,5 @@ impl Piece {
         self.drag = finite_or(self.drag, 0.0).max(0.0);
         self.spin_drag = finite_or(self.spin_drag, 0.0).max(0.0);
         self.surface = self.surface.sound();
-    }
-}
-
-fn sound(part: Part) -> Part {
-    Part {
-        shape: part.shape.sound(),
-        at: if part.at.is_finite() {
-            held_in(part.at)
-        } else {
-            Vec3::ZERO
-        },
-        turn: unit(part.turn).unwrap_or(Quat::IDENTITY),
-        density: finite_or(part.density, 500.0).clamp(LIGHTEST, HEAVIEST),
     }
 }

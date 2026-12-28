@@ -1,6 +1,6 @@
 # loom-physics
 
-Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, and cars. A game that wants none of it leaves the crate out: nothing in
+Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, and cars. A game that wants none of it leaves the crate out: nothing in
 loom depends on it. It is simulation code, so every rule in `../determinism.md` holds.
 
 May use: `glam`, `serde`. Never: another loom crate, a clock, a thread, randomness.
@@ -55,6 +55,28 @@ pub struct Joint { pub hold: Hold, pub strength: Option<f32>, pub touch: bool, .
 
 pub struct Rope { pub length, pub links: u16, pub thick, pub density, pub bend, pub stiffness }
 impl Rope { pub fn hang(&self, world: &mut World, pieces: (PieceId, Option<PieceId>), ends: [Vec3; 2]) -> Option<Vec<PieceId>>; }
+
+pub struct Soft { pub surface: Surface, pub firmness: f32, pub damping: f32, pub drag: f32, .. }
+impl Soft {
+    pub fn stuffed(parts: impl IntoIterator<Item = impl Into<Part>>, grain: f32) -> Self;
+    pub fn placed(self, at: Vec3, turn: Quat) -> Self;
+    pub fn put(&mut self, at: Vec3, turn: Quat);
+    pub fn throw(&mut self, velocity: Vec3, spin: Vec3);
+    pub fn bind(&self, at: Vec3) -> Bound;                                           // once for each corner of a mesh
+    pub fn at(&self, bound: &Bound) -> Vec3;                                          // where it is now
+    pub fn skin(&self) -> impl Iterator<Item = (Vec3, Vec3)>;                         // where it is met, and the way out
+    pub fn volume(&self) -> f32;                                                      // 1 at rest
+}
+impl World {
+    pub fn add_soft(&mut self, soft: Soft) -> SoftId;                                 // and remove_soft, soft, soft_mut, softs
+    pub fn lead(&mut self, id: SoftId, pose: &dyn Fn(Vec3) -> Vec3, gives: f32);      // for one step
+    pub fn sew(&mut self, one: impl Into<Thing>, other: impl Into<Thing>, at: Vec3) -> Option<SeamId>;
+    pub fn unsew(&mut self, id: SeamId) -> bool;
+    pub fn presses(&self) -> &[Press];
+}
+pub enum Thing { Piece(PieceId), Soft(SoftId) }
+pub struct Press { pub soft: SoftId, pub other: Option<Thing>, pub at: Vec3, pub normal: Vec3, pub depth: f32,
+                   pub speed: f32, pub slide: f32, pub impulse: f32, pub force: f32, pub new: bool }
 
 pub struct Wheel { pub at: Vec3, pub radius: f32, pub steers: bool, pub drives: bool, .. }
 pub struct Drive { pub push: f32, pub steer: f32, pub brake: f32 }
@@ -116,6 +138,34 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
   asked, `grip`, `spring` or `travel` changes, or something moves or is put under a wheel. Its wheels are springs, not
   pieces, so they roll over rough ground without catching; draw them with `Wheel::matrix`. A cart is a car nothing drives, joined to what pulls it.
 
+## Stuffed things
+
+- **A `Soft`** is made of the same `Part`s as a piece, taken together as one form. It gives where it is pressed, keeps its volume and springs
+  back. Stuffing is light: give the parts a `density` of 40 to 100, not the 500 that a bare `Shape` has. `firmness` is what resists,
+  in newtons a square metre: 5,000 is a pillow and 50,000 a tight ball of cloth. More `damping` stops its wobble sooner.
+- **`grain`** is how wide a cube of its lattice is. A dent narrower than that is not seen, and parts nearer each other than that are one. Two
+  cubes across the thinnest part that has to give is a good start. It is made coarser where it would take more than 240 corners.
+- **To draw it**, `bind` each corner of a mesh once, in the space the parts are in, and ask `at` each frame. What lies a little outside the
+  parts, as fur or a button, is bound to what is nearest.
+- **To lead it along a pose**, call `lead` each tick before `step` with where the pose puts each place, such as the skinning of the mesh. With
+  nothing against it, it is where the pose has it. What presses it dents it, never deeper than `gives`, and it pushes back. The pose itself
+  is not pushed aside, gravity does not pull on it, and it does not see what is `Fixed` or `Moved`. Led no more, it falls
+  from where it is and takes its own form again. A first pose further off than `gives` puts it there at once, and what sleeps there wakes. A
+  pose that stops short of a thing does not push it, however fast it came. One that goes through a thing in a single step presses it on the
+  way; it may leave it behind, since what is pushed goes no faster than 200 m/s and a pose has no such limit.
+- **`sew`** holds a place of it to a piece or to another soft one: a thing hung by its ear, or bones inside. One seam turns freely, two are a
+  hinge, three hold fast. What is sewn together does not push each other away, so pieces with joints may be the bones. A point further out
+  than a piece may be from the middle of the world sews nothing.
+- **What is `put` somewhere else**, soft or hard, has no memory of the side of a wall it was on, nor of what pressed it there: what presses it
+  next is `new`. So is a second hit once the two were more than 2 cm apart at the end of a step.
+- **`presses`** tells each step what pressed each soft piece that is awake: the `depth` of the dent and `at` and `normal` for the picture. For the
+  sound, when it is `new`, `loom_audio::Touch::knock` takes `at`, `speed` and `impulse`; for what rubs on, `Touch::new` takes `slide` and
+  `force`. `knocks` tells of hard pieces alone.
+- **Two of them** meet, dent each other and sleep on each other as hard pieces do. `bounce` and `rolling` count for nothing here: what a soft thing
+  gives back is its own spring.
+- `cargo run -p loom-physics --example stuffed -- <folder>` presses a pillow under a crate and throws a figure with limbs over an edge into a
+  swinging board, says how both were pressed, and draws them in the folder.
+
 ## What it promises
 
 - The same calls give the same bits, and a saved world goes on as if it had not stopped.
@@ -139,7 +189,7 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
   |---|---|
   | density | 0.001 to a million kg/m³ |
   | a part from its piece's origin, a piece from the world's | a million metres each way |
-  | speed and spin of a free piece | 200 m/s and 10,000 rad/s, and 0.6 rad in a sub-step |
+  | speed and spin of a free piece | 200 m/s and 10,000 rad/s, and 0.6 rad in a sub-step; a soft one has the 200 m/s, whatever pushes it, and the 0.6 rad |
   | a force or impulse, a joint's `torque` or `stiffness` | 10¹⁸ |
   | `friction` and `rolling`, `bounce`, of a piece and of `World::ground` | 0 to 1000, 0 to 1 |
   | `gravity` | a million m/s² |
@@ -152,6 +202,14 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
   another length. So does a roped load driven into its post at up to 40 m/s, with the links caught between, and a thin stick that
   tumbles over a block. A `bounce` gives back no more than its share of what the pieces lost where they met, and a limb gains
   nothing from its limits. Only a `bounce` near 1 between several walls at once may add some, up to a quarter.
+- A world with no soft piece takes the same time and gives the same bits as before there were any.
+- A soft piece keeps its volume within 2 % under what it can bear, and within 8 % for the few steps of a hard landing. What is pressed flat, even by
+  two hundred times its weight, comes back once it is let go. The tests hold two very different ones to this, a pillow and a figure with thin limbs.
+- From 1,000 to 10,000,000 of `firmness` it does not pass a wall 4 cm thick at up to 60 m/s, whichever way it is turned, and gains no energy,
+  whatever the length of the steps. It falls asleep with all it touches.
+- A soft piece let go from a pose that only turned it, by however much, stays at rest. A ball thrown at a wall at up to 60 m/s keeps its volume within 20 %
+  from 10,000 of `firmness` up, in steps of up to a twentieth of a second; tried with a radius of 5 cm to 1 m, a `grain` of a quarter of that to all of it and a
+  `density` of 40 to 500. What is softer may be squashed flat for a moment. The harder it hits, the less it bounces.
 - How hard a piece is to turn is found in `f64` and kept about its own three axes, so a drum of 5 mm by a kilometre is
   right to a thousandth however it lies in its piece.
 
@@ -159,7 +217,12 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 
 - A long beam of pieces welded end to end and held at one end sways for seconds, and may not stop while steps are of random
   length.
-- No soft things: cloth and water are not pieces.
+- No bendy things, cloth or water.
+- A soft piece does not meet itself: a long limb may be folded into the body it is part of.
+- A ray and a car's wheel do not see a soft piece; a car's body does.
+- What is narrower than a `grain` may sink in between the places where a soft piece is met.
+- What is too heavy for a soft piece goes down through it to what is under it, and the soft piece is not at rest until that is gone.
+- Under about thirty times its weight a soft piece may shake a little for many seconds before it sleeps.
 - A chain of joints with a load far heavier than it stretches; `Rope::hang` ties its ends for that reason. Raise
   `World::substeps` for a long chain of other joints.
 - A car's wheel meets what is under its hub, not what is ahead of it: it climbs a slope or a plank, and its body stops at
@@ -181,3 +244,12 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 place in the search for pairs and no more. Every check limits how often 500 crates and one fast piece ask for the ground
 (`tests/physics/cost.rs`), and the nightly `bench` gate limits the 500 crates to 8 ms a step awake and 1 ms asleep
 (`examples/heap_timing.rs`). What goes further than 0.02 m in a step asks for the ground along its way as well as under it.
+
+A pillow of 162 lattice corners and 145 places on its skin, awake with a crate on it, took about 1 ms a step on a shared 4-core cloud machine where
+the 500 crates took 12. What sleeps is held only against what may wake it: 1000 soft cubes asleep on one floor took 0.08 to 0.16 ms a step on a
+busy M4. Every check holds that sleepers make no pairs (`src/soft/near.rs`), and the nightly `bench` gate limits the 1000 to 1 ms and to 20 times
+what 125 take (`examples/heap_timing.rs`). One pillow awake among 400, of which the others sleep, takes as long as one alone; the gate limits it to 0.5 ms more.
+
+Making the pillow took 3 ms. When the length of a step changes, what a soft piece looks ahead with is made again, which costs about as much, so
+keep `dt` the same where soft pieces are many. A hit harder than its spring can stop makes it again too, a few times until it is over: for a
+`firmness` of 10,000 and a `density` of 60 that is from about 6 m/s.

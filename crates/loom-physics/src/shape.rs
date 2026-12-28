@@ -2,6 +2,8 @@ use glam::{Mat3, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
 
+const LIGHTEST: f32 = 0.001;
+const HEAVIEST: f32 = 1e6;
 const LYING: f32 = 0.35;
 const ROUND: f32 = 0.99;
 const LEAST: f32 = 0.005;
@@ -78,6 +80,20 @@ pub fn unit(turn: Quat) -> Option<Quat> {
 
 pub fn held_in(at: Vec3) -> Vec3 {
     at.clamp(Vec3::splat(-FURTHEST), Vec3::splat(FURTHEST))
+}
+
+/// A part whose numbers are all of use.
+pub fn sound_part(part: Part) -> Part {
+    Part {
+        shape: part.shape.sound(),
+        at: if part.at.is_finite() {
+            held_in(part.at)
+        } else {
+            Vec3::ZERO
+        },
+        turn: unit(part.turn).unwrap_or(Quat::IDENTITY),
+        density: finite_or(part.density, 500.0).clamp(LIGHTEST, HEAVIEST),
+    }
 }
 
 fn size(value: f32) -> f32 {

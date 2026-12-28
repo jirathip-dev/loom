@@ -1,10 +1,11 @@
-use crate::find::near;
+use crate::find::{Seen, near};
 use crate::joint::Joint;
 use crate::ray::{Strike, cast};
 use crate::shape::{at_most, finite_or, unit};
 use crate::sleep;
+use crate::soft::{Softs, Thing};
 use crate::solve::{Step, Touching, run};
-use crate::{Kind, Piece, PieceId, Surface};
+use crate::{Kind, Piece, PieceId, Soft, Surface};
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -46,6 +47,8 @@ pub struct World {
     pub(crate) touching: Vec<Touching>,
     pub(crate) leaning: Vec<[PieceId; 2]>,
     felt: (Vec3, Surface),
+    #[serde(default)]
+    pub(crate) softs: Softs,
     #[serde(skip)]
     knocks: Vec<Knock>,
 }
@@ -63,6 +66,7 @@ impl Default for World {
             touching: Vec::new(),
             leaning: Vec::new(),
             felt: (Vec3::ZERO, Surface::default()),
+            softs: Softs::default(),
             knocks: Vec::new(),
         }
     }
@@ -104,6 +108,7 @@ impl World {
         let slot = index(id.slot);
         self.wake_beside(id.slot);
         self.drop_joints_of(id);
+        self.forget_soft_touch(id);
         self.leaning.retain(|pair| !pair.contains(&id));
         let gone = self.pieces.get_mut(slot).and_then(Option::take);
         if let Some(born) = self.born.get_mut(slot) {
@@ -203,26 +208,27 @@ impl World {
     pub fn wake(&mut self, id: PieceId) {
         let group = self.piece(id).and_then(|piece| piece.asleep);
         if let Some(group) = group {
-            sleep::wake(&mut self.pieces, group);
+            self.rouse_group(group);
         }
     }
 
     /// Wakes all within `reach` of `at`, as when the ground there has changed.
     pub fn wake_near(&mut self, at: Vec3, reach: f32) {
         let near = |piece: &&Piece| piece.at.distance(at) <= reach + piece.reach;
-        let groups: Vec<u32> = self
-            .pieces
-            .iter()
-            .flatten()
-            .filter(near)
-            .filter_map(|piece| piece.asleep)
-            .collect();
+        let groups = self.pieces.iter().flatten().filter(near);
+        let mut groups: Vec<u32> = groups.filter_map(|piece| piece.asleep).collect();
+        let softs = self.softs.each.iter().flatten();
+        let softs = softs.filter(|soft| soft.near(at, reach));
+        groups.extend(softs.filter_map(|soft| soft.asleep));
         for group in groups {
-            sleep::wake(&mut self.pieces, group);
+            self.rouse_group(group);
         }
     }
 
     fn wake_beside(&mut self, slot: u32) {
+        if let Some(id) = self.name(slot) {
+            self.rouse_beside(Thing::Piece(id));
+        }
         let touched = self
             .touching
             .iter()
@@ -240,7 +246,7 @@ impl World {
         for other in beside {
             let piece = self.pieces.get(index(other)).and_then(Option::as_ref);
             if let Some(group) = piece.and_then(|piece| piece.asleep) {
-                sleep::wake(&mut self.pieces, group);
+                self.rouse_group(group);
             }
         }
     }
@@ -256,10 +262,10 @@ impl World {
         }
         self.rouse_joined();
         self.rouse_leaning();
-        let seen = self.seen(dt);
-        let pairs = near(&seen, &self.apart());
-        self.rouse(&seen, &pairs, dt);
+        self.ready_soft(dt);
+        let (seen, pairs) = self.roused(dt);
         self.touch(&seen, &pairs, (ground, dt));
+        self.meet_soft(ground, dt);
         let count = self.substeps.max(1);
         let step = Step {
             h: dt / f32::from(count),
@@ -270,8 +276,10 @@ impl World {
             .touching
             .drain(..)
             .partition(|touch| awake(&self.pieces, touch.pair()));
-        run(&mut self.pieces, &mut touching, &mut self.joints, &step);
+        let held = (self.joints.as_mut_slice(), &mut self.softs);
+        run(&mut self.pieces, &mut touching, held, &step);
         self.snap(dt);
+        self.feel(dt);
         self.knocks = self.heard(&touching);
         for touch in &mut touching {
             touch.heard |= touch.hardest().is_some();
@@ -287,11 +295,15 @@ impl World {
             .map(|pair| (pair.map(|id| index(id.slot)), true));
         let driving = self.joints.iter().flatten().filter(|joint| joint.drives());
         let busy: BTreeSet<usize> = driving.flat_map(Joint::pair).collect();
-        let pairs = touched.chain(held).chain(leant);
+        let pairs = touched.chain(held).chain(leant).chain(self.soft_pairs());
         let floats = self.gravity == Vec3::ZERO;
-        sleep::settle(&mut self.pieces, pairs, (&busy, floats), dt);
+        let all = (self.pieces.as_mut_slice(), self.softs.each.as_mut_slice());
+        sleep::settle(all, pairs, (&busy, floats), dt);
         for piece in self.pieces.iter_mut().flatten() {
             piece.put = false;
+        }
+        for soft in self.softs.each.iter_mut().flatten() {
+            soft.put = false;
         }
         self.forget_leaning();
         touching.extend(idle);
@@ -299,10 +311,24 @@ impl World {
         self.touching = touching;
     }
 
+    fn roused(&mut self, dt: f32) -> (Vec<Seen>, Vec<(usize, usize)>) {
+        loop {
+            self.rouse_soft(dt);
+            let seen = self.seen(dt);
+            let pairs = near(&seen, &self.apart());
+            let slept = self.softs.sleeping();
+            self.rouse(&seen, &pairs, dt);
+            if self.softs.sleeping() == slept {
+                return (seen, pairs);
+            }
+        }
+    }
+
     fn let_go(&mut self) {
         for piece in self.pieces.iter_mut().flatten() {
             piece.let_go();
         }
+        self.let_go_soft();
         self.forget_leaning();
     }
 
@@ -322,10 +348,12 @@ impl World {
         for slot in changed {
             self.wake_beside(slot);
         }
+        self.softs.each.iter_mut().flatten().for_each(Soft::sane);
         let feels = (self.gravity, self.ground);
         if self.felt != feels {
             self.felt = feels;
             self.pieces.iter_mut().flatten().for_each(Piece::wake);
+            self.softs.each.iter_mut().flatten().for_each(Soft::wake);
         }
     }
 
@@ -343,21 +371,22 @@ impl World {
             _ => None,
         };
         if let Some(group) = group {
-            sleep::wake(&mut self.pieces, group);
+            self.rouse_group(group);
         }
     }
 
+    pub(crate) fn name(&self, slot: u32) -> Option<PieceId> {
+        let born = self.born.get(index(slot)).copied();
+        born.map(|born| PieceId { slot, born })
+    }
+
     fn heard(&self, touching: &[Touching]) -> Vec<Knock> {
-        let name = |slot: u32| {
-            let born = self.born.get(index(slot)).copied();
-            born.map(|born| PieceId { slot, born })
-        };
         let new = touching.iter().filter(|touch| !touch.heard);
         new.filter_map(|touch| {
             let (at, speed, impulse) = touch.hardest()?;
             let knock = Knock {
-                piece: name(touch.key[0])?,
-                other: name(touch.key[2]),
+                piece: self.name(touch.key[0])?,
+                other: self.name(touch.key[2]),
                 at,
                 speed,
                 impulse,
