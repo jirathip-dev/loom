@@ -2,7 +2,9 @@
 
 mod balls;
 mod folder;
+mod kept;
 mod limit;
+mod machine;
 mod number;
 mod picture;
 mod range;
@@ -16,7 +18,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use folder::{FRAME, LIGHT, WORLD, found, frame, fresh, name};
+use folder::{FRAME, LIGHT, WORLD, found, frame, fresh, name, unfinished};
+use loom_film::Record;
 use loom_trace::{Painted, Painter, Tracer, World};
 use number::percent;
 
@@ -31,11 +34,17 @@ frames draw <a film's folder> <a folder for pictures> [first] [last] [samples] [
     a pixel takes samples until its grain, a share as 0.2, is under the level, or it has the most;
     each frame is cleaned, a -grain.png beside it shows it before that,
     and those with too much grain left are named at the end;
-    draws none if one of them is not in the folder or holds another frame
+    draws none if one of them is not in the folder or holds another frame, or if
+    the folder for pictures holds a master
 frames limit <minutes> <frames> <width> <height> <ns a sample> [ns a sample ..]
     the most samples for a film to be drawn in that time, by what draw said of its shots, as 100.417
 frames finish <the folder of pictures> <another folder>
-    finishes what was drawn of the shot as its draft is finished, each beside its draft";
+    finishes what was drawn of the shot as its draft is finished: a master, its
+    record, and a picture of each frame beside its draft; frames that were not all
+    drawn by one GPU model and driver, or do not say by which, are an error, and so
+    is a folder that already holds a master
+frames check <a film's folder> <the finished folder> [first] [last]
+    draws and finishes frames again and holds them to the master";
 
 fn balls(words: &[String]) -> Result<(), Box<dyn Error>> {
     let [fibres, folder] = words else {
@@ -44,6 +53,16 @@ fn balls(words: &[String]) -> Result<(), Box<dyn Error>> {
     let folder = Path::new(folder);
     fresh(folder)?;
     let (world, frame) = balls::balls(Path::new(fibres))?;
+    let record = Record {
+        film: "balls".into(),
+        size: frame.size.into(),
+        rate: 24,
+        frames: frame.number + 1,
+        samples: Some(frame.samples),
+        grain: Some(frame.grain),
+        ..Record::default()
+    };
+    kept::begun(folder, record)?;
     fs::write(folder.join(WORLD), world.into_bytes()?)?;
     fs::write(folder.join(name(frame.number, FRAME)), frame.into_bytes()?)?;
     Ok(())
@@ -61,6 +80,7 @@ fn asked(words: &[String]) -> Result<Ask, Box<dyn Error>> {
     let [folder, out, numbers @ ..] = words else {
         return Err(HOW.into());
     };
+    unfinished(Path::new(out))?;
     let (numbers, grain) = numbers.split_at(numbers.len().min(3));
     let numbers = numbers.iter().map(|word| word.parse::<u32>());
     let mut numbers = numbers.collect::<Result<Vec<_>, _>>()?.into_iter();
@@ -86,6 +106,7 @@ fn draw(words: &[String]) -> Result<(), Box<dyn Error>> {
     let world = World::from_bytes(&fs::read(ask.folder.join(WORLD))?)?;
     let tracer = Tracer::open()?;
     let gpu = tracer.adapter.get_info();
+    let part = kept::part(&ask.folder, (ask.samples, ask.grain), machine::maker(&gpu)?)?;
     let painter = Painter::new(tracer, world)?;
     let built = start.elapsed().as_secs_f64();
     writeln!(
@@ -98,9 +119,7 @@ fn draw(words: &[String]) -> Result<(), Box<dyn Error>> {
     let mut grainy = Vec::new();
     for number in ask.frames {
         let start = Instant::now();
-        let mut frame = frame(&ask.folder, number)?;
-        frame.samples = ask.samples.unwrap_or(frame.samples);
-        frame.grain = ask.grain.unwrap_or(frame.grain);
+        let frame = kept::limited(&part, frame(&ask.folder, number)?);
         let film = painter.paint(&frame)?;
         let to = ask.out.join(name(number, LIGHT));
         picture::png(
@@ -115,7 +134,7 @@ fn draw(words: &[String]) -> Result<(), Box<dyn Error>> {
         grainy.extend(over(&film));
         let (size, samples) = (film.size, film.samples);
         let (rays, grain) = (film.rays, percent(film.grain));
-        fs::write(to, film.into_bytes()?)?;
+        kept::note(&ask.out, &part, number, &film.into_bytes()?)?;
         let took = start.elapsed();
         let own = limit::cost(took, samples, size)?;
         let [width, height] = size;
@@ -178,6 +197,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         Some((verb, rest)) if verb == "shot" => shot::shot(rest),
         Some((verb, rest)) if verb == "finish" => shot::finish(rest),
+        Some((verb, rest)) if verb == "check" => shot::check(rest),
         _ => Err(HOW.into()),
     }
 }
@@ -187,6 +207,7 @@ mod tests {
     use super::{asked, limit, over, percent, told};
     use crate::folder::{FRAME, LIGHT, light, name};
     use crate::limit::cost;
+    use loom_film::Fingerprint;
     use loom_trace::{Frame, Painted};
     use std::fs;
     use std::time::Duration;
@@ -253,8 +274,12 @@ mod tests {
         assert_eq!(from("1", "2").unwrap().frames, [1, 2]);
         let why = from("1", "3").err().unwrap().to_string();
         assert!(why.contains("frame-000003.bin holds frame 2"), "{why}");
-        assert!(light(&folder, 2).is_ok());
-        let why = light(&folder, 3).unwrap_err().to_string();
+        let light = |number| {
+            let bytes = fs::read(folder.join(name(number, LIGHT))).unwrap();
+            light(&folder, number, Fingerprint::of(&bytes))
+        };
+        assert!(light(2).is_ok());
+        let why = light(3).unwrap_err().to_string();
         assert!(why.contains("frame-000003.light holds frame 2"), "{why}");
         fs::remove_dir_all(folder).unwrap();
     }

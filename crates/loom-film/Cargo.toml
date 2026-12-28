@@ -7,6 +7,7 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 autotests = false
+build = "build/main.rs"
 
 [lib]
 doctest = false
@@ -19,6 +20,10 @@ loom-render = { path = "../loom-render", version = "0.0.0" }
 [dev-dependencies]
 loom-procgen = { path = "../loom-procgen", version = "0.0.0" }
 loom-streams = { path = "../loom-streams", version = "0.0.0" }
+
+[[example]]
+name = "shapes"
+test = true
 
 [[test]]
 name = "film"

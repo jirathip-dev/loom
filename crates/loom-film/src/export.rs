@@ -1,5 +1,6 @@
 use crate::film::Film;
 use std::ffi::OsString;
+use std::ops::Range;
 use std::path::Path;
 
 /// How the video is made.
@@ -23,6 +24,7 @@ impl Default for Export {
     }
 }
 
+const QUIET: &str = "-hide_banner -loglevel error -xerror";
 const HZ: u32 = 48_000;
 const COLOURS: &str = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709";
 const TAGS: [&str; 8] = [
@@ -40,11 +42,46 @@ fn words(line: &str) -> impl Iterator<Item = OsString> + '_ {
     line.split(' ').map(OsString::from)
 }
 
+fn frames(folder: &Path) -> OsString {
+    let plain = folder.to_string_lossy();
+    if plain.contains('%') {
+        return format!("{}/frame-%06d.exr", plain.replace('%', "%%")).into();
+    }
+    folder.join("frame-%06d.exr").into()
+}
+
 impl<W> Film<W> {
-    /// The arguments for an `ffmpeg` that reads `pictures` on its standard input and the wave file `sound`, and writes the MP4 `out` over what is there.
+    /// The arguments for an `ffmpeg` that reads the `Raw::bytes` of one frame after another on its standard input, the first of them frame `first`, and writes each into `folder` as an EXR image that has every bit of them, `frame-000010.exr`.
+    #[must_use]
+    pub fn master(&self, first: u32, folder: &Path) -> Vec<OsString> {
+        let mut args = self.takes_in("gbrpf32le");
+        args.extend(words(&format!(
+            "-c:v exr -compression zip16 -format float -color_primaries bt709 -color_trc linear -f image2 -start_number {first}"
+        )));
+        args.push(frames(folder));
+        args
+    }
+
+    /// The arguments for an `ffmpeg` that reads the frames `which` of the master in `folder` and writes the `Raw::bytes` of one after another on its standard output. It fails at the first image that is damaged, and does not give the next one in its place.
+    #[must_use]
+    pub fn from_master(&self, which: &Range<u32>, folder: &Path) -> Vec<OsString> {
+        let (first, many) = (which.start, which.end.saturating_sub(which.start));
+        let rate = self.rate();
+        let mut args: Vec<_> = words(&format!(
+            "{QUIET} -f image2 -framerate {rate} -start_number {first} -start_number_range 1 -i"
+        ))
+        .collect();
+        args.push(frames(folder));
+        args.extend(words(&format!(
+            "-frames:v {many} -f rawvideo -pix_fmt gbrpf32le pipe:1"
+        )));
+        args
+    }
+
+    /// The arguments for an `ffmpeg` that reads `pictures`, or the `Raw::pixels` of a master's frames, on its standard input and the wave file `sound`, and writes the MP4 `out` over what is there.
     #[must_use]
     pub fn export(&self, how: &Export, sound: &Path, out: &Path) -> Vec<OsString> {
-        let mut args = self.reads();
+        let mut args = self.takes_in("rgb0");
         args.extend(["-i".into(), sound.into()]);
         args.extend(words("-map 0:v -map 1:a -vf"));
         args.push(COLOURS.into());
@@ -61,17 +98,17 @@ impl<W> Film<W> {
     /// The arguments for an `ffmpeg` that reads one picture on its standard input and writes it as the image `out`, over what is there.
     #[must_use]
     pub fn image(&self, out: &Path) -> Vec<OsString> {
-        let mut args = self.reads();
+        let mut args = self.takes_in("rgb0");
         args.extend(words("-frames:v 1 -update 1"));
         args.push(out.into());
         args
     }
 
-    fn reads(&self) -> Vec<OsString> {
+    fn takes_in(&self, pixels: &str) -> Vec<OsString> {
         let (width, height) = self.size();
         let rate = self.rate();
         words(&format!(
-            "-hide_banner -loglevel error -y -f rawvideo -pixel_format rgb0 -video_size {width}x{height} -framerate {rate} -i pipe:0"
+            "{QUIET} -y -f rawvideo -pixel_format {pixels} -video_size {width}x{height} -framerate {rate} -i pipe:0"
         ))
         .collect()
     }

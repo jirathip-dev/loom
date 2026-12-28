@@ -16,6 +16,7 @@ pub struct Gpu { pub device: Device, pub modules: DefaultModules }
 impl Gpu {
     pub fn on_window(window: impl Into<SurfaceTarget<'static>>, size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError>;
+    pub fn offscreen_linear(size: (u32, u32)) -> Result<Self, GpuError>;
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError>;
     pub async fn on_window_async(..) / offscreen_async(size) -> Result<Self, GpuError>;
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError>;
@@ -24,6 +25,7 @@ impl Gpu {
     pub fn settings(&self) -> Settings;                  // the exposure's limits, the bloom and the grade as they are set now
     pub fn set(&mut self, to: &Settings);
     pub fn develop(&mut self, picture: Exposed<'_>, stops: f32, by: &Settings) -> Result<Vec<u8>, GpuError>;
+    pub fn develop_linear(&mut self, picture: Exposed<'_>, stops: f32, by: &Settings) -> Result<Vec<[f32; 3]>, GpuError>;
 }
 impl Deref and DerefMut for Gpu { type Target = Device; }  // gpu.mesh, gpu.resize, gpu.pixels and the rest are the device's
 
@@ -64,6 +66,7 @@ impl Device {
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError>;
     pub fn recorded(&self) -> &[Recorded];
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError>;
+    pub fn linear(&mut self) -> Result<Vec<[f32; 3]>, GpuError>;  // of an offscreen_linear device
     pub fn hand_out(&mut self, scene: &Scene) -> Result<Handout, GpuError>;
     pub fn sky_around(&self, scene: &SceneUniform, size: (u32, u32)) -> Result<Vec<[f32; 3]>, GpuError>;
     pub fn mesh_back(&self, mesh: MeshId) -> Result<(Vec<Vertex>, Vec<u32>), GpuError>;
@@ -640,6 +643,8 @@ passes are not in `recorded()`.
 `Gpu::recording` is the same code on `wgpu`'s noop backend (decision 004): no GPU, every pipeline, bind group
 and pass still validated, and `device.recorded()` the last frame's passes, their targets and draw counts in
 order; its `pixels` is an error.
+`Gpu::offscreen_linear` tone maps into 16-bit floats and not into eight bits of sRGB, for a film's master: `linear` reads that image, and
+`develop_linear` finishes light into it. Each kind of device reads its own image alone; the other call is an error.
 
 A fibre texture's rgb is a tangent-space normal and its alpha the fibre's shade. `Device::surface` registers
 a `PbrSurface` (metallic/roughness PBR with optional HDR emissive glow and UV or world-space triplanar normal

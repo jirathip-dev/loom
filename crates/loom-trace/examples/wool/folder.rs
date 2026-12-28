@@ -2,9 +2,14 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
+use loom_film::Fingerprint;
 use loom_trace::{Frame, Painted};
 
+use crate::machine::Failed;
+
 pub(crate) const WORLD: &str = "world.bin";
+pub(crate) const RECORD: &str = "record.txt";
+pub(crate) const MASTER: &str = "master";
 pub(crate) const FRAME: &str = ".bin";
 pub(crate) const LIGHT: &str = ".light";
 const FIRST: &str = "frame-";
@@ -48,25 +53,49 @@ pub(crate) fn frame(folder: &Path, number: u32) -> Result<Frame, Box<dyn Error>>
     Ok(frame)
 }
 
-pub(crate) fn light(folder: &Path, number: u32) -> Result<Painted, Box<dyn Error>> {
-    let file = name(number, LIGHT);
-    let light = Painted::from_bytes(&fs::read(folder.join(&file))?)?;
-    same(folder, &file, number, light.number)?;
+pub(crate) fn drawn(folder: &Path, number: u32, print: Fingerprint) -> Result<Vec<u8>, Failed> {
+    let file = folder.join(name(number, LIGHT));
+    let light = fs::read(&file)?;
+    if Fingerprint::of(&light) == print {
+        return Ok(light);
+    }
+    Err(format!("{} is not the light that was drawn", file.display()).into())
+}
+
+pub(crate) fn light(folder: &Path, number: u32, print: Fingerprint) -> Result<Painted, Failed> {
+    let light = Painted::from_bytes(&drawn(folder, number, print)?)?;
+    same(folder, &name(number, LIGHT), number, light.number)?;
     Ok(light)
 }
 
-pub(crate) fn fresh(folder: &Path) -> Result<(), Box<dyn Error>> {
-    fs::create_dir_all(folder)?;
-    if folder.join(WORLD).try_exists()? || !found(folder, FRAME)?.is_empty() {
-        let folder = folder.display();
-        return Err(format!("{folder} already holds a film: name another folder").into());
+pub(crate) fn taken(folder: &Path, what: &str) -> Failed {
+    let folder = folder.display();
+    format!("{folder} already holds a {what}: name another folder").into()
+}
+
+pub(crate) fn unfinished(folder: &Path) -> Result<(), Failed> {
+    if fs::symlink_metadata(folder.join(MASTER)).is_ok() {
+        return Err(taken(folder, "master"));
     }
     Ok(())
 }
 
+pub(crate) fn fresh(folder: &Path) -> Result<(), Box<dyn Error>> {
+    fs::create_dir_all(folder)?;
+    for (file, what) in [(WORLD, "film"), (MASTER, "master"), (RECORD, "record")] {
+        if fs::symlink_metadata(folder.join(file)).is_ok() {
+            return Err(taken(folder, what));
+        }
+    }
+    if found(folder, FRAME)?.is_empty() {
+        return Ok(());
+    }
+    Err(taken(folder, "film"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{FRAME, LIGHT, WORLD, found, fresh, name};
+    use super::{FRAME, LIGHT, MASTER, RECORD, WORLD, found, fresh, name};
     use std::fs;
     use std::path::PathBuf;
 
@@ -104,12 +133,18 @@ mod tests {
     #[test]
     fn a_folder_takes_one_film() {
         let folder = empty("films");
-        for file in [WORLD.to_owned(), name(7, FRAME)] {
+        let film = name(7, FRAME);
+        for (file, what) in [
+            (WORLD, "film"),
+            (&film, "film"),
+            (RECORD, "record"),
+            (MASTER, "master"),
+        ] {
             fresh(&folder).unwrap();
             fresh(&folder).unwrap();
             fs::write(folder.join(file), []).unwrap();
             let why = fresh(&folder).unwrap_err().to_string();
-            assert!(why.contains("already holds a film"), "{why}");
+            assert!(why.contains(&format!("already holds a {what}")), "{why}");
             fs::remove_dir_all(&folder).unwrap();
         }
     }

@@ -1,3 +1,4 @@
+use crate::colour::{encoded, light};
 use crate::number::{byte, float, index, nearest, signed, whole};
 use crate::soft;
 
@@ -136,12 +137,32 @@ impl Laid {
         }
     }
 
+    /// Lays the title over a picture of RGBA8 in sRGB.
     pub fn over(&self, picture: &mut [u8], secs: f64) {
+        self.lie(picture.as_chunks_mut::<4>().0, secs, |under, over, left| {
+            for (under, over) in under.iter_mut().zip(over).take(3) {
+                *under = byte(f32::from(*under) * left + over);
+            }
+        });
+    }
+
+    /// Lays the title over a picture in linear light, blended in sRGB as `over` does; what it does not touch keeps every bit.
+    pub fn over_light(&self, picture: &mut [[f32; 3]], secs: f64) {
+        self.lie(picture, secs, |under, over, left| {
+            if left < 1.0 {
+                for (under, over) in under.iter_mut().zip(over) {
+                    let blended = encoded(*under) * left + over / 255.0;
+                    *under = light(blended.clamp(0.0, 1.0));
+                }
+            }
+        });
+    }
+
+    fn lie<T>(&self, texels: &mut [T], secs: f64, blend: impl Fn(&mut T, [f32; 4], f32)) {
         let strength = self.strength(secs);
         if strength <= 0.0 {
             return;
         }
-        let texels = picture.as_chunks_mut::<4>().0;
         for (y, row) in (self.top..).zip(self.texels.chunks(self.wide)) {
             let Some(under) = usize::try_from(y)
                 .ok()
@@ -152,18 +173,12 @@ impl Laid {
             for (x, over) in (self.left..).zip(row) {
                 let under = usize::try_from(x).ok().and_then(|x| under.get_mut(x));
                 if let Some(under) = under {
-                    blend(under, *over, strength);
+                    let over = over.map(|part| part * strength);
+                    let [.., alpha] = over;
+                    blend(under, over, 1.0 - alpha);
                 }
             }
         }
-    }
-}
-
-fn blend(under: &mut [u8; 4], over: [f32; 4], strength: f32) {
-    let [.., alpha] = over;
-    let left = 1.0 - alpha * strength;
-    for (under, over) in under.iter_mut().zip(over).take(3) {
-        *under = byte(f32::from(*under) * left + over * strength);
     }
 }
 

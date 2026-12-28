@@ -108,6 +108,29 @@ pub struct Film<W> {
     pub settle: u16,
 }
 
+pub fn sized(size: (u32, u32)) -> Result<(), FilmError> {
+    let fits = |side: u32| SIDES.contains(&side) && side.is_multiple_of(2);
+    if fits(size.0) && fits(size.1) {
+        return Ok(());
+    }
+    Err(FilmError::Size(size))
+}
+
+pub fn rated(rate: u32) -> Result<(), FilmError> {
+    if RATES.contains(&rate) {
+        return Ok(());
+    }
+    Err(FilmError::Rate(rate))
+}
+
+pub fn counted(frames: u64) -> Result<(), FilmError> {
+    match frames {
+        0 => Err(FilmError::NoShots),
+        1..=MOST_FRAMES => Ok(()),
+        _ => Err(FilmError::TooLong),
+    }
+}
+
 fn named(id: &str) -> bool {
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     !id.is_empty() && id.chars().all(plain)
@@ -116,13 +139,8 @@ fn named(id: &str) -> bool {
 impl<W> Film<W> {
     /// A film of `size` pixels at `rate` frames a second. A shot lasts the whole number of frames nearest its length.
     pub fn new(size: (u32, u32), rate: u32, shots: Vec<Shot<W>>) -> Result<Self, FilmError> {
-        let fits = |side: u32| SIDES.contains(&side) && side.is_multiple_of(2);
-        if !(fits(size.0) && fits(size.1)) {
-            return Err(FilmError::Size(size));
-        }
-        if !RATES.contains(&rate) {
-            return Err(FilmError::Rate(rate));
-        }
+        sized(size)?;
+        rated(rate)?;
         if shots.is_empty() {
             return Err(FilmError::NoShots);
         }
@@ -140,9 +158,7 @@ impl<W> Film<W> {
             }
         }
         let frames = shots.iter().map(|shot| u64::from(long(shot, rate)));
-        if frames.sum::<u64>() > MOST_FRAMES {
-            return Err(FilmError::TooLong);
-        }
+        counted(frames.sum())?;
         Ok(Self {
             size,
             rate,

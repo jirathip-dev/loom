@@ -1,5 +1,6 @@
 mod frames;
 mod grain;
+mod repeat;
 mod scenes;
 mod shots;
 mod thin;

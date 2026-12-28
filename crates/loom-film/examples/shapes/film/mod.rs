@@ -11,8 +11,10 @@ use loom_streams::Seed;
 const TICKS: u16 = 60;
 const TICKS_A_STEP: u16 = 15;
 
+pub const SEED: u64 = 266;
+
 pub fn mixer() -> Mixer {
-    Mixer::new(48_000, 64, Seed(266))
+    Mixer::new(48_000, 64, Seed(SEED))
 }
 
 fn tune(mixer: &mut Mixer) -> Song {

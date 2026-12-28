@@ -4,6 +4,7 @@ mod effects;
 mod figures;
 mod handout;
 mod keep;
+mod linear;
 mod modules;
 mod moving;
 mod night;

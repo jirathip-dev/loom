@@ -1,7 +1,9 @@
+use crate::Raw;
 use crate::film::{Film, Moment};
 use crate::number::{float, whole};
 use crate::title::Laid;
 use loom_render::{Gpu, GpuError, Settings};
+use std::ops::Range;
 
 /// One shot's picture for the storyboard, `pixels` as `Film::pictures` gives them.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +27,50 @@ impl<W> Film<W> {
             let cut = cut.then_some(&own);
             self.picture((&mut *gpu, &mut *world), &titles, moment, cut)
         })
+    }
+
+    /// Draws the frames whose numbers are in `which` for a master, on a `Gpu::offscreen_linear`. A shot is drawn from its start, so each frame is the one the whole film has. It sets the size of `gpu`, and ask for no more after an error.
+    pub fn raw<'a>(
+        &'a self,
+        gpu: &'a mut Gpu,
+        world: &'a mut W,
+        which: Range<u32>,
+    ) -> impl Iterator<Item = Result<(u32, Raw), GpuError>> + 'a {
+        let (titles, own) = (self.laid(), gpu.settings());
+        let last = which.end;
+        let steps = self.takes().flat_map(move |take| {
+            let seen = which.start < take.starts + take.frames;
+            let steps = if seen { 0..take.frames } else { 0..0 };
+            steps.map(move |step| (take, step))
+        });
+        let steps = steps.take_while(move |(take, step)| take.starts + step < last);
+        steps.filter_map(move |(take, step)| {
+            let moment = self.moment(take, step);
+            let cut = (step == 0).then_some(&own);
+            let drawn = self.draw((&mut *gpu, &mut *world), moment, cut);
+            let wanted = moment.frame >= which.start;
+            match drawn {
+                Ok(()) if !wanted => None,
+                Ok(()) => Some(gpu.linear().and_then(|light| {
+                    let raw = self.titled(light, &titles, moment)?;
+                    Ok((moment.frame, raw))
+                })),
+                Err(why) => Some(Err(why)),
+            }
+        })
+    }
+
+    pub(crate) fn titled(
+        &self,
+        mut light: Vec<[f32; 3]>,
+        titles: &[Laid],
+        moment: Moment,
+    ) -> Result<Raw, GpuError> {
+        for title in titles {
+            title.over_light(&mut light, moment.film);
+        }
+        let short = || GpuError::Readback("the image is not as large as the film".into());
+        Raw::new(self.size(), light).ok_or_else(short)
     }
 
     /// Draws each shot's still: the frame nearest its moment, with the titles that lie over it.

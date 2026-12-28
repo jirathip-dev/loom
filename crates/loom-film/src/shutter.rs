@@ -1,3 +1,4 @@
+use crate::Raw;
 use crate::film::{Film, Moment, Shot, Take};
 use crate::number::nearest;
 use loom_render::{Exposed, Gpu, GpuError, Scene, Settings};
@@ -146,6 +147,20 @@ impl<W> Film<W> {
             title.over(&mut pixels, moment.film);
         }
         Ok(pixels)
+    }
+
+    /// `finished` for a master, on a `Gpu::offscreen_linear`.
+    pub fn finished_raw(
+        &self,
+        gpu: &mut Gpu,
+        (moment, stops, settings): (Moment, f32, &Settings),
+        light: Exposed<'_>,
+    ) -> Result<Raw, GpuError> {
+        if gpu.shown() != self.size() {
+            gpu.resize(self.size());
+        }
+        let light = gpu.develop_linear(light, stops, settings)?;
+        self.titled(light, &self.laid(), moment)
     }
 }
 

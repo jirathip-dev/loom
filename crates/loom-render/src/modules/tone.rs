@@ -1,10 +1,16 @@
 use crate::coat::float;
 use crate::recipe::Binding::{Filtered, Sampler, Texels, Uniform};
-use crate::recipe::{FullscreenPass, Read, Recipe, Shared, Step};
+use crate::recipe::{FullscreenPass, HDR, Read, Recipe, Shared, Step};
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::TextureFormat;
 
-const TONED: TextureFormat = TextureFormat::Rgba8UnormSrgb;
+fn toned(shown: TextureFormat) -> TextureFormat {
+    if shown == HDR {
+        HDR
+    } else {
+        TextureFormat::Rgba8UnormSrgb
+    }
+}
 
 /// Tone mapping with FXAA, from the lit image into the output, under an exposure and a grade when given.
 pub struct Tone {
@@ -25,22 +31,23 @@ impl Tone {
         lut: Option<Target>,
     ) -> Self {
         let none = device.blank();
+        let shown = device.format(output);
+        let format = toned(shown);
         let [toned, smooth] =
-            ["toned", "smooth"].map(|label| device.target(TargetSpec::screen(label, TONED)));
+            ["toned", "smooth"].map(|label| device.target(TargetSpec::screen(label, format)));
         let step = |make: fn(&Device, &[_], _, _) -> _, reads: &[_], (label, shader, format)| {
             let recipe = Recipe::fullscreen(label, shader, format);
             Step::new(make(device, reads, Shared::Nothing, recipe), |_| true)
         };
         let (ready, on_use) = (FullscreenPass::new, FullscreenPass::on_use);
-        let shown = device.format(output);
         let tone = wgpu::include_wgsl!("../shaders/tone.wgsl");
         let edges = wgpu::include_wgsl!("../shaders/edges.wgsl");
-        let small = ("tone", edges.clone(), TONED);
+        let small = ("tone", edges.clone(), format);
         let enlarge = wgpu::include_wgsl!("../shaders/enlarge.wgsl");
         let made = Self {
             reads: [hdr, exposure.unwrap_or(none), lut.unwrap_or(none)],
             toned,
-            step: step(ready, &[Texels; 5], ("tone", tone, TONED)),
+            step: step(ready, &[Texels; 5], ("tone", tone, format)),
             edges: step(ready, &[Texels], ("tone", edges, shown))
                 .draws([([toned], [Attach::clear(output)])]),
             smoothed: step(on_use, &[Texels], small).draws([([toned], [Attach::clear(smooth)])]),

@@ -9,17 +9,17 @@ use std::ops::Range;
 const SAMPLES: u32 = 96;
 const BLOCK: usize = 8;
 
-struct Taken {
-    reel: Reel,
-    frames: Vec<Frame>,
-    ends: Vec<(loom_film::Moment, f32, Settings)>,
+pub struct Taken {
+    pub reel: Reel,
+    pub frames: Vec<Frame>,
+    pub ends: Vec<(loom_film::Moment, f32, Settings)>,
 }
 
 fn taken(gpu: &mut Gpu, set: Set, which: Range<u32>, samples: u32) -> Taken {
     taken_of(gpu, &yard::film(set), which, (samples, 4))
 }
 
-fn taken_of(
+pub fn taken_of(
     gpu: &mut Gpu,
     film: &Film<Yard>,
     which: Range<u32>,

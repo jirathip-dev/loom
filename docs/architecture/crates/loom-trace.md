@@ -190,22 +190,32 @@ $ cargo run --release -p loom-trace --example frames balls <fibres> <film>     #
 $ cargo run --release -p loom-trace --example frames draw <film> <out> 10 20    # frames 10 to 20 of a film's folder
 $ cargo run --release -p loom-trace --example frames draw <film> <out> 10 20 320 0.2    # the same, with the most samples and the grain level
 $ cargo run --release -p loom-trace --example frames limit 600 720 1920 1080 125.417    # the most samples for 720 frames in 600 minutes
-$ cargo run --release -p loom-trace --example frames finish <out> <pictures>    # the shot's frames as its film finishes them
+$ cargo run --release -p loom-trace --example frames finish <out> <pictures>    # the shot's frames as its film finishes them, with a master and a record
+$ cargo run --release -p loom-trace --example frames check <film> <pictures> 10  # frames from 10 on again, held to that master
 ```
 
 A film's folder holds all that its frames need: `world.bin` and a `frame-000010.bin` for each. `draw` opens no window and reads nothing
 else, so the folder can go to another machine. A folder takes one film: `shot` and `balls` refuse one that has frames or a world in it,
-whose frames would be read against the wrong world. A frame whose name is not as they write it, as `frame-1.bin`, is refused by name. It draws all frames, or those from the first number to the last; two more numbers set the most
+whose frames would be read against the wrong world, and one that has a master or a record, which they would write over. A frame whose name is not as they write it, as `frame-1.bin`, is refused by name. It draws all frames, or those from the first number to the last; two more numbers set the most
 samples and the grain level. If one frame of that range is not in the folder, or its file holds a frame of another number, `draw` names it and draws none; `finish`
 holds the drawn light to its name in the same way, and refuses a frame that its film does not have before it opens the GPU. Each frame is cleaned; `frame-000010-grain.png` shows it before that. `draw` ends with the frames
 that ran out of samples and how many of their pixels have too much grain left. The grain of a frame of one sample is unknown, and is printed so. Beside each picture it writes the frame's clean light, which `finish` takes: it gives
 that the draft's exposure and tone, and writes draft and final frame side by side. `examples/wool/shelf.rs` is the shot, written as any
 film project writes one.
 
+**The record** (`loom-film.md`). `shot` and `balls` put a `record.txt` into the film's folder: the film, its sample limit, its grain level and the commit. `draw` puts one beside
+each clean light, `frame-000010.txt`, with the GPU, driver and OS that drew it and the light's fingerprint, so frames of several machines can be
+copied into one folder. `finish` joins them: light that is not the one that was drawn, a part that does not say what drew it, or a set from two GPU models, drivers or OSes, is an error. It
+holds the very bytes it finishes to the fingerprint once more, so light that is replaced meanwhile is refused too. A folder takes one master: `finish`
+refuses one that holds a master or a record, `draw` puts no pictures into one that holds a master, and no command writes over a `record.txt`. `draw` and
+`finish` refuse a film whose loom or scene is at another commit than the one the program was built from (`loom_film::SOURCE`); `check` only tells it, but refuses a record that leaves out a commit, `ffmpeg`, the sample limit or the grain level. A change in no commit has a fingerprint of its own, of each changed or new file, so two of them are two sources; what the
+examples write is left out of it by name (`WRITTEN` in `loom-film`'s `build/source.rs`), so a film may lie in a folder of the checkout. `check` draws frames again by the record's own limit and level, cleans and finishes them, and holds them to the master, to the last byte or by the look.
+An image of another size than the film's is refused, and without numbers so is a record that does not have the same frames as the master.
+
 `draw` prints what a sample of a pixel took, in nanoseconds with three digits after the point and rounded up, the cleanup and the files with it, over all samples that were truly taken. `limit` takes the
 number as it is printed, so the film fits its time at the price measured. It makes the most samples of that: from the
-minutes a film may take, its frames, their size and the dearest sample of the shots measured. The number is then written down and given to every frame
-of the film; no frame asks how long it took. A film is drawn on one machine from start to end, as only the same machine repeats every byte.
+minutes a film may take, its frames, their size and the dearest sample of the shots measured. The number is then given to every frame
+of the film and stands in its record; no frame asks how long it took. A film is drawn by one GPU model, driver and OS from start to end, as only those repeat every byte.
 
 On an Apple M6 the two balls, 800,000 fibres at 1920x1080 and 320 samples, took 5.9 s to build and 82.6 s to draw, with 9.6 GB of
 memory at the most. It has not been run on Vulkan yet.
@@ -284,10 +294,13 @@ Finished with the tone curve, snow as bright as the sky stands out as much after
 `tests/rays/thin.rs` draws strands of 1/10 and 1/16 of a pixel, dark and bright, upright and leaning, before the sky and a wall, at the grain level and the most samples that a film begins with: over many frame numbers they cover as much as
 with all samples, and once cleaned and finished most of their contrast there is left.
 
+`tests/rays/repeat.rs` makes a short traced film again from its record's text, with a new painter, cleans them, and holds chosen frames to every byte. Another pattern
+of grain is within the limit for another GPU and not for the same one; another moment is past it.
+
 `src/` tests without a GPU how a frame's samples are split into rounds and halves, that a pixel which stopped takes no more, that each half is stopped by the other alone and strands drawn so are all there on average, what grain is in light and dark, and the cleanup on made pictures: grain goes and the light
 stays, a stray fibre as faint as the grain stays, a strand that few samples met does too, a wall is as clean beside wool and strands, so do edges of colour and of facing, a bright speck leaves no blot, a broken pixel spoils no other, light of one brightness is kept apart by where it comes from, and a slow move does not flicker. They test how samples are spread over a shutter, that a list too long for its bytes is refused before there is room for
 it, that fibres of a broken number of steps are, that posed copies, fibres and all points together are held to each limit of a GPU, that a lens far from the middle of the world keeps its ends, and which coats are kept for the whole
-film. The frames example tests that a range with a gap, a second film in one folder, a frame of another name, a file that holds another frame and light of a frame past the film's end are refused.
+film. The frames example tests that a range with a gap, a second film in one folder, a frame of another name, a file that holds another frame, light of a frame past the film's end, frames of two drivers or of none, light replaced after it was looked at, a second master in one folder, a shot or a drawing into the folder of a master, a damaged image with a good one after it, an image of another shape with as many pixels, and a finished record that leaves something out are refused.
 
 The wool example tests itself: a hundred scenes of shapes just made smaller each draw what a scene that waited draws; the window's light is
 right with its edges in order; a ray along a fibre still gets three square axes; each search of the tree is counted once; a path that chance may cut short keeps its light

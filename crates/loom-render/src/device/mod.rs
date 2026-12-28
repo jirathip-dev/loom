@@ -24,9 +24,10 @@ pub use target::{Extent, Target, TargetSpec};
 pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SHADOW_SIDE, SceneUniform};
 
 use crate::figure::Hull;
+use crate::half::from_half;
 use crate::recipe::{
-    Binding, extent, filled, group, layout, read_texture, read_texture_async, sampler, uniform,
-    upload_2d,
+    Binding, HDR, extent, filled, group, layout, read_texture, read_texture_async, sampler,
+    uniform, upload_2d,
 };
 use crate::{
     GpuError, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent, Vertex, Water,
@@ -36,6 +37,8 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use target::Table;
 use wgpu::{BufferUsages, TextureFormat};
+
+const SHOWN: TextureFormat = TextureFormat::Rgba8UnormSrgb;
 
 type Window = (wgpu::Surface<'static>, wgpu::SurfaceConfiguration);
 
@@ -171,6 +174,16 @@ impl Device {
         open::waited(Self::open(instance, None, size))
     }
 
+    /// `offscreen` with an image in linear light, 16-bit floats that `linear` reads and `pixels` does not: for the frames of a film's master.
+    pub fn offscreen_linear(size: (u32, u32)) -> Result<Self, GpuError> {
+        let mut device = Self::offscreen(size)?;
+        device.output = device.targets.add(TargetSpec {
+            extent: Extent::Shown,
+            ..TargetSpec::screen("output", HDR)
+        });
+        Ok(device)
+    }
+
     /// A device on wgpu's noop backend: no GPU, every call still validated, every pass logged.
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError> {
         let mut instance = wgpu::InstanceDescriptor::new_without_display_handle();
@@ -215,7 +228,7 @@ impl Device {
             Some((_, config)) => TargetSpec::fixed("output", open::seen(config.format), (1, 1), 1),
             None => TargetSpec {
                 extent: Extent::Shown,
-                ..TargetSpec::screen("output", TextureFormat::Rgba8UnormSrgb)
+                ..TargetSpec::screen("output", SHOWN)
             },
         });
         let blank = targets.add(TargetSpec::blank());
@@ -450,15 +463,26 @@ impl Device {
 
     /// The last image rendered offscreen: RGBA8 in sRGB, row by row from the top left.
     pub fn pixels(&mut self) -> Result<Vec<u8>, GpuError> {
-        read_texture(&self.wgpu, &self.queue, self.kept()?)
+        read_texture(&self.wgpu, &self.queue, self.kept(SHOWN)?)
+    }
+
+    /// The last image rendered by an `offscreen_linear` device: red, green and blue in linear light, 0 to 1, row by row from the top left.
+    pub fn linear(&mut self) -> Result<Vec<[f32; 3]>, GpuError> {
+        let halves = read_texture(&self.wgpu, &self.queue, self.kept(HDR)?)?;
+        let texels = halves.as_chunks::<2>().0.as_chunks::<4>().0;
+        let light = |half: [u8; 2]| from_half(u16::from_ne_bytes(half));
+        Ok(texels
+            .iter()
+            .map(|[r, g, b, _]| [*r, *g, *b].map(light))
+            .collect())
     }
 
     /// `pixels` that never waits: a page awaits it.
     pub async fn pixels_async(&mut self) -> Result<Vec<u8>, GpuError> {
-        read_texture_async(&self.wgpu, &self.queue, self.kept()?).await
+        read_texture_async(&self.wgpu, &self.queue, self.kept(SHOWN)?).await
     }
 
-    fn kept(&self) -> Result<&wgpu::Texture, GpuError> {
+    fn kept(&self, wanted: TextureFormat) -> Result<&wgpu::Texture, GpuError> {
         if self.window.is_some() {
             return Err(GpuError::Readback("a window's frames are not kept".into()));
         }
@@ -466,6 +490,12 @@ impl Device {
             return Err(GpuError::Readback(
                 "a recording device draws nothing".into(),
             ));
+        }
+        let own = self.format(self.output);
+        if own != wanted {
+            return Err(GpuError::Readback(format!(
+                "the image is {own:?} and not {wanted:?}: `offscreen` has `pixels`, `offscreen_linear` has `linear`"
+            )));
         }
         Ok(self.targets.texture(self.output))
     }

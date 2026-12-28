@@ -62,6 +62,27 @@ impl Gpu {
         stops: f32,
         by: &Settings,
     ) -> Result<Vec<u8>, GpuError> {
+        self.finished_by(picture, stops, by)?;
+        self.pixels()
+    }
+
+    /// `develop` on a `Gpu::offscreen_linear`, as `Device::linear` gives it.
+    pub fn develop_linear(
+        &mut self,
+        picture: Exposed<'_>,
+        stops: f32,
+        by: &Settings,
+    ) -> Result<Vec<[f32; 3]>, GpuError> {
+        self.finished_by(picture, stops, by)?;
+        self.linear()
+    }
+
+    fn finished_by(
+        &mut self,
+        picture: Exposed<'_>,
+        stops: f32,
+        by: &Settings,
+    ) -> Result<(), GpuError> {
         let own = self.settings();
         self.set(by);
         let done = self.finished(picture, stops);
@@ -69,7 +90,7 @@ impl Gpu {
         done
     }
 
-    fn finished(&mut self, picture: Exposed<'_>, stops: f32) -> Result<Vec<u8>, GpuError> {
+    fn finished(&mut self, picture: Exposed<'_>, stops: f32) -> Result<(), GpuError> {
         let (width, height) = picture.size;
         let many = usize::try_from(u64::from(width) * u64::from(height));
         let given = [picture.light.len(), picture.front.len(), picture.sky.len()];
@@ -106,6 +127,6 @@ impl Gpu {
         list.tone.record(&mut frame);
         frame.submit()?;
         self.cut();
-        self.pixels()
+        Ok(())
     }
 }

@@ -6,12 +6,14 @@ A list of shots in, a video out: the frames to draw, the sound they come with, a
 
 May use: `loom-render`, `loom-audio` without its `device` feature, and `glam` for the camera's matrices. Nothing here may use it. Never: files, a
 process, a clock. The binary that makes a film starts `ffmpeg` and writes what this crate gives it (R10,
-`../crate-rules.md`); `examples/shapes/main.rs` shows how, in about a hundred lines.
+`../crate-rules.md`); `examples/shapes/main.rs` shows how.
 
 ```console
-$ cargo run --release -p loom-film --example shapes               # target/film/shapes.mp4, 1080x1920 with sound
-$ cargo run --release -p loom-film --example shapes draft         # the same at half the size
-$ cargo run --release -p loom-film --example shapes storyboard    # a still a shot and a page that shows them
+$ cargo run --release -p loom-film --example shapes                             # target/film/shapes.mp4, 1080x1920 with sound, its master and its record
+$ cargo run --release -p loom-film --example shapes draft                       # the same at half the size
+$ cargo run --release -p loom-film --example shapes video                       # the MP4 again, from the master
+$ cargo run --release -p loom-film --example shapes check target/film 40 60     # frames 40 to 60 again, held to the master
+$ cargo run --release -p loom-film --example shapes storyboard                  # a still a shot and a page that shows them
 ```
 
 ## A film
@@ -73,13 +75,62 @@ its times and what it says. A browser lays out the captions, so no font is neede
 
 `Film::export` gives the arguments for an `ffmpeg` that reads the frames on its standard input and the sound from a wave
 file (`loom_audio::wav`, an RF64 file past 4 GiB, so a long film loses no sound). `Film::image` gives those for one
-still. `ffmpeg` is a program the caller has installed; it needs `libx264`.
+still. `ffmpeg` is a program the caller has installed; it needs `libx264` and to be version `FFMPEG` (see the record).
 
 - H.264 in `yuv420p`, converted with the BT.709 matrix and tagged BT.709 throughout, so a player that reads the tags
   shows the colours that were drawn.
 - AAC at 48 kHz, evened by `loudnorm` to -14 LUFS with peaks under -1.5 dB, then held to as many samples as
   `Film::sound` gives at that rate.
 - `Export` sets the quality, the loudness and the peak.
+
+## The master and the record
+
+What is needed to make a film again later, and to tell that it is the same (`../../decisions/015-film-record.md`).
+
+- **A raw frame** is a `Raw`: red, green and blue in linear light with the colours of BT.709, after the tone curve, the grade and the titles, so 0 to 1.
+  `Film::raw` draws those of the numbers it is given on a `Gpu::offscreen_linear`, each as the whole film has it, and
+  `Film::finished_raw` makes one of the light of another renderer. Its steps are 16-bit floats, far finer than a video's.
+- **The master** is a folder of EXR images, `frame-000010.exr`, one a frame, in 32-bit floats, so it has every bit and opens in other
+  programs. `Film::master` and `Film::from_master` give the arguments for the `ffmpeg` that writes and reads it, `Raw::bytes` what goes through
+  the pipe. Every MP4 is made from it: `Raw::pixels` is what `Film::export` reads. 270 frames of the example at 1080x1920 take 500 MB.
+- **The record** is a `Record`, and `Record::text` a page of plain lines beside the film: its name, size, rate and frames, the sample limit and the grain level, the seeds, the
+  commits of the scene and of each engine, `ffmpeg`, who made the frames, and a fingerprint of the sound and of each raw frame. The
+  caller fills in what only it knows; the example does so in `machine.rs`, which it shares with that of `loom-trace` and which lies there, as R5 lets that crate take no code from outside. An engine is every project whose code moves a pixel, as a project that names loom finds them in its `Cargo.lock`.
+- **The source is the one that was built.** `SOURCE` is loom's commit, and a fingerprint of what was in no commit, at the moment `loom-film` was built (`build/`). So a program that was built before the checkout moved on
+  still names what it runs. Cargo builds the crate again after a commit, a checkout or a change of any file that lies in the checkout. Built anywhere else, as in a vendored copy, `SOURCE` is empty, and the examples then record and check nothing. A film project takes the commit of its own scene at build time too.
+- **A `Maker`** is the machine's model, its OS, its GPU and the driver, for each step that a frame went through: `drawn`, and `finished` if that was another. `MACHINE`
+  and `OS` are the programs that name the first two. On Metal the driver is the OS's. Elsewhere Vulkan has to tell the driver's name and its version, DX12 the version and GL its version line; `wgpu`'s `?` and `0.0.0.0` tell nothing and leave the part blank.
+- **A fingerprint** is SHA-256, so other programs give the same: `shasum -a 256` of the wave file, or of a frame as
+  `ffmpeg -i frame-000010.exr -f rawvideo -pix_fmt gbrpf32le -` writes it.
+- **One film, one GPU.** `Record::join` puts the records of parts together, and refuses parts of two films, GPU models, drivers or OSes: a shot
+  whose frames round differently may flicker. Several machines of one kind are fine, and all are named.
+- **A record says who drew it.** `Record::made_in` refuses one that lacks the maker of a step, or has a step too many; `join` and `compare` refuse
+  parts and records without makers. A maker's machine, OS, GPU and driver are each something, with one space between words: a blank, unknown (`?`, `0.0.0.0`) or padded one is refused by `read`, `text`, `made_in`, `join` and `compare`, also in a record made in Rust. So a frame of unknown origin is an error, and never gets the wider limit of another GPU.
+- **A finished film's record leaves nothing out.** `Record::finished` holds it to its `Needs`: the steps, `ffmpeg` at `FFMPEG`, the commits of the scene and of each engine, and the seeds,
+  sample limit, grain level and sound that this kind of film has. The examples ask it before they draw, check or export. A commit that is there but another than the program's own is only told by `check`.
+- **An image has the film's size.** The bytes of a frame do not say its shape, so `exr_size` reads it from the image's own header, and the examples hold each image to the film before `ffmpeg` reads it.
+- **A damaged image is an error.** Left to itself `ffmpeg` skips an image it cannot decode and gives the next one in its place, so all arguments have `-xerror`, which ends it there.
+- **A video is made aside.** The example's `video` writes into a new folder of its own, `shapes.begun-<process>-<number>`, moves the MP4 out when it is whole, and takes away that folder and nothing else.
+- **A record is of one film.** `Record::fits` holds its name, size, rate and number of frames to the film that is about to use it, and `Record::read` refuses a size, rate
+  or number of frames that no `Film` has. The example's `video` and `check` ask both, and that each frame they want is in the record, before they start `ffmpeg` or a GPU.
+- **A new master replaces the old one whole.** The example takes the frames of the master before away first, so none is left that the new record does not have. It takes only files that are named
+  as `Film::master` names them, and leaves any other image. `shapes check` without numbers wants every frame of the film; a part of it has to be asked for.
+- **One `ffmpeg`.** `video_tool` reads what `ffmpeg -version` says and refuses any version but `FFMPEG`. To take a new one, change that word and
+  make a film with it.
+
+`Record::compare` holds a frame that was drawn again to the one in the master, which has to be the record's own:
+
+| Drawn again by | Has to have | Else |
+|---|---|---|
+| the same GPU, driver and OS | every byte | `Repeat::Other` |
+| any other | blocks of eight pixels within `Limit`: 8 of 255 for the farthest, 1 for the mean of all | `Repeat::Other` |
+
+A sample that is no number counts as black, as `Raw::pixels` shows it. Both `Repeat::Near` and `Repeat::Other` have a picture of what differs. Blocks and not pixels, as grain falls in another pattern on another GPU.
+The limit comes from the approved close view of wool, which is grainy: at 1920x1080 and 320 samples, two builds of the shader were 1.7
+apart in the farthest block and 0.1 on average, and 320 samples beside 512 were 4.5 and 0.7. It has not been tried on a second GPU yet.
+
+A busy GPU rounds a pixel of `loom-render`'s light another way about once in 250 runs. So the example's `check` draws a frame that is another once more
+before it says so: a fingerprint does not come right by chance.
 
 ## Final frames
 
@@ -97,7 +148,7 @@ crate knows which renderer that is.
   Each shot begins with the GPU set as the film was given it, in the draft, the stills and the final frames, so a grade that a shot sets
   ends with it. `open` leaves the GPU set as it found it.
 - **One look.** `Film::finished` takes the light back, finishes it with the bloom and the grade that this frame's draft had, and the same tone curve
-  (`Gpu::develop`), and lays the titles over it.
+  (`Gpu::develop`), and lays the titles over it. `Film::finished_raw` does the same for a master.
 
 ## Tests
 
@@ -105,4 +156,7 @@ crate knows which renderer that is.
 rounding `loom-render`'s tests allow, and its sound is the same samples, as long as the picture and below 1. Clips of a few
 samples hold each cue to its exact frame. A frame is opened with the same exposure alone and among others, and
 finished as the same bytes when its shot changes the grade and the bloom from frame to frame. A
-shot that replaces its mesh for each scene is taken whole. The arguments for `ffmpeg` are held as text; no test starts it.
+shot that replaces its mesh for each scene is taken whole. A short film is made again from its record's text, on a second device, and
+its chosen frames have every byte. A record with a line that is broken, unknown, missing or there twice is refused; so are parts of two films, a record without a maker, one with a blank, unknown or padded part of a maker, and a finished one that leaves out what it needs.
+The example tests that a record of another film or of half of one makes no video, that a range without a frame to compare is refused, that a check of the whole film wants every frame, that a new master leaves images of other names, and that a video that fails takes away only its own files. A small program is built with this crate's build script in a checkout of its own, and still says its first commit
+after the checkout has moved on, and the new one once it is built again; what either example writes is no change of the source. The arguments for `ffmpeg` are held as text; no test of this crate starts it.

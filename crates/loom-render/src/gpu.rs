@@ -97,6 +97,11 @@ impl Gpu {
         Self::with(Device::offscreen(size))
     }
 
+    /// `offscreen` with an image in linear light, as `Device::offscreen_linear` has it.
+    pub fn offscreen_linear(size: (u32, u32)) -> Result<Self, GpuError> {
+        Self::with(Device::offscreen_linear(size))
+    }
+
     /// The default list on a recording device: no GPU, every pass logged.
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError> {
         Self::with(Device::recording(size))

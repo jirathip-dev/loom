@@ -3,10 +3,15 @@ mod camera;
 mod film;
 mod list;
 mod picture;
+mod raw;
+mod record;
 mod shutter;
 mod sound;
+#[path = "../../build/source.rs"]
+mod source;
+mod sources;
 
-use loom_film::{Camera, Film, Shot};
+use loom_film::{Camera, Film, Fingerprint, Shot};
 use loom_render::{Gpu, Light, Scene, Vec3};
 
 const SIZE: (u32, u32) = (64, 96);
