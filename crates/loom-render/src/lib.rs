@@ -9,6 +9,7 @@ mod coat;
 mod device;
 mod effects;
 mod emitter;
+mod fibres;
 mod figure;
 mod gpu;
 #[cfg(kani)]
@@ -33,6 +34,7 @@ pub use coat::*;
 pub use device::*;
 pub use effects::*;
 pub use emitter::*;
+pub use fibres::*;
 pub use figure::*;
 pub use glam::{Mat4, Vec2, Vec3};
 pub use gpu::*;

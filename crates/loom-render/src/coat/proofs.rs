@@ -28,6 +28,8 @@ fn a_root_stays_on_its_triangle() {
         share: kani::any(),
         colour: kani::any(),
         length: kani::any(),
+        widest: kani::any(),
+        number: kani::any(),
     };
     let Some(clean) = root.sanitized() else {
         assert!(!root.length.is_finite() || root.length <= 0.0);
@@ -37,7 +39,8 @@ fn a_root_stays_on_its_triangle() {
     assert!((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v));
     assert!(u + v <= 1.0);
     assert!(clean.length > 0.0 && clean.length <= 1.0);
-    assert!(clean.corners == root.corners);
+    assert!(clean.widest.is_finite() && clean.widest >= 0.0);
+    assert!(clean.corners == root.corners && clean.number == root.number);
 }
 
 #[kani::proof]

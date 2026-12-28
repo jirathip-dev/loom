@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod film;
+mod given;
 mod number;
 mod picture;
 mod room;
@@ -19,7 +20,7 @@ use loom_trace::{Tracer, wgpu};
 use vector::{V, add, cross, dot, mul, sub, unit};
 use wool::{Fibres, Root, Wool};
 
-const HOW: &str = "words are name=value: fibres (a ball), samples, marks=16,64 (pictures on the way), width, height, seed, zoom, x, y, out (a folder)";
+const HOW: &str = "words are name=value: fibres (a ball), samples, marks=16,64 (pictures on the way), width, height, seed, zoom, x, y, from (a folder with fibres to draw), out (a folder)";
 
 const BALLS: [[f32; 4]; 2] = [[-0.352, 0.0, 0.0, 0.29], [0.352, 0.015, 0.0, 0.29]];
 const COLOURS: [V; 2] = [[0.75, 0.315, 0.165], [0.29, 0.150, 0.104]];
@@ -61,6 +62,7 @@ struct Ask {
     seed: u32,
     zoom: f32,
     aim: V,
+    from: Option<PathBuf>,
     out: PathBuf,
 }
 
@@ -79,6 +81,7 @@ fn asked(words: impl Iterator<Item = String>) -> Result<Ask, String> {
         seed: 1,
         zoom: 1.12,
         aim: [0.0; 3],
+        from: None,
         out: "target/wool".into(),
     };
     for word in words {
@@ -93,6 +96,7 @@ fn asked(words: impl Iterator<Item = String>) -> Result<Ask, String> {
             "zoom" => ask.zoom = read(value)?,
             "x" => ask.aim[0] = read(value)?,
             "y" => ask.aim[1] = read(value)?,
+            "from" => ask.from = Some(value.into()),
             "out" => ask.out = value.into(),
             _ => return Err(format!("no such word: {name}; {HOW}")),
         }
@@ -156,16 +160,22 @@ fn balls(fibres: usize) -> [Fibres; 2] {
     ]
 }
 
-fn woolly(ask: &Ask, limits: &wgpu::Limits) -> Result<[Fibres; 2], String> {
+fn woolly(ask: &mut Ask, limits: &wgpu::Limits) -> Result<[Fibres; 2], Box<dyn Error>> {
+    if let Some(from) = ask.from.clone() {
+        let [left, right] = given::found(&from)?;
+        ask.fibres = left.count.max(right.count);
+        room::fits(ask, limits)?;
+        return Ok([left.read()?, right.read()?]);
+    }
     room::fits(ask, limits)?;
     Ok(balls(ask.fibres))
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let ask = asked(std::env::args().skip(1))?;
+    let mut ask = asked(std::env::args().skip(1))?;
     let tracer = Tracer::open()?;
     let start = Instant::now();
-    let woolly = woolly(&ask, &tracer.device.limits())?;
+    let woolly = woolly(&mut ask, &tracer.device.limits())?;
     let grown = start.elapsed().as_secs_f32();
     let start = Instant::now();
     let scene = tree::scene(&tracer, &woolly)?;
@@ -175,7 +185,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "{} through {}: {} fibres grown in {grown:.2} s, scene built in {:.2} s",
         gpu.name,
         gpu.backend,
-        2 * ask.fibres,
+        woolly.iter().map(|ball| ball.colours.len()).sum::<usize>(),
         start.elapsed().as_secs_f32(),
     )?;
     std::fs::create_dir_all(&ask.out)?;

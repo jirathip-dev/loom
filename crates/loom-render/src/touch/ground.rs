@@ -1,9 +1,9 @@
 use super::near::{Body, Open, hides};
 use super::noise;
-use super::tree::{Node, around};
+use super::tree::{Node, around, off};
 use super::triangle::{Triangle, across, edges, over};
 use crate::Bounds;
-use glam::DVec3;
+use glam::{DVec2, DVec3};
 
 fn cut(shape: &[DVec3], side: DVec3) -> Vec<DVec3> {
     let mut kept = Vec::with_capacity(shape.len() + 1);
@@ -46,7 +46,42 @@ fn under(piece: &Triangle, roof: &Triangle, least: f64) -> Option<DVec3> {
     (most > least).then(|| deepest.lerp(centre, part * 0.5))
 }
 
+fn off_side((from, to): (DVec3, DVec3), p: DVec3) -> Option<f64> {
+    let flat = |of: DVec3| DVec2::new(of.x, of.z);
+    let (along, off) = (flat(to - from), flat(p - from));
+    let share = (off.dot(along) / along.length_squared()).clamp(0.0, 1.0);
+    let share = if share.is_nan() { 0.0 } else { share };
+    let high = from.y + (to.y - from.y) * share;
+    (high >= p.y).then(|| off.distance(along * share))
+}
+
 impl Body<'_> {
+    /// How far `p`, a place that is not inside, is from all that is inside this ground, whose sides go straight down from its open edges, if that is less than `most`; `most` for any other body.
+    pub fn off_sides(&self, p: DVec3, most: f64) -> f64 {
+        let (mut least, mut open) = (most, vec![0]);
+        while let Some(at) = open.pop().filter(|_| self.ground) {
+            let near = self.boxes.get(at).is_some_and(|own| {
+                let own = Bounds {
+                    min: own.min.with_y(f32::NEG_INFINITY),
+                    ..*own
+                };
+                off(&own, p) < least * least
+            });
+            match self.tree.node(at).filter(|_| near) {
+                Some(Node::Split(parts)) => open.extend(parts),
+                Some(Node::Leaf(triangle)) => {
+                    let of = self.triangles.get(triangle);
+                    let roof = of.filter(|of| across(of).y.abs() > 0.0);
+                    let sides = roof.into_iter().flat_map(edges);
+                    let sides = sides.filter_map(|side| off_side(side, p));
+                    least = sides.fold(least, f64::min);
+                }
+                None => {}
+            }
+        }
+        least
+    }
+
     fn roofs<T>(
         &self,
         own: &Bounds,

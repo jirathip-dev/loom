@@ -12,7 +12,7 @@ const REST_ATTRIBUTES: [VertexAttribute; 2] =
     wgpu::vertex_attr_array![10 => Float32x3, 11 => Float32x3];
 pub(super) const STRAND_ATTRIBUTES: [VertexAttribute; 9] = wgpu::vertex_attr_array![
     0 => Float32x4, 1 => Snorm8x4, 2 => Snorm8x4, 3 => Snorm8x4, 4 => Float16x2, 5 => Float32x4,
-    6 => Float16x4, 7 => Unorm8x4, 8 => Float32,
+    6 => Float16x4, 7 => Unorm8x4, 8 => Snorm8x4,
 ];
 
 /// A pipeline from `recipe` for `Pass::draw_skinned`: its entry point `vs_skinned` also reads the unbent place and normal, at locations 10 and 11. Any other pipeline draws a skinned mesh bent too, but cannot tell where its surface was at rest.

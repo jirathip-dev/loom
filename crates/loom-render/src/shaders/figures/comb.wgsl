@@ -9,7 +9,14 @@ struct Strand {
     width: f32,
     colour: vec2<u32>,
     shape: u32,
-    segments: f32,
+    tip: u32,
+}
+
+struct Worn {
+    at: vec3<f32>,
+    radius: f32,
+    pressed: f32,
+    wet: f32,
 }
 
 struct Corner {
@@ -22,8 +29,10 @@ struct Corner {
     normal: vec3<f32>,
 }
 
-const ROOT: u32 = 7u;
+const ROOT: u32 = 9u;
 const FLOCK: f32 = 2.3;
+const LEAST_FLOCK: f32 = 1e-5;
+const FURTHEST_CELL: f32 = 1073741824.0;
 const LOOSE: f32 = 0.17;
 const LONGER: f32 = 1.2;
 const WIDER: f32 = 1.6;
@@ -32,12 +41,26 @@ const GATHER: f32 = 1.2;
 const MOST_TURN: f32 = 0.6;
 const THINNEST_COIL: f32 = 1.0 / 127.0;
 const BRIGHTEST: f32 = 60000.0;
+const ABOUT_ONE: f32 = 1e-2;
+const SHORTEST: f32 = 1e-20;
+const LONGEST: f32 = 1e38;
 
 @group(0) @binding(2) var<storage, read> roots: array<u32>;
 @group(0) @binding(3) var<storage, read> bent: array<u32>;
 @group(0) @binding(4) var<storage, read> skins: array<u32>;
 @group(0) @binding(5) var<storage, read> palette: array<mat4x4<f32>>;
-@group(0) @binding(6) var<storage, read_write> strands: array<Strand>;
+@group(0) @binding(6) var<storage, read> worn: array<Worn>;
+@group(0) @binding(7) var<storage, read_write> strands: array<Strand>;
+
+fn upright(normal: vec3<f32>) -> vec3<f32> {
+    let square = dot(normal, normal);
+    if abs(square - 1.0) < ABOUT_ONE {
+        return normal;
+    }
+    let known = square > SHORTEST && square < LONGEST;
+    let one_long = normal * inverseSqrt(clamp(square, SHORTEST, LONGEST));
+    return select(vec3<f32>(0.0, 1.0, 0.0), one_long, known);
+}
 
 fn corner(index: u32) -> Corner {
     let r = index * CORNER;
@@ -47,12 +70,12 @@ fn corner(index: u32) -> Corner {
     let still = unpack4x8unorm(rest[r + 8u]).a;
     var out: Corner;
     out.rest = floats(rest[r], rest[r + 1u], rest[r + 2u]);
-    out.rest_normal = floats(rest[r + 3u], rest[r + 4u], rest[r + 5u]);
+    out.rest_normal = upright(floats(rest[r + 3u], rest[r + 4u], rest[r + 5u]));
     out.uv = bitcast<vec2<f32>>(vec2<u32>(rest[r + 6u], rest[r + 7u]));
     out.blink = normal * ((still - 1.0) * BLINK_REACH * figure.life.z);
     out.lift = max(at.y + out.blink.y, 0.0);
     out.posed = posed(at, normal, still, figure.life);
-    out.normal = unit((figure.place * vec4<f32>(normal, 0.0)).xyz, vec3<f32>(0.0, 1.0, 0.0));
+    out.normal = unit((figure.place * vec4<f32>(upright(normal), 0.0)).xyz, vec3<f32>(0.0, 1.0, 0.0));
     return out;
 }
 
@@ -69,8 +92,9 @@ fn hash(at: vec3<u32>) -> vec3<f32> {
 }
 
 fn drift(at: vec3<f32>) -> f32 {
-    let low = floor(at);
-    let part = smoothstep(vec3<f32>(0.0), vec3<f32>(1.0), at - low);
+    let held = clamp(at, vec3<f32>(-FURTHEST_CELL), vec3<f32>(FURTHEST_CELL));
+    let low = floor(held);
+    let part = smoothstep(vec3<f32>(0.0), vec3<f32>(1.0), held - low);
     let cell = vec3<i32>(low);
     var sum = 0.0;
     for (var i = 0; i < 8; i++) {
@@ -265,15 +289,19 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let v = bitcast<f32>(roots[own + 4u]);
     let w = 1.0 - u - v;
     let grown = bitcast<f32>(roots[own + 6u]);
+    let number = roots[own + 8u];
 
     let rest_at = a.rest * w + b.rest * u + c.rest * v;
     let rest_normal = unit(a.rest_normal * w + b.rest_normal * u + c.rest_normal * v, vec3<f32>(0.0, 1.0, 0.0));
     let normal = unit(a.normal * w + b.normal * u + c.normal * v, vec3<f32>(0.0, 1.0, 0.0));
 
-    let chance = hash(vec3<u32>(id.x, id.x >> 8u, 77u));
-    let flock = drift(rest_at / (figure.shape.x * FLOCK));
+    let chance = hash(vec3<u32>(number, number >> 8u, 77u));
+    let flock = drift(rest_at / max(figure.shape.x * FLOCK, LEAST_FLOCK));
+    let kind = kind_of(hash(vec3<u32>(number, number >> 8u, 78u)));
+    let alone = kind.which != LOCKED;
     let curl = figure.shape.z;
-    let sweep = ((flock - 0.5) * 4.4 + (chance.x - 0.5) * 2.1) * mix(0.3, 1.0, curl);
+    let combed = ((flock - 0.5) * 4.4 + (chance.x - 0.5) * 2.1) * mix(0.3, 1.0, curl);
+    let sweep = select(combed, kind.turn, alone);
     let down = select(vec3<f32>(0.0, -1.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(rest_normal.y) > 0.94);
     let across = normalize(cross(rest_normal, down));
     let onward = cross(across, rest_normal);
@@ -290,7 +318,7 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     let sheet = Sheet(e, f, bent_e, bent_f, face, det);
     var bend = chance.z;
     var direction: vec3<f32>;
-    let wool = figure.level.w;
+    let wool = select(figure.level.w, 0.0, alone);
     if wool > 0.0 {
         let lock = nearest_lock(rest_at / wool, rest_normal);
         let aside = cross(rest_normal, lock.lean);
@@ -301,7 +329,10 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
         direction = lean * cos(turn) + side * sin(turn);
         bend = saturate(0.1 + 0.8 * lock.bend + (chance.z - 0.5) * 0.12);
     } else {
-        let comb = across * sin(sweep) + onward * cos(sweep);
+        var comb = across * sin(sweep) + onward * cos(sweep);
+        if figure.flags.y != 0u && !alone {
+            comb = threaded(sheet, vec2<f32>(b.uv.x - a.uv.x, c.uv.x - a.uv.x), rest_normal, onward, chance.x);
+        }
         direction = unit(along_skin(pulled(sheet, comb), normal), any_across(normal));
     }
     let flat = sqrt(det);
@@ -314,21 +345,36 @@ fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     );
     let fair = max(least_stretch(e, f, bent_e, bent_f, flat, bent_face, reach), figure.size);
 
-    let paint = unpack4x8unorm(roots[own + 5u]).rgb * figure.tint.rgb * (0.80 + 0.26 * chance.y + 0.14 * flock);
+    let world = (figure.place * vec4<f32>(a.posed * w + b.posed * u + c.posed * v, 1.0)).xyz;
+    let varies = 0.65 + 0.70 * chance.y + 0.45 * (flock - 0.5);
+    let coil = clamp(sqrt(LOOSE * wool / figure.shape.x), THINNEST_COIL, 1.0);
+    var rests = Settled(direction, kind.lean, curl, coil, 1.0, 1.0);
+    if figure.flags.x != 0u {
+        let long = figure.shape.x * grown * varies * kind.long;
+        rests = settled(rests, kind.which, sheet, rest_at, rest_normal, normal, long, world);
+    }
+
+    var paint = unpack4x8unorm(roots[own + 5u]).rgb * figure.tint.rgb * (0.80 + 0.26 * chance.y + 0.14 * flock);
+    if figure.flags.x != 0u {
+        paint *= rests.shade * select(vec3<f32>(1.0), figure.pale.rgb, kind.which == UNDER);
+    }
     let colour = clamp(paint, vec3<f32>(0.0), vec3<f32>(BRIGHTEST));
     var out: Strand;
-    out.at = (figure.place * vec4<f32>(a.posed * w + b.posed * u + c.posed * v, 1.0)).xyz;
-    out.length = figure.shape.x * grown * min(stretch, fair * LONGER) * (0.65 + 0.70 * chance.y + 0.45 * (flock - 0.5));
-    let coil = clamp(sqrt(LOOSE * wool / figure.shape.x), THINNEST_COIL, 1.0);
-    out.normal = pack4x8snorm(vec4<f32>(normal, select(0.0, coil, wool > 0.0)));
+    out.at = world;
+    out.length = figure.shape.x * grown * min(stretch, fair * LONGER) * varies * kind.long;
+    out.normal = pack4x8snorm(vec4<f32>(normal, select(0.0, max(rests.coil, THINNEST_COIL), wool > 0.0)));
     out.rest_normal = pack4x8snorm(vec4<f32>(rest_normal, 0.0));
-    out.direction = pack4x8snorm(vec4<f32>(direction, 0.0));
+    out.direction = pack4x8snorm(vec4<f32>(rests.direction, figure.pale.w));
     out.uv = pack2x16float(a.uv * w + b.uv * u + c.uv * v);
     out.rest = rest_at;
-    let wide = grown * min(stretch, fair * WIDER) * figure.level.x;
+    let wide = grown * min(stretch, fair * WIDER) * figure.level.x * kind.wide;
     out.width = max(figure.shape.y * wide * (0.7 + 0.6 * chance.z), figure.level.y);
-    out.colour = vec2<u32>(pack2x16float(colour.rg), pack2x16float(vec2<f32>(colour.b, 1.0)));
-    out.shape = pack4x8unorm(vec4<f32>(curl, figure.shape.w, bend, figure.life.w));
-    out.segments = figure.level.z;
+    let widest = bitcast<f32>(roots[own + 7u]);
+    if widest > 0.0 {
+        out.width = min(out.width, widest * min(stretch, fair * LONGER));
+    }
+    out.colour = vec2<u32>(pack2x16float(colour.rg), pack2x16float(vec2<f32>(colour.b, rests.stands)));
+    out.shape = pack4x8unorm(vec4<f32>(rests.curl, rests.lean, bend, figure.life.w));
+    out.tip = pack4x8snorm(vec4<f32>(figure.tip.rgb, figure.level.z / 127.0));
     strands[figure.counts.y + id.x] = out;
 }

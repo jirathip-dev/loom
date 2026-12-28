@@ -1,11 +1,17 @@
 use crate::Vertex;
+use crate::fibres::Dress;
 use crate::recipe::{PLACE, STRAND_BYTES, buffer, compute, filled, group, wgsl};
 use glam::Mat4;
 use wgpu::{BufferUsages, ComputePipeline};
 
 const FIGURE: &str = include_str!("../shaders/figures/figure.wgsl");
 /// The comb pass, whole.
-pub const COMB: [&str; 3] = [FIGURE, PLACE, include_str!("../shaders/figures/comb.wgsl")];
+pub const COMB: [&str; 4] = [
+    FIGURE,
+    PLACE,
+    include_str!("../shaders/figures/dress.wgsl"),
+    include_str!("../shaders/figures/comb.wgsl"),
+];
 const GROUP: u32 = 64;
 const GRAIN: u64 = 1 << 20;
 
@@ -23,8 +29,13 @@ pub struct Uniform {
     pub size: f32,
     /// 1 for a coat on a mesh that bones bend, whose matrices then start at `counts[2]`; 0 on a rigid one.
     pub skinned: u32,
-    pub spare: [u32; 26],
+    /// Where its figure's `Worn` places start among the frame's, and how many it has.
+    pub worn: [u32; 2],
+    pub dress: Dress,
+    pub spare: [[u32; 4]; 13],
 }
+
+const _: () = assert!(size_of::<Uniform>().is_multiple_of(256));
 
 /// One dispatch over `uniform.counts[0]` vertices or fibres.
 pub struct Job<'a> {
@@ -147,6 +158,17 @@ pub fn bones(gpu: &wgpu::Device, rows: &[Mat4]) -> wgpu::Buffer {
     filled(
         gpu,
         "bones",
+        bytemuck::cast_slice(rows),
+        BufferUsages::STORAGE,
+    )
+}
+
+/// The places where the frame's figures are pressed or wet, one after another.
+pub fn worn(gpu: &wgpu::Device, rows: &[[f32; 8]]) -> wgpu::Buffer {
+    let rows = if rows.is_empty() { &[[0.0; 8]] } else { rows };
+    filled(
+        gpu,
+        "worn",
         bytemuck::cast_slice(rows),
         BufferUsages::STORAGE,
     )

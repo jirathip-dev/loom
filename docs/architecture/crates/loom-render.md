@@ -166,9 +166,9 @@ impl Scene {
     pub fn point_light(&mut self, light: PointLight);
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);
     pub fn draw_shadowless(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);   // in no shadow map
-    pub fn figure(&mut self, figure: Figure);
+    pub fn figure(&mut self, figure: impl Into<Dressed>);      // a Figure, or one with places worn
     pub fn draw_whole(&mut self, mesh: MeshId, material: MaterialId, at: &[Instance]);   // whole in a cutaway
-    pub fn figure_whole(&mut self, figure: Figure);
+    pub fn figure_whole(&mut self, figure: impl Into<Dressed>);
     // and the effects below: emitter, translucent, decal, cutaway, visibility, lamp_shadows, look
 }
 pub struct Light { pub towards: Vec3, pub colour: [f32; 3] }
@@ -230,7 +230,7 @@ pub struct Skin { pub joints: [u8; 4], pub weights: [f32; 4] }
 pub struct Figure { pub mesh: MeshId, pub material: MaterialId, pub at: Instance, pub palette: Vec<Mat4>, pub coat: Option<CoatId> }
 pub struct Coat { pub length: f32, pub width: f32, pub curl: f32, pub lean: f32, pub wool: f32, pub density: f32, pub seed: u32 }
 impl Coat { pub fn roots(&self, vertices: &[Vertex], indices: &[u32], mask: &[f32]) -> Vec<Root>; }
-pub struct Root { pub corners: [u32; 3], pub share: [f32; 2], pub colour: [u8; 4], pub length: f32 }
+pub struct Root { pub corners: [u32; 3], pub share: [f32; 2], pub colour: [u8; 4], pub length: f32, pub widest: f32 }
 ```
 
 ```rust
@@ -277,7 +277,9 @@ scene.figure(Figure { mesh: body, material: cloth, at: Instance::new(place, tint
   hold without smoothing and grow soft with `look.edges`. They run the lit shader's own fragment entry with their body's material.
   They take shadows but cast none: the body under them does.
 - **Levels** follow a fibre's length on the screen: all of them from 14 pixels, fewer and wider below, none under
-  1.5 or off the screen.
+  1.5 or off the screen. That length is a middling fibre's. Whether a coat is off the screen goes by the furthest that any fibre
+  of it may reach: the longest stray, arched, on skin pulled as far as its place and bones stretch it. Only where three bones
+  pull one triangle apart at once can a fibre grow past that.
 
 Bounds: 256 joints a mesh, 1024 figures and 2,000,000 bent vertices a frame, later figures left out; 262,144 roots a
 coat; 524,288 fibres a frame, past which every coat is thinned alike. Weights are cleaned and shared out to 1, a
@@ -293,6 +295,87 @@ scene at 3.3 ms, for a two-bone body of 4,160 vertices:
 |---|---|---|---|
 | one close, about 680 pixels tall | +0.3 ms | +1.9 ms | 548,000 |
 | 12 at mid distance, about 160 pixels tall | +0.7 ms | +1.2 ms | 249,000 |
+
+## Fibres
+
+One description grows fur, felt, yarn, hair, carpet, moss and grass, on a figure, a mesh or the ground, for a live frame and
+for a film (loom#293). `Fibres` is a `Coat` and what a coat alone does not say. All of that is off by default, so
+`Fibres::from(coat)` draws as `Device::coat` does, and that as before but for rounding.
+
+```rust
+pub struct Fibres {
+    pub coat: Coat,
+    pub tuft: f32, pub clump: f32, pub mottle: f32,                    // tufts: how wide, how gathered, how unlike in shade
+    pub strays: f32, pub loose: f32, pub under: f32, pub short: f32, pub pale: [f32; 3], // shares that grow otherwise
+    pub tip: [f32; 3], pub stiff: f32, pub droop: f32, pub thread: Option<f32>, pub rises: f32,
+    pub thick: f32, pub finer: f32, pub bundle: f32, pub turn: f32, pub waves: f32, pub open: f32, // a film's alone
+}
+impl Fibres {
+    pub fn wool() -> Self;
+    pub fn risen(&self, pressed: f32, seconds: f32) -> f32;
+    pub fn keep_clear(&self, vertices: &[Vertex], roots: &mut [Root], hard: &[Posed], clear: f32);
+    pub fn film_roots(&self, vertices: &[Vertex], indices: &[u32], mask: &[f32]) -> Vec<Root>;
+    pub fn curves(&self, vertices: &[Vertex], roots: &[Root], around: &Around) -> Curves;
+}
+impl Device { pub fn fibres(&mut self, fibres: &Fibres, roots: &[Root]) -> CoatId; }
+pub struct Worn { pub at: Vec3, pub radius: f32, pub pressed: f32, pub wet: f32 }
+impl Figure { pub fn worn(self, places: impl IntoIterator<Item = Worn>) -> Dressed; }
+pub struct Around<'a> { pub worn: &'a [Worn], pub wind: Wind, pub time: f32, pub place: Mat4, pub hard: &'a [Posed], pub clear: f32 }
+pub struct Curves { pub points: Vec<[f32; 4]>, pub colours: Vec<[f32; 3]> }
+```
+
+```rust
+// once
+let coat = gpu.fibres(&moss, &moss.coat.roots(&vertices, &indices, &[]));
+// each frame: the caller keeps the places and lets them rise
+for step in &mut steps { step.pressed = moss.risen(step.pressed, seconds); }
+scene.figure(ground.worn(steps.iter().copied()));
+// for a film
+let curves = moss.curves(&vertices, &moss.film_roots(&vertices, &indices, &[]), &Around::default());
+```
+
+- **One seed, two levels.** `film_roots` begins with the very roots of the live coat, as `finer` is 1 at least, and a fibre's chances come from
+  `Root::number`, its place in the list as it was scattered, so the first curves are the live ribbons: as long, of the same shade, in the same tuft, leaning the same way.
+  `src/fibres/` works out on the CPU what `comb.wgsl` and `dress.wgsl` do on the GPU, and
+  `src/device/figures/tests/dressed.rs` holds the two together, fibre by fibre; `locks.rs` does so for `nearest_lock`,
+  whose sum in the shader is the one wool had before there were `Fibres`, at any distance from the mesh's middle, so no
+  coat changes its tufts. The film adds in the order that Metal gives that sum, and finds the same lock for the same place
+  however many locks off. A compiler that adds in another order may choose the other of two locks that are equally near to a
+  rounding, and that rounding grows with the distance: over a quarter of a million locks off it is some hundredths of a lock.
+  A lock's own curves differ from the live coil: only which fibres share it, where it lies and how it leans are the same.
+- **Normals** need not be one long. Each corner's is made so before the three are mixed, and one too short or too long to tell its
+  way stands for straight up: in a film, on a rigid mesh and on a skinned one alike.
+- **Curves** are plain data, 15 points a fibre from root to tip, the first right at the root, each a place and half the thickness, and one linear colour a
+  fibre, in the mesh's own space at rest. `loom-trace` draws them and names no other crate (R11). The colour leaves out the
+  material's and the instance's tint, and the darker root that a live ribbon has, as a film finds that shade itself. One call
+  takes the first 4,194,304 roots that have a length (`MAX_CURVES`), and leaves out a fibre whose place or colour is no number.
+- **Wool** (`Fibres::wool`) is the approved recipe for a body about 1.5 m tall: locks 30 mm long in tufts of 9.4 mm, each a
+  bundle about 1 mm in radius that turns 4.6 radians on average and opens at its tip, a third of them waves; 28 % of the
+  fibres are a short paler coat that hides the skin between the locks, 4 % stray alone and 2 % stand loose. That is 380,000
+  fibres a square metre in a film and one for fifteen live, which is not for an extreme close-up.
+- **Pressed and wet** are balls in the mesh's space at rest, 256 a figure at most, which the caller hands in with each frame or
+  film. Pressed fibres lie down, away from the middle; wet ones darken and draw together in tufts, on fur without tufts too. A
+  film's lock then closes on its own middle line, and locks of one wider tuft lean together.
+  `risen` tells how much of a press is left after a time, by the description's own `rises`.
+- **Wind** is the scene's (`Scene::wind`), read at each root, so gusts cross a lawn. `stiff` is 1 by default, which no wind
+  bends, and a film's `place` without an inverse stands in none. `Motion` does not know of it: fibres that only the wind
+  moves count as still.
+- **Clear of hard parts.** `keep_clear` shortens live roots, and `Around::clear` a film's curves, about the root, until a fibre
+  reaches at most the larger of its root's distance less `clear` and a quarter of that distance. So long fibres stay off and
+  a short nap goes up to the edge. The live reach is the furthest that wind or weight could take it. Nothing grows inside, and
+  at a `clear` of 0 fibres still stop at the part. `Touchable::ground` is solid straight down from its triangles, without end: nothing
+  grows in it at any depth, and beside it a fibre stops at the side that goes down from its open edge. A coat seen from afar draws fewer and wider ribbons: `Root::widest` ends that
+  widening for the roots beside a part, so their edges keep clear from any distance. A root keeps its number when others are
+  taken out, so it stays the same fibre: call `keep_clear` again for another part, and the first one is still kept clear.
+- **Yarn** has its fibres along its thread: `thread` lays them the way the mesh's `u` runs, turned by an angle.
+- **Ground** is thinned whole, by the distance to its middle, as any coat is: cut it into tiles.
+- `Touchable::with_coat` takes `Fibres::coat`, and knows nothing of what is pressed.
+
+```console
+$ cargo run --release -p loom-render --example fibres          # target/fibres: fur, wool, felt, yarn; moss and grass; curves
+$ cargo run --release -p loom-trace --example wool from=target/fibres/wool out=target/fibres/film-wool
+$ cargo run --release -p loom-trace --example wool from=target/fibres/wild out=target/fibres/film-wild
+```
 
 ## SDF modules
 

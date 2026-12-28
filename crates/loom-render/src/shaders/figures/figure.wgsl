@@ -7,6 +7,14 @@ struct Figure {
     counts: vec4<u32>,
     size: f32,
     skinned: u32,
+    worn: vec2<u32>,
+    tuft: vec4<f32>,
+    kinds: vec4<f32>,
+    pale: vec4<f32>,
+    tip: vec4<f32>,
+    push: vec4<f32>,
+    waves: array<vec4<f32>, 3>,
+    flags: vec4<u32>,
 }
 
 const CORNER: u32 = 9u;

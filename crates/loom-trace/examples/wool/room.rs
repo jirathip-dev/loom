@@ -78,15 +78,15 @@ mod tests {
 
     #[test]
     fn a_picture_the_gpu_cannot_dispatch_is_refused_before_wool_grows() {
-        let ask = words("width=524281 height=1 fibres=1 samples=1").unwrap();
-        let why = woolly(&ask, &like_an_m6()).unwrap_err();
+        let mut ask = words("width=524281 height=1 fibres=1 samples=1").unwrap();
+        let why = woolly(&mut ask, &like_an_m6()).unwrap_err().to_string();
         assert!(why.contains("524280 pixels a side"), "{why}");
     }
 
     #[test]
     fn more_fibres_than_memory_can_count_are_refused_before_wool_grows() {
-        let ask = words("fibres=18446744073709551615 samples=1").unwrap();
-        let why = woolly(&ask, &like_an_m6()).unwrap_err();
+        let mut ask = words("fibres=18446744073709551615 samples=1").unwrap();
+        let why = woolly(&mut ask, &like_an_m6()).unwrap_err().to_string();
         assert!(why.contains("3195660 at most"), "{why}");
     }
 

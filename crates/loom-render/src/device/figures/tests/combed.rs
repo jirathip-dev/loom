@@ -3,12 +3,12 @@ use glam::{Mat4, Vec3, Vec4};
 use super::{ROWS, seen_from, vertex};
 use crate::device::skinning::Skinning;
 use crate::recipe::{COAT, buffer, compute, group, readback, wgsl};
-use crate::{Coat, Device, Figure, Instance, MeshId, Root, Skin, Vertex, Water};
+use crate::{Coat, Device, Dressed, Figure, Instance, MeshId, Root, Scene, Skin, Vertex, Water};
 use wgpu::BufferUsages;
 
 const FIBRES: usize = 16;
 const POINTS: usize = 10;
-const ROW: usize = POINTS + 2;
+const ROW: usize = POINTS + 3;
 
 const KERNEL: &str = "
 @group(0) @binding(0) var<storage, read> strands: array<u32>;
@@ -23,26 +23,33 @@ fn cs_test(@builtin(global_invocation_id) id: vec3<u32>) {
     let own = id.x * 16u;
     var v = Strand(
         four(own), unpack4x8snorm(strands[own + 4u]), unpack4x8snorm(strands[own + 5u]),
-        unpack4x8snorm(strands[own + 6u]), vec2<f32>(0.0), four(own + 8u), vec4<f32>(0.0),
-        unpack4x8unorm(strands[own + 14u]), bitcast<f32>(strands[own + 15u]),
+        unpack4x8snorm(strands[own + 6u]), vec2<f32>(0.0), four(own + 8u),
+        vec4<f32>(unpack2x16float(strands[own + 12u]), unpack2x16float(strands[own + 13u])),
+        unpack4x8unorm(strands[own + 14u]), unpack4x8snorm(strands[own + 15u]),
     );
-    got[id.x * 12u] = vec4<f32>(v.at.w, v.rest.w, v.segments, v.shape.z);
-    got[id.x * 12u + 1u] = v.direction;
-    v.segments = 9.0;
+    got[id.x * 13u] = vec4<f32>(v.at.w, v.rest.w, round(v.tip.w * 127.0), v.shape.z);
+    got[id.x * 13u + 1u] = v.direction;
+    got[id.x * 13u + 12u] = v.colour;
+    v.tip.w = 9.0 / 127.0;
     for (var i = 0u; i < 10u; i++) {
-        let middle = (ribbon(v, 2u * i).world + ribbon(v, 2u * i + 1u).world) * 0.5;
-        got[id.x * 12u + 2u + i] = vec4<f32>(middle, 0.0);
+        let one = ribbon(v, 2u * i).world;
+        let other = ribbon(v, 2u * i + 1u).world;
+        let far = max(distance(one, v.at.xyz), distance(other, v.at.xyz));
+        got[id.x * 13u + 2u + i] = vec4<f32>((one + other) * 0.5, far);
     }
 }
 ";
 
 pub struct Fibre {
     pub long: f32,
-    wide: f32,
+    pub wide: f32,
     segments: f32,
     pub bend: f32,
     pub leans: Vec3,
     pub line: [Vec3; POINTS],
+    /// How far from its root either edge of its ribbon gets.
+    pub reach: f32,
+    pub colour: Vec3,
 }
 
 struct Body<'a> {
@@ -73,6 +80,8 @@ pub const fn root(corners: [u32; 3]) -> Root {
         share: [0.25, 0.25],
         colour: [255; 4],
         length: 1.0,
+        widest: 0.0,
+        number: 0,
     }
 }
 
@@ -152,22 +161,32 @@ pub fn fibres(
     at: Instance,
     palette: &[Mat4],
 ) -> Vec<Fibre> {
-    let count = u32::try_from(roots.len()).unwrap();
-    let bone = palette.last().unwrap_or(&Mat4::IDENTITY);
-    let mut scene = seen_from(3.0);
-    scene.eye.view *= Mat4::from_translation(-(at.place * *bone).w_axis.truncate());
-    scene.figure(Figure {
+    let numbered = (0..).zip(roots);
+    let numbered = numbered.map(|(number, root)| Root { number, ..*root });
+    let coat = device.coat(coat, &numbered.collect::<Vec<_>>());
+    let figure = Figure {
         mesh,
         material: device.water(&Water::default()),
         at,
         palette: palette.to_vec(),
-        coat: Some(device.coat(coat, roots)),
-    });
+        coat: Some(coat),
+    };
+    let drawn = drawn(device, figure.into(), seen_from(3.0));
+    assert_eq!(drawn.len(), roots.len());
+    drawn
+}
+
+/// The fibres that the frame of `scene` draws of `dressed`, as it combs them, looking at its last bone.
+pub fn drawn(device: &Device, dressed: Dressed, mut scene: Scene) -> Vec<Fibre> {
+    let Figure { at, palette, .. } = &dressed.figure;
+    let bone = palette.last().unwrap_or(&Mat4::IDENTITY);
+    scene.eye.view *= Mat4::from_translation(-(at.place * *bone).w_axis.truncate());
+    scene.figure(dressed);
     let gpu = device.wgpu();
     let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     let mut skinning = Skinning::default();
     let cast = device.cast(&mut skinning, &scene, &mut Vec::new(), &mut encoder);
-    assert_eq!(cast.unwrap().coats[0].fibres, 0..count);
+    let count = cast.unwrap().coats[0].fibres.end;
     let strands = skinning.strands.unwrap();
     let shader = wgsl("fibres", &[COAT, KERNEL]);
     let rows: Vec<[[f32; 4]; ROW]> = measured(device, encoder, shader, &[&strands], count);
@@ -178,6 +197,11 @@ pub fn fibres(
         bend: row[0][3],
         leans: Vec3::from_slice(&row[1]),
         line: std::array::from_fn(|i| Vec3::from_slice(&row[i + 2])),
+        reach: row[2..POINTS + 2]
+            .iter()
+            .map(|at| at[3])
+            .fold(0.0, f32::max),
+        colour: Vec3::from_slice(&row[POINTS + 2]),
     });
     fibres.collect()
 }

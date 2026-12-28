@@ -95,6 +95,8 @@ fn plain(coat: &Coat, skin: &Skin, triangles: &[[u32; 3]]) -> Vec<Option<(Root, 
                 share: [0.0; 2],
                 colour: [0, 1, 2, 3].map(paint),
                 length: 0.0,
+                widest: 0.0,
+                number: 0,
             };
             roots.push(Some((root, length)));
         }
@@ -135,6 +137,7 @@ fn roots_fall_on_each_triangle_by_its_area_with_its_own_paint_and_length() {
         for (n, (got, want)) in got.iter().zip(want.iter().flatten()).enumerate() {
             let name = format!("case {case}, root {n}: {got:?}, not {want:?}");
             assert_eq!(got.corners, want.0.corners, "{name}");
+            assert_eq!(slot(got.number), n, "{name}");
             assert!((f64::from(got.length) - want.1).abs() < 1e-5, "{name}");
             let near = |(a, b): (&u8, u8)| a.abs_diff(b) <= 1;
             assert!(got.colour.iter().zip(want.0.colour).all(near), "{name}");
@@ -179,6 +182,8 @@ fn a_root_from_outside_is_put_back_on_its_triangle() {
         share,
         colour: [1, 2, 3, 4],
         length,
+        widest: 0.25,
+        number: 7,
     };
     let fair = root([0.25, 0.5], 0.75);
     assert_eq!(fair.sanitized(), Some(fair));
@@ -190,6 +195,11 @@ fn a_root_from_outside_is_put_back_on_its_triangle() {
     assert_eq!(lost, Some(root([0.0, 0.0], 0.5)));
     for none in [0.0, -1.0, f32::NAN] {
         assert_eq!(root([0.25, 0.5], none).sanitized(), None);
+        let free = Root {
+            widest: none,
+            ..fair
+        };
+        assert_eq!(free.sanitized().map(|root| root.widest), Some(0.0));
     }
 }
 

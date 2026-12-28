@@ -3,6 +3,8 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 use std::f32::consts::FRAC_PI_2;
 
 mod combed;
+mod dressed;
+mod edges;
 mod locks;
 mod touched;
 
@@ -64,6 +66,8 @@ fn roots(count: usize) -> Vec<Root> {
         share: [0.25, 0.25],
         colour: [255; 4],
         length: 1.0,
+        widest: 0.0,
+        number: 0,
     };
     vec![root; count]
 }
@@ -132,7 +136,9 @@ fn a_pixel_is_as_wide_as_its_distance_and_none_where_the_eye_does_not_look() {
         let [x, y, z] = centre.as_dvec3().to_array();
         let ahead = -z;
         let grown = f64::from(radius) + f64::from(long);
-        let past = grown + f64::from(roam);
+        let reach = 1.5 * long;
+        let half_pixel = 0.45 * pixel(ahead.max(grown / 4.0));
+        let past = f64::from(radius) + f64::from(reach) + f64::from(roam) + half_pixel;
         let half = 0.4_f64.tan();
         let past_side = |aside: f64, half: f64| {
             aside.abs() / half - ahead - past * (1.0 + 1.0 / (half * half)).sqrt()
@@ -141,7 +147,7 @@ fn a_pixel_is_as_wide_as_its_distance_and_none_where_the_eye_does_not_look() {
         if sides.iter().any(|side| side.abs() < 1e-3) {
             continue;
         }
-        let got = view.pixel_at(&ball, long);
+        let got = view.pixel_at(&ball, long, reach);
         if sides.iter().any(|side| *side > 0.0) {
             assert_eq!(got, None, "case {case}: {centre} {past}");
             hidden += 1;
@@ -161,19 +167,19 @@ fn a_pixel_is_as_wide_as_its_distance_and_none_where_the_eye_does_not_look() {
         radius: 0.0,
         roam: 1.0,
     };
-    let least = f64::from(view.pixel_at(&point, 0.0).unwrap());
+    let least = f64::from(view.pixel_at(&point, 0.0, 0.0).unwrap());
     assert!((least - pixel(1e-4)).abs() < 1e-3 * least, "{least}");
     let blind = View {
         eye: view.eye,
         pixel: f32::INFINITY,
         air: view.air,
     };
-    assert_eq!(blind.pixel_at(&point, 0.0), None);
+    assert_eq!(blind.pixel_at(&point, 0.0, 0.0), None);
     let none = View {
         pixel: 0.0,
         ..blind
     };
-    assert_eq!(none.pixel_at(&point, 0.0), None);
+    assert_eq!(none.pixel_at(&point, 0.0, 0.0), None);
 }
 
 #[test]
@@ -188,13 +194,13 @@ fn a_ball_that_touches_the_view_is_in_it_and_is_measured_in_the_eyes_own_scale()
         pixel: 1.0,
         air: Air::new(&scene()),
     };
-    let met = [-3.0, -3.1].map(|x| flat.pixel_at(&ball(x, 1.0), 0.0));
+    let met = [-3.4, -3.5].map(|x| flat.pixel_at(&ball(x, 1.0), 0.0, 0.0));
     assert_eq!(met, [Some(1.0), None]);
     let twice = View {
         eye: Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::new(0.0, 0.0, 1.0, -2.0), Vec4::ZERO),
         ..flat
     };
-    assert_eq!(twice.pixel_at(&ball(0.0, 4.0), 0.0), Some(2.0));
+    assert_eq!(twice.pixel_at(&ball(0.0, 4.0), 0.0, 0.0), Some(2.0));
 }
 
 fn uniformed(plan: &Plan, figure: &Figure, wide: f64, name: &str) {
@@ -343,7 +349,7 @@ fn a_coat_grows_only_where_it_shows_on_a_mesh_that_has_its_corners() {
         assert_eq!(plan.growth.is_some(), sway > 0.0, "it sways round the eye");
     }
     let most = usize::try_from(crate::MAX_ROOTS).unwrap();
-    let many = Fur::new(&stage.device.wgpu, &shape, &roots(most + 1));
+    let many = Fur::new(&stage.device.wgpu, &shape.into(), &roots(most + 1));
     assert_eq!((many.count, many.corners), (crate::MAX_ROOTS, 4));
 }
 
@@ -466,7 +472,11 @@ fn the_figures_share_one_list_of_bent_vertices_bones_and_fibres() {
     let first = Instance::new(Mat4::IDENTITY, [9.0; 4]);
     let mut placed = vec![first; 3];
     let cast = stage.cast(&scene, &mut placed).unwrap();
-    let ats: Vec<_> = scene.figures.iter().map(|figure| figure.at).collect();
+    let ats: Vec<_> = scene
+        .figures
+        .iter()
+        .map(|dressed| dressed.figure.at)
+        .collect();
     assert_eq!(placed[3..], ats);
     let drawn = cast.draws.iter().map(|span| {
         assert_eq!(span.material, stage.cloth);

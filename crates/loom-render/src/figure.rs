@@ -1,6 +1,6 @@
 #[cfg(kani)]
 mod proofs;
-use crate::{Bounds, CoatId, Instance, MaterialId, MeshId, Scene, Vertex};
+use crate::{Bounds, CoatId, Dressed, Instance, MaterialId, MeshId, Scene, Vertex};
 use glam::{Mat4, Vec3};
 
 /// How many bones one skinned mesh may name.
@@ -9,6 +9,10 @@ pub const MAX_JOINTS: usize = 256;
 pub const MAX_FIGURES: usize = 1024;
 /// How many vertices of skinned meshes one frame bends; a figure past it is left out.
 pub const MAX_SKINNED_VERTICES: u32 = 2_000_000;
+
+const ABOUT_ONE: f32 = 1e-2;
+const SHORTEST: f32 = 1e-20;
+const LONGEST: f32 = 1e38;
 
 /// The four bones that pull one vertex, and how much each does.
 #[repr(C)]
@@ -58,22 +62,40 @@ pub struct Figure {
 
 impl Scene {
     /// Draws `figure`; one whose place is not finite is left out, and a bone's matrix that is not finite keeps it at rest.
-    pub fn figure(&mut self, figure: Figure) {
-        self.stand(figure, Instance::sanitized);
+    pub fn figure(&mut self, figure: impl Into<Dressed>) {
+        self.stand(figure.into(), Instance::sanitized);
     }
 
     /// `figure` for one that a cutaway leaves whole, its coat too.
-    pub fn figure_whole(&mut self, figure: Figure) {
-        self.stand(figure, Instance::kept_whole);
+    pub fn figure_whole(&mut self, figure: impl Into<Dressed>) {
+        self.stand(figure.into(), Instance::kept_whole);
     }
 
-    fn stand(&mut self, mut figure: Figure, clean: fn(Instance) -> Instance) {
+    fn stand(&mut self, mut dressed: Dressed, clean: fn(Instance) -> Instance) {
+        let figure = &mut dressed.figure;
         if self.figures.len() >= MAX_FIGURES || !figure.at.place.is_finite() {
             return;
         }
         figure.at = clean(figure.at);
         figure.palette.truncate(MAX_JOINTS);
-        self.figures.push(figure);
+        self.figures.push(dressed);
+    }
+}
+
+pub(crate) fn unit(normal: Vec3) -> Vec3 {
+    let square = normal.length_squared();
+    if square > SHORTEST && square < LONGEST {
+        normal.normalize()
+    } else {
+        Vec3::Y
+    }
+}
+
+pub(crate) fn upright(normal: Vec3) -> Vec3 {
+    if (normal.length_squared() - 1.0).abs() < ABOUT_ONE {
+        normal
+    } else {
+        unit(normal)
     }
 }
 
@@ -86,12 +108,11 @@ pub(crate) struct Clean {
 impl Clean {
     pub fn new(vertices: &[Vertex], skins: &[Skin], indices: &[u32]) -> Self {
         let tidy = |v: Vec3| if v.is_finite() { v } else { Vec3::ZERO };
-        let upright = |v: Vec3| tidy(v).normalize_or(Vec3::Y);
         let vertices: Vec<Vertex> = vertices
             .iter()
             .map(|v| Vertex {
                 at: tidy(Vec3::from_array(v.at)).to_array(),
-                normal: upright(Vec3::from_array(v.normal)).to_array(),
+                normal: unit(Vec3::from_array(v.normal)).to_array(),
                 uv: v.uv.map(crate::material::finite_or_zero),
                 colour: v.colour,
             })

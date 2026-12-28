@@ -1,8 +1,9 @@
-use super::NEAR;
 use super::carry::carried;
 use super::near::{Body, On, Open};
 use super::thing::{Form, Pile, Rest, Spot, Touchable, areas, corners_of, triangles_of};
+use super::tree::off;
 use super::triangle::{Triangle, across, edges, least_stretch, over, thin};
+use super::{NEAR, narrow};
 use crate::material::finite_unit;
 use crate::scene::BLINK_REACH;
 use crate::wind::Air;
@@ -384,6 +385,22 @@ impl Posed {
             return self.spot(place.on, place.out);
         }
         self.spot(on, point - self.skin.point(on))
+    }
+
+    pub(crate) fn off(&self, point: Vec3, most: f32) -> f32 {
+        let (skin, p) = (&self.skin, point.as_dvec3());
+        let far = f64::from(most) + f64::from(skin.round);
+        let whole = skin.body().holds();
+        let near = whole.is_some_and(|whole| off(&whole, p) < far * far);
+        if !near {
+            return most;
+        }
+        if skin.holds(p) {
+            return 0.0;
+        }
+        let core = skin.body().off_sides(p, skin.off_core(p));
+        let gap = core - f64::from(skin.round);
+        narrow(gap.max(0.0)).min(most)
     }
 
     fn carried(&self, skin: &Layer, axes: DMat3, triangle: usize) -> DMat3 {

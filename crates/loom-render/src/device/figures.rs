@@ -2,13 +2,14 @@ use super::face::{longest_stretch, roam};
 use super::frame::Span;
 use super::skinning::{Job, Skinning, Uniform, bytes};
 use super::{Device, Mesh, Recorded};
-use crate::coat::{float, thinned};
+use crate::coat::{WIDEST, float, thinned};
+use crate::fibres::shown;
 use crate::figure::{Clean, Hull};
 use crate::recipe::filled;
 use crate::wind::Air;
 use crate::{
-    Bounds, Coat, CoatId, Figure, GpuError, Instance, MAX_FIBRES, MAX_SKINNED_VERTICES, MaterialId,
-    MeshId, Root, Scene, Skin, Vertex,
+    Bounds, Coat, CoatId, Dressed, Fibres, Figure, GpuError, Instance, MAX_FIBRES,
+    MAX_SKINNED_VERTICES, MaterialId, MeshId, Root, Scene, Skin, Vertex, Worn,
 };
 use glam::{Mat4, Vec3, Vec4, Vec4Swizzles};
 use std::ops::Range;
@@ -16,12 +17,12 @@ use std::ops::Range;
 const FINE_PIXELS: f32 = 10.0;
 const SEGMENTS: u8 = 4;
 const WOOLLY_SEGMENTS: u8 = 9;
-const WIDEST: f32 = 2.5;
 const LEAST_HALF_PIXELS: f32 = 0.45;
 
-/// A coat on this device: its shape and the roots of it that can be used.
+/// Fibres on this device: their shape and the roots of them that can be used.
 pub struct Fur {
-    shape: Coat,
+    shape: Fibres,
+    dressed: bool,
     roots: wgpu::Buffer,
     count: u32,
     corners: u32,
@@ -76,9 +77,19 @@ struct Bend<'a> {
 
 struct Growth<'a> {
     fur: &'a Fur,
+    air: Air,
+    worn: [u32; 2],
     count: u32,
     long: f32,
     pixel: f32,
+}
+
+#[derive(Default)]
+struct Planned<'a> {
+    plans: Vec<Plan<'a>>,
+    bent: u32,
+    bones: Vec<Mat4>,
+    worn: Vec<[f32; 8]>,
 }
 
 struct View {
@@ -103,6 +114,14 @@ fn pose(hull: &Hull, palette: &[Mat4]) -> f32 {
     sum / count.max(1.0)
 }
 
+fn stretched(plan: &Plan) -> f32 {
+    let Figure { palette, at, .. } = plan.figure;
+    let bones = plan.mesh.hull.bones(palette);
+    let bones = bones.filter(|(own, _)| own.is_some());
+    let most = bones.map(|(_, bone)| longest_stretch(*bone));
+    most.fold(1.0, f32::max) * longest_stretch(at.place)
+}
+
 struct Ball {
     centre: Vec3,
     radius: f32,
@@ -119,33 +138,34 @@ impl View {
         }
     }
 
-    fn pixel_at(&self, ball: &Ball, long: f32) -> Option<f32> {
+    fn pixel_at(&self, ball: &Ball, long: f32, reach: f32) -> Option<f32> {
         let (centre, radius) = (ball.centre, ball.radius + long);
-        let past = radius + ball.roam;
         let last = self.eye.row(3);
+        let ahead = last.dot(centre.extend(1.0));
+        let near = (radius * 0.25 * last.xyz().length()).max(1e-4);
+        let pixel = self.pixel * ahead.max(near);
+        let past = ball.radius + ball.roam + reach + pixel * LEAST_HALF_PIXELS;
         let [x, y] = [self.eye.row(0), self.eye.row(1)];
         let outside = |plane: Vec4| plane.dot(centre.extend(1.0)) < -past * plane.xyz().length();
         let hidden = [last + x, last - x, last + y, last - y, last]
             .into_iter()
             .any(outside);
-        let ahead = last.dot(centre.extend(1.0));
-        let near = (radius * 0.25 * last.xyz().length()).max(1e-4);
-        let pixel = self.pixel * ahead.max(near);
         (!hidden && pixel.is_finite() && pixel > 0.0).then_some(pixel)
     }
 }
 
 impl Fur {
-    pub fn new(gpu: &wgpu::Device, shape: &Coat, roots: &[Root]) -> Self {
+    pub fn new(gpu: &wgpu::Device, shape: &Fibres, roots: &[Root]) -> Self {
         let most = usize::try_from(crate::MAX_ROOTS).unwrap_or(0);
         let shape = shape.sanitized();
         let kept: Vec<Root> = roots
             .iter()
             .filter_map(|root| root.sanitized())
-            .take(if shape.length > 0.0 { most } else { 0 })
+            .take(if shape.coat.length > 0.0 { most } else { 0 })
             .collect();
         let last = kept.iter().flat_map(|root| root.corners).max();
         Self {
+            dressed: shape.dressed(),
             shape,
             roots: filled(
                 gpu,
@@ -163,11 +183,14 @@ impl Fur {
             return None;
         }
         let pose = pose(&plan.mesh.hull, &plan.figure.palette);
-        let long = self.shape.length * scale(&plan.figure.at.place) * pose;
-        let pixel = view.pixel_at(ball, long)?;
+        let long = self.shape.coat.length * scale(&plan.figure.at.place) * pose;
+        let reach = self.shape.furthest() * stretched(plan);
+        let pixel = view.pixel_at(ball, long, reach)?;
         let count = thinned(self.count, long / pixel);
         (count > 0).then_some(Growth {
             fur: self,
+            air: view.air,
+            worn: [0; 2],
             count,
             long,
             pixel,
@@ -179,7 +202,7 @@ impl Growth<'_> {
     fn segments(&self) -> u8 {
         if self.long / self.pixel <= FINE_PIXELS {
             2
-        } else if self.fur.shape.wool > 0.0 {
+        } else if self.fur.shape.coat.wool > 0.0 {
             WOOLLY_SEGMENTS
         } else {
             SEGMENTS
@@ -194,7 +217,7 @@ impl Growth<'_> {
             lean,
             wool,
             ..
-        } = self.fur.shape;
+        } = self.fur.shape.coat;
         let wider = (float(self.fur.count) / float(self.count.max(1))).sqrt();
         Uniform {
             place: at.place,
@@ -215,6 +238,12 @@ impl Growth<'_> {
             ],
             size: scale(&at.place),
             skinned: skin.is_some().into(),
+            worn: self.worn,
+            dress: if self.fur.dressed || self.worn[1] > 0 {
+                self.fur.shape.dress(&self.air)
+            } else {
+                bytemuck::Zeroable::zeroed()
+            },
             ..bytemuck::Zeroable::zeroed()
         }
     }
@@ -263,7 +292,12 @@ impl Device {
 
     /// Uploads `coat` grown from `roots`, for the mesh they were scattered on; figures may share it. On a mesh whose vertices pass the device's `max_storage_buffer_binding_size` it draws nothing.
     pub fn coat(&mut self, coat: &Coat, roots: &[Root]) -> CoatId {
-        self.coats.push(Some(Fur::new(&self.wgpu, coat, roots)));
+        self.fibres(&Fibres::from(*coat), roots)
+    }
+
+    /// Uploads the live level of `fibres` grown from `roots`, those of `Fibres::coat`, as `coat` does.
+    pub fn fibres(&mut self, fibres: &Fibres, roots: &[Root]) -> CoatId {
+        self.coats.push(Some(Fur::new(&self.wgpu, fibres, roots)));
         CoatId(self.coats.len() - 1)
     }
 
@@ -347,6 +381,22 @@ impl Device {
         Ok(Some(plan))
     }
 
+    fn planned<'a>(&'a self, scene: &'a Scene) -> Result<Planned<'a>, GpuError> {
+        let view = View::new(scene, self.drawn().1);
+        let mut all = Planned::default();
+        for Dressed { figure, worn } in &scene.figures {
+            let mut plan = self.plan(figure, &view, &mut all.bent, &mut all.bones)?;
+            if let Some(growth) = plan.as_mut().and_then(|plan| plan.growth.as_mut()) {
+                let first = all.worn.len();
+                all.worn.extend(shown(worn).map(Worn::row));
+                growth.worn = [of(first), of(all.worn.len() - first)];
+            }
+            all.plans.extend(plan);
+        }
+        share_out(&mut all.plans);
+        Ok(all)
+    }
+
     fn cast(
         &self,
         skinning: &mut Skinning,
@@ -354,22 +404,17 @@ impl Device {
         placed: &mut Vec<Instance>,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<Cast, GpuError> {
-        let view = View::new(scene, self.drawn().1);
-        let (mut bent, mut bones, mut plans) = (0, Vec::new(), Vec::new());
-        for figure in &scene.figures {
-            plans.extend(self.plan(figure, &view, &mut bent, &mut bones)?);
-        }
-        share_out(&mut plans);
-        let growths = plans.iter().filter_map(|plan| plan.growth.as_ref());
+        let all = self.planned(scene)?;
+        let growths = all.plans.iter().filter_map(|plan| plan.growth.as_ref());
         let fibres = growths.map(|growth| growth.count).sum::<u32>();
-        let mut cast = Cast::default();
-        let posed = skinning.posed(&self.wgpu, bent);
+        let posed = skinning.posed(&self.wgpu, all.bent);
         let strands = skinning.strands(&self.wgpu, fibres);
-        let palettes = super::skinning::bones(&self.wgpu, &bones);
-        cast.bones = bones;
+        let palettes = super::skinning::bones(&self.wgpu, &all.bones);
+        let pressed = super::skinning::worn(&self.wgpu, &all.worn);
+        let mut cast = Cast::default();
         let (mut skins, mut combs) = (Vec::new(), Vec::new());
         let mut next = 0;
-        for plan in &plans {
+        for plan in &all.plans {
             let rest = &plan.mesh.vertices;
             let vertices = if plan.skin.is_some() { &posed } else { rest };
             if let Some(bend) = plan.skin {
@@ -386,7 +431,14 @@ impl Device {
                 let bends = plan.skin.map_or(rest, |bend| bend.skins);
                 combs.push(Job {
                     uniform: growth.uniform(&plan.at, next, plan.skin),
-                    reads: vec![rest, &growth.fur.roots, vertices, bends, &palettes],
+                    reads: vec![
+                        rest,
+                        &growth.fur.roots,
+                        vertices,
+                        bends,
+                        &palettes,
+                        &pressed,
+                    ],
                     to: &strands,
                 });
                 cast.coats.push(Coated {
@@ -400,6 +452,7 @@ impl Device {
             cast.draws.push(plan.span(of(placed.len())));
             placed.push(plan.at);
         }
+        cast.bones = all.bones;
         let jobs = skinning.run(&self.wgpu, encoder, &skins, &combs);
         cast.log = (jobs > 0).then_some(Recorded {
             pass: "figures",

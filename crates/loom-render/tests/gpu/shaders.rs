@@ -111,7 +111,7 @@ fn every_figure_shader_validates_with_the_parts_it_runs_with() {
     let effects = [EFFECTS, LIT_EFFECTS, "const HOLDS: f32 = 1.0;", WEATHER].join("\n");
     let sources = [
         vec![own("figure"), own("skin")],
-        vec![own("figure"), PLACE.into(), own("comb")],
+        vec![own("figure"), PLACE.into(), own("dress"), own("comb")],
         vec![EFFECTS.into(), MOTION.into(), COAT.into(), own("motion")],
         vec![own("depth_whole"), COAT.into(), own("depth")],
         vec![EFFECTS.into(), own("depth_cut"), COAT.into(), own("depth")],

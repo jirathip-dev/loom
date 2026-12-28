@@ -99,7 +99,7 @@ fn cell_edge(cell: i32) -> f32 {
     cell as f32
 }
 
-fn packed(colour: V) -> u32 {
+pub(crate) fn packed(colour: V) -> u32 {
     let [r, g, b] = colour.map(|c| byte(c.clamp(0.0, 1.0).sqrt()));
     u32::from_le_bytes([r, g, b, 0])
 }

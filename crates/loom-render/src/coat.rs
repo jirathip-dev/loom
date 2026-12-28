@@ -11,6 +11,7 @@ pub const MAX_ROOTS: u32 = 262_144;
 pub const MAX_FIBRES: u32 = 524_288;
 
 pub(crate) const LEAST_GROWTH: f32 = 0.05;
+pub(crate) const WIDEST: f32 = 2.5;
 const LONGEST: f32 = 10.0;
 const FULL_PIXELS: f32 = 14.0;
 const GONE_PIXELS: f32 = 1.5;
@@ -52,6 +53,10 @@ pub struct Root {
     pub colour: [u8; 4],
     /// The fibre's length, a share of the coat's.
     pub length: f32,
+    /// The most that half its live ribbon may be across, in metres at rest, where a coat seen from afar draws fewer and wider ones; 0 for no such end. `Fibres::keep_clear` sets it.
+    pub widest: f32,
+    /// Which fibre of its coat it is. Its chances come from this, so it stays the same fibre when others are taken out of the list.
+    pub number: u32,
 }
 
 impl Root {
@@ -61,12 +66,13 @@ impl Root {
         (length > 0.0).then_some(Self {
             share: [u, v.min(1.0 - u)],
             length,
+            widest: finite_non_neg(self.widest),
             ..self
         })
     }
 }
 
-fn part(at: u32) -> f32 {
+pub(crate) fn part(at: u32) -> f32 {
     let [a, b, c, _] = at.to_be_bytes();
     (f32::from(a) * 65_536.0 + f32::from(b) * 256.0 + f32::from(c)) / 16_777_216.0
 }
@@ -132,6 +138,8 @@ impl Patch {
             share,
             colour: std::array::from_fn(paint),
             length: length.min(1.0),
+            widest: 0.0,
+            number: 0,
         })
     }
 }
@@ -166,6 +174,16 @@ impl Coat {
     /// Scatters the coat's roots evenly over a mesh, the same ones for the same input. `mask` holds a length a vertex, 0 bare to 1 full; a vertex past its end is full. Any first part of the list covers the mesh evenly too.
     #[must_use]
     pub fn roots(&self, vertices: &[Vertex], indices: &[u32], mask: &[f32]) -> Vec<Root> {
+        self.scattered(vertices, indices, mask, MAX_ROOTS)
+    }
+
+    pub(crate) fn scattered(
+        &self,
+        vertices: &[Vertex],
+        indices: &[u32],
+        mask: &[f32],
+        most: u32,
+    ) -> Vec<Root> {
         let (triangles, _) = indices.as_chunks::<3>();
         let mut end = 0.0_f32;
         let patches: Vec<(f32, Patch)> = triangles
@@ -176,7 +194,7 @@ impl Coat {
                 (end, patch)
             })
             .collect();
-        let count = whole(end * finite_non_neg(self.density)).min(MAX_ROOTS);
+        let count = whole(end * finite_non_neg(self.density)).min(most);
         let first = mixed(self.seed, 0);
         (0..count)
             .filter_map(|i| {
@@ -187,6 +205,8 @@ impl Coat {
                 let along = part(mixed(self.seed ^ 0x5A5A, i)) * across;
                 patch.root([across - along, along])
             })
+            .zip(0..)
+            .map(|(root, number)| Root { number, ..root })
             .collect()
     }
 }

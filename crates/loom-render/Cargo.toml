@@ -23,6 +23,10 @@ wgpu = { version = "30.0.2", default-features = false, features = ["webgpu"] }
 [target.'cfg(kani)'.dependencies]
 glam = { version = "0.33.12", default-features = false, features = ["scalar-math"] }
 
+[[example]]
+name = "fibres"
+test = true
+
 [[test]]
 name = "gpu"
 path = "tests/gpu/main.rs"

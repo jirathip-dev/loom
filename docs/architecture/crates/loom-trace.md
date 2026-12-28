@@ -32,6 +32,10 @@ $ cargo run --release -p loom-trace --example wool                          # ta
 $ cargo run --release -p loom-trace --example wool samples=320 out=target/b # fewer samples, another folder
 ```
 
+`from=folder` draws `left.fibres` and `right.fibres` from there instead of its own wool: for each fibre 63 `f32`, low byte first,
+which are 15 points of x, y, z and half the thickness, then a linear colour. `loom-render`'s `fibres` example writes such files.
+The fibres are counted by the files' lengths, and too many for the GPU are refused before any is read.
+
 One frame of two woolly balls, 800,000 curled fibres in all, traced without a window on whichever backend `Tracer::open` picks. It prints
 the time, the rays a second and the grain (from two samples on). Where `wgpu` can tell (Vulkan and DX12, not Metal) it also prints the GPU
 memory in use and the memory reserved, once every buffer a sample needs is there; reading a picture back takes more for a moment. The `.png` is

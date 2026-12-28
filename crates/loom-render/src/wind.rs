@@ -50,6 +50,13 @@ impl Wind {
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Blown {
+    push: [f32; 4],
+    waves: [[f32; 4]; 3],
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Air {
     wind: Wind,
@@ -58,11 +65,46 @@ pub(crate) struct Air {
 
 impl Air {
     pub fn new(scene: &Scene) -> Self {
-        let turns = |(often, ..): (f32, f32, f32)| (scene.time / CLOCK_WRAP * often).fract() * TAU;
+        Self::at(scene.wind, scene.time)
+    }
+
+    pub fn at(wind: Wind, time: f32) -> Self {
+        let turns = |(often, ..): (f32, f32, f32)| (time / CLOCK_WRAP * often).fract() * TAU;
         Self {
-            wind: scene.wind,
+            wind,
             phases: GUSTS.map(turns),
         }
+    }
+
+    pub fn blown(&self) -> Blown {
+        let Wind {
+            along,
+            speed,
+            gusts,
+        } = self.wind;
+        let push = along * leans(speed);
+        let mut own = GUSTS.iter().zip(self.phases).zip(SHARES);
+        Blown {
+            push: [push.x, push.y, gusts, ASIDE * gusts],
+            waves: std::array::from_fn(|_| {
+                own.next()
+                    .map_or([0.0; 4], |(((_, tight, turn), phase), share)| {
+                        let way = Vec2::from_angle(*turn).rotate(along) * *tight;
+                        [way.x, way.y, phase, share]
+                    })
+            }),
+        }
+    }
+
+    /// How hard and which way it pushes at a place, over x and z, as `blown` in the comb shader does.
+    pub fn pushes(&self, at: Vec2) -> Vec2 {
+        self.blows(at) * leans(self.wind.speed)
+    }
+
+    fn blows(&self, at: Vec2) -> Vec2 {
+        let [much, aside] = self.gust(at);
+        let along = self.wind.along;
+        along * much + along.perp() * (aside * ASIDE * self.wind.gusts)
     }
 
     pub fn carries(&self) -> Vec3 {
@@ -91,9 +133,7 @@ impl Air {
         let mut lean = Vec2::new(one.wobble.sin() * one.sway, 0.0);
         if self.wind.speed > 0.0 {
             let place = one.place;
-            let [much, aside] = self.gust(Vec2::new(place.w_axis.x, place.w_axis.z));
-            let along = self.wind.along;
-            let push = along * much + along.perp() * (aside * ASIDE * self.wind.gusts);
+            let push = self.blows(Vec2::new(place.w_axis.x, place.w_axis.z));
             let push = push * one.sway.abs() * leans(self.wind.speed);
             let push = Vec3::new(push.x, 0.0, push.y);
             let tall = place.y_axis.truncate().length();
