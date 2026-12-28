@@ -1,9 +1,9 @@
 use super::least;
-use crate::Painted;
 use crate::take::{
     Ball, Beam, Body, Copied, Corner, Decal, Frame, Kind, Laid, Lamp, Mesh, Moment, Pane, Picture,
     Shafts, Sky, StrandLook, Strands, Studio, Sun, Surface, Thing, Weather, World,
 };
+use crate::{Detail, Painted};
 
 fn surfaces() -> Vec<Surface> {
     let surface = |kind, laid, picture| Surface {
@@ -118,6 +118,7 @@ fn frame() -> Frame {
     Frame {
         size: [16, 9],
         samples: 4,
+        grain: 0.05,
         number: 77,
         moments: vec![Moment {
             studio,
@@ -192,7 +193,22 @@ fn a_drawn_frame_comes_back_from_its_bytes_as_it_was() {
         light: vec![[1.0, 2.0, 3.0, 1.0], [0.5, 0.25, 0.125, 0.0]],
         front: vec![[0.5, 0.0, 0.25], [0.0; 3]],
         open: vec![[0.0; 3], [0.5, 0.25, 0.125]],
+        detail: vec![
+            Detail {
+                error: 0.25,
+                parts: 0.375,
+                cover: 0.0625,
+                normal: [0.0, 0.6, 0.8],
+                fibre: 0.5,
+                lies: [-0.25, 0.125],
+                colour: [0.1, 0.2, 0.3],
+                errors: [0.01, 0.02, 0.03, 0.04],
+            },
+            Detail::default(),
+        ],
         rays: 5_000_000_007,
+        samples: 6_000_000_005,
+        over: 1,
         grain: Some(0.1),
     };
     for film in [

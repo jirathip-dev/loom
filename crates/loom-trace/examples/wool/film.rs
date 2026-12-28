@@ -7,7 +7,7 @@ use std::time::Instant;
 use loom_trace::{Tracer, wgpu};
 use wgpu::BufferUsages;
 
-use crate::number::real;
+use crate::number::{percent, real};
 use crate::tree::{floats, held, ints, place, run};
 use crate::vector::{V, add, cross, dot, mul, sub, unit};
 use crate::wool::{Fibres, SEGMENTS};
@@ -253,10 +253,7 @@ pub(crate) fn shoot(
         let rays = rays.as_chunks::<4>().0.iter();
         let rays: f64 = rays.map(|n| f64::from(u32::from_le_bytes(*n))).sum();
         let each = rays / (f64::from(width) * f64::from(height) * f64::from(samples));
-        let grain = film.grain.map_or_else(
-            || "unknown".to_owned(),
-            |grain| format!("{:.2} %", 100.0 * grain),
-        );
+        let grain = percent(film.grain);
         writeln!(
             io::stdout(),
             "{samples} samples: {spent:.1} s, {:.0} million rays/s, {each:.1} rays a sample, grain {grain}",

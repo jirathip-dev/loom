@@ -7,7 +7,9 @@
 #[cfg(any(target_family = "wasm", target_os = "ios"))]
 compile_error!("loom-trace draws films: it does not build for the web or for iOS (R11)");
 
+mod clean;
 mod gpu;
+mod grain;
 mod keep;
 mod paint;
 mod pick;
@@ -17,7 +19,7 @@ mod shapes;
 mod take;
 mod words;
 
-pub use paint::{PaintError, Painted, Painter};
+pub use paint::{Detail, PaintError, Painted, Painter};
 use pick::RAYS;
 pub use reel::{Missing, Reel};
 use std::pin::pin;

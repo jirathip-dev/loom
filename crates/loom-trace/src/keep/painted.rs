@@ -1,7 +1,7 @@
 use super::{Done, Kept, Walk, all, read, written};
-use crate::{PaintError, Painted};
+use crate::{Detail, PaintError, Painted};
 
-const PAINTED: u32 = u32::from_le_bytes(*b"LTP3");
+const PAINTED: u32 = u32::from_le_bytes(*b"LTP4");
 
 impl Kept for u64 {
     fn walk(&mut self, by: &mut dyn Walk) -> Done {
@@ -25,6 +25,23 @@ impl Kept for f64 {
     }
 }
 
+impl Kept for Detail {
+    fn walk(&mut self, by: &mut dyn Walk) -> Done {
+        let Self {
+            error,
+            parts,
+            cover,
+            normal,
+            fibre,
+            lies,
+            colour,
+            errors,
+        } = self;
+        all([error, parts, cover, normal], by)?;
+        all([fibre, lies, colour, errors], by)
+    }
+}
+
 impl Kept for Painted {
     fn walk(&mut self, by: &mut dyn Walk) -> Done {
         let Self {
@@ -33,10 +50,14 @@ impl Kept for Painted {
             light,
             front,
             open,
+            detail,
             rays,
+            samples,
             grain,
+            over,
         } = self;
-        all([number, size, light, front, open, rays, grain], by)
+        all([number, size, light, front, open, detail], by)?;
+        all([rays, samples, grain, over], by)
     }
 }
 

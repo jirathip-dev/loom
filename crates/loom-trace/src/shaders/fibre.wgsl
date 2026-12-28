@@ -43,7 +43,7 @@ fn around(phi: f32, s: f32) -> f32 {
 struct Strand {
     along: vec3<f32>, y: vec3<f32>, z: vec3<f32>,
     so: f32, co: f32, go: f32, gt: f32, s: f32,
-    ap0: f32, ap1: vec3<f32>, ap2: vec3<f32>, ap3: vec3<f32>, v: vec4<f32>, pick: vec4<f32>, r: f32, normal: vec3<f32>,
+    ap0: f32, ap1: vec3<f32>, ap2: vec3<f32>, ap3: vec3<f32>, v: vec4<f32>, pick: vec4<f32>, r: f32, normal: vec3<f32>, paint: vec3<f32>,
 }
 
 const ETA: f32 = 1.55;
@@ -88,6 +88,7 @@ fn strand(hit: Hit, at: vec3<f32>, wo: vec3<f32>) -> Strand {
     let skin = turned(hit.own, way_in(own.w));
     let shown = marked(paint * (look.x + look.y * share) * tipped, at, skin / max(length(skin), 1e-30), records[hit.own].tip.w);
     let colour = clamp(shown, vec3<f32>(0.002), vec3<f32>(0.985));
+    out.paint = colour;
     let bm = look.z;
     let bn = look.w;
     let fit = 5.969 - 0.215 * bn + 2.532 * bn * bn - 10.73 * bn * bn * bn + 5.574 * bn * bn * bn * bn + 0.245 * bn * bn * bn * bn * bn;

@@ -6,7 +6,7 @@ use crate::take::{
 };
 
 const WORLD: u32 = u32::from_le_bytes(*b"LTW3");
-const FRAME: u32 = u32::from_le_bytes(*b"LTF6");
+const FRAME: u32 = u32::from_le_bytes(*b"LTF7");
 
 trait Kept: Default {
     fn walk(&mut self, by: &mut dyn Walk) -> Done;
@@ -485,10 +485,11 @@ impl Kept for Frame {
         let Self {
             size,
             samples,
+            grain,
             number,
             moments,
         } = self;
-        all([size, samples, number, moments], by)
+        all([size, samples, grain, number, moments], by)
     }
 }
 

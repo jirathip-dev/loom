@@ -9,11 +9,11 @@ use loom_render::{Exposed, Gpu, GpuError, Settings};
 use loom_trace::Reel;
 
 use crate::folder::{FRAME, LIGHT, WORLD, found, fresh, light, name};
+use crate::limit::{GRAIN, SAMPLES};
 use crate::shelf::{Shelf, film};
 use crate::{HOW, picture};
 
 const SIZE: (u32, u32) = (640, 360);
-const SAMPLES: u32 = 256;
 
 type Failed = Box<dyn Error>;
 
@@ -40,7 +40,8 @@ pub(crate) fn shot(words: &[String]) -> Result<(), Failed> {
     film.open((&mut gpu, &mut shelf), which, shutter, |gpu, mut frame| {
         let number = frame.moment.frame;
         let seen = frame.scenes(gpu, |gpu, scene| reel.moment(gpu, scene))?;
-        let own = reel.frame(gpu, seen, (number, SAMPLES));
+        let mut own = reel.frame(gpu, seen, (number, SAMPLES));
+        own.grain = GRAIN;
         fs::write(folder.join(name(number, FRAME)), own.into_bytes()?)?;
         Ok::<(), Failed>(())
     })?;

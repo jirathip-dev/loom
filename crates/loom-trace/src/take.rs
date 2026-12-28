@@ -338,11 +338,13 @@ pub struct Moment {
     pub things: Vec<Thing>,
 }
 
-/// One frame to draw: its size in pixels, the ways of light a pixel, its number in the film, by which its chances fall, and the moments of its open shutter in order, each for as many of the samples; fewer samples than moments are spread evenly about the middle.
+/// One frame to draw: its size in pixels, the most ways of light a pixel, its number in the film, by which its chances fall, and the moments of its open shutter in order, each for as many of the samples; fewer samples than moments are spread evenly about the middle.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Frame {
     pub size: [u32; 2],
     pub samples: u32,
+    /// How much grain a pixel may keep: its likely error, of its colours, its parts and its cover, as a share of the light about it, in the dark of a light between that and the picture's mean. A pixel under it takes no more samples; at 0 each takes them all.
+    pub grain: f32,
     pub number: u32,
     pub moments: Vec<Moment>,
 }

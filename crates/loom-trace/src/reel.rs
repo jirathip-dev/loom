@@ -63,7 +63,7 @@ fn once<T: PartialEq>(all: &mut Vec<T>, one: T) -> usize {
 }
 
 impl Reel {
-    /// The frame `number` of a film, of `samples` ways of light a pixel, from what `moment` made of the scenes its open shutter sees, in order.
+    /// The frame `number` of a film, of `samples` ways of light a pixel, from what `moment` made of the scenes its open shutter sees, in order. Its `grain` is 0: a caller that lets a pixel stop sooner sets it.
     pub fn frame(
         &mut self,
         device: &Device,
@@ -75,6 +75,7 @@ impl Reel {
         Frame {
             size: [width, height],
             samples,
+            grain: 0.0,
             number,
             moments,
         }

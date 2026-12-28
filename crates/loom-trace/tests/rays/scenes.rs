@@ -74,6 +74,7 @@ pub fn frame(number: u32, samples: u32, moments: Vec<Moment>) -> Frame {
     Frame {
         size: [32, 32],
         samples,
+        grain: 0.0,
         number,
         moments,
     }
@@ -255,6 +256,7 @@ pub fn all_sorts(number: u32, size: [u32; 2], samples: u32) -> Frame {
     Frame {
         size,
         samples,
+        grain: 0.0,
         number,
         moments: (0..4).map(moment).collect(),
     }

@@ -2,10 +2,12 @@ const BOUNCES: u32 = 96u;
 const LAYERS: u32 = 4096u;
 const ROUGHENED: f32 = 0.25;
 const SMOOTHEST: f32 = 1e-5;
+const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 @group(0) @binding(9) var<storage, read_write> film: array<vec4<f32>>;
 @group(0) @binding(10) var<storage, read_write> kept: array<vec4<f32>>;
 @group(0) @binding(11) var<storage, read_write> rays: array<u32>;
+@group(0) @binding(17) var<storage, read> still: array<u32>;
 
 var<private> most: f32;
 var<private> sky_way: vec3<f32>;
@@ -48,6 +50,24 @@ fn gives(met: ptr<function, Met>, wo: vec3<f32>, wi: vec3<f32>) -> Lobes {
 fn clears(met: ptr<function, Met>, d: vec3<f32>) -> f32 {
     if (*met).fibre { return leave((*met).strand, d); }
     return 0.0;
+}
+
+// What the eye met, for the cleanup of the frame: the way it faces, its colour, and for a fibre how it lies in the picture, the same from either end. Beside their sums go those of their squares.
+fn noted(cell: u32, met: ptr<function, Met>) {
+    var normal = (*met).face.n;
+    var colour = (*met).face.base;
+    var lies = vec2<f32>(0.0);
+    if (*met).fibre {
+        let along = (*met).strand.along;
+        let at = vec2<f32>(dot(along, view.right.xyz), dot(along, view.up.xyz));
+        normal = (*met).strand.normal;
+        colour = (*met).strand.paint;
+        lies = vec2<f32>(at.x * at.x - at.y * at.y, 2.0 * at.x * at.y);
+    }
+    film[6u * cell + 2u].w += lies.x;
+    film[6u * cell + 3u] += vec4<f32>(normal, select(0.0, 1.0, (*met).fibre));
+    film[6u * cell + 4u] += vec4<f32>(colour, lies.y);
+    film[6u * cell + 5u] += vec4<f32>(0.0, dot(normal, normal), dot(lies, lies), dot(colour, colour));
 }
 
 // The light one lamp of the scene throws on a place and sends on towards `wo`.
@@ -195,7 +215,10 @@ fn path(first: Way, cell: u32) {
             }
             met.a2 = max(met.face.alpha * met.face.alpha, select(SMOOTHEST, ROUGHENED, rough));
         }
-        if eyed { most = view.caps.x * select(1.0, view.caps.y, !met.fibre && met.face.alpha > 0.5 && met.face.gloss <= 0.0); }
+        if eyed {
+            most = view.caps.x * select(1.0, view.caps.y, !met.fibre && met.face.alpha > 0.5 && met.face.gloss <= 0.0);
+            noted(cell, &met);
+        }
         sum += share * air;
         share *= 1.0 - haze;
         var light = lit(&met, wo, a);
@@ -243,13 +266,15 @@ fn seen_from(id: vec2<u32>) -> Way {
 fn cs_main(@builtin(global_invocation_id) id: vec3<u32>) {
     if id.x >= view.size.x || id.y >= view.size.y { return; }
     let cell = id.y * view.size.x + id.x;
+    if still[cell] == 0u { return; }
     place = vec3<u32>(id.xy, view.size.z);
     path(seen_from(id.xy), cell);
     let light = kept[2u * cell];
     let open = kept[2u * cell + 1u];
-    let grey = dot(light.xyz + open.xyz, vec3<f32>(0.2126, 0.7152, 0.0722));
-    film[3u * cell] += vec4<f32>(light.xyz, open.w);
-    film[3u * cell + 1u] += vec4<f32>(open.xyz, grey * grey);
-    film[3u * cell + 2u] += vec4<f32>(light.xyz * (1.0 - open.w), 0.0);
+    let whole = light.xyz + open.xyz;
+    film[6u * cell] += vec4<f32>(light.xyz, open.w);
+    film[6u * cell + 1u] += vec4<f32>(open.xyz, dot(light.xyz * light.xyz + open.xyz * open.xyz, LUMA));
+    film[6u * cell + 2u] += vec4<f32>(light.xyz * (1.0 - open.w), 0.0);
+    film[6u * cell + 5u].x += dot(whole * whole, LUMA);
     rays[cell] += u32(light.w);
 }

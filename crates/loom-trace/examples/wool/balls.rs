@@ -7,6 +7,7 @@ use loom_trace::{
     Surface, Thing, World,
 };
 
+use crate::limit::{GRAIN, SAMPLES};
 use crate::number::real;
 use crate::vector::{V, add, cross, mul, sub, unit};
 
@@ -183,7 +184,8 @@ pub(crate) fn balls(folder: &Path) -> Result<(World, Frame), Box<dyn Error>> {
     };
     let frame = Frame {
         size: [1920, 1080],
-        samples: 320,
+        samples: SAMPLES,
+        grain: GRAIN,
         number: 1,
         moments: vec![moment],
     };

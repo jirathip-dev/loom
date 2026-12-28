@@ -1,12 +1,17 @@
 use crate::Tracer;
-use crate::gpu::{blank, bound, checked, dispatch, held, most_bytes, pipeline, read};
+use crate::gpu::{blank, bound, checked, dispatch, failed, held, most_bytes, pipeline, read};
+use crate::grain::rounds;
 use crate::scene::{Held, Scene, picture};
 use crate::take::{Beam, FARTHEST, Frame, Moment, Pane, Studio, Sun, World};
-use crate::words::{count, dot, floats, four, ints, real, unit};
+use crate::words::{count, dot, floats, four, ints, unit};
+use pixel::{Pixel, Rows, Taken, go_on, over};
+use std::ops::Range;
 use wgpu::BufferUsages;
 
+mod pixel;
+
 const TILE: u32 = 8;
-const SUMS: u64 = 48;
+const SUMS: u64 = 96;
 const KEPT: u64 = 32;
 const MOST_BALLS: usize = 8;
 const MOST_SAMPLES: u32 = 1 << 16;
@@ -68,10 +73,35 @@ pub struct Painted {
     pub front: Vec<[f32; 3]>,
     /// The mean of the light behind everything, already within `light`.
     pub open: Vec<[f32; 3]>,
+    /// What leads the cleanup of each pixel; none once the frame is cleaned.
+    pub detail: Vec<Detail>,
     /// How many rays were sent.
     pub rays: u64,
-    /// The mean error of a pixel, as a share of the mean light; none for one sample or a black picture.
+    /// How many samples all pixels took together.
+    pub samples: u64,
+    /// The mean error of a pixel as it was drawn, of its colours, its parts and its cover, as a share of the mean light; none for one sample or a black picture.
     pub grain: Option<f64>,
+    /// How many pixels had more than `Frame::grain` left when the samples ran out; 0 where that is 0.
+    pub over: u32,
+}
+
+/// What the eye met in a pixel, the mean of its samples, and how far off its light may be.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Detail {
+    /// The likely error of the pixel's light: of each colour, together by how bright they look.
+    pub error: f32,
+    /// The same with the light in three: the sky's, what stands before the sky, and what things give.
+    pub parts: f32,
+    /// How far off the cover may be.
+    pub cover: f32,
+    pub normal: [f32; 3],
+    /// How much of the pixel is fibres.
+    pub fibre: f32,
+    /// How its fibres lie in the picture: the cosine and the sine of twice their angle, less the more they point at the eye.
+    pub lies: [f32; 2],
+    pub colour: [f32; 3],
+    /// How far off `normal`, `fibre`, `lies` and `colour` may be, in this order.
+    pub errors: [f32; 4],
 }
 
 /// Draws the frames of a film by following light, with the ray hardware.
@@ -83,27 +113,48 @@ pub struct Painter {
     roll: wgpu::ComputePipeline,
 }
 
+fn three([x, y, z, _]: [f32; 4]) -> [f32; 3] {
+    [x, y, z]
+}
+
+fn both(light: [f32; 4], open: [f32; 4]) -> [f32; 3] {
+    let [r, g, b, _] = light;
+    [r + open[0], g + open[1], b + open[2]]
+}
+
+fn numbers(bytes: &[u8; 96]) -> Rows {
+    let mut each = bytes.as_chunks::<4>().0.iter();
+    let mut next = || each.next().map_or(0.0, |own| f32::from_ne_bytes(*own));
+    std::array::from_fn(|_| std::array::from_fn(|_| next()))
+}
+
 struct Film {
     view: wgpu::Buffer,
-    sums: wgpu::Buffer,
+    sums: Vec<wgpu::Buffer>,
     kept: wgpu::Buffer,
     rays: wgpu::Buffer,
+    still: wgpu::Buffer,
 }
 
 impl Film {
-    fn new(tracer: &Tracer, cells: u64) -> Self {
+    fn new(tracer: &Tracer, cells: u64, halves: usize) -> Self {
         let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
-        let [sums, kept, rays] = [SUMS, KEPT, 4].map(|each| blank(tracer, cells * each, usage));
+        let sums = (0..halves).map(|_| blank(tracer, cells * SUMS, usage));
+        let sums = sums.collect();
+        let [kept, rays] = [KEPT, 4].map(|each| blank(tracer, cells * each, usage));
         let view = blank(
             tracer,
             VIEW_BYTES,
             BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         );
+        let still = BufferUsages::STORAGE | BufferUsages::COPY_DST;
+        let still = blank(tracer, cells * 4, still);
         Self {
             view,
             sums,
             kept,
             rays,
+            still,
         }
     }
 }
@@ -224,6 +275,10 @@ fn fits(tracer: &Tracer, ask: &Frame) -> Result<u64, PaintError> {
         let why = "a frame has pixels, samples and a moment".to_owned();
         return Err(PaintError::Broken(why));
     }
+    if !(ask.grain >= 0.0 && ask.grain.is_finite()) {
+        let why = format!("a pixel cannot keep a grain of {}", ask.grain);
+        return Err(PaintError::Broken(why));
+    }
     if ask.samples > MOST_SAMPLES {
         let why = format!("{} samples; {MOST_SAMPLES} at most", ask.samples);
         return Err(PaintError::TooBig(why));
@@ -249,6 +304,12 @@ fn same(a: &Moment, b: &Moment) -> bool {
         && one.lamps == other.lamps
         && one.decals == other.decals
         && one.sky == other.sky
+}
+
+type Stood<'a> = (&'a Moment, Scene, Vec<wgpu::BindGroup>);
+
+fn shares(samples: u32, halves: u32) -> impl Iterator<Item = u32> {
+    (1..=halves).map(move |nth| (samples + halves - nth) / halves)
 }
 
 struct Room {
@@ -312,39 +373,80 @@ impl Painter {
         })
     }
 
-    /// Draws a frame. It depends on `ask` and the world alone, so a frame drawn by itself equals the same frame of a whole film, byte by byte, on one machine.
+    /// Draws a frame. It depends on `ask` and the world alone, never on a clock, so a frame drawn by itself equals the same frame of a whole film, byte by byte, on one machine.
     pub fn paint(&self, ask: &Frame) -> Result<Painted, PaintError> {
         let cells = fits(&self.tracer, ask)?;
         checked(&self.tracer, || {
-            let film = Film::new(&self.tracer, cells);
-            let many = count(ask.moments.len())?;
-            let mut sample = 0;
+            let rounds: Vec<_> = rounds(ask, count(ask.moments.len())?).collect();
+            let halves = rounds.len().min(2);
+            let film = Film::new(&self.tracer, cells, halves);
+            let mut pixels = vec![Pixel::default(); usize::try_from(cells).map_err(failed)?];
             let mut last = None;
-            for (nth, moment) in (0_u64..).zip(&ask.moments) {
-                let left = sample..ask.samples;
-                let own = left.take_while(|own| seen_at(*own, ask.samples, many) == nth);
-                let own = sample..sample + count(own.count())?;
-                if own.is_empty() {
-                    continue;
+            for round in rounds {
+                let still: Vec<u32> = pixels.iter().map(|own| u32::from(own.still())).collect();
+                self.tracer
+                    .queue
+                    .write_buffer(&film.still, 0, &ints(&still));
+                let samples: Vec<_> = shares(round.end, count(halves)?).collect();
+                self.sent(ask, round, &film, &mut last)?;
+                let sums = film.sums.iter().map(|half| read(&self.tracer, half));
+                let sums = sums.collect::<Result<Vec<_>, _>>()?;
+                let sums: Vec<_> = sums.iter().map(|half| half.as_chunks().0).collect();
+                let mut drawn = [Taken::default(); 2];
+                let drawn = drawn.get_mut(..halves).unwrap_or_default();
+                for (at, own) in pixels.iter_mut().enumerate() {
+                    for ((half, sums), samples) in drawn.iter_mut().zip(&sums).zip(&samples) {
+                        half.rows = sums.get(at).map_or_else(Rows::default, numbers);
+                        half.samples = *samples;
+                    }
+                    own.took(drawn);
                 }
-                let (scene, group) = match last.take() {
-                    Some((before, scene, group)) if same(before, moment) => (scene, group),
-                    _ => self.stand(moment, &film)?,
-                };
-                sample = own.end;
-                for nth in own {
-                    let own = view(ask, moment, nth)?;
-                    self.tracer.queue.write_buffer(&film.view, 0, &own);
-                    let size = ask.size.map(|side| side.div_ceil(TILE));
-                    dispatch(&self.tracer, &self.path, &group, size)?;
+                if !go_on(ask, &mut pixels)? {
+                    break;
                 }
-                last = Some((moment, scene, group));
             }
-            self.developed(ask, &film)
+            self.developed(ask, &film, &pixels)
         })
     }
 
-    fn stand(&self, moment: &Moment, film: &Film) -> Result<(Scene, wgpu::BindGroup), PaintError> {
+    fn sent<'a>(
+        &self,
+        ask: &'a Frame,
+        round: Range<u32>,
+        film: &Film,
+        last: &mut Option<Stood<'a>>,
+    ) -> Result<(), PaintError> {
+        let (took, many) = (count(round.len())?, count(ask.moments.len())?);
+        let mut own = (0..took).zip(round).peekable();
+        for (nth, moment) in (0_u64..).zip(&ask.moments) {
+            let here = |(at, _): &(u32, u32)| seen_at(*at, took, many) == nth;
+            if !own.peek().is_some_and(here) {
+                continue;
+            }
+            let (scene, groups) = match last.take() {
+                Some((before, scene, groups)) if same(before, moment) => (scene, groups),
+                _ => self.stand(moment, film)?,
+            };
+            while let Some((_, sample)) = own.next_if(here) {
+                let half = usize::try_from(sample).map_err(failed)? % groups.len();
+                let Some(group) = groups.get(half) else {
+                    continue;
+                };
+                let own = view(ask, moment, sample)?;
+                self.tracer.queue.write_buffer(&film.view, 0, &own);
+                let size = ask.size.map(|side| side.div_ceil(TILE));
+                dispatch(&self.tracer, &self.path, group, size)?;
+            }
+            *last = Some((moment, scene, groups));
+        }
+        Ok(())
+    }
+
+    fn stand(
+        &self,
+        moment: &Moment,
+        film: &Film,
+    ) -> Result<(Scene, Vec<wgpu::BindGroup>), PaintError> {
         let Self {
             tracer,
             world,
@@ -358,68 +460,58 @@ impl Painter {
         if !lost.is_empty() {
             return Err(PaintError::Lost(lost));
         }
-        let buffers = [
-            &film.view,
-            &scene.records,
-            &held.meshes.corners,
-            &held.meshes.indices,
-            &scene.posed,
-            &held.surfaces,
-            &scene.coats(held).points,
-            &scene.coats(held).colours,
-            &film.sums,
-            &film.kept,
-            &film.rays,
-            &held.pictures,
-            &held.texels,
-            &room.lamps,
-            &room.decals,
-            &room.sky,
-        ];
-        let mut resources = vec![(0, scene.world.as_binding())];
-        resources.extend((1..).zip(buffers.map(wgpu::Buffer::as_entire_binding)));
-        let group = bound(tracer, path, &resources);
-        Ok((scene, group))
+        let buffers = |sums| {
+            [
+                &film.view,
+                &scene.records,
+                &held.meshes.corners,
+                &held.meshes.indices,
+                &scene.posed,
+                &held.surfaces,
+                &scene.coats(held).points,
+                &scene.coats(held).colours,
+                sums,
+                &film.kept,
+                &film.rays,
+                &held.pictures,
+                &held.texels,
+                &room.lamps,
+                &room.decals,
+                &room.sky,
+                &film.still,
+            ]
+        };
+        let groups = film.sums.iter().map(|sums| {
+            let mut resources = vec![(0, scene.world.as_binding())];
+            resources.extend((1..).zip(buffers(sums).map(wgpu::Buffer::as_entire_binding)));
+            bound(tracer, path, &resources)
+        });
+        let groups = groups.collect();
+        Ok((scene, groups))
     }
 
-    fn developed(&self, ask: &Frame, film: &Film) -> Result<Painted, PaintError> {
-        let sums = read(&self.tracer, &film.sums)?;
+    fn developed(&self, ask: &Frame, film: &Film, pixels: &[Pixel]) -> Result<Painted, PaintError> {
         let rays = read(&self.tracer, &film.rays)?;
         let rays = rays.as_chunks::<4>().0.iter();
-        let rays = rays.map(|n| u64::from(u32::from_ne_bytes(*n))).sum();
-        let n = f64::from(ask.samples);
-        let share = 1.0 / real(ask.samples);
-        let (mut spread, mut bright, mut cells) = (0.0, 0.0, 0.0);
-        let (mut light, mut front, mut open) = (Vec::new(), Vec::new(), Vec::new());
-        for pixel in sums.as_chunks::<48>().0 {
-            let mut sums = pixel
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_ne_bytes(*b));
-            let [r, g, b, cover, sr, sg, sb, squares, fr, fg, fb, _] =
-                std::array::from_fn(|_| sums.next().unwrap_or_default());
-            let all = [r + sr, g + sg, b + sb];
-            let grey = all.map(f64::from);
-            let grey = (0.2126 * grey[0] + 0.7152 * grey[1] + 0.0722 * grey[2]) / n;
-            spread += (f64::from(squares) / n - grey * grey).max(0.0) / (n - 1.0);
-            bright += grey;
-            cells += 1.0;
-            light.push(four(all, cover).map(|sum| sum * share));
-            front.push([fr, fg, fb].map(|sum| sum * share));
-            open.push([sr, sg, sb].map(|sum| sum * share));
-        }
-        let grain =
-            (ask.samples > 1 && bright > 0.0).then(|| (spread / cells).sqrt() / (bright / cells));
-        Ok(Painted {
+        let mut out = Painted {
             number: ask.number,
             size: ask.size,
-            light,
-            front,
-            open,
-            rays,
-            grain,
-        })
+            rays: rays.map(|n| u64::from(u32::from_ne_bytes(*n))).sum(),
+            samples: pixels.iter().map(|own| u64::from(own.samples)).sum(),
+            over: over(ask, pixels)?,
+            ..Painted::default()
+        };
+        let (mut spread, mut bright, mut cells) = (0.0, 0.0, 0.0);
+        for own in pixels {
+            let seen = own.tally();
+            spread += seen.spread;
+            bright += seen.grey;
+            cells += 1.0;
+            own.developed(&mut out);
+        }
+        out.grain =
+            (ask.samples > 1 && bright > 0.0).then(|| (spread / cells).sqrt() / (bright / cells));
+        Ok(out)
     }
 }
 

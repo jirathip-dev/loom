@@ -2,6 +2,7 @@
 
 mod balls;
 mod folder;
+mod limit;
 mod number;
 mod picture;
 mod range;
@@ -16,17 +17,23 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use folder::{FRAME, LIGHT, WORLD, found, frame, fresh, name};
-use loom_trace::{Painter, Tracer, World};
+use loom_trace::{Painted, Painter, Tracer, World};
+use number::percent;
 
 const HOW: &str = "\
 frames balls <a folder of fibres> <a film's folder>
-    writes one frame of two woolly balls: their fibres, 1920x1080, 320 samples
+    writes one frame of two woolly balls: their fibres, 1920x1080, 320 samples at most
 frames shot <a film's folder> [first] [last]
     writes frames of a loom-film shot, and says what of its scenes they lack;
     a folder takes one film, so an older one in it is an error
-frames draw <a film's folder> <a folder for pictures> [first] [last] [samples]
+frames draw <a film's folder> <a folder for pictures> [first] [last] [samples] [grain]
     draws the frames from first up to last, or all of them, with no window;
+    a pixel takes samples until its grain, a share as 0.2, is under the level, or it has the most;
+    each frame is cleaned, a -grain.png beside it shows it before that,
+    and those with too much grain left are named at the end;
     draws none if one of them is not in the folder or holds another frame
+frames limit <minutes> <frames> <width> <height> <ns a sample> [ns a sample ..]
+    the most samples for a film to be drawn in that time, by what draw said of its shots, as 100.417
 frames finish <the folder of pictures> <another folder>
     finishes what was drawn of the shot as its draft is finished, each beside its draft";
 
@@ -47,12 +54,14 @@ struct Ask {
     out: PathBuf,
     frames: Vec<u32>,
     samples: Option<u32>,
+    grain: Option<f32>,
 }
 
 fn asked(words: &[String]) -> Result<Ask, Box<dyn Error>> {
     let [folder, out, numbers @ ..] = words else {
         return Err(HOW.into());
     };
+    let (numbers, grain) = numbers.split_at(numbers.len().min(3));
     let numbers = numbers.iter().map(|word| word.parse::<u32>());
     let mut numbers = numbers.collect::<Result<Vec<_>, _>>()?.into_iter();
     let (first, last) = (numbers.next(), numbers.next());
@@ -67,6 +76,7 @@ fn asked(words: &[String]) -> Result<Ask, Box<dyn Error>> {
         out: PathBuf::from(out),
         frames,
         samples: numbers.next(),
+        grain: grain.first().map(|word| word.parse()).transpose()?,
     })
 }
 
@@ -85,31 +95,76 @@ fn draw(words: &[String]) -> Result<(), Box<dyn Error>> {
         gpu.backend
     )?;
     fs::create_dir_all(&ask.out)?;
+    let mut grainy = Vec::new();
     for number in ask.frames {
         let start = Instant::now();
         let mut frame = frame(&ask.folder, number)?;
         frame.samples = ask.samples.unwrap_or(frame.samples);
+        frame.grain = ask.grain.unwrap_or(frame.grain);
         let film = painter.paint(&frame)?;
-        let light = film.light.iter().map(|[r, g, b, _]| [*r, *g, *b]);
-        let light: Vec<_> = light.collect();
-        let rows = light.chunks(usize::try_from(film.size[0])?);
-        let rows: Vec<_> = rows.map(<[_]>::to_vec).collect();
         let to = ask.out.join(name(number, LIGHT));
-        picture::png(&to.with_extension("png"), film.size, &rows)?;
-        picture::pfm(&to.with_extension("pfm"), film.size, &rows)?;
-        let [width, height] = film.size;
-        let (rays, grain) = (film.rays, film.grain.unwrap_or_default());
+        picture::png(
+            &to.with_file_name(name(number, "-grain.png")),
+            film.size,
+            &rows(&film)?,
+        )?;
+        let film = film.cleaned();
+        let light = rows(&film)?;
+        picture::png(&to.with_extension("png"), film.size, &light)?;
+        picture::pfm(&to.with_extension("pfm"), film.size, &light)?;
+        grainy.extend(over(&film));
+        let (size, samples) = (film.size, film.samples);
+        let (rays, grain) = (film.rays, percent(film.grain));
         fs::write(to, film.into_bytes()?)?;
+        let took = start.elapsed();
+        let own = limit::cost(took, samples, size)?;
+        let [width, height] = size;
         writeln!(
             io::stdout(),
-            "frame {number}: {width}x{height}, {} samples, {:.1} s, {} rays, grain {:.2} %",
+            "frame {number}: {width}x{height}, {:.1} of {} samples, {:.1} s, {} ns a sample, {rays} rays, grain {grain}",
+            own.samples,
             frame.samples,
-            start.elapsed().as_secs_f64(),
-            rays,
-            100.0 * grain,
+            took.as_secs_f64(),
+            own.price,
         )?;
     }
+    writeln!(io::stdout(), "{}", told(&grainy))?;
     Ok(())
+}
+
+fn rows(film: &Painted) -> Result<Vec<Vec<[f32; 3]>>, Box<dyn Error>> {
+    let light = film.light.iter().map(|[r, g, b, _]| [*r, *g, *b]);
+    let light: Vec<_> = light.collect();
+    let rows = light.chunks(usize::try_from(film.size[0])?);
+    Ok(rows.map(<[_]>::to_vec).collect())
+}
+
+fn over(film: &Painted) -> Option<String> {
+    let [width, height] = film.size.map(f64::from);
+    let share = f64::from(film.over) / (width * height);
+    (film.over > 0).then(|| format!("{} ({})", film.number, percent(Some(share))))
+}
+
+fn told(grainy: &[String]) -> String {
+    if grainy.is_empty() {
+        return "no frame ran out of samples with too much grain left".to_owned();
+    }
+    let frames = grainy.join(", ");
+    format!(
+        "frames that ran out of samples, and how many of their pixels have too much grain left: {frames}"
+    )
+}
+
+fn limit(words: &[String]) -> Result<u64, Box<dyn Error>> {
+    let (film, measured) = words.split_at(words.len().min(4));
+    let film = film.iter().map(|word| word.parse::<u64>());
+    let film = film.collect::<Result<Vec<_>, _>>()?;
+    let [minutes, frames, width, height] = film.as_slice() else {
+        return Err(HOW.into());
+    };
+    let measured = measured.iter().map(|word| word.parse());
+    let measured = measured.collect::<Result<Vec<_>, _>>()?;
+    limit::most(*minutes, *frames, [*width, *height], &measured)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -117,6 +172,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     match words.split_first() {
         Some((verb, rest)) if verb == "balls" => balls(rest),
         Some((verb, rest)) if verb == "draw" => draw(rest),
+        Some((verb, rest)) if verb == "limit" => {
+            writeln!(io::stdout(), "{} samples a pixel at most", limit(rest)?)?;
+            Ok(())
+        }
         Some((verb, rest)) if verb == "shot" => shot::shot(rest),
         Some((verb, rest)) if verb == "finish" => shot::finish(rest),
         _ => Err(HOW.into()),
@@ -125,10 +184,49 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::asked;
+    use super::{asked, limit, over, percent, told};
     use crate::folder::{FRAME, LIGHT, light, name};
+    use crate::limit::cost;
     use loom_trace::{Frame, Painted};
     use std::fs;
+    use std::time::Duration;
+
+    #[test]
+    fn the_limit_of_a_measured_shot_fits_the_time_the_film_may_take() {
+        let size = [1920, 1080];
+        let pixels = 1920 * 1080;
+        for (picoseconds, fits) in [(100_400, 240), (100_499, 239), (99_600, 242), (400, 60_281)] {
+            let took = Duration::from_nanos(pixels * 100 * picoseconds / 1000);
+            let shot = cost(took, 100 * pixels, size).unwrap();
+            let words = format!("600 720 1920 1080 {}", shot.price);
+            let words: Vec<_> = words.split(' ').map(str::to_owned).collect();
+            assert_eq!(limit(&words).unwrap(), fits, "{picoseconds}");
+            let film = |samples| u128::from(720 * pixels * samples) * u128::from(picoseconds);
+            let time = 600 * 60 * 1_000_000_000_000;
+            assert!(film(fits) <= time && film(fits + 1) > time);
+        }
+    }
+
+    #[test]
+    fn a_frame_of_one_sample_says_that_its_grain_is_unknown_and_not_that_it_has_none() {
+        let one = Painted {
+            number: 7,
+            size: [4, 2],
+            samples: 8,
+            over: 8,
+            ..Painted::default()
+        };
+        assert_eq!(percent(one.grain), "unknown");
+        let ran_out = told(&over(&one).into_iter().collect::<Vec<_>>());
+        assert!(ran_out.ends_with(": 7 (100.00 %)"), "{ran_out}");
+        let clean = Painted {
+            grain: Some(0.0),
+            over: 0,
+            ..one
+        };
+        assert_eq!(percent(clean.grain), "0.00 %");
+        assert_eq!(over(&clean), None);
+    }
 
     #[test]
     fn a_file_that_holds_another_frame_is_refused_before_any_is_drawn() {
