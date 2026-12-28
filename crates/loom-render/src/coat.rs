@@ -25,6 +25,8 @@ settings! {
         pub curl: f32 = 0.7 => finite_unit,
         /// 0 stands straight up from the skin, 1 lies along it.
         pub lean: f32 = 0.6 => finite_unit,
+        /// Metres across one lock of wool, whose fibres coil together; 0 for fur without locks. A close woolly fibre takes 9 segments, not 4.
+        pub wool: f32 = 0.0 => |wool| finite_non_neg(wool).min(LONGEST),
         /// Fibres a square metre of skin at rest.
         pub density: f32 = 45_000.0 => finite_non_neg,
         pub seed: u32 = 0 => std::convert::identity,

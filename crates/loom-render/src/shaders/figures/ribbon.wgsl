@@ -29,7 +29,12 @@ fn ribbon(v: Strand, id: u32) -> Ribbon {
     let run = sqrt(1.0 - rise * rise);
     let lift = rise * t + arch * curl * 0.55 - 0.08 * (1.0 - t);
     let bow = (chance - 0.5) * arch * curl * 1.3;
-    let spine = n * lift + ahead * (run * t) + side * bow;
+    var spine = n * lift + ahead * (run * t) + side * bow;
+    if v.normal.w > 0.0 {
+        let spin = 6.2831853 * (1.5 * t + chance);
+        let round = side * cos(spin) + (n * run - ahead * rise) * sin(spin);
+        spine = n * (rise * t * 0.8) + ahead * (run * t * 0.6) + round * (v.normal.w * v.normal.w) * smoothstep(0.0, 0.35, t);
+    }
     let twist = sin(t * 3.6 + chance * 1.4) * curl;
     let flat_side = normalize(side * (0.9 + twist * 0.21) + n * ((twist - 0.44 * curl) * 0.49));
     let half_width = v.rest.w * (1.0 - 0.88 * t * t);

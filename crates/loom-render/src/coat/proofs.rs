@@ -7,11 +7,12 @@ fn a_coat_is_usable_after_sanitizing_for_every_input() {
         width: kani::any(),
         curl: kani::any(),
         lean: kani::any(),
+        wool: kani::any(),
         density: kani::any(),
         seed: kani::any(),
     }
     .sanitized();
-    for size in [coat.length, coat.width] {
+    for size in [coat.length, coat.width, coat.wool] {
         assert!((0.0..=LONGEST).contains(&size));
     }
     for share in [coat.curl, coat.lean] {

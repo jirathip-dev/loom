@@ -5,6 +5,8 @@ struct Figure {
     shape: vec4<f32>,
     level: vec4<f32>,
     counts: vec4<u32>,
+    size: f32,
+    skinned: u32,
 }
 
 const CORNER: u32 = 9u;

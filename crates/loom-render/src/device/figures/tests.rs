@@ -2,7 +2,10 @@ use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use glam::{Mat4, Quat, Vec3, Vec4};
 use std::f32::consts::FRAC_PI_2;
 
-use super::{Ball, Cast, FINE_PIXELS, Fur, Growth, Plan, View};
+mod combed;
+mod locks;
+
+use super::{Ball, Bend, Cast, FINE_PIXELS, Fur, Growth, Plan, View};
 use crate::cases::Cases;
 use crate::coat::thinned;
 use crate::device::Device;
@@ -193,13 +196,24 @@ fn a_ball_that_touches_the_view_is_in_it_and_is_measured_in_the_eyes_own_scale()
     assert_eq!(twice.pixel_at(&ball(0.0, 4.0), 0.0), Some(2.0));
 }
 
-fn uniformed(growth: &Growth, figure: &Figure, wide: f64, name: &str) {
-    let uniform = growth.uniform(&figure.at, 5, 9);
+fn uniformed(plan: &Plan, figure: &Figure, wide: f64, name: &str) {
+    let growth = plan.growth.as_ref().unwrap();
+    let bend = Bend {
+        first: 9,
+        bones: [3, 5],
+        ..plan.skin.unwrap()
+    };
+    let uniform = growth.uniform(&figure.at, 5, Some(bend));
     assert_eq!(uniform.place, figure.at.place);
     assert_eq!(uniform.tint, [0.1, 0.2, 0.3, 0.4]);
     assert_eq!(uniform.life, [0.1, 0.2, 0.3, 0.0]);
     assert_eq!(uniform.shape, [0.1, 0.01, 0.25, 0.5]);
-    assert_eq!(uniform.counts, [growth.count, 5, 0, 9]);
+    assert_eq!(uniform.counts, [growth.count, 5, 3, 9]);
+    assert_eq!(uniform.skinned, 1);
+    let rigid = growth.uniform(&figure.at, 5, None);
+    assert_eq!((rigid.counts, rigid.skinned), ([growth.count, 5, 0, 0], 0));
+    let placed = figure.at.place.x_axis.length();
+    near(uniform.size, placed.into(), name);
     let wider = (1_000.0 / f64::from(growth.count)).sqrt().min(2.5);
     let [got, half, segments, spare] = uniform.level;
     near(got, wider, name);
@@ -257,8 +271,27 @@ fn a_coat_grows_by_its_size_on_the_screen() {
         assert_eq!(growth.segments(), want, "{name}");
         let reach = f64::from(bone) * ends.length();
         near(plan.reach, reach, &name);
-        uniformed(growth, &figure, wide, &name);
+        uniformed(&plan, &figure, wide, &name);
     }
+}
+
+#[test]
+fn a_woolly_fibre_has_the_segments_to_coil_when_it_is_close() {
+    let mut stage = stage();
+    let drawn = |stage: &mut Stage, wool, metres| {
+        let coat = stage.device.coat(&Coat { wool, ..long() }, &roots(10));
+        let figure = Figure {
+            coat: Some(coat),
+            ..stage.figure(stage.rigid, Mat4::IDENTITY)
+        };
+        let plan = stage.plan(&figure, &seen_from(metres), &mut 0).unwrap();
+        let level = plan.growth.unwrap().uniform(&figure.at, 0, None).level;
+        [level[2], level[3]]
+    };
+    assert_eq!(drawn(&mut stage, 0.0, 3.0), [4.0, 0.0]);
+    assert_eq!(drawn(&mut stage, 0.5, 3.0), [9.0, 0.5]);
+    assert_eq!(drawn(&mut stage, 99.0, 3.0), [9.0, 10.0]);
+    assert_eq!(drawn(&mut stage, 0.5, 30.0), [2.0, 0.5], "far off");
 }
 
 #[test]

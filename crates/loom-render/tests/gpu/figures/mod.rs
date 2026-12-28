@@ -1,5 +1,6 @@
 mod hull;
 mod scatter;
+mod wool;
 
 use crate::stage::{self, assert_alike, ball, gpu, pixel, plush, shot};
 use loom_render::{
@@ -104,7 +105,7 @@ fn a_still_skinned_mesh_draws_as_the_rigid_one_does() {
     assert_alike(&unplaced, &empty, "a figure nowhere");
 }
 
-fn roughness(image: &[u8], empty: &[u8]) -> usize {
+fn tops(image: &[u8], empty: &[u8]) -> Vec<usize> {
     let wide = usize::try_from(SIZE.0).unwrap() * 4;
     let top = |x: usize| {
         let rows = image.chunks(wide).zip(empty.chunks(wide));
@@ -113,7 +114,12 @@ fn roughness(image: &[u8], empty: &[u8]) -> usize {
     };
     let tops: Vec<usize> = (wide / 8 - 50..wide / 8 + 50).map_while(top).collect();
     assert_eq!(tops.len(), 100, "the ball fills the middle columns");
-    tops.windows(3)
+    tops
+}
+
+fn roughness(image: &[u8], empty: &[u8]) -> usize {
+    tops(image, empty)
+        .windows(3)
         .map(|run| (run[0] + run[2]).abs_diff(2 * run[1]))
         .sum()
 }

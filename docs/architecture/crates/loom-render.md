@@ -203,7 +203,7 @@ no buffer, pass or pipeline for them.
 ```rust
 pub struct Skin { pub joints: [u8; 4], pub weights: [f32; 4] }
 pub struct Figure { pub mesh: MeshId, pub material: MaterialId, pub at: Instance, pub palette: Vec<Mat4>, pub coat: Option<CoatId> }
-pub struct Coat { pub length: f32, pub width: f32, pub curl: f32, pub lean: f32, pub density: f32, pub seed: u32 }
+pub struct Coat { pub length: f32, pub width: f32, pub curl: f32, pub lean: f32, pub wool: f32, pub density: f32, pub seed: u32 }
 impl Coat { pub fn roots(&self, vertices: &[Vertex], indices: &[u32], mask: &[f32]) -> Vec<Root>; }
 pub struct Root { pub corners: [u32; 3], pub share: [f32; 2], pub colour: [u8; 4], pub length: f32 }
 ```
@@ -230,6 +230,22 @@ scene.figure(Figure { mesh: body, material: cloth, at: Instance::new(place, tint
   spread evenly too. A root sits on a triangle, so a fibre needs no weights and goes where the skin goes, sway and
   blink included. `mask` is a length a vertex, 0 bare. A caller may change a root's `colour` or `length`
   before the upload. A rigid mesh may wear a coat as well.
+- **Wool** is `Coat::wool`, metres across one lock at rest; 0, the default, is fur without locks (approved 2026-12-28).
+  Space is cut into jittered cells of that size, and the fibres rooted in one lean one way and coil together. A cell
+  has a pole, a direction of its own; skin that faces it is one lock, and skin that faces away is another. Each lock's
+  lean is a direction square to its pole, carried from there to each fibre's normal, so neighbours in a lock agree
+  whichever way the skin faces. One lock for all of a cell's skin could not: no lean runs all round a ball without a
+  break. The lean goes where the skin goes, and is turned from its triangle's face to the shaded normal, so smooth
+  shading does not bend it. Only then do the pull to a lock's middle and a fibre's own stray turn it, by at most 0.6
+  radians: two fibres of a lock on skin that faces one way are at most 69 degrees apart. Where the skin curves inside
+  a lock, its fibres follow the curve as well. A close woolly fibre has 9 segments, not 4, so its triangles are 2.25
+  times as many.
+- **A pulled skin keeps its fur short.** A fibre is at most 1.2 times, and its width 1.6 times, what the scale of the
+  figure's `place` gives it, or what the skin's less stretched direction does if that is more. So fur grows with its
+  figure or its own bone, and not with another bone or where a bent joint pulls the skin one way. Where the figure
+  stands, or how far a bone carries the skin, does not change it: the pull is worked out from how much more each bone
+  pulls one corner than another, not from the bent places, so what pulls both alike drops out. On a triangle
+  too narrow to measure that direction, only the place counts.
 - **Fibres are opaque ribbons**, drawn in the prepass and again in the lit pass where the depth is equal. Blended
   ones would need sorting among themselves, and would miss the depth that contact shadows, occlusion, decals, focus and
   smooth edges read. Opaque ones cost one shaded layer a pixel, and each stays about a pixel wide or more, so the edges

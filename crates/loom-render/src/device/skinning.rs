@@ -4,6 +4,8 @@ use glam::Mat4;
 use wgpu::{BufferUsages, ComputePipeline};
 
 const FIGURE: &str = include_str!("../shaders/figures/figure.wgsl");
+/// The comb pass, whole.
+pub const COMB: [&str; 3] = [FIGURE, PLACE, include_str!("../shaders/figures/comb.wgsl")];
 const GROUP: u32 = 64;
 const GRAIN: u64 = 1 << 20;
 
@@ -17,13 +19,17 @@ pub struct Uniform {
     pub shape: [f32; 4],
     pub level: [f32; 4],
     pub counts: [u32; 4],
-    pub spare: [u32; 28],
+    /// How many times larger the figure's place makes it, its bones left out.
+    pub size: f32,
+    /// 1 for a coat on a mesh that bones bend, whose matrices then start at `counts[2]`; 0 on a rigid one.
+    pub skinned: u32,
+    pub spare: [u32; 26],
 }
 
 /// One dispatch over `uniform.counts[0]` vertices or fibres.
 pub struct Job<'a> {
     pub uniform: Uniform,
-    pub reads: [&'a wgpu::Buffer; 3],
+    pub reads: Vec<&'a wgpu::Buffer>,
     pub to: &'a wgpu::Buffer,
 }
 
@@ -39,8 +45,7 @@ pub struct Skinning {
 
 fn made(gpu: &wgpu::Device) -> [ComputePipeline; 2] {
     let skin = [FIGURE, include_str!("../shaders/figures/skin.wgsl")];
-    let comb = [FIGURE, PLACE, include_str!("../shaders/figures/comb.wgsl")];
-    [wgsl("skin", &skin), wgsl("comb", &comb)].map(|shader| compute(gpu, shader, "cs_main"))
+    [wgsl("skin", &skin), wgsl("comb", &COMB)].map(|shader| compute(gpu, shader, "cs_main"))
 }
 
 pub fn bytes(size: usize) -> u64 {
@@ -118,8 +123,9 @@ impl Skinning {
                 offset: u64::from(ran) * row,
                 size: wgpu::BufferSize::new(row),
             });
-            let [a, b, c] = job.reads.map(wgpu::Buffer::as_entire_binding);
-            let bound = [own, a, b, c, job.to.as_entire_binding()];
+            let buffers = job.reads.iter().chain([&job.to]);
+            let buffers = buffers.map(|buffer| buffer.as_entire_binding());
+            let bound: Vec<_> = std::iter::once(own).chain(buffers).collect();
             let [count, ..] = job.uniform.counts;
             pass.set_pipeline(pipeline);
             pass.set_bind_group(

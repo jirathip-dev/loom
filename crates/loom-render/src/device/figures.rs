@@ -14,6 +14,8 @@ use glam::{Mat4, Vec3, Vec4, Vec4Swizzles};
 use std::ops::Range;
 
 const FINE_PIXELS: f32 = 10.0;
+const SEGMENTS: u8 = 4;
+const WOOLLY_SEGMENTS: u8 = 9;
 const WIDEST: f32 = 2.5;
 const LEAST_HALF_PIXELS: f32 = 0.45;
 
@@ -175,19 +177,22 @@ impl Fur {
 
 impl Growth<'_> {
     fn segments(&self) -> u8 {
-        if self.long / self.pixel > FINE_PIXELS {
-            4
-        } else {
+        if self.long / self.pixel <= FINE_PIXELS {
             2
+        } else if self.fur.shape.wool > 0.0 {
+            WOOLLY_SEGMENTS
+        } else {
+            SEGMENTS
         }
     }
 
-    fn uniform(&self, at: &Instance, first: u32, bent: u32) -> Uniform {
+    fn uniform(&self, at: &Instance, first: u32, skin: Option<Bend>) -> Uniform {
         let Coat {
             length,
             width,
             curl,
             lean,
+            wool,
             ..
         } = self.fur.shape;
         let wider = (float(self.fur.count) / float(self.count.max(1))).sqrt();
@@ -200,9 +205,16 @@ impl Growth<'_> {
                 wider.min(WIDEST),
                 self.pixel * LEAST_HALF_PIXELS,
                 self.segments().into(),
-                0.0,
+                wool,
             ],
-            counts: [self.count, first, 0, bent],
+            counts: [
+                self.count,
+                first,
+                skin.map_or(0, |bend| bend.bones[0]),
+                skin.map_or(0, |bend| bend.first),
+            ],
+            size: scale(&at.place),
+            skinned: skin.is_some().into(),
             ..bytemuck::Zeroable::zeroed()
         }
     }
@@ -360,21 +372,21 @@ impl Device {
         for plan in &plans {
             let rest = &plan.mesh.vertices;
             let vertices = if plan.skin.is_some() { &posed } else { rest };
-            let base = plan.skin.map_or(0, |bend| bend.first);
             if let Some(bend) = plan.skin {
                 skins.push(Job {
                     uniform: Uniform {
                         counts: [plan.mesh.corners, bend.first, bend.bones[0], 0],
                         ..bytemuck::Zeroable::zeroed()
                     },
-                    reads: [rest, bend.skins, &palettes],
+                    reads: vec![rest, bend.skins, &palettes],
                     to: &posed,
                 });
             }
             if let Some(growth) = &plan.growth {
+                let bends = plan.skin.map_or(rest, |bend| bend.skins);
                 combs.push(Job {
-                    uniform: growth.uniform(&plan.at, next, base),
-                    reads: [rest, &growth.fur.roots, vertices],
+                    uniform: growth.uniform(&plan.at, next, plan.skin),
+                    reads: vec![rest, &growth.fur.roots, vertices, bends, &palettes],
                     to: &strands,
                 });
                 cast.coats.push(Coated {

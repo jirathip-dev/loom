@@ -10,6 +10,7 @@ pub const COAT: Coat = Coat {
     width: 0.0052,
     curl: 0.7,
     lean: 0.6,
+    wool: 0.0,
     density: 13_000.0,
     seed: 7,
 };
