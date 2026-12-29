@@ -74,6 +74,24 @@ fn the_target_is_in_the_middle_of_the_picture_from_anywhere() {
 }
 
 #[test]
+fn up_is_the_worlds_until_the_camera_looks_a_thousandth_from_it() {
+    let limit = 1.0e-6_f32;
+    let mut on_the_edge = 0;
+    for z in (0..40_u8).map(|n| f32::from(n) * 1.0e-5) {
+        let x = (limit - z * z).sqrt().to_bits();
+        for x in (x - 20..x + 20).map(f32::from_bits) {
+            let ahead = Vec3::new(x, 1.0, z);
+            let aside = ahead.normalize().cross(Vec3::Y).length_squared();
+            on_the_edge += i32::from(aside.to_bits() == limit.to_bits());
+            let view = Camera::new(Vec3::ZERO, ahead).eye(1.0).view;
+            let level = view.transform_vector3(Vec3::Z).x > 0.5;
+            assert_eq!(level, aside > limit, "{ahead}");
+        }
+    }
+    assert!(on_the_edge > 0);
+}
+
+#[test]
 fn a_camera_far_from_the_middle_of_the_world_looks_where_it_is_told() {
     for far in [0.0, 32_768.0, -1.0e6, 1.0e7] {
         for ahead in [

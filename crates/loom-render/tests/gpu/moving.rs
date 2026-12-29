@@ -149,7 +149,7 @@ fn steps(image: &[u8]) -> f32 {
 }
 
 #[test]
-fn what_moves_has_an_outline_as_smooth_as_when_it_stands_still() {
+fn bug_226_what_moves_has_an_outline_as_smooth_as_when_it_stands_still() {
     let Some(mut walk) = walk(stage::gpu(SIZE)) else {
         return;
     };

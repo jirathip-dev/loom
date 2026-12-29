@@ -156,10 +156,10 @@ fn mixed(state: &mut [u32; 8], block: &[u8; 64]) {
     let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
     for (key, word) in KEYS.into_iter().zip(words(block)) {
         let one = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-        let one = one.wrapping_add(h).wrapping_add((e & f) ^ (!e & g));
+        let one = one.wrapping_add(h).wrapping_add(g ^ (e & (f ^ g)));
         let one = one.wrapping_add(key).wrapping_add(word);
         let two = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-        let two = two.wrapping_add((a & b) ^ (a & c) ^ (b & c));
+        let two = two.wrapping_add(b ^ ((a ^ b) & (b ^ c)));
         (h, g, f, e) = (g, f, e, d.wrapping_add(one));
         (d, c, b, a) = (c, b, a, one.wrapping_add(two));
     }

@@ -16,6 +16,7 @@ FLOOR_SECS = 20
 # build every dependency anew.
 ALLOWED = "\n".join(f'{lint} = "allow"' for lint in ("arithmetic_overflow", "unconditional_panic", "overflowing_literals"))
 RUNTIME = """
+#[allow(dead_code)]
 pub mod mutant_switch {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::LazyLock;
@@ -148,18 +149,28 @@ class Crate:
         for path in [tree / "Cargo.toml", *tree.glob("crates/*/Cargo.toml")]:
             path.write_text(re.sub(r"(?m)^(\[(workspace\.)?lints\.rust\])$", r"\1\n" + ALLOWED, path.read_text()))
 
+        # A build script that takes in the crate's own sources takes them with no mutant, by a path a test's copy of it finds too.
+        own = tree / "crates" / self.name
+        for path in own.glob("build/*.rs"):
+            path.write_text(path.read_text().replace('"../src/', f'"{own}/unmutated/'))
+            shutil.copytree(own / "src", own / "unmutated", dirs_exist_ok=True)
+
     def read(self):
         listed = sh(["cargo", "mutants", "--list", "--json", "-p", self.name], cwd=ROOT)
         if listed.returncode:
             sys.exit(listed.stderr)
         # cargo-mutants leaves out no deleted field by its name, so `exclude_re` is read again here.
         out = tomllib.loads((ROOT / ".cargo" / "mutants.toml").read_text())["exclude_re"]
-        found = [m for m in json.loads(listed.stdout)
-                 if re.search(self.args.only, m["name"]) and not any(re.search(r, m["name"]) for r in out)]
+        # A file that two targets load, each by a path of its own, is one file with one set of mutants.
+        found = {}
+        for m in json.loads(listed.stdout):
+            if re.search(self.args.only, m["name"]) and not any(re.search(r, m["name"]) for r in out):
+                m["file"] = os.path.normpath(m["file"])
+                found.setdefault((m["file"], json.dumps(m["span"], sort_keys=True), m["replacement"]), m)
         self.mutants, self.files = {}, collections.defaultdict(dict)
         self.sources = {}
         index = 0
-        for n, m in enumerate(found, 1):
+        for n, m in enumerate(found.values(), 1):
             src = self.sources.setdefault(m["file"], Source(ROOT / m["file"]))
             if m["function"] is None:
                 m.update(id=n, at=src.span(m["span"]), fn=None)
@@ -178,15 +189,37 @@ class Crate:
             f["mutants"].append(m)
             self.mutants[n] = m
         self.functions = index
+        self.roots = self.crate_roots()
+
+    def crate_roots(self):
+        """The root file of the library and of each binary: every one is a `crate` of its own, with its own switch."""
+        told = sh(["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"], cwd=ROOT)
+        if told.returncode:
+            sys.exit(told.stderr)
+        told = json.loads(told.stdout)
+        return {os.path.relpath(t["src_path"], told["workspace_root"]) for p in told["packages"] if p["name"] == self.name
+                for t in p["targets"] if not {"test", "bench", "example", "custom-build"} & set(t["kind"])}
 
     def probe(self):
-        """Leaves out the mutants this platform and these features never build, such as a proof's."""
-        for name, functions in self.files.items():
-            self.put(name, probed(self.sources[name], functions.values()))
-        _, _, errors = self.cargo("check", "--tests")
-        built = {int(m[1]) for m in (re.fullmatch(r"probe (\d+)", e["message"]) for e in errors) if m}
-        if not built:
-            sys.exit("the probe reached no function:\n" + "\n".join(e["rendered"] for e in errors))
+        """Leaves out the mutants this platform and these features never build, such as a proof's.
+
+        An error in the library keeps cargo from its binaries, so a function that is found loses its error and the rest are
+        asked again. What is left once every target compiles is in none of them.
+        """
+        built = set()
+        while True:
+            for name, functions in self.files.items():
+                self.put(name, probed(self.sources[name], [f for f in functions.values() if f["index"] not in built]))
+            done, _, errors = self.cargo("check", "--all-targets", "--keep-going")
+            if done.returncode == 0:
+                break
+            found = {int(m[1]) for m in (re.fullmatch(r"probe (\d+)", e["message"]) for e in errors) if m} - built
+            if not found:
+                sys.exit("cannot tell which functions are built:\n"
+                         + ("\n".join(e["rendered"] for e in errors) or done.stderr[-4000:]))
+            built |= found
+        if self.functions and not built:
+            sys.exit("the probe reached no function")
         out = [m for m in self.mutants.values() if m["fn"] and m["fn"]["index"] not in built]
         for m in out:
             del self.mutants[m["id"]]
@@ -194,16 +227,11 @@ class Crate:
         return len(out)
 
     def write(self):
-        self.owners = {}
+        self.owners, texts = {}, {root: (ROOT / root).read_text() for root in self.roots}
         for name, functions in self.files.items():
-            text, owner = switched(self.sources[name], sorted(functions.values(), key=lambda f: f["start"]), self.dropped, self.consts)
-            self.owners[name] = owner
-            if name == f"crates/{self.name}/src/lib.rs":
-                text += RUNTIME % (self.functions, self.functions)
-            self.put(name, text)
-        lib = f"crates/{self.name}/src/lib.rs"
-        if lib not in self.files:
-            self.put(lib, (ROOT / lib).read_text() + RUNTIME % (self.functions, self.functions))
+            texts[name], self.owners[name] = switched(self.sources[name], sorted(functions.values(), key=lambda f: f["start"]), self.dropped, self.consts)
+        for name, text in texts.items():
+            self.put(name, text + RUNTIME % (self.functions, self.functions) if name in self.roots else text)
 
     def put(self, name, text):
         path = self.tree / name
@@ -220,7 +248,8 @@ class Crate:
 
     @staticmethod
     def tests(messages):
-        return [(m["executable"], m["target"]["name"]) for m in messages if m.get("executable") and m.get("profile", {}).get("test")]
+        """Each test binary with its target, by kind too: a library, a binary, an example and a test may share a name."""
+        return [(m["executable"], (*m["target"]["kind"], m["target"]["name"])) for m in messages if m.get("executable") and m.get("profile", {}).get("test")]
 
     def build(self):
         """Builds, taking out the mutants the compiler refuses, until the rest compile."""
@@ -231,7 +260,7 @@ class Crate:
                 return self.tests(messages)
             bad, consts, lost = set(), set(), []
             for e in errors:
-                hit = {self.owners.get(s["file_name"], {}).get(n) for s in e["spans"] if s["is_primary"]
+                hit = {self.owners.get(os.path.normpath(s["file_name"]), {}).get(n) for s in e["spans"] if s["is_primary"]
                        for n in range(s["line_start"], s["line_end"] + 1)} - {None}
                 named = re.search(r"non-const (?:associated )?(?:function|method) `([^`]*)`", e["message"])
                 if named:
@@ -284,12 +313,13 @@ class Crate:
             path = traces / str(n)
             for f in set(path.read_text().split()) if path.exists() else ():
                 reach[int(f)].append((exe, test, secs))
+        targets = dict(exes)
+        self.quickest = [(targets[exe], test, secs) for _, exe, test, _, secs in sorted(done, key=lambda d: d[4])]
         self.slowest = max((d[4] for d in done), default=0)
-        self.whole = sum(d[4] for d in done)
         return reach
 
-    def judge(self, m, reach):
-        tests = reach.get(m["fn"]["index"], [])
+    def passes(self, tests, env, tree=None):
+        """Whether all of the tests pass, met quickest first and no more once one fails."""
         while tests:
             exe = tests[0][0]
             batch, spent = [], 0.0
@@ -299,9 +329,12 @@ class Crate:
                 batch.append(t)
                 spent += t[2]
             tests = tests[len(batch):]
-            if not self.run(exe, [t[1] for t in batch], {"MUTANT": str(m["id"])}, FLOOR_SECS + 10 * spent):
-                return True
-        return False
+            if not self.run(exe, [t[1] for t in batch], env, FLOOR_SECS + 10 * spent, tree):
+                return False
+        return True
+
+    def judge(self, m, reach):
+        return not self.passes(reach.get(m["fn"]["index"], []), {"MUTANT": str(m["id"])})
 
     def alone(self, m):
         """A mutant of a constant, of a function a constant calls or of an `impl Trait` answer: one build for it."""
@@ -309,14 +342,14 @@ class Crate:
         a, b = m["at"]
         path.write_text(src.text[:a] + m["replacement"] + src.text[b:])
         done, messages, errors = self.cargo("test", "--no-run", tree=self.plain)
-        limit = FLOOR_SECS + 2 * self.whole
         if errors:
             verdict = "unviable"
         elif done.returncode:
             sys.exit(f"cannot build {m['name']}:\n{done.stderr[-4000:]}")
         else:
-            met = (self.run(exe, [], {}, limit, self.plain) for exe, _ in self.tests(messages))
-            verdict = "alive" if all(met) else "caught"
+            exes = {target: exe for exe, target in self.tests(messages)}
+            tests = [(exes[target], test, secs) for target, test, secs in self.quickest]
+            verdict = "alive" if self.passes(tests, {}, self.plain) else "caught"
         path.write_text(src.text)
         return verdict
 

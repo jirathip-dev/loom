@@ -2,6 +2,7 @@ use crate::colour::encoded;
 use crate::number::{byte, index};
 use crate::record::named;
 use crate::{Maker, Raw, Record, RecordError};
+use glam::Vec4;
 use std::collections::BTreeMap;
 
 const BLOCK: usize = 8;
@@ -62,11 +63,6 @@ fn furthest(parts: [f32; 3]) -> f32 {
         .fold(0.0, |most, part| most.max(part.abs()))
 }
 
-struct Block {
-    sum: [f32; 3],
-    many: f32,
-}
-
 impl Raw {
     /// How far `other` is from this frame; `None` if it has another size.
     #[must_use]
@@ -84,23 +80,14 @@ impl Raw {
         let steps: Vec<[f32; 3]> = both().map(apart).collect();
         let mut blocks = Vec::new();
         for rows in steps.chunks(wide * BLOCK) {
-            let mut row: Vec<Block> = Vec::new();
-            row.resize_with(across, || Block {
-                sum: [0.0; 3],
-                many: 0.0,
-            });
-            for pixels in rows.chunks(wide) {
-                for (block, pixels) in row.iter_mut().zip(pixels.chunks(BLOCK)) {
-                    for pixel in pixels {
-                        block.many += 1.0;
-                        for (sum, part) in block.sum.iter_mut().zip(pixel) {
-                            *sum += part;
-                        }
-                    }
-                }
-            }
-            let mean = |block: &Block| furthest(block.sum) / block.many;
-            blocks.extend(row.iter().map(mean));
+            blocks.extend((0..across).map(|nth| {
+                let own = rows
+                    .chunks(wide)
+                    .filter_map(|row| row.chunks(BLOCK).nth(nth));
+                let pixels = own.flatten().map(|[r, g, b]| Vec4::new(*r, *g, *b, 1.0));
+                let [red, green, blue, many] = pixels.sum::<Vec4>().to_array();
+                furthest([red, green, blue]) / many
+            }));
         }
         let (mut worst, mut at, mut sum, mut many) = (0.0, 0, 0.0, 0.0);
         for (nth, by) in blocks.iter().enumerate() {

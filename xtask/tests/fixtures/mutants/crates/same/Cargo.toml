@@ -1,0 +1,17 @@
+[package]
+name = "same"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "tool"
+path = "tool.rs"
+test = false
+
+[[example]]
+name = "same"
+test = true

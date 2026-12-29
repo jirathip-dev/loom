@@ -7,7 +7,7 @@ const NAN: u16 = 0x7e00;
 const BAD: [[u16; 4]; 3] = [[NAN; 4], [0x7c00, 0, 0, 0x3c00], [0, 0, 0, NAN]];
 
 #[test]
-fn a_pixel_that_is_not_finite_is_gone_in_the_next_frame() {
+fn bug_251_a_pixel_that_is_not_finite_is_gone_in_the_next_frame() {
     let mut device = match Device::offscreen((16, 16)) {
         Err(why) if std::env::var("LOOM_GPU").as_deref() != Ok("required") => {
             return eprintln!("GPU test skipped: {why}");

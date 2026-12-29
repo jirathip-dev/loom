@@ -117,7 +117,7 @@ fn spans(from: u32, to: u32) -> Vec<Vec<(usize, f32)>> {
     let span = |n: u32| {
         let [start, end] = [n, n + 1].map(|n| float(n) * step);
         let first = whole(start.floor());
-        let last = whole(end.ceil()).min(from).max(first + 1);
+        let last = whole(end.ceil()).min(from);
         let share = |at: u32| (end.min(float(at + 1)) - start.max(float(at))).max(0.0) / step;
         (first..last).map(|at| (index(at), share(at))).collect()
     };

@@ -160,3 +160,6 @@ shot that replaces its mesh for each scene is taken whole. A short film is made 
 its chosen frames have every byte. A record with a line that is broken, unknown, missing or there twice is refused; so are parts of two films, a record without a maker, one with a blank, unknown or padded part of a maker, and a finished one that leaves out what it needs.
 The example tests that a record of another film or of half of one makes no video, that a range without a frame to compare is refused, that a check of the whole film wants every frame, that a new master leaves images of other names, and that a video that fails takes away only its own files. A small program is built with this crate's build script in a checkout of its own, and still says its first commit
 after the checkout has moved on, and the new one once it is built again; what either example writes is no change of the source. The arguments for `ffmpeg` are held as text; no test of this crate starts it.
+
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+(`docs/architecture/crates/loom-core.md`, "Laws under test").

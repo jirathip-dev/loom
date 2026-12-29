@@ -75,7 +75,7 @@ impl<W> Film<W> {
         let mut heard = vec![0.0; index(long * 2)];
         let mut rest = heard.as_mut_slice();
         let mut now = 0;
-        while let Some(due) = score.due().filter(|due| *due < long) {
+        while let Some(due) = score.due().filter(|due| (..long).contains(due)) {
             let (before, after) = rest.split_at_mut(index((due - now) * 2));
             mixer.fill(before);
             (rest, now) = (after, due);

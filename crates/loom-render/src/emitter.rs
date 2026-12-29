@@ -178,7 +178,7 @@ impl Emitter {
 
     pub(crate) fn carried(&self, wind: Vec3) -> Vec<Particle> {
         let count = self.count.min(MAX_EMITTER_PARTICLES);
-        if !self.at.is_finite() || !self.time.is_finite() || self.time < 0.0 {
+        if !self.at.is_finite() || !(0.0..=f32::MAX).contains(&self.time) {
             return Vec::new();
         }
         (0..count)

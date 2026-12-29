@@ -1,32 +1,90 @@
-# Only Kani builds the proofs and `small_map`, and no build ships `curves` and `direction`, the contracts the proofs assume:
-# a looser one can fail a proof but no test.
-exclude_globs = ["**/*proofs.rs", "**/small_map.rs", "**/loom-app/src/curves.rs", "**/pick/direction.rs"]
+# What no build ships, each file by its whole path: a glob would leave out a module of the same name that does ship. Most are
+# proofs, which only Kani builds; `curves`, `direction` and `length` are the contracts they assume, and a looser one can fail
+# a proof but no test.
+exclude_globs = [
+  "crates/loom-app/src/curves.rs",
+  "crates/loom-app/src/invariant_proofs.rs",
+  "crates/loom-audio/src/level/proofs.rs",
+  "crates/loom-audio/src/output/queue/proofs.rs",
+  "crates/loom-audio/src/place/proofs.rs",
+  "crates/loom-audio/src/synth/proofs.rs",
+  "crates/loom-audio/src/voice/proofs.rs",
+  "crates/loom-core/src/invariant_proofs.rs",
+  "crates/loom-core/src/kani_proofs.rs",
+  "crates/loom-core/src/log/proofs.rs",
+  "crates/loom-core/src/nav/arc/proofs.rs",
+  "crates/loom-core/src/nav/area/proofs.rs",
+  "crates/loom-core/src/nav/explored/proofs.rs",
+  "crates/loom-core/src/nav/proofs.rs",
+  "crates/loom-core/src/small_map.rs",
+  "crates/loom-core/src/steer/length.rs",
+  "crates/loom-core/src/steer/neighbors/proofs.rs",
+  "crates/loom-core/src/steer/proofs.rs",
+  "crates/loom-core/src/steer/tests.rs",
+  "crates/loom-procgen/src/invariant_proofs.rs",
+  "crates/loom-procgen/src/sdf/kani_proofs.rs",
+  "crates/loom-render/src/coat/proofs.rs",
+  "crates/loom-render/src/effects/proofs.rs",
+  "crates/loom-render/src/emitter/proofs.rs",
+  "crates/loom-render/src/fibres/proofs.rs",
+  "crates/loom-render/src/figure/proofs.rs",
+  "crates/loom-render/src/invariant_proofs.rs",
+  "crates/loom-render/src/kani_proofs.rs",
+  "crates/loom-render/src/pbr_proofs.rs",
+  "crates/loom-render/src/pick/direction.rs",
+  "crates/loom-streams/src/kani_proofs.rs",
+  "crates/loom-ui/src/invariant_proofs.rs",
+]
+# Each names, in one file from the root of the repo, one function, one mutation at the only place in a function that has it, or a
+# module of proofs that no build ships. Nothing wider passes `xtask/tests/xtask/mutant_gates.rs`.
 exclude_re = [
-  'proofs::',
+  # Inline proofs.
+  '^crates/loom-app/src/actions\.rs:.* (replace|in) proofs::',
+  '^crates/loom-app/src/camera\.rs:.* (replace|in) proofs::',
   # winit's loop, which only a display runs; what it decides is in `fold`, `key` and `seen`.
-  'loom-app/src/run\.rs.* (replace run ->|in run$)',
-  'loom-app/src/run\.rs.*(Runner|Live)<G',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) run( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) Runner<G, B>::fail( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::shown( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::touch( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::feel( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::let_go( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::has_mouse( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::hold( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::frame( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::resumed( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::suspended( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::window_event( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::device_event( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::about_to_wait( |$)',
   # Only a page can refuse the mouse.
-  'loom-app/src/run\.rs.*replace locked',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) locked( |$)',
   # Only winit's loop knows whether it runs on X11; `Mouse` holds what is made of it.
-  'loom-app/src/run\.rs.*replace x11\b',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) x11( |$)',
   # What a window tells of itself, which only a display has; `around` holds what is made of it.
-  'loom-app/src/run\.rs.*replace scale\b',
-  'loom-app/src/screen\.rs.*(replace|in) (canvas|covered)\b',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) scale( |$)',
+  '^crates/loom-app/src/screen\.rs:.* (replace|in) canvas( |$)',
+  '^crates/loom-app/src/screen\.rs:.* (replace|in) covered( |$)',
   # `Pointer::Free`, which it already returns, is the default.
-  'loom-app/src/lib\.rs.*replace App::pointer',
+  '^crates/loom-app/src/lib\.rs:.* replace App::pointer -> Pointer with Default::default\(\)$',
   # winit lets nobody else make a `KeyEvent`; `key` holds what the arm does.
-  'loom-app/src/run\.rs.*KeyboardInput',
+  '^crates/loom-app/src/run\.rs:.* delete match arm WindowEvent::KeyboardInput\{event, \.\.\} in fold$',
   # Reads a gamepad; `hear` holds what is made of its events, but for a button or an axis, whose code only `gilrs` can make.
-  'loom-app/src/pads\.rs.*Pads::poll',
-  'loom-app/src/pads\.rs.*(ButtonChanged|AxisChanged)',
+  '^crates/loom-app/src/pads\.rs:.* (replace|in) Pads::poll( |$)',
+  '^crates/loom-app/src/pads\.rs:.* delete match arm EventType::ButtonChanged\(button, value, _\) in Held::hear$',
+  '^crates/loom-app/src/pads\.rs:.* delete match arm EventType::AxisChanged\(axis, value, _\) in Held::hear$',
   # Opens a sound card; `queue` holds what is played on it.
-  'loom-audio/src/output/device\.rs.*(replace|in) (open|build)\b',
+  '^crates/loom-audio/src/output/device\.rs:.* (replace|in) open( |$)',
+  '^crates/loom-audio/src/output/device\.rs:.* (replace|in) build( |$)',
   # An emitter nowhere or at no time has no particle either way; the early return saves the loop, which Kani's bound holds.
-  'loom-render/src/emitter\.rs.*replace \|\| with && in Emitter::particles',
+  '^crates/loom-render/src/emitter\.rs:.* replace \|\| with && in Emitter::carried$',
   # Only a page can lack WebGPU.
-  'loom-render/src/device/open\.rs.*(replace|in) supported\b',
+  '^crates/loom-render/src/device/open\.rs:.* (replace|in) supported( |$)',
   # The surface of a window, which only a display has.
-  'loom-render/src/(device/mod|gpu)\.rs.*(replace|in) (configure|acquire|(Device|Gpu)::on_window)\b',
-  'loom-render/src/device/frame\.rs.* in Frame<.*>::view$',
+  '^crates/loom-render/src/device/mod\.rs:.* (replace|in) configure( |$)',
+  '^crates/loom-render/src/device/mod\.rs:.* (replace|in) acquire( |$)',
+  '^crates/loom-render/src/device/mod\.rs:.* (replace|in) Device::on_window( |$)',
+  '^crates/loom-render/src/gpu\.rs:.* (replace|in) Gpu::on_window( |$)',
+  '''^crates/loom-render/src/device/frame\.rs:.* replace match guard target == self\.output with true in Frame<'_>::view$''',
+  '''^crates/loom-render/src/device/frame\.rs:.* replace match guard target == self\.output with false in Frame<'_>::view$''',
+  '''^crates/loom-render/src/device/frame\.rs:.* replace == with != in Frame<'_>::view$''',
 ]

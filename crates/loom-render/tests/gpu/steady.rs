@@ -26,7 +26,7 @@ fn changed(before: &[u8], after: &[u8], across: usize) -> usize {
 }
 
 #[test]
-fn a_still_shadow_keeps_its_edge_while_the_eye_moves_along() {
+fn bug_239_a_still_shadow_keeps_its_edge_while_the_eye_moves_along() {
     let Some(set) = set() else { return };
     let (mut gpu, [wall, ball], matte, pixel) = set;
     let seen = |gpu: &mut Gpu, across: f32| {
@@ -49,7 +49,7 @@ fn contrast(image: &[u8]) -> u32 {
 }
 
 #[test]
-fn smooth_edges_keep_fine_detail_sharp_while_the_eye_moves_along() {
+fn bug_240_smooth_edges_keep_fine_detail_sharp_while_the_eye_moves_along() {
     let Some(set) = set() else { return };
     let (mut gpu, [wall, _], matte, pixel) = set;
     let dark = felt(&mut gpu.device, [0.02; 3], 0.0, 0.5);

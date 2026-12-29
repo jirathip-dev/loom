@@ -100,6 +100,10 @@ fn it_covers_by_its_alpha_and_leaves_the_films_own() {
     assert_eq!(middle, Some([120, 100, 80, GREY]));
     let clear = title((2, 2), [255, 255, 255, 0]);
     assert_eq!(seen(&clear, 0.0), [[GREY; 4]; 48]);
+    let light = [[-0.5, 0.1, 9.0]; 48];
+    let mut under = light;
+    clear.laid(FILM).over_light(&mut under, 0.0);
+    assert_eq!(under, light, "every bit of what it does not touch");
 }
 
 #[test]
@@ -142,6 +146,12 @@ fn a_smaller_copy_is_the_mean_of_what_it_covers() {
     let scaled = title.scaled((2, 1));
     let want = [[127.5, 0.0, 0.0, 0.5], [0.0, 0.0, 255.0, 1.0]];
     assert_eq!(scaled, want, "a clear texel gives no colour");
+    let row = [[8.0, 4.0, 2.0, 1.0], [0.0; 4]];
+    assert_eq!(mean(&[(0, 0.5), (1, 0.5)], &row), [4.0, 2.0, 1.0, 0.5]);
+    let Some(tall) = Title::new((1, 4), texels.concat()) else {
+        unreachable!("it has all its pixels")
+    };
+    assert_eq!(tall.scaled((1, 2)), want, "down as across");
     let third = title.scaled((3, 1));
     let sum: f32 = third.iter().map(|[.., alpha]| alpha).sum();
     assert!((sum - 2.25).abs() < 1e-5, "{third:?}");

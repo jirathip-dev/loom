@@ -1,8 +1,8 @@
 use crate::film::Props;
 use crate::picture::shapes;
-use crate::{SIZE, gpu};
-use loom_film::{Limit, Raw, Title};
-use loom_render::{Gpu, GpuError};
+use crate::{RATE, SIZE, gpu};
+use loom_film::{Camera, Film, Limit, Raw, Shot, Title};
+use loom_render::{Gpu, GpuError, Light, Scene, Vec3};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -66,6 +66,29 @@ fn chosen_raw_frames_are_the_films_own() {
             let rounded = apart.pixels <= 64 && apart.worst < 0.1;
             assert!(n == at && rounded, "{which:?}: {} pixels", apart.pixels);
         }
+    }
+}
+
+#[test]
+fn a_shot_that_ends_before_the_chosen_frames_is_not_drawn() {
+    let Some(mut gpu) = linear() else { return };
+    let shot = |id: &str| {
+        Shot::new(id, 0.2, |_, asked: &mut Vec<u32>, now| {
+            asked.push(now.frame);
+            let sun = Light {
+                towards: Vec3::Y,
+                colour: [0.0; 3],
+            };
+            let eye = Camera::new(Vec3::Z, Vec3::ZERO).eye(now.aspect);
+            Scene::new(eye, sun, [0.5; 3], [0.0; 3])
+        })
+    };
+    let film = Film::new(SIZE, RATE, vec![shot("one"), shot("two")]).unwrap();
+    for (which, wanted) in [(2..3, vec![2]), (3..4, vec![2, 3]), (1..2, vec![0, 1])] {
+        let mut asked = Vec::new();
+        let given = film.raw(&mut gpu, &mut asked, which.clone());
+        assert_eq!(given.map(Result::unwrap).count(), 1);
+        assert_eq!(asked, wanted, "{which:?}");
     }
 }
 

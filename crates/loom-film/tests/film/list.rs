@@ -69,6 +69,31 @@ fn a_list_that_is_no_film_says_why() {
 }
 
 #[test]
+fn a_list_that_is_no_film_says_what_to_change() {
+    let says = [
+        (FilmError::NoShots, "a film needs a shot"),
+        (
+            FilmError::Size((63, 96)),
+            "63x96: each side is an even number from 2 to 8192",
+        ),
+        (FilmError::Rate(0), "0 frames a second: it is 1 to 120"),
+        (
+            FilmError::Id("a b".into()),
+            "shot \"a b\": an id is letters, digits, - and _",
+        ),
+        (FilmError::Twice("a".into()), "two shots have the id \"a\""),
+        (
+            FilmError::Length("a".into()),
+            "shot \"a\" is not from a frame to an hour long",
+        ),
+        (FilmError::TooLong, "the film has more than 16777216 frames"),
+    ];
+    for (why, wanted) in says {
+        assert_eq!(why.to_string(), wanted);
+    }
+}
+
+#[test]
 fn a_draft_is_the_same_film_at_half_its_size() {
     let half = |size| {
         let shots = vec![shot("one", 1.0)];

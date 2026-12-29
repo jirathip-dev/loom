@@ -1,4 +1,4 @@
-fn is_word(c: char) -> bool {
+pub fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
@@ -25,7 +25,7 @@ fn after_block_comment(text: &str) -> &str {
     }
 }
 
-fn next_token(mut text: &str) -> &str {
+pub fn next_token(mut text: &str) -> &str {
     loop {
         text =
             text.trim_start_matches(|c: char| c.is_whitespace() || "\u{200e}\u{200f}".contains(c));

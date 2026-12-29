@@ -224,7 +224,7 @@ fn checked() -> Surface {
 }
 
 #[test]
-fn a_wall_square_to_the_camera_is_finite_wherever_the_sun_is() {
+fn bug_251_a_wall_square_to_the_camera_is_finite_wherever_the_sun_is() {
     let Some(mut device) = device((49, 49)) else {
         return;
     };

@@ -32,6 +32,7 @@ paths = [
   "crates/loom-core/src/canonical.rs",
   "crates/loom-core/src/economy.rs",
   "crates/loom-core/src/ids.rs",
+  "crates/loom-core/src/lib.rs",
   "crates/loom-core/src/log.rs",
   "crates/loom-core/src/nav.rs",
   "crates/loom-core/src/nav/arc.rs",
@@ -44,6 +45,7 @@ paths = [
   "crates/loom-core/src/steer.rs",
   "crates/loom-core/src/steer/neighbors.rs",
   "crates/loom-core/src/transport.rs",
+  "crates/loom-streams/src/lib.rs",
   "crates/loom-streams/src/streams.rs",
 ]
 

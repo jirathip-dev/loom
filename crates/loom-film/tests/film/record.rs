@@ -79,6 +79,9 @@ fn a_text_that_is_no_record_is_refused_at_its_line() {
         ("maker drawn os", "maker drawn hat 3\nmaker drawn os"),
         ("frame 7 ", "frame 0 "),
         ("frame 7 ", "frame 7 0"),
+        ("seed dust 0", "seed du\u{2003}st 0"),
+        ("commit scene 1", "commit scene 1 "),
+        ("commit scene 1", "commit scene 1\t1"),
     ] {
         assert!(line(with(from, to)) > 6, "{to}");
     }
@@ -89,7 +92,8 @@ fn a_text_that_is_no_record_is_refused_at_its_line() {
         assert_eq!(line(with("size 64x96", &format!("size {size}"))), 3);
     }
     assert_eq!(line(with("rate 10", "rate 0")), 4);
-    assert_eq!(line(with("frames 10", "frames 0")), 5);
+    let none = RecordError::Line(5, "a film needs a shot".into());
+    assert_eq!(with("frames 10", "frames 0"), none);
     assert_eq!(line(with("frames 10", "frames 4294967295")), 5);
     assert_eq!(with("frame 7 ", "frame 10 "), RecordError::NoFrame(10));
 }
@@ -347,6 +351,7 @@ fn a_driver_that_does_not_tell_what_it_is_makes_no_film() {
     };
     for (backend, driver, more, wanted) in [
         (Backend::Metal, "", "", "Linux 6.18 x86_64"),
+        (Backend::Metal, "Metal", "4.1", "Metal 4.1"),
         (Backend::Vulkan, "NVIDIA", "620.85.02", "NVIDIA 620.85.02"),
         (Backend::Dx12, "32.0.16.2085", "", "32.0.16.2085"),
         (Backend::Gl, "", "4.6 Mesa 26.1", "4.6 Mesa 26.1"),
@@ -461,6 +466,25 @@ fn the_same_gpu_owes_every_byte_and_another_one_the_same_look() {
         !near && by.worst < HOLDS.block,
         "a little everywhere is seen"
     );
+}
+
+#[test]
+fn a_block_is_past_the_limit_only_above_it_and_the_first_of_the_worst_is_named() {
+    let kept = grey(|_| 0.0);
+    let off = |n: usize| [16, 40].contains(&(n % 64 / 8 * 8)) && n / 64 / 8 == 5;
+    let again = grey(|n| if off(n) { 0.01 } else { 0.0 });
+    let red = |block| {
+        let limit = Limit { block, mean: 1.0 };
+        let apart = kept.apart(&again, limit).unwrap();
+        assert_eq!(apart.at, (16, 40));
+        (apart.worst, apart.picture[(40 * 64 + 16) * 4])
+    };
+    let (worst, _) = red(0.0);
+    assert!(worst > 1.0);
+    assert_eq!(red(worst.next_down()).1, 96);
+    assert_eq!(red(worst).1, 0);
+    let same = kept.apart(&kept, HOLDS).unwrap();
+    assert_eq!((same.worst, same.at), (0.0, (0, 0)));
 }
 
 #[test]

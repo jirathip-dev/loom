@@ -1,5 +1,6 @@
 use crate::film::Props;
 use crate::picture::{alike, drawn, shapes};
+use crate::raw::linear;
 use crate::{RATE, SIZE, gpu, made};
 use loom_film::{Camera, Film, Moment, Shot, Shutter, Title};
 use loom_render::{
@@ -87,6 +88,38 @@ fn a_finished_frame_has_the_films_titles_and_an_error_stops_the_film() {
         Err(GpuError::Readback("no more".into()))
     });
     assert!(done.is_err() && asked == 1);
+}
+
+#[test]
+fn a_frame_is_finished_at_the_films_size_on_a_gpu_of_another() {
+    let (Some(mut gpu), Some(mut linear)) = (gpu(), linear()) else {
+        return;
+    };
+    let film = made(&[("one", 0.1)]);
+    let (light, none) = (vec![[0.5, 0.2, 0.1, 1.0]; PIXELS], vec![[0.0; 3]; PIXELS]);
+    let picture = Exposed {
+        size: SIZE,
+        light: &light,
+        front: &none,
+        sky: &none,
+    };
+    let now = film.moments().next().unwrap();
+    let mut both = || {
+        let own = gpu.settings();
+        let shown = film.finished(&mut gpu, (now, 0.0, &own), picture);
+        let own = linear.settings();
+        let raw = film.finished_raw(&mut linear, (now, 0.0, &own), picture);
+        for gpu in [&mut gpu, &mut linear] {
+            assert_eq!(gpu.shown(), SIZE);
+            gpu.resize((32, 32));
+        }
+        (shown.unwrap(), raw.unwrap())
+    };
+    let (shown, raw) = both();
+    assert_eq!((shown.len(), raw.size()), (PIXELS * 4, SIZE));
+    let apart = shown.iter().zip(raw.pixels()).map(|(a, b)| a.abs_diff(b));
+    assert!(apart.max().unwrap() <= 2 && shown[0] > shown[2]);
+    assert_eq!(both(), (shown, raw), "the last size leaves no trace");
 }
 
 fn remeshed() -> Film<Option<MeshId>> {

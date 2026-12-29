@@ -91,7 +91,14 @@ mod tests {
         assert_eq!(bytes.len(), Raw::long((2, 1)));
         assert_eq!(Raw::from_bytes((2, 1), &bytes).unwrap().bytes(), bytes);
         assert_eq!(Raw::from_bytes((1, 2), &bytes).unwrap().size(), (1, 2));
-        for (size, bytes) in [((2, 1), &bytes[..23]), ((3, 1), &bytes), ((2, 1), &[])] {
+        let long = [&bytes[..], &[0; 4]].concat();
+        for (size, bytes) in [
+            ((2, 1), &bytes[..23]),
+            ((3, 1), &bytes),
+            ((2, 1), &[]),
+            ((2, 1), &long[..25]),
+            ((2, 1), &long),
+        ] {
             assert!(Raw::from_bytes(size, bytes).is_none());
         }
         assert!(Raw::new((2, 2), vec![[0.0; 3]; 3]).is_none());

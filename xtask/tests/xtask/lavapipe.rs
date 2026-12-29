@@ -20,7 +20,7 @@ fn lookup(drivers: &[&str]) -> (Option<i32>, String) {
 }
 
 #[test]
-fn the_driver_file_is_found_by_either_name_the_one_with_the_architecture_first() {
+fn bug_259_the_driver_file_is_found_by_either_name_the_one_with_the_architecture_first() {
     let (arch, plain) = ("lvp_icd.x86_64.json", "lvp_icd.json");
     let found = |name: &str| (Some(0), format!("DIR/{name}"));
     assert_eq!(lookup(&[arch]), found(arch));

@@ -167,7 +167,7 @@ fn a_reflection_stays_in_place_when_the_eye_turns() {
 }
 
 #[test]
-fn water_that_mirrors_the_sun_sparkles_softly_and_is_never_a_white_sheet() {
+fn bug_248_water_that_mirrors_the_sun_sparkles_softly_and_is_never_a_white_sheet() {
     let Some(mut pond) = pond() else { return };
     let sun = stage::light(Vec3::new(0.0, FROM.y, -FROM.z), [3.0; 3]);
     let mut scene = Scene::new(over_the_water(), sun, [0.4; 3], [0.1; 3]);

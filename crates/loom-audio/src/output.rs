@@ -1,27 +1,23 @@
-#[cfg_attr(
-    all(
-        feature = "device",
-        any(
-            target_os = "macos",
-            target_os = "windows",
-            target_os = "ios",
-            all(target_os = "linux", linux_devices)
-        )
-    ),
-    path = "output/device.rs"
-)]
-#[cfg_attr(
-    not(all(
-        feature = "device",
-        any(
-            target_os = "macos",
-            target_os = "windows",
-            target_os = "ios",
-            all(target_os = "linux", linux_devices)
-        )
-    )),
-    path = "output/silent.rs"
-)]
+#[cfg(all(
+    feature = "device",
+    any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "ios",
+        all(target_os = "linux", linux_devices)
+    )
+))]
+mod device;
+#[cfg(not(all(
+    feature = "device",
+    any(
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "ios",
+        all(target_os = "linux", linux_devices)
+    )
+)))]
+#[path = "output/silent.rs"]
 mod device;
 #[cfg_attr(
     not(all(
