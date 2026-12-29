@@ -20,4 +20,9 @@ mod schedule;
 mod search;
 mod steer;
 mod steer_laws;
+mod stride;
 mod transport_laws;
+
+const fn cell(x: i32, z: i32) -> loom_core::CellPos {
+    loom_core::CellPos::new(x, z)
+}

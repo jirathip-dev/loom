@@ -1,16 +1,12 @@
 use crate::bendy::tapered;
-use crate::{TICK, flat, free, run};
-use loom_physics::{Part, PieceId, Quat, Shape, Slice, Soft, SoftId, Vec3, World};
+use crate::{TICK, dense, firm, flat, free, orb, run, slice, weightless, with_soft};
+use loom_physics::{PieceId, Quat, Shape, Soft, SoftId, Vec3, World};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 
 const SLOW: f32 = 0.05;
 
 pub(crate) fn even(long: f32, wide: f32, thick: f32, links: u8) -> Soft {
-    let ends = [0.0, long].map(|up| Slice {
-        at: Vec3::Y * up,
-        wide,
-        thick,
-    });
+    let ends = [0.0, long].map(|up| slice(Vec3::Y * up, wide, thick));
     Soft::bendy(ends, Vec3::X, 500.0, links)
 }
 
@@ -34,8 +30,7 @@ fn a_stiff_one_that_tumbles_over_the_ground_does_not_hop_for_ever() {
                     way * Vec3::new(3.0, 1.0, 0.5),
                     way * Vec3::new(9.0, 5.0, 14.0),
                 );
-                let mut world = World::default();
-                let id = world.add_soft(soft);
+                let (mut world, id) = with_soft(World::default(), soft);
                 let start = vigour(&world, id);
                 let mut passed = 0.0;
                 while passed < 10.0 {
@@ -59,8 +54,7 @@ fn what_is_round_rolls_on_the_ground_and_not_into_it() {
         let lying = Quat::from_rotation_x(FRAC_PI_2);
         let mut soft = soft.placed(Vec3::Y * 0.04, lying);
         soft.throw(Vec3::X * 0.8, Vec3::Z * -20.0);
-        let mut world = World::default();
-        let id = world.add_soft(soft);
+        let (mut world, id) = with_soft(World::default(), soft);
         let mut passed = 0.0;
         while passed < 2.0 {
             world.step(dt, &flat);
@@ -76,13 +70,11 @@ fn what_is_round_rolls_on_the_ground_and_not_into_it() {
 #[test]
 fn nothing_goes_through_the_middle_of_a_broad_one_with_few_links() {
     for links in [1, 2, 4, 12] {
-        let mut soft = even(1.2, 1.0, 0.03, links);
-        soft.firmness = 1e8;
+        let soft = firm(even(1.2, 1.0, 0.03, links), 1e8);
         let soft = soft.held(Vec3::ZERO).held(Vec3::Y * 1.2);
-        let mut world = World::default();
-        world.gravity = Vec3::ZERO;
+        let mut world = weightless();
         world.add_soft(soft);
-        let mut thrown = free(Shape::Ball { radius: 0.15 }, Vec3::new(0.0, 0.7, -0.6));
+        let mut thrown = free(orb(0.15), Vec3::new(0.0, 0.7, -0.6));
         thrown.velocity = Vec3::Z * 8.0;
         let thrown = world.add(thrown);
         run(&mut world, 60, &|_| f32::NAN);
@@ -99,14 +91,11 @@ fn mown(blade: &Soft, (density, speed, rolls): (f32, f32, bool)) -> (World, Piec
     }
     let half = Vec3::splat(0.07);
     let shape = if rolls {
-        Shape::Ball { radius: half.y }
+        orb(half.y)
     } else {
         Shape::Block { half }
     };
-    let part = Part {
-        density,
-        ..shape.into()
-    };
+    let part = dense(shape, density);
     let mut heavy = free(part, Vec3::new(-0.15, half.y, 0.0));
     heavy.velocity = Vec3::X * speed;
     if rolls {

@@ -47,7 +47,7 @@ impl Rod {
     }
 
     pub fn thickest(&self) -> f32 {
-        self.radius.max(self.radius + self.more)
+        self.radius.max(self.thick(1.0))
     }
 
     /// How much it grows for each metre along it: from 1 on, one of its ends holds all of it.
@@ -63,7 +63,7 @@ impl Rod {
         }
         let leans = self.leans();
         if leans.abs() >= 1.0 {
-            return if leans > 0.0 { 1.0 } else { 0.0 };
+            return if leans.is_sign_positive() { 1.0 } else { 0.0 };
         }
         let way = self.to - self.from;
         let long = way.length();

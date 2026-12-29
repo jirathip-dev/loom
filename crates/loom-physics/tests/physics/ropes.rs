@@ -1,6 +1,7 @@
-use crate::joints::{FAR, centre};
-use crate::{TICK, block, cube, fixed, flat, free, run};
+use crate::joints::{FAR, centre, hinge};
+use crate::{TICK, block, cube, fixed, flat, free, run, swings, weightless, with_piece};
 use loom_physics::{Hold, Kind, Piece, PieceId, Quat, Rope, Vec3, World};
+use std::f32::consts::PI;
 
 fn energy(world: &World) -> f32 {
     let high = |piece: &Piece| -world.gravity.y * (piece.centre().y - FAR.y);
@@ -119,20 +120,24 @@ fn a_sled_in_tow_stays_behind_a_truck_that_stops() {
 }
 
 #[test]
+fn a_link_lies_along_its_rope_and_is_as_long_as_its_share_of_it() {
+    let (mut world, hook) = with_piece(weightless(), fixed(cube(0.1), Vec3::ZERO));
+    let links = Rope::default().hang(&mut world, (hook, None), [Vec3::Y, Vec3::Y + Vec3::X * 2.0]);
+    let mass = 900.0 * PI * 0.02 * 0.02 * (0.125 - 0.04 + 4.0 / 3.0 * 0.02);
+    for link in links.unwrap() {
+        let link = world.piece(link).unwrap();
+        let (told, lies) = (link.mass(), link.place().1 * Vec3::Y);
+        assert!(lies.distance(Vec3::X) < 1e-3, "it lies along {lies}");
+        assert!((told - mass).abs() < 1e-5, "{told} kg of {mass}");
+    }
+}
+
+#[test]
 fn only_a_rope_lets_its_two_pieces_meet_unless_told() {
-    let mut world = World::default();
-    let one = world.add(free(cube(0.2), Vec3::ZERO));
+    let (mut world, one) = with_piece(World::default(), free(cube(0.2), Vec3::ZERO));
     let other = world.add(free(cube(0.2), Vec3::X));
-    let ball = Hold::Ball {
-        swing: 1.0,
-        twist: 1.0,
-        stiffness: 0.0,
-    };
-    let hinge = Hold::Hinge {
-        limits: None,
-        speed: 0.0,
-        torque: 0.0,
-    };
+    let ball = swings(1.0, 1.0, 0.0);
+    let hinge = hinge(None, 0.0, 0.0);
     for (hold, touch) in [
         (Hold::Rope { length: 1.0 }, true),
         (ball, false),

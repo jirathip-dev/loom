@@ -1,12 +1,12 @@
-use crate::frames::{glowing, middle, near, painted};
-use crate::scenes::{flat, frame, lens, looking, small, stood, thing};
+use crate::frames::{glowing, matte, middle, near, painted};
+use crate::scenes::{flat, frame, lens, looking, painter, small, stood, thing, world_of};
 use crate::tracer;
 use loom_trace::{
     Body, Copied, Decal, Dome, Haze, Kind, Lens, Mesh, Moment, PaintError, Painter, Studio,
-    Surface, Thing, Tracer, World,
+    Surface, Thing, Tracer,
 };
 
-fn bright() -> Studio {
+pub fn bright() -> Studio {
     Studio {
         dome: Dome {
             all: [1.0; 3],
@@ -25,18 +25,12 @@ fn stack(surface: usize, many: u32, first: f32, gap: f32) -> Thing {
 
 #[test]
 fn any_number_of_clear_layers_leaves_the_sky_and_the_wall_behind_them_as_they_are() {
-    let Some(tracer) = tracer() else { return };
-    let matte = Surface {
-        colour: [0.5, 0.25, 1.0],
-        gloss: 0.0,
-        ..Surface::default()
+    let Some(painter) = painter(
+        vec![flat()],
+        vec![clear([0.0; 3]), glowing([0.0, 1.0, 0.0]), matte()],
+    ) else {
+        return;
     };
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![clear([0.0; 3]), glowing([0.0, 1.0, 0.0]), matte],
-        ..World::default()
-    };
-    let painter = Painter::new(tracer, world).unwrap();
     let seen = |many, behind: Option<usize>| {
         let mut moment = looking(bright());
         moment.things.push(stack(0, many, 3.0, 5e-4));
@@ -71,13 +65,12 @@ fn clear(glow: [f32; 3]) -> Surface {
 
 #[test]
 fn a_wall_close_behind_what_is_clear_is_seen_wherever_it_stands() {
-    let Some(tracer) = tracer() else { return };
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![clear([0.125, 0.0, 0.0]), glowing([0.0, 1.0, 0.0])],
-        ..World::default()
+    let Some(painter) = painter(
+        vec![flat()],
+        vec![clear([0.125, 0.0, 0.0]), glowing([0.0, 1.0, 0.0])],
+    ) else {
+        return;
     };
-    let painter = Painter::new(tracer, world).unwrap();
     for aside in [0.0, 100.0, 1000.0] {
         for (many, gap) in [(1, 1e-5), (8, 2e-6), (8, 0.0)] {
             let mut panes = stack(0, many, 0.0, gap);
@@ -104,13 +97,12 @@ fn backs() -> Mesh {
 
 #[test]
 fn any_number_of_backs_hides_nothing_and_shows_nothing_beyond_the_far_plane() {
-    let Some(tracer) = tracer() else { return };
-    let world = World {
-        meshes: vec![flat(), backs()],
-        surfaces: vec![glowing([1.0; 3]), glowing([1.0, 0.0, 0.0])],
-        ..World::default()
+    let Some(painter) = painter(
+        vec![flat(), backs()],
+        vec![glowing([1.0; 3]), glowing([1.0, 0.0, 0.0])],
+    ) else {
+        return;
     };
-    let painter = Painter::new(tracer, world).unwrap();
     let seen = |many, gap, wall: f32, far| {
         let mut moment = looking(Studio::default());
         moment.lens.far = far;
@@ -159,11 +151,7 @@ fn a_particle_has_as_much_haze_before_it_as_it_covers() {
             },
             ..Surface::default()
         };
-        let world = World {
-            meshes: vec![even()],
-            surfaces: vec![puff],
-            ..World::default()
-        };
+        let world = world_of(vec![even()], vec![puff]);
         let mut moment = looking(Studio {
             haze: Haze {
                 density: 1000.0,
@@ -206,13 +194,9 @@ fn puff(soft: f32) -> Surface {
 
 #[test]
 fn a_particle_fades_before_what_the_eye_sees_and_before_nothing_else() {
-    let Some(tracer) = tracer() else { return };
-    let world = World {
-        meshes: vec![even(), backs()],
-        surfaces: vec![puff(0.1), black()],
-        ..World::default()
+    let Some(painter) = painter(vec![even(), backs()], vec![puff(0.1), black()]) else {
+        return;
     };
-    let painter = Painter::new(tracer, world).unwrap();
     let seen = |walls: &[(usize, f32)], far, parallel| {
         let mut moment = looking(Studio::default());
         (moment.lens.far, moment.lens.parallel) = (far, parallel);
@@ -259,15 +243,14 @@ fn what_is_clear_covers_nothing_but_where_something_solid_is_behind_it() {
     };
     let (opacity, edge) = (0.25, 0.0);
     let (adds, lit, soft) = (0.0, 0.0, 0.1);
-    let world = World {
-        meshes: vec![even(), backs()],
-        surfaces: vec![
+    let world = world_of(
+        vec![even(), backs()],
+        vec![
             clear(Kind::Sheer { opacity, edge }),
             clear(Kind::Puff { adds, lit, soft }),
             glowing([0.0, 1.0, 0.0]),
         ],
-        ..World::default()
-    };
+    );
     let painter = Painter::new(tracer, world).unwrap();
     let (before, back) = (0, 1);
     for (clear, there) in [(0, 1.0), (1, 0.25)] {
@@ -307,11 +290,7 @@ fn what_is_clear_covers_nothing_but_where_something_solid_is_behind_it() {
 type Aslant = ([f32; 4], [f32; 3], f32);
 
 fn aslant(tracer: &Tracer, surface: Surface, wall: Option<f32>) -> Vec<Aslant> {
-    let world = World {
-        meshes: vec![even()],
-        surfaces: vec![surface, black()],
-        ..World::default()
-    };
+    let world = world_of(vec![even()], vec![surface, black()]);
     let mut moment = looking(bright());
     (moment.lens.parallel, moment.lens.tall) = (true, 3.9);
     moment.things.push(stack(0, 1, 0.0, 0.0));
@@ -367,11 +346,7 @@ fn pool(tracer: &Tracer, deep: [f32; 3], mark: Option<[f32; 4]>, wind: f32) -> V
         corner.at = [corner.at[0], 0.0, -corner.at[1]];
         corner.colour = [255, 255, 255, 0];
     }
-    let world = World {
-        meshes: vec![mesh],
-        surfaces: vec![water],
-        ..World::default()
-    };
+    let world = world_of(vec![mesh], vec![water]);
     let whole = |size: f32| {
         [
             [size, 0.0, 0.0, 0.0],
@@ -441,13 +416,9 @@ fn wind_makes_water_rough_up_to_the_drafts_most() {
 
 #[test]
 fn a_parallel_lens_sees_things_as_large_however_far_off_they_are() {
-    let Some(tracer) = tracer() else { return };
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![glowing([1.0; 3])],
-        ..World::default()
+    let Some(painter) = painter(vec![flat()], vec![glowing([1.0; 3])]) else {
+        return;
     };
-    let painter = Painter::new(tracer, world).unwrap();
     let cells = |parallel, z: f32, [near, far]: [f32; 2]| {
         let mut moment = looking(Studio::default());
         moment.lens = Lens {
@@ -488,11 +459,7 @@ fn copies_that_are_too_many_for_one_shape_are_refused_before_there_is_room_for_t
         corners: flat().corners[..3].to_vec(),
         indices: [0, 1, 2].repeat(1_000_000),
     };
-    let world = World {
-        meshes: vec![mesh],
-        surfaces: vec![Surface::default()],
-        ..World::default()
-    };
+    let world = world_of(vec![mesh], vec![Surface::default()]);
     let painter = Painter::new(tracer, world).unwrap();
     let many = 400;
     let corner = [0.0, 0.0, 0.0, 0.0, 0.0, 1.0];

@@ -1,11 +1,8 @@
-use crate::{TICK, block, cube, fixed, flat, free, run};
+use crate::{TICK, block, capsule, cube, drum, fixed, flat, free, orb, run, with_piece};
 use loom_physics::{Kind, Part, Piece, PieceId, Quat, Shape, Surface, Vec2, Vec3, World};
 
-const DRUM: Shape = Shape::Drum {
-    half: 0.4,
-    radius: 0.3,
-};
-const BALL: Shape = Shape::Ball { radius: 0.25 };
+const DRUM: Shape = drum(0.4, 0.3);
+const BALL: Shape = orb(0.25);
 
 fn centre(world: &World, id: PieceId) -> Vec3 {
     world.piece(id).unwrap().centre()
@@ -17,10 +14,7 @@ fn tilt(world: &World, id: PieceId) -> f32 {
 
 #[test]
 fn every_shape_dropped_comes_to_rest_on_the_ground_and_sleeps() {
-    let capsule = Shape::Capsule {
-        half: 0.3,
-        radius: 0.2,
-    };
+    let capsule = capsule(0.3, 0.2);
     for (shape, low, high) in [
         (cube(0.25), 0.25, 0.25),
         (BALL, 0.25, 0.25),
@@ -127,7 +121,7 @@ fn a_fast_ball_does_not_pass_a_thin_wall() {
             block(Vec3::new(0.02, 2.0, 2.0)),
             Vec3::new(3.0, 1.0, 0.0),
         ));
-        let mut ball = free(Shape::Ball { radius: 0.05 }, Vec3::Y);
+        let mut ball = free(orb(0.05), Vec3::Y);
         ball.velocity = Vec3::X * speed;
         let id = world.add(ball);
         run(&mut world, 60, &flat);
@@ -174,10 +168,7 @@ fn a_carried_piece_pushes_a_crate_and_wakes_it() {
     let crate_id = world.add(free(cube(0.25), Vec3::new(1.0, 0.25, 0.0)));
     run(&mut world, 60, &flat);
     assert!(world.piece(crate_id).unwrap().asleep());
-    let post = Shape::Capsule {
-        half: 0.4,
-        radius: 0.3,
-    };
+    let post = capsule(0.4, 0.3);
     let hand = world.add(Piece::new(Kind::Moved, [post]).placed(Vec3::Y * 0.7, Quat::IDENTITY));
     for i in 0..60_u8 {
         let at = Vec3::new(f32::from(i + 1) / 60.0, 0.7, 0.0);
@@ -194,8 +185,7 @@ fn a_carried_piece_pushes_a_crate_and_wakes_it() {
 
 #[test]
 fn taking_a_crate_from_under_another_drops_it() {
-    let mut world = World::default();
-    let low = world.add(free(cube(0.25), Vec3::Y * 0.25));
+    let (mut world, low) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 0.25));
     let high = world.add(free(cube(0.25), Vec3::Y * 0.75));
     run(&mut world, 120, &flat);
     assert!(world.piece(high).unwrap().asleep());
@@ -209,8 +199,7 @@ fn taking_a_crate_from_under_another_drops_it() {
 
 #[test]
 fn ground_dug_away_drops_what_slept_on_it() {
-    let mut world = World::default();
-    let id = world.add(free(cube(0.25), Vec3::Y * 0.25));
+    let (mut world, id) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 0.25));
     run(&mut world, 120, &flat);
     let dug = |_: Vec2| -1.0;
     run(&mut world, 30, &dug);
@@ -244,8 +233,7 @@ fn a_piece_of_parts_stands_on_its_legs_and_falls_off_an_edge() {
 
 #[test]
 fn a_ray_finds_the_nearest_piece_and_its_side() {
-    let mut world = World::default();
-    let near = world.add(fixed(cube(0.5), Vec3::X * 3.0));
+    let (mut world, near) = with_piece(World::default(), fixed(cube(0.5), Vec3::X * 3.0));
     let far = world.add(fixed(BALL, Vec3::X * 6.0));
     let tall = world.add(fixed(DRUM, Vec3::Z * 4.0));
     let hit = |way: Vec3, but| world.ray(Vec3::ZERO, way, 20.0, but);
@@ -262,8 +250,7 @@ fn a_ray_finds_the_nearest_piece_and_its_side() {
 
 #[test]
 fn a_landing_is_heard_once() {
-    let mut world = World::default();
-    let id = world.add(free(cube(0.25), Vec3::Y * 1.25));
+    let (mut world, id) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 1.25));
     let mut heard = Vec::new();
     for _ in 0..240 {
         world.step(TICK, &flat);
@@ -294,8 +281,7 @@ fn a_drum_stands_on_a_block_on_either_end() {
 #[test]
 fn a_fast_ball_hits_a_sleeping_crate_as_hard_as_one_that_is_awake() {
     let struck = |wait: usize| {
-        let mut world = World::default();
-        let crate_id = world.add(free(cube(0.25), Vec3::Y * 0.25));
+        let (mut world, crate_id) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 0.25));
         run(&mut world, wait, &flat);
         assert_eq!(world.piece(crate_id).unwrap().asleep(), wait > 60);
         let ball = world.add(free(BALL, Vec3::new(-1.04, 0.3, 0.0)));

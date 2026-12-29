@@ -16,6 +16,10 @@ use loom_render::{Gpu, Light, Scene, Vec3};
 
 const SIZE: (u32, u32) = (64, 96);
 const RATE: u32 = 10;
+const DARK: Light = Light {
+    towards: Vec3::Y,
+    colour: [0.0; 3],
+};
 
 fn gpu() -> Option<Gpu> {
     let gpu = Gpu::offscreen(SIZE);
@@ -30,11 +34,7 @@ fn gpu() -> Option<Gpu> {
 fn shot(id: &str, secs: f32) -> Shot<()> {
     Shot::new(id, secs, |_, (), now| {
         let eye = Camera::new(Vec3::Z, Vec3::ZERO).eye(now.aspect);
-        let sun = Light {
-            towards: Vec3::Y,
-            colour: [0.0; 3],
-        };
-        Scene::new(eye, sun, [now.clock().fract(), 0.2, 0.4], [0.0; 3])
+        Scene::new(eye, DARK, [now.clock().fract(), 0.2, 0.4], [0.0; 3])
     })
 }
 

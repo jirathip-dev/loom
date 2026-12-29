@@ -88,8 +88,8 @@ impl Six {
         let turns = (d - c * by).inverse();
         let aside = by * turns;
         Self {
-            goes: [first + aside * by.transpose(), aside * -1.0],
-            turns: [aside.transpose() * -1.0, turns],
+            goes: [first + aside * by.transpose(), -aside],
+            turns: [-aside.transpose(), turns],
         }
     }
 

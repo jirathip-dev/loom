@@ -1,6 +1,6 @@
 use crate::cloth::coarse;
-use crate::run;
-use loom_physics::{Panel, Quat, Soft, Vec3, World};
+use crate::{run, weightless, with_soft};
+use loom_physics::{Panel, Quat, Soft, Vec3};
 
 type Corners = [Vec3; 4];
 
@@ -14,9 +14,7 @@ fn square(from: Vec3, along: Vec3, across: Vec3) -> Corners {
 
 fn blown(panels: &[Corners], wind: Vec3) -> (Soft, Vec<Vec3>) {
     let soft = Soft::cloth(panels.iter().copied(), coarse());
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    let id = world.add_soft(soft.clone());
+    let (mut world, id) = with_soft(weightless(), soft.clone());
     world.blow(id, &|_| wind);
     run(&mut world, 1, &|_| f32::NEG_INFINITY);
     let velocity = world.soft(id).unwrap().velocity();

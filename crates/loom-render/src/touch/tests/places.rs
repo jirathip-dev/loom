@@ -1,8 +1,9 @@
 use super::things::{THICK, elbow, hill, hills, leaf, limb, moved, placed, some, still, vertex};
 use super::{ball, block};
 use crate::cases::Cases;
+use crate::effects::tests::scene;
 use crate::touch::{Spot, Touchable};
-use crate::{Eye, Instance, Light, Scene, Wind};
+use crate::{Instance, Scene, Wind};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
 fn spot(triangle: u32, share: [f64; 2]) -> Spot {
@@ -11,18 +12,6 @@ fn spot(triangle: u32, share: [f64; 2]) -> Spot {
         share,
         out: Vec3::ZERO,
     }
-}
-
-fn scene() -> Scene {
-    let eye = Eye {
-        view: Mat4::IDENTITY,
-        proj: Mat4::IDENTITY,
-    };
-    let light = Light {
-        towards: Vec3::Y,
-        colour: [1.0; 3],
-    };
-    Scene::new(eye, light, [0.0; 3], [0.0; 3])
 }
 
 #[test]

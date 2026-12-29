@@ -128,11 +128,8 @@ pub fn settle(
 
 fn named(group: usize, hard: usize) -> u32 {
     let own = |at: usize| u32::try_from(at).unwrap_or(0);
-    if group < hard {
-        own(group)
-    } else {
-        u32::MAX - own(group - hard)
-    }
+    let soft = group.checked_sub(hard);
+    soft.map_or_else(|| own(group), |soft| u32::MAX - own(soft))
 }
 
 pub fn wake(pieces: &mut [Option<Piece>], group: u32) {

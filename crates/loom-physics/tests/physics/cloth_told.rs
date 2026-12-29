@@ -1,9 +1,7 @@
-use crate::cloth::{coarse, sheet};
+use crate::cloth::{coarse, grained, sheet};
 use crate::cloth_sure::pinned;
-use crate::{cube, flat, free, run};
-use loom_physics::{
-    Cloth, Kind, Part, Piece, Press, Quat, Shape, Slice, Soft, SoftId, Thing, Vec3, World,
-};
+use crate::{cube, dense, flat, free, orb, run, slice, with_soft};
+use loom_physics::{Kind, Piece, Press, Quat, Soft, SoftId, Thing, Vec3, World};
 
 fn between(world: &World, id: SoftId, other: Thing) -> Option<Press> {
     let told = |press: &&Press| {
@@ -24,43 +22,27 @@ fn news(world: &mut World, (id, other): (SoftId, Thing), ticks: u16) -> usize {
 fn shelf(rough: bool) -> (World, SoftId) {
     let mut soft = pinned(sheet(0.6, 0.6, coarse()));
     soft.rough = rough;
-    let mut world = World::default();
-    let id = world.add_soft(soft.placed(Vec3::Y * 0.5, Quat::IDENTITY));
+    let (world, id) = with_soft(World::default(), soft.placed(Vec3::Y * 0.5, Quat::IDENTITY));
     (world, id)
 }
 
 const ON: Vec3 = Vec3::new(0.33, 0.52, 0.33);
 
 fn lie_on(world: &mut World) -> Vec<(&'static str, Thing)> {
-    let stick = [0.0, 0.05].map(|x| Slice {
-        at: Vec3::X * x,
-        wide: 0.006,
-        thick: 0.006,
-    });
-    let patch = Cloth {
-        grain: 0.02,
-        ..Cloth::default()
-    };
+    let stick = [0.0, 0.05].map(|x| slice(Vec3::X * x, 0.006, 0.006));
+    let patch = grained(0.02);
     let at = |x: f32, z: f32| ON + Vec3::new(x, 0.0, z);
     vec![
-        (
-            "a small ball",
-            world.add(free(Shape::Ball { radius: 0.005 }, ON)).into(),
-        ),
+        ("a small ball", world.add(free(orb(0.005), ON)).into()),
         (
             "a wide ball",
-            world
-                .add(free(Shape::Ball { radius: 0.05 }, at(-0.2, 0.05)))
-                .into(),
+            world.add(free(orb(0.05), at(-0.2, 0.05))).into(),
         ),
         ("a crate", world.add(free(cube(0.01), at(0.1, 0.0))).into()),
         (
             "a stuffed ball",
             world
-                .add_soft(
-                    Soft::stuffed([Shape::Ball { radius: 0.01 }], 0.02)
-                        .placed(at(-0.1, -0.1), Quat::IDENTITY),
-                )
+                .add_soft(Soft::stuffed([orb(0.01)], 0.02).placed(at(-0.1, -0.1), Quat::IDENTITY))
                 .into(),
         ),
         (
@@ -109,7 +91,7 @@ fn what_lies_on_it_is_new_once_and_again_once_it_was_gone() {
 #[test]
 fn what_is_thrown_up_and_falls_back_is_new_again() {
     let (mut world, id) = shelf(false);
-    let ball = world.add(free(Shape::Ball { radius: 0.005 }, ON));
+    let ball = world.add(free(orb(0.005), ON));
     assert_eq!(news(&mut world, (id, ball.into()), 60), 1);
     world.piece_mut(ball).unwrap().velocity = Vec3::Y * 2.0;
     assert_eq!(news(&mut world, (id, ball.into()), 90), 1);
@@ -134,10 +116,7 @@ fn sagging(mass: f32, turn: Quat, led: Option<f32>) -> [f32; 2] {
     let id = world.add_soft(soft.placed(at, turn));
     let radius = 0.1;
     let volume = 4.0 / 3.0 * std::f32::consts::PI * radius * radius * radius;
-    let ball = Part {
-        density: mass / volume,
-        ..Shape::Ball { radius }.into()
-    };
+    let ball = dense(orb(radius), mass / volume);
     let ball = world.add(free(ball, turn * Vec3::new(0.5, 1.0 + radius, 0.5)));
     let mut depth = 0.0;
     for _ in 0..200 {
@@ -176,27 +155,32 @@ fn it_tells_how_far_it_is_pressed_in_however_it_is_turned_or_led() {
 }
 
 #[test]
-fn what_lies_flat_is_pressed_in_by_next_to_nothing() {
-    let mut world = World::default();
-    let id = world.add_soft(
-        sheet(1.0, 1.0, coarse()).placed(Vec3::new(3.0, 0.01, 2.0), Quat::from_rotation_y(0.7)),
-    );
-    let load = world.add(free(cube(0.15), Vec3::new(3.5, 0.2, 2.2)));
-    let mut told = 0;
-    for tick in 0..60 {
-        run(&mut world, 1, &flat);
-        if let Some(press) = between(&world, id, load.into()).filter(|_| tick > 8) {
-            told += 1;
-            assert!(press.depth < 0.005, "{} deep", press.depth);
+fn what_lies_flat_or_in_a_firm_pose_is_pressed_in_by_next_to_nothing() {
+    let (at, turn) = (Vec3::new(3.0, 0.01, 2.0), Quat::from_rotation_y(0.7));
+    for bent in [false, true] {
+        let mut world = World::default();
+        let id = world.add_soft(sheet(1.0, 1.0, coarse()).placed(at, turn));
+        let load = world.add(free(cube(0.15), Vec3::new(3.5, 0.2, 2.2)));
+        let pose = |own: Vec3| at + turn * own.with_y((own.x - 0.5).abs());
+        let mut told = 0;
+        for tick in 0..60 {
+            if bent {
+                world.lead(id, &pose, 0.001);
+            }
+            run(&mut world, 1, &flat);
+            if let Some(press) = between(&world, id, load.into()).filter(|_| tick > 8) {
+                told += 1;
+                assert!(press.depth < 0.005, "{bent}: {} deep", press.depth);
+            }
         }
+        assert!(told > 0);
     }
-    assert!(told > 0);
 }
 
 #[test]
 fn drawn_over_a_ball_it_tells_how_far_that_holds_it_out() {
     let mut world = World::default();
-    let ball = Piece::new(Kind::Fixed, [Shape::Ball { radius: 0.15 }]);
+    let ball = Piece::new(Kind::Fixed, [orb(0.15)]);
     let ball = world.add(ball.placed(Vec3::Y * 0.4, Quat::IDENTITY));
     let id = world
         .add_soft(sheet(0.6, 0.6, coarse()).placed(Vec3::new(-0.3, 0.57, -0.3), Quat::IDENTITY));

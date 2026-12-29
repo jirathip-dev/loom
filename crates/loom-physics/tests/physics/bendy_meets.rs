@@ -1,13 +1,14 @@
 use crate::bendy::{BLADE, at, blade, both, both_heavier, ear, low, planted, tapered};
 use crate::stuffed::{lying, pillow, top};
-use crate::{TICK, block, cube, fixed, flat, free, run};
-use loom_physics::{
-    Kind, Part, Piece, PieceId, Press, Quat, Shape, Slice, Soft, SoftId, Thing, Vec3, World,
+use crate::{
+    TICK, after, block, cube, dense, firm, fixed, flat, free, orb, run, slice, weightless,
+    with_soft,
 };
+use loom_physics::{Kind, Piece, PieceId, Press, Quat, Soft, SoftId, Thing, Vec3, World};
 use std::f32::consts::FRAC_PI_2;
 
 fn finger(world: &mut World, at: Vec3) -> PieceId {
-    let ball = Piece::new(Kind::Moved, [Shape::Ball { radius: 0.03 }]);
+    let ball = Piece::new(Kind::Moved, [orb(0.03)]);
     world.add(ball.placed(at, Quat::IDENTITY))
 }
 
@@ -48,13 +49,8 @@ fn it_pushes_what_is_free_and_together_they_keep_their_momentum() {
         let mut soft = soft.placed(Vec3::new(0.0, 5.0, 0.0), Quat::IDENTITY);
         soft.throw(Vec3::Z * 3.0, Vec3::ZERO);
         let mass = soft.mass();
-        let mut world = World::default();
-        world.gravity = Vec3::ZERO;
-        let id = world.add_soft(soft);
-        let shape = Part {
-            density: 500.0 * times,
-            ..Shape::Ball { radius: 0.02 }.into()
-        };
+        let (mut world, id) = with_soft(weightless(), soft);
+        let shape = dense(orb(0.02), 500.0 * times);
         let mut ball = free(shape, Vec3::new(0.0, 5.0 + long * 0.45, 0.06));
         (ball.drag, ball.spin_drag) = (0.0, 0.0);
         let ball = world.add(ball);
@@ -83,8 +79,7 @@ fn it_does_not_pass_a_thin_wall_or_the_ground() {
                 soft.throw(Vec3::new(speed, -0.2 * speed, 0.0), Vec3::ZERO);
                 let id = world.add_soft(soft);
                 for _ in 0..240 {
-                    run(&mut world, 1, &flat);
-                    let soft = world.soft(id).unwrap();
+                    let soft = after(&mut world, 1, id);
                     let far = soft.skin().map(|(at, _)| at.x).fold(f32::MIN, f32::max);
                     assert!(far < 2.0, "{name} at {speed} m/s is at {far}");
                     assert!(low(soft) > -0.02, "{name} at {speed} m/s: {}", low(soft));
@@ -123,14 +118,8 @@ fn it_lies_on_a_stuffed_thing_and_presses_it() {
 }
 
 fn bar(wide: f32, thick: f32, firmness: f32) -> Soft {
-    let slices = [-0.15, 0.15].map(|x| Slice {
-        at: Vec3::X * x,
-        wide,
-        thick,
-    });
-    let mut bar = Soft::bendy(slices, Vec3::Z, 400.0, 8);
-    bar.firmness = firmness;
-    bar
+    let slices = [-0.15, 0.15].map(|x| slice(Vec3::X * x, wide, thick));
+    firm(Soft::bendy(slices, Vec3::Z, 400.0, 8), firmness)
 }
 
 #[test]
@@ -191,11 +180,17 @@ fn a_steady_wind_lets_it_sleep_and_a_gust_wakes_it() {
         }
         world.soft(id).unwrap().asleep()
     };
-    assert!(blow(&mut world, 0.01, 1), "that is no wind");
+    assert!(blow(&mut world, 0.08, 1), "that is no wind");
+    assert!(!blow(&mut world, 0.16, 1), "it grew by and by");
     assert!(blow(&mut world, 2.0, 400));
     assert!(blow(&mut world, 2.05, 100), "that is the same wind");
+    assert!(!blow(&mut world, 2.13, 1), "it grew by and by");
     assert!(!blow(&mut world, 4.0, 2));
     assert!(blow(&mut world, 4.0, 400));
+    world.blow(id, &|_| Vec3::Z * 4.0);
+    world.step(0.0, &flat);
+    run(&mut world, 1, &flat);
+    assert!(!world.soft(id).unwrap().asleep(), "a pause ends the wind");
     world.blow(id, &|_| Vec3::NAN);
     run(&mut world, 1, &flat);
     assert!(world.soft(id).unwrap().centre().is_finite());
@@ -203,8 +198,7 @@ fn a_steady_wind_lets_it_sleep_and_a_gust_wakes_it() {
 
 #[test]
 fn a_stuffed_thing_goes_with_the_wind_by_its_drag() {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     let mut soft = pillow().placed(Vec3::Y, Quat::IDENTITY);
     soft.drag = 2.0;
     let id = world.add_soft(soft);
@@ -309,8 +303,7 @@ fn a_rough_one_ends_where_a_fine_one_does() {
 fn few_links_lean_as_far_as_many() {
     let sizes = [(0.006, 6e-4), (0.005, 5e-4), (0.003, 4e-4)];
     let leans = |links: u8| {
-        let mut soft = tapered(BLADE, sizes, 700.0, links);
-        soft.firmness = 5e9;
+        let soft = firm(tapered(BLADE, sizes, 700.0, links), 5e9);
         let (mut world, id, tip) = planted(soft, BLADE);
         for _ in 0..400 {
             world.blow(id, &|_| Vec3::Z * 2.0);
@@ -330,8 +323,7 @@ fn a_crate_that_falls_on_an_ear_flattens_it_and_does_not_throw_it_about() {
     run(&mut world, 120, &flat);
     let load = world.add(free(cube(0.1), Vec3::new(0.0, 0.5, 0.1)));
     for _ in 0..300 {
-        run(&mut world, 1, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 1, id);
         assert!(soft.energy() < 0.5, "it has {} J", soft.energy());
     }
     let foot = world.piece(load).unwrap().centre().y - 0.1;

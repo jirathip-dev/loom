@@ -18,6 +18,10 @@ const PASSES: usize = 4;
 const HALVINGS: usize = 12;
 const LEANS: [f32; 3] = [0.0, 0.1, 0.4];
 
+fn ring(at: Vec2, radius: f32) -> impl Iterator<Item = Vec2> {
+    RING.iter().map(move |way| at + *way * radius)
+}
+
 impl Around<'_> {
     fn sound(&self) -> impl Iterator<Item = &Solid> {
         self.solids.iter().filter(|solid| solid.sound())
@@ -29,9 +33,8 @@ impl Around<'_> {
     }
 
     pub(super) fn floor(&self, at: Vec2, feet: f32, most: f32, gait: &Gait) -> f32 {
-        let under = RING
-            .iter()
-            .map(|way| (self.ground)(at + *way * (gait.radius * FOOT)))
+        let under = ring(at, gait.radius * FOOT)
+            .map(self.ground)
             .filter(|height| height.is_finite() && *height <= most)
             .fold(self.level(at, feet), f32::max);
         self.top(at, most.min(feet + gait.step), gait).max(under)
@@ -57,17 +60,13 @@ impl Around<'_> {
     fn even(&self, at: Vec2, stood: f32, gait: &Gait) -> Option<f32> {
         let height = (self.ground)(at);
         let most = height.min(stood) + gait.step + SKIN;
-        let level = |way: &Vec2| (self.ground)(at + *way * gait.radius) <= most;
-        (height.is_finite() && RING.iter().all(level)).then_some(height)
+        let mut round = ring(at, gait.radius).map(self.ground);
+        (height.is_finite() && round.all(|edge| edge <= most)).then_some(height)
     }
 
     fn ledge(&self, at: Vec2, [under, stood]: [f32; 2], gait: &Gait) -> Option<f32> {
-        let near = |share: f32| {
-            RING.iter()
-                .map(move |way| at + *way * (gait.radius * share))
-        };
-        near(0.5)
-            .chain(near(1.0))
+        ring(at, gait.radius * 0.5)
+            .chain(ring(at, gait.radius))
             .filter_map(|place| self.even(place, stood, gait))
             .filter(|height| *height > under && (*height - stood).abs() <= gait.step + SKIN)
             .min_by(|a, b| (a - stood).abs().total_cmp(&(b - stood).abs()))
@@ -147,8 +146,8 @@ impl<'a> Stride<'a> {
     }
 
     fn walled(&self, at: Vec2) -> bool {
-        let edge = |way: &Vec2| self.steep(at + *way * self.gait.radius);
-        !(self.around.ground)(at).is_finite() || RING.iter().any(edge)
+        let mut round = ring(at, self.gait.radius);
+        !(self.around.ground)(at).is_finite() || round.any(|edge| self.steep(edge))
     }
 
     fn in_way(&self, solid: &Solid) -> bool {

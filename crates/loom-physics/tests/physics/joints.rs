@@ -1,14 +1,11 @@
-use crate::{TICK, block, cube, fixed, flat, free, run};
+use crate::{TICK, block, cube, dense, fixed, flat, free, run, swings, weightless, with_piece};
 use loom_physics::{
     Hold, JointId, Kind, Part, Piece, PieceId, Quat, Rope, Shape, Vec2, Vec3, World,
 };
+use std::f32::consts::PI;
 
 pub(crate) const FAR: Vec3 = Vec3::new(0.0, 5.0, 0.0);
-const LOOSE: Hold = Hold::Ball {
-    swing: 4.0,
-    twist: 4.0,
-    stiffness: 0.0,
-};
+const LOOSE: Hold = swings(4.0, 4.0, 0.0);
 
 fn hook(world: &mut World) -> PieceId {
     world.add(fixed(cube(0.1), FAR))
@@ -16,6 +13,14 @@ fn hook(world: &mut World) -> PieceId {
 
 pub(crate) fn centre(world: &World, id: PieceId) -> Vec3 {
     world.piece(id).unwrap().centre()
+}
+
+pub(crate) const fn hinge(limits: Option<[f32; 2]>, speed: f32, torque: f32) -> Hold {
+    Hold::Hinge {
+        limits,
+        speed,
+        torque,
+    }
 }
 
 pub(crate) fn arm(world: &mut World, hold: Hold, along: Vec3) -> (PieceId, JointId) {
@@ -49,11 +54,7 @@ fn a_ball_joint_swings_like_a_pendulum_and_keeps_its_length() {
 #[test]
 fn a_limb_leans_no_further_than_its_swing() {
     let mut world = World::default();
-    let hold = Hold::Ball {
-        swing: 0.6,
-        twist: 0.2,
-        stiffness: 0.5,
-    };
+    let hold = swings(0.6, 0.2, 0.5);
     let (arm, _) = arm(&mut world, hold, Vec3::X);
     run(&mut world, 600, &flat);
     let way = (centre(&world, arm) - FAR).normalize();
@@ -65,11 +66,7 @@ fn a_limb_leans_no_further_than_its_swing() {
 #[test]
 fn a_door_turns_about_its_hinge_only_and_stops_at_its_limit() {
     let mut world = World::default();
-    let hold = Hold::Hinge {
-        limits: Some([-0.2, 1.0]),
-        speed: 0.0,
-        torque: 0.0,
-    };
+    let hold = hinge(Some([-0.2, 1.0]), 0.0, 0.0);
     let (door, _) = arm(&mut world, hold, Vec3::Y);
     let mut widest = 0.0_f32;
     for _ in 0..240 {
@@ -87,20 +84,12 @@ fn a_door_turns_about_its_hinge_only_and_stops_at_its_limit() {
 #[test]
 fn a_motor_turns_a_sail_at_its_speed_until_the_brake_is_put_on() {
     let mut world = World::default();
-    let hold = Hold::Hinge {
-        limits: None,
-        speed: 2.0,
-        torque: 500.0,
-    };
+    let hold = hinge(None, 2.0, 500.0);
     let (sail, joint) = arm(&mut world, hold, Vec3::Z);
     run(&mut world, 240, &flat);
     let spin = world.piece(sail).unwrap().spin;
     assert!((spin - Vec3::Z * 2.0).length() < 0.1, "{spin}");
-    world.joint_mut(joint).unwrap().hold = Hold::Hinge {
-        limits: None,
-        speed: 0.0,
-        torque: 500.0,
-    };
+    world.joint_mut(joint).unwrap().hold = hinge(None, 0.0, 500.0);
     run(&mut world, 120, &flat);
     assert!(world.piece(sail).unwrap().asleep());
 }
@@ -162,8 +151,7 @@ fn a_slack_rope_hangs_between_two_posts_and_sleeps() {
 
 #[test]
 fn a_rope_from_one_piece_drapes_on_the_ground() {
-    let mut world = World::default();
-    let hook = world.add(fixed(cube(0.05), Vec3::Y));
+    let (mut world, hook) = with_piece(World::default(), fixed(cube(0.05), Vec3::Y));
     let rope = Rope::default();
     let ends = [Vec3::Y, Vec3::new(1.9, 1.0, 0.0)];
     let links = rope.hang(&mut world, (hook, None), ends).unwrap();
@@ -176,10 +164,7 @@ fn a_rope_from_one_piece_drapes_on_the_ground() {
 }
 
 pub(crate) fn doll(world: &mut World, at: Vec3) -> Vec<PieceId> {
-    let limb = |half: f32, radius: f32| Part {
-        density: 900.0,
-        ..Part::from(Shape::Capsule { half, radius })
-    };
+    let limb = |half: f32, radius: f32| dense(Shape::Capsule { half, radius }, 900.0);
     let mut add = |part: Part, off: Vec3, turn: Quat| {
         world.add(Piece::new(Kind::Free, [part]).placed(at + off, turn))
     };
@@ -189,11 +174,7 @@ pub(crate) fn doll(world: &mut World, at: Vec3) -> Vec<PieceId> {
     let arms = [-1.0, 1.0].map(|s| add(limb(0.12, 0.05), Vec3::new(s * 0.32, 0.14, 0.0), flat));
     let legs =
         [-0.08, 0.08].map(|x| add(limb(0.12, 0.06), Vec3::new(x, -0.42, 0.0), Quat::IDENTITY));
-    let hold = |swing: f32| Hold::Ball {
-        swing,
-        twist: 0.4,
-        stiffness: 0.3,
-    };
+    let hold = |swing: f32| swings(swing, 0.4, 0.3);
     world.join([body, head], at + Vec3::Y * 0.26, Vec3::Y, hold(0.6));
     for (arm, s) in arms.into_iter().zip([-1.0, 1.0]) {
         let shoulder = at + Vec3::new(s * 0.15, 0.14, 0.0);
@@ -259,14 +240,49 @@ fn a_hand_that_moves_wakes_and_drags_what_it_holds() {
 #[test]
 fn a_joint_given_numbers_that_are_none_stays_finite() {
     let mut world = World::default();
-    let hold = Hold::Hinge {
-        limits: Some([f32::NAN, -9.0]),
-        speed: f32::NAN,
-        torque: f32::INFINITY,
-    };
+    let hold = hinge(Some([f32::NAN, -9.0]), f32::NAN, f32::INFINITY);
     let (arm, joint) = arm(&mut world, hold, Vec3::ZERO);
     world.joint_mut(joint).unwrap().strength = Some(f32::NAN);
     run(&mut world, 60, &|at: Vec2| at.x * 0.0);
     assert!(centre(&world, arm).is_finite());
     assert!(centre(&world, arm).distance(FAR) < 0.6);
+}
+
+#[test]
+fn a_joint_asked_for_more_than_a_world_holds_has_the_most_it_does() {
+    let mut world = World::default();
+    let (arm, id) = arm(&mut world, Hold::Weld, Vec3::X);
+    for (asked, most) in [
+        (
+            hinge(Some([-9.0, 9.0]), -1e9, 1e30),
+            hinge(Some([-PI, PI]), -1e4, 1e18),
+        ),
+        (
+            hinge(Some([f32::NAN, 0.5]), 1e9, -1.0),
+            hinge(Some([-PI, 0.5]), 1e4, 0.0),
+        ),
+        (Hold::Rope { length: 1e9 }, Hold::Rope { length: 4e6 }),
+    ] {
+        let joint = world.joint_mut(id).unwrap();
+        (joint.hold, joint.strength) = (asked, Some(f32::INFINITY));
+        run(&mut world, 1, &flat);
+        let joint = world.joint(id).unwrap();
+        assert_eq!((joint.hold, joint.strength), (most, None));
+    }
+    let far = world.tie(
+        world.joint(id).unwrap().pieces(),
+        [Vec3::X * 1e9, Vec3::ZERO],
+        1.0,
+    );
+    let far = serde_json::to_value(world.joint(far.unwrap())).unwrap();
+    assert_eq!(far["at"][0][0], 4e6, "{arm:?}");
+}
+
+#[test]
+fn a_joint_without_strength_holds_what_does_not_pull() {
+    let mut world = weightless();
+    let (_, joint) = arm(&mut world, Hold::Weld, Vec3::X);
+    world.joint_mut(joint).unwrap().strength = Some(0.0);
+    run(&mut world, 2, &flat);
+    assert!(world.joint(joint).is_some());
 }

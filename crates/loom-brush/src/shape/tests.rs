@@ -7,6 +7,10 @@ use glam::Vec2;
 use loom_render::{Vec3, Vertex};
 use std::collections::BTreeMap;
 
+mod seam;
+mod solid;
+mod wild;
+
 fn corners((vertices, index): &Mesh) -> Vec<[&Vertex; 3]> {
     let vertex = |n: u32| usize::try_from(n).ok().and_then(|n| vertices.get(n));
     let triangles = index.as_chunks::<3>().0.iter();

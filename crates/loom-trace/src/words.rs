@@ -41,3 +41,6 @@ pub(crate) fn count(of: usize) -> Result<u32, PaintError> {
 pub(crate) fn real(count: u32) -> f32 {
     count as f32
 }
+
+#[cfg(test)]
+mod tests;

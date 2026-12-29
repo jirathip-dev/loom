@@ -1,15 +1,16 @@
-use crate::cloth::{coarse, lowest, sheet, strain};
+use crate::cloth::{coarse, grained, lowest, sheet, strain, woven};
 use crate::cloth_rests::{all_over, deepest};
-use crate::{TICK, block, flat, run};
-use loom_physics::{Cloth, Kind, Part, Piece, Quat, Shape, Slice, Soft, SoftId, Vec3, World};
+use crate::{
+    TICK, after, block, capsule, dense, drum, firm, flat, orb, roughly, run, slice, weightless,
+};
+use loom_physics::{Kind, Piece, Quat, Shape, Soft, SoftId, Vec3, World};
 
 fn fixed_at(world: &mut World, shape: Shape, at: Vec3, turn: Quat) -> loom_physics::PieceId {
     world.add(Piece::new(Kind::Fixed, [shape]).placed(at, turn))
 }
 
 fn drop_on(world: &mut World, up: f32, rough: bool) -> SoftId {
-    let mut soft = sheet(0.8, 0.8, coarse());
-    soft.rough = rough;
+    let soft = roughly(sheet(0.8, 0.8, coarse()), rough);
     world.add_soft(soft.placed(Vec3::new(-0.43, up, -0.36), Quat::from_rotation_y(0.2)))
 }
 
@@ -21,35 +22,14 @@ fn highest(soft: &Soft) -> f32 {
 fn a_thin_post_or_rod_holds_it_up_wherever_it_stands_under_it() {
     let lying = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
     let rods = [
-        (
-            Shape::Capsule {
-                half: 0.2,
-                radius: 0.01,
-            },
-            Vec3::Y * 0.21,
-            Quat::IDENTITY,
-        ),
-        (
-            Shape::Drum {
-                half: 0.2,
-                radius: 0.02,
-            },
-            Vec3::Y * 0.2,
-            Quat::IDENTITY,
-        ),
+        (capsule(0.2, 0.01), Vec3::Y * 0.21, Quat::IDENTITY),
+        (drum(0.2, 0.02), Vec3::Y * 0.2, Quat::IDENTITY),
         (
             block(Vec3::new(0.01, 0.2, 0.01)),
             Vec3::Y * 0.2,
             Quat::IDENTITY,
         ),
-        (
-            Shape::Capsule {
-                half: 0.6,
-                radius: 0.005,
-            },
-            Vec3::Y * 0.4,
-            lying,
-        ),
+        (capsule(0.6, 0.005), Vec3::Y * 0.4, lying),
         (
             block(Vec3::new(0.6, 0.2, 0.005)),
             Vec3::Y * 0.2,
@@ -77,13 +57,8 @@ fn a_thin_post_or_rod_holds_it_up_wherever_it_stands_under_it() {
 #[test]
 fn a_bendy_thing_holds_it_up_be_it_thin_or_broad() {
     for (wide, thick) in [(0.02, 0.02), (0.1, 0.01), (0.3, 0.005)] {
-        let ends = [-0.6, 0.0, 0.6].map(|x| Slice {
-            at: Vec3::X * x,
-            wide,
-            thick,
-        });
-        let mut bar = Soft::bendy(ends, Vec3::Z, 500.0, 6);
-        bar.firmness = 1e10;
+        let ends = [-0.6, 0.0, 0.6].map(|x| slice(Vec3::X * x, wide, thick));
+        let mut bar = firm(Soft::bendy(ends, Vec3::Z, 500.0, 6), 1e10);
         for end in ends {
             bar.hold(end.at);
         }
@@ -99,13 +74,9 @@ fn a_bendy_thing_holds_it_up_be_it_thin_or_broad() {
             if !bar_first {
                 put(&mut world);
             }
-            run(&mut world, 90, &flat);
-            let soft = world.soft(id).unwrap();
-            assert!(
-                highest(soft) > 0.38,
-                "{wide} by {thick}: at {}",
-                highest(soft)
-            );
+            let soft = after(&mut world, 90, id);
+            let high = highest(soft);
+            assert!(high > 0.38, "{wide} by {thick}: at {high}");
             assert!(lowest(soft) < 0.2, "{wide} by {thick}: it hangs down");
             let [_, most] = strain(soft, &sheet(0.8, 0.8, coarse()));
             assert!(most < 0.1, "{wide} by {thick}: stretched by {most}");
@@ -120,8 +91,7 @@ fn thrown_and_turning_none_of_it_goes_through_a_wall() {
     for form in forms {
         for (speed, spin) in [(2.0, 30.0), (20.0, 30.0), (60.0, 10.0)] {
             for rough in [false, true] {
-                let mut world = World::default();
-                world.gravity = Vec3::ZERO;
+                let mut world = weightless();
                 fixed_at(
                     &mut world,
                     block(Vec3::new(5.0, 5.0, 0.02)),
@@ -160,11 +130,8 @@ fn curtain(world: &mut World) -> SoftId {
 #[test]
 fn what_is_carried_into_it_takes_it_along() {
     let shapes = [
-        Shape::Ball { radius: 0.12 },
-        Shape::Capsule {
-            half: 0.2,
-            radius: 0.02,
-        },
+        orb(0.12),
+        capsule(0.2, 0.02),
         block(Vec3::new(0.02, 0.2, 0.1)),
     ];
     for shape in shapes {
@@ -205,10 +172,7 @@ fn what_is_carried_into_it_takes_it_along() {
 
 #[test]
 fn a_led_stuffed_thing_walks_into_it_and_wears_it() {
-    let filling = Part {
-        density: 60.0,
-        ..Part::from(Shape::Ball { radius: 0.15 })
-    };
+    let filling = dense(orb(0.15), 60.0);
     for speed in [0.5, 3.0] {
         let mut world = World::default();
         let id = curtain(&mut world);
@@ -232,7 +196,7 @@ fn a_led_stuffed_thing_walks_into_it_and_wears_it() {
 
 #[test]
 fn led_past_what_does_not_give_way_it_goes_round_that() {
-    let shape = Shape::Ball { radius: 0.2 };
+    let shape = orb(0.2);
     let mut world = World::default();
     let post = fixed_at(&mut world, shape, Vec3::Y * 0.9, Quat::IDENTITY);
     let mut soft = sheet(0.8, 0.6, coarse());
@@ -254,33 +218,16 @@ fn led_past_what_does_not_give_way_it_goes_round_that() {
 fn a_thick_or_heavy_or_fine_one_lies_on_a_box_as_well() {
     let half = Vec3::new(0.15, 0.15, 0.15);
     for of in [
-        Cloth {
-            thick: 0.01,
-            ..coarse()
-        },
-        Cloth {
-            thick: 1e-4,
-            weight: 0.03,
-            bend: 1e-7,
-            ..coarse()
-        },
-        Cloth {
-            weight: 5.0,
-            bend: 0.01,
-            ..coarse()
-        },
-        Cloth {
-            grain: 0.04,
-            ..coarse()
-        },
+        woven([0.01, 0.15, 5e-5, 0.1]),
+        woven([1e-4, 0.03, 1e-7, 0.1]),
+        woven([0.001, 5.0, 0.01, 0.1]),
+        grained(0.04),
     ] {
         let mut world = World::default();
         let table = fixed_at(&mut world, block(half), Vec3::Y * 0.15, Quat::IDENTITY);
         let soft = sheet(0.6, 0.6, of);
-        let id = world.add_soft(
-            soft.clone()
-                .placed(Vec3::new(-0.3, 0.4, -0.3), Quat::IDENTITY),
-        );
+        let at = Vec3::new(-0.3, 0.4, -0.3);
+        let id = world.add_soft(soft.clone().placed(at, Quat::IDENTITY));
         run(&mut world, 100, &flat);
         let now = world.soft(id).unwrap();
         let deep = deepest(&world, id, world.piece(table).unwrap(), block(half));

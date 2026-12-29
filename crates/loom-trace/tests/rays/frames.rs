@@ -1,10 +1,12 @@
 use crate::scenes::{
-    all_sorts, flat, frame, lens, looking, meadow, small, stood, strands, thing, world,
+    all_sorts, flat, frame, lens, looking, meadow, painter, small, stood, strands, thing, world,
+    world_of,
 };
+use crate::through::bright;
 use crate::tracer;
 use loom_trace::{
-    Ball, Body, Decal, Dome, Frame, Haze, Kind, Laid, Lamp, Mesh, Moment, PaintError, Painted,
-    Painter, Pane, Picture, StrandLook, Strands, Studio, Sun, Surface, Tracer, World,
+    Ball, Body, Decal, Frame, Haze, Kind, Laid, Lamp, Mesh, Moment, PaintError, Painted, Painter,
+    Pane, Picture, StrandLook, Strands, Studio, Sun, Surface, Tracer, World,
 };
 
 pub fn painted(tracer: Tracer, world: World, frame: &Frame) -> Painted {
@@ -49,7 +51,7 @@ fn wall(tracer: &Tracer, surface: Surface, studio: Studio) -> [f32; 4] {
     middle(&film)
 }
 
-fn matte() -> Surface {
+pub fn matte() -> Surface {
     Surface {
         colour: [0.5, 0.25, 1.0],
         gloss: 0.0,
@@ -110,13 +112,7 @@ fn a_fibre_goes_over_to_the_colour_of_its_tip_within_one_step() {
             surfaces: vec![Surface::default()],
             ..World::default()
         };
-        let mut moment = looking(Studio {
-            dome: Dome {
-                all: [1.0; 3],
-                ..Dome::default()
-            },
-            ..Studio::default()
-        });
+        let mut moment = looking(bright());
         moment.things.push(thing(Body::Strands(0), 0));
         let film = painted(tracer.clone(), world, &frame(0, 256, vec![moment]));
         [24, 16, 7].map(|row| {
@@ -175,12 +171,8 @@ fn marked_fibres(
         ..Decal::default()
     });
     let mut moment = looking(Studio {
-        dome: Dome {
-            all: [1.0; 3],
-            ..Dome::default()
-        },
         decals: decals.into_iter().collect(),
-        ..Studio::default()
+        ..bright()
     });
     let mut own = thing(Body::Strands(0), 0);
     own.copies[0].place = place;
@@ -242,14 +234,7 @@ fn a_frame_kept_in_a_file_is_drawn_as_it_was() {
 #[test]
 fn a_matte_face_gives_back_its_share_of_the_light_all_around() {
     let Some(tracer) = tracer() else { return };
-    let dome = Dome {
-        all: [1.0; 3],
-        ..Dome::default()
-    };
-    let studio = Studio {
-        dome,
-        ..Studio::default()
-    };
+    let studio = bright();
     near(
         wall(&tracer, matte(), studio.clone()),
         [0.5, 0.25, 1.0],
@@ -326,47 +311,36 @@ fn a_window_and_a_lamp_that_fades_light_a_face_as_much_as_they_say() {
         0.01,
         "window",
     );
-    let lamp = Studio {
-        lamps: vec![Lamp {
-            at: [0.0, 0.0, 10.0],
-            radius: 0.1,
-            light: [10.0; 3],
-            reach: 1000.0,
-            casts: true,
-            clear: 0.0,
-        }],
-        ..Studio::default()
-    };
     near(
-        wall(&tracer, matte(), lamp),
+        wall(&tracer, matte(), lamp(true, 0.0)),
         part(10.0 / std::f32::consts::PI / 15.0),
         0.01,
         "lamp",
     );
 }
 
+fn lamp(casts: bool, clear: f32) -> Studio {
+    let lamp = Lamp {
+        at: [0.0, 0.0, 10.0],
+        radius: 0.1,
+        light: [10.0; 3],
+        reach: 1000.0,
+        casts,
+        clear,
+    };
+    Studio {
+        lamps: vec![lamp],
+        ..Studio::default()
+    }
+}
+
 #[test]
 fn a_lamp_that_casts_no_shadow_shines_through_what_stands_before_it() {
-    let Some(tracer) = tracer() else { return };
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![matte()],
-        ..World::default()
+    let Some(painter) = painter(vec![flat()], vec![matte()]) else {
+        return;
     };
-    let painter = Painter::new(tracer, world).unwrap();
     let seen = |casts, clear| {
-        let lamp = Lamp {
-            at: [0.0, 0.0, 10.0],
-            radius: 0.1,
-            light: [10.0; 3],
-            reach: 1000.0,
-            casts,
-            clear,
-        };
-        let mut moment = looking(Studio {
-            lamps: vec![lamp],
-            ..Studio::default()
-        });
+        let mut moment = looking(lamp(casts, clear));
         let mut shade = thing(Body::Mesh(0), 0);
         shade.copies = vec![stood([0.0, 0.0, 9.0], 1.0)];
         moment.things = vec![thing(Body::Mesh(0), 0), shade];
@@ -411,10 +385,6 @@ fn a_glow_and_haze_mix_as_they_say() {
 fn a_mark_and_a_sheer_face_mix_as_they_say() {
     let Some(tracer) = tracer() else { return };
     let lit = Studio {
-        dome: Dome {
-            all: [1.0; 3],
-            ..Dome::default()
-        },
         decals: vec![Decal {
             place: [
                 [9.0, 0.0, 0.0, 0.0],
@@ -429,7 +399,7 @@ fn a_mark_and_a_sheer_face_mix_as_they_say() {
             colour: [1.0, 1.0, 0.0, 0.5],
             ..Decal::default()
         }],
-        ..Studio::default()
+        ..bright()
     };
     near(
         wall(&tracer, matte(), lit),
@@ -444,13 +414,7 @@ fn a_mark_and_a_sheer_face_mix_as_they_say() {
         },
         ..matte()
     };
-    let bright = Studio {
-        dome: Dome {
-            all: [1.0; 3],
-            ..Dome::default()
-        },
-        ..Studio::default()
-    };
+    let bright = bright();
     near(
         wall(&tracer, glass, bright),
         [0.75 + 0.125, 0.75 + 0.0625, 1.0],
@@ -468,11 +432,7 @@ fn an_open_shutter_smears_what_moves_and_an_open_lens_what_is_near() {
         gloss: 0.0,
         ..Surface::default()
     };
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![white],
-        ..World::default()
-    };
+    let world = world_of(vec![flat()], vec![white]);
     let at = |x: f32, opening: f32| {
         let mut thing = thing(Body::Mesh(0), 0);
         thing.copies = vec![stood([x, 0.0, 0.0], 0.05)];
@@ -579,13 +539,7 @@ fn what_cannot_be_drawn_is_refused_with_a_reason() {
 #[test]
 fn a_leaf_of_two_faces_in_one_place_is_seen_from_either_side() {
     let Some(tracer) = tracer() else { return };
-    let studio = Studio {
-        dome: Dome {
-            all: [1.0; 3],
-            ..Dome::default()
-        },
-        ..Studio::default()
-    };
+    let studio = bright();
     let one = flat();
     let back = one
         .indices
@@ -596,14 +550,13 @@ fn a_leaf_of_two_faces_in_one_place_is_seen_from_either_side() {
         [one.indices.clone(), back.clone()],
         [back.clone(), one.indices.clone()],
     ] {
-        let world = World {
-            meshes: vec![Mesh {
+        let world = world_of(
+            vec![Mesh {
                 corners: one.corners.clone(),
                 indices: order.concat(),
             }],
-            surfaces: vec![matte()],
-            ..World::default()
-        };
+            vec![matte()],
+        );
         let moment = Moment {
             lens: lens(),
             studio: studio.clone(),
@@ -633,11 +586,10 @@ fn the_eye_sees_from_the_near_plane_to_the_far_one_and_through_what_is_sheer() {
         },
         ..glowing([0.0, 0.0, 1.0])
     };
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![glowing([1.0, 0.0, 0.0]), glowing([0.0, 1.0, 0.0]), glass],
-        ..World::default()
-    };
+    let world = world_of(
+        vec![flat()],
+        vec![glowing([1.0, 0.0, 0.0]), glowing([0.0, 1.0, 0.0]), glass],
+    );
     let painter = Painter::new(tracer, world).unwrap();
     let seen = |near: f32, far: f32| {
         let mut moment = looking(Studio::default());
@@ -678,13 +630,9 @@ fn near_all(got: &[[f32; 4]], wanted: [f32; 3], cover: f32, what: &str) {
 
 #[test]
 fn a_posed_copy_with_no_room_hides_no_other() {
-    let Some(tracer) = tracer() else { return };
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![glowing([1.0; 3])],
-        ..World::default()
+    let Some(painter) = painter(vec![flat()], vec![glowing([1.0; 3])]) else {
+        return;
     };
-    let painter = Painter::new(tracer, world).unwrap();
     let whole = flat().corners.into_iter().map(|corner| {
         let [x, y, z] = corner.at;
         [x, y, z, 0.0, 0.0, 1.0]
@@ -716,12 +664,7 @@ fn a_mark_ends_at_its_pictures_edges() {
         }],
         ..World::default()
     };
-    let dome = Dome {
-        all: [1.0; 3],
-        ..Dome::default()
-    };
     let studio = Studio {
-        dome,
         decals: vec![Decal {
             place: [
                 [4.0, 0.0, 0.0, 0.0],
@@ -737,7 +680,7 @@ fn a_mark_ends_at_its_pictures_edges() {
             soft: 0.0,
             picture: Some(0),
         }],
-        ..Studio::default()
+        ..bright()
     };
     let moment = Moment {
         lens: lens(),

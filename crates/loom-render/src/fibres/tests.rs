@@ -34,6 +34,13 @@ fn fur() -> Fibres {
     })
 }
 
+fn limp() -> [Fibres; 2] {
+    [fur(), Fibres::wool()].map(|fibres| Fibres {
+        stiff: 0.0,
+        ..fibres
+    })
+}
+
 fn place([x, y, z, _]: [f32; 4]) -> Vec3 {
     Vec3::new(x, y, z)
 }
@@ -373,11 +380,7 @@ fn a_place_without_an_inverse_grows_whole_curves_in_any_wind() {
     };
     let flat = |x, y, z| Mat4::from_scale(Vec3::new(x, y, z));
     let turned = Mat4::from_rotation_z(0.7) * flat(1.0, 1e-30, 1.0);
-    for fibres in [fur(), Fibres::wool()] {
-        let limp = Fibres {
-            stiff: 0.0,
-            ..fibres
-        };
+    for limp in limp() {
         let (_, still) = grown(&limp, &Around::default());
         for place in [flat(1.0, 0.0, 1.0), flat(0.0, 0.0, 0.0), turned, Mat4::NAN] {
             for wind in [Wind::default(), gale] {
@@ -439,11 +442,7 @@ fn curves_lie_under_weight_bend_down_the_wind_and_darken_in_the_wet() {
         speed: 8.0,
         gusts: 0.0,
     };
-    for fibres in [fur(), Fibres::wool()] {
-        let limp = Fibres {
-            stiff: 0.0,
-            ..fibres
-        };
+    for limp in limp() {
         let told = |worn: &[Worn], wind| {
             let around = Around {
                 worn,

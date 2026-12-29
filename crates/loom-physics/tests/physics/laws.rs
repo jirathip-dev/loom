@@ -1,5 +1,5 @@
 use crate::joints::doll;
-use crate::{TICK, cube, fixed, flat, free, run};
+use crate::{TICK, cube, fixed, flat, free, orb, run, weightless, with_piece};
 use loom_physics::{Kind, Mat4, Piece, Quat, Rope, Shape, Vec2, Vec3, World};
 
 fn heap() -> World {
@@ -10,7 +10,7 @@ fn heap() -> World {
         let at = Vec3::new(n * 0.45 - 1.0, 1.5 + layer * 0.7, (n * 1.7) % 1.0);
         let shape = match i % 4 {
             0 => cube(0.2),
-            1 => Shape::Ball { radius: 0.22 },
+            1 => orb(0.22),
             2 => Shape::Capsule {
                 half: 0.2,
                 radius: 0.12,
@@ -82,10 +82,9 @@ fn a_heap_settles_out_of_nothing_above_the_ground_and_never_gains_energy() {
 
 #[test]
 fn pieces_that_meet_in_the_air_keep_their_momentum() {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     let mut left = free(cube(0.3), Vec3::new(-1.0, 10.0, 0.05));
-    let mut right = free(Shape::Ball { radius: 0.2 }, Vec3::new(1.0, 10.1, 0.0));
+    let mut right = free(orb(0.2), Vec3::new(1.0, 10.1, 0.0));
     (left.velocity, right.velocity) = (Vec3::X * 3.0, Vec3::X * -5.0);
     for piece in [&mut left, &mut right] {
         (piece.drag, piece.spin_drag) = (0.0, 0.0);
@@ -153,8 +152,7 @@ fn neighbours_that_only_just_meet_do_not_keep_each_other_awake() {
 
 #[test]
 fn a_steady_press_carries_a_crate_against_its_weight_for_one_step_only() {
-    let mut world = World::default();
-    let id = world.add(free(cube(0.25), Vec3::Y * 2.0));
+    let (mut world, id) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 2.0));
     for _ in 0..120 {
         let piece = world.piece(id).unwrap();
         let (weight, at) = (Vec3::Y * 9.81 * piece.mass(), piece.centre());

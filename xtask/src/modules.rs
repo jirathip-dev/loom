@@ -11,39 +11,47 @@ pub struct Target {
     pub root: String,
 }
 
-/// The targets cargo builds of each crate, by the name of the crate's folder.
-pub fn targets(root: &Path) -> BTreeMap<String, Vec<Target>> {
-    let out = Command::new(env!("CARGO"))
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .arg("--manifest-path")
-        .arg(root.join("Cargo.toml"))
-        .output()
-        .unwrap();
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{said}");
-    let told: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let top = Path::new(told["workspace_root"].as_str().unwrap());
+fn paths_of(told: &Value) -> Option<BTreeMap<String, Vec<Target>>> {
+    let top = Path::new(told["workspace_root"].as_str()?);
     let from_top = |path: &Value| {
-        let path = Path::new(path.as_str().unwrap());
-        normal(path.strip_prefix(top).unwrap().to_str().unwrap()).unwrap()
+        let path = Path::new(path.as_str()?).strip_prefix(top).ok()?;
+        normal(path.to_str()?)
     };
     let mut found = BTreeMap::new();
-    for package in told["packages"].as_array().unwrap() {
-        let manifest = from_top(&package["manifest_path"]);
-        let Some(name) = manifest
-            .strip_prefix("crates/")
-            .and_then(|it| it.strip_suffix("/Cargo.toml"))
-        else {
+    for package in told["packages"].as_array()? {
+        let manifest = from_top(&package["manifest_path"])?;
+        let folder = manifest.strip_prefix("crates/");
+        let Some(name) = folder.and_then(|it| it.strip_suffix("/Cargo.toml")) else {
             continue;
         };
-        let all = package["targets"].as_array().unwrap().iter();
-        let all = all.map(|target| Target {
-            kind: target["kind"][0].as_str().unwrap().to_owned(),
-            root: from_top(&target["src_path"]),
+        let all = package["targets"].as_array()?.iter().map(|target| {
+            Some(Target {
+                kind: target.pointer("/kind/0")?.as_str()?.to_owned(),
+                root: from_top(&target["src_path"])?,
+            })
         });
-        found.insert(name.to_owned(), all.collect());
+        found.insert(name.to_owned(), all.collect::<Option<_>>()?);
     }
-    found
+    Some(found)
+}
+
+/// The targets cargo builds of each crate, by the name of the crate's folder.
+pub fn targets(root: &Path) -> Result<BTreeMap<String, Vec<Target>>, String> {
+    let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
+    cargo.args(["metadata", "--no-deps", "--format-version", "1"]);
+    let told = json(cargo.arg("--manifest-path").arg(root.join("Cargo.toml")))?;
+    paths_of(&told).ok_or_else(|| "cargo metadata names a target outside the workspace".to_owned())
+}
+
+/// What a command prints as JSON.
+pub fn json(command: &mut Command) -> Result<Value, String> {
+    let out = command
+        .output()
+        .map_err(|why| format!("{command:?}: {why}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).into_owned());
+    }
+    serde_json::from_slice(&out.stdout).map_err(|why| format!("{command:?}: {why}"))
 }
 
 /// The path with no `.` or `..` in it, unless it leaves the repo.
@@ -97,8 +105,7 @@ impl Loaded {
         found
     }
 
-    /// Whether only builds that do not ship load the file.
-    pub fn leaves_unshipped(&self, file: &str) -> bool {
+    pub(crate) fn leaves_unshipped(&self, file: &str) -> bool {
         let is_it = |path: &String| normal(path).is_some_and(|path| path == file);
         self.unshipped.iter().any(is_it) && !self.shipped.iter().any(is_it)
     }

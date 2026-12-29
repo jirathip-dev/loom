@@ -1,20 +1,14 @@
-use crate::block;
+use crate::{block, capsule, drum, orb};
 use loom_physics::{Kind, Outline, Part, Piece, Quat, Shape, Vec3, World};
 use std::collections::BTreeMap;
 
 const SHAPES: [Shape; 4] = [
-    Shape::Ball { radius: 0.3 },
-    Shape::Capsule {
-        half: 0.5,
-        radius: 0.2,
-    },
+    orb(0.3),
+    capsule(0.5, 0.2),
     Shape::Block {
         half: Vec3::new(0.2, 0.3, 0.4),
     },
-    Shape::Drum {
-        half: 0.25,
-        radius: 0.6,
-    },
+    drum(0.25, 0.6),
 ];
 
 fn ways() -> impl Iterator<Item = Vec3> {
@@ -108,7 +102,7 @@ fn a_part_that_is_no_shape_still_has_a_finite_outline() {
     let part = Part {
         at: Vec3::NAN,
         turn: Quat::from_xyzw(0.0, 0.0, 0.0, 0.0),
-        ..Shape::Ball { radius: f32::NAN }.into()
+        ..orb(f32::NAN).into()
     };
     let outline = Outline::from(part);
     assert!(outline.points.iter().all(|at| at.is_finite()));

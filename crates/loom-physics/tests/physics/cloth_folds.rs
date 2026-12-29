@@ -1,12 +1,9 @@
-use crate::cloth::{coarse, sheet};
-use crate::{cube, flat, run};
+use crate::cloth::{coarse, grained, sheet};
+use crate::{after, cube, flat, run};
 use loom_physics::{Cloth, Kind, Piece, Quat, Soft, SoftId, Vec3, World};
 
 fn doubled(gap: f32) -> Soft {
-    let of = Cloth {
-        grain: 0.06,
-        ..Cloth::default()
-    };
+    let of = grained(0.06);
     doubled_of(gap, of)
 }
 
@@ -73,16 +70,12 @@ fn doubled_over_it_stays_in_order_under_a_load() {
 
 #[test]
 fn piled_up_in_many_folds_it_comes_to_rest() {
-    let of = Cloth {
-        grain: 0.04,
-        ..Cloth::default()
-    };
+    let of = grained(0.04);
     let strip = sheet(0.2, 1.0, of);
     let mut world = World::default();
     let turn = Quat::from_rotation_x(1.5);
     let id = world.add_soft(strip.placed(Vec3::Y * 1.05, turn));
-    run(&mut world, 420, &flat);
-    let soft = world.soft(id).unwrap();
+    let soft = after(&mut world, 420, id);
     let up = soft.places().iter().map(|at| at.y).fold(0.0, f32::max);
     assert!(soft.asleep(), "it goes on at {} J", soft.energy());
     assert!(up > 0.01 && up < 0.2, "{up}");
@@ -128,10 +121,7 @@ fn one_cloth_lies_on_another_whichever_was_added_first() {
 
 #[test]
 fn doubled_over_as_close_as_may_be_it_does_not_go_through_itself() {
-    let thin = Cloth {
-        grain: 0.06,
-        ..Cloth::default()
-    };
+    let thin = grained(0.06);
     let thick = Cloth {
         thick: 0.01,
         ..thin
@@ -188,8 +178,7 @@ fn a_cover_whose_two_halves_lie_in_one_place_stays_whole_and_sleeps() {
     let soft = Soft::cloth([half, half], coarse());
     let mut world = World::default();
     let id = world.add_soft(soft.clone().placed(Vec3::Y * 0.02, Quat::IDENTITY));
-    run(&mut world, 240, &flat);
-    let now = world.soft(id).unwrap();
+    let now = after(&mut world, 240, id);
     let up = now.places().iter().map(|at| at.y).fold(0.0, f32::max);
     assert!(now.asleep() && up < 0.02, "{up}, {} J", now.energy());
 }

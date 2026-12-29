@@ -1,7 +1,7 @@
-use crate::cloth::{coarse, sheet};
+use crate::cloth::{coarse, grained, sheet};
 use crate::cloth_rests::all_over;
-use crate::{TICK, block, fixed, flat, free, run};
-use loom_physics::{Cloth, Kind, Piece, Quat, Shape, Slice, Soft, SoftId, Vec3, World};
+use crate::{TICK, block, firm, fixed, flat, free, orb, roughly, run, slice, weightless};
+use loom_physics::{Kind, Piece, Quat, Soft, SoftId, Vec3, World};
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
 
@@ -18,11 +18,9 @@ fn least(world: &World, id: SoftId) -> f32 {
 }
 
 fn over_a_wall(up: f32, rough: bool) -> (World, SoftId) {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     world.add(fixed(block(Vec3::new(2.0, 0.02, 2.0)), Vec3::ZERO));
-    let mut soft = sheet(0.5, 0.5, coarse());
-    soft.rough = rough;
+    let soft = roughly(sheet(0.5, 0.5, coarse()), rough);
     let id = world.add_soft(soft.placed(Vec3::new(-0.25, up, -0.25), Quat::IDENTITY));
     (world, id)
 }
@@ -103,12 +101,10 @@ fn led_from_rest_it_stops_at_a_wall_and_takes_a_ball_along() {
                         "led {far} giving {gives}, rough {rough}: at {least} at {tick}"
                     );
                 }
-                let mut world = World::default();
-                world.gravity = Vec3::ZERO;
-                let mut soft = sheet(0.5, 0.5, coarse());
-                soft.rough = rough;
+                let mut world = weightless();
+                let soft = roughly(sheet(0.5, 0.5, coarse()), rough);
                 let id = world.add_soft(soft.placed(Vec3::ZERO, Quat::IDENTITY));
-                let ball = free(Shape::Ball { radius: 0.03 }, Vec3::new(0.23, 0.06, 0.27));
+                let ball = free(orb(0.03), Vec3::new(0.23, 0.06, 0.27));
                 let ball = world.add(ball);
                 world.lead(id, &|at| at, gives);
                 run(&mut world, 1, &|_| NOWHERE);
@@ -135,8 +131,7 @@ fn pulled_from_rest_by_its_pins_or_a_seam_it_does_not_go_through_a_wall() {
         (true, 0.2),
         (true, 0.3),
     ] {
-        let mut world = World::default();
-        world.gravity = Vec3::ZERO;
+        let mut world = weightless();
         world.add(fixed(
             block(Vec3::new(2.0, 1.0, 0.02)),
             Vec3::new(0.0, -0.05, 0.07),
@@ -195,13 +190,9 @@ pub(crate) fn pierced(soft: &Soft, [from, to]: [Vec3; 2]) -> bool {
 
 fn post(form: [(f32, f32); 2], links: u8) -> Soft {
     let [low, high] = form;
-    let ends = [(0.0, low), (0.4, high)].map(|(up, (wide, thick))| Slice {
-        at: Vec3::Y * up,
-        wide,
-        thick,
-    });
-    let mut post = Soft::bendy(ends, Vec3::X, 500.0, links);
-    post.firmness = 1e10;
+    let ends =
+        [(0.0, low), (0.4, high)].map(|(up, (wide, thick))| slice(Vec3::Y * up, wide, thick));
+    let post = firm(Soft::bendy(ends, Vec3::X, 500.0, links), 1e10);
     post.held(Vec3::ZERO).held(Vec3::Y * 0.4)
 }
 
@@ -225,8 +216,7 @@ fn a_bendy_post_holds_it_up_in_the_middle_of_a_triangle_too() {
                     let mut world = World::default();
                     let post = post(form, links).placed(aside, Quat::IDENTITY);
                     let post = world.add_soft(post);
-                    let mut soft = sheet(0.6, 0.6, coarse());
-                    soft.rough = rough;
+                    let soft = roughly(sheet(0.6, 0.6, coarse()), rough);
                     let mut soft = soft.placed(Vec3::Y * 0.45, Quat::IDENTITY);
                     soft.throw(Vec3::NEG_Y * speed, Vec3::ZERO);
                     let id = world.add_soft(soft);
@@ -259,8 +249,7 @@ fn a_bendy_post_that_is_led_up_or_leans_takes_it_along() {
     for links in [1, 6] {
         for lean in [0.0, 0.5, 1.0] {
             for speed in [0.5, 5.0, 10.0] {
-                let mut world = World::default();
-                world.gravity = Vec3::ZERO;
+                let mut world = weightless();
                 let soft = sheet(0.6, 0.6, coarse());
                 let id = world.add_soft(soft.placed(Vec3::Y * 0.5, Quat::IDENTITY));
                 let post = world.add_soft(post([(0.01, 0.01); 2], links));
@@ -290,24 +279,16 @@ fn a_bendy_post_that_is_led_up_or_leans_takes_it_along() {
 
 #[test]
 fn a_small_fine_one_lies_on_a_broad_bendy_one_wherever_it_falls() {
-    let ends = [-0.4, 0.4].map(|x| Slice {
-        at: Vec3::X * x,
-        wide: 0.4,
-        thick: 0.006,
-    });
+    let ends = [-0.4, 0.4].map(|x| slice(Vec3::X * x, 0.4, 0.006));
     for links in [1, 6] {
-        let mut shelf = Soft::bendy(ends, Vec3::Z, 500.0, links);
-        shelf.firmness = 1e10;
+        let mut shelf = firm(Soft::bendy(ends, Vec3::Z, 500.0, links), 1e10);
         for x in [-0.4, 0.0, 0.4] {
             shelf.hold(Vec3::X * x);
         }
         for aside in 0..9_u8 {
             let mut world = World::default();
             world.add_soft(shelf.clone().placed(Vec3::Y * 0.4, Quat::IDENTITY));
-            let of = Cloth {
-                grain: 0.01,
-                ..Cloth::default()
-            };
+            let of = grained(0.01);
             let at = Vec3::new(0.11, 0.42, -0.17 + f32::from(aside) * 0.037);
             let id = world.add_soft(sheet(0.03, 0.03, of).placed(at, Quat::IDENTITY));
             run(&mut world, 40, &flat);
@@ -328,7 +309,7 @@ fn a_rough_one_bears_what_lies_on_it_where_it_is_pinned() {
                     soft.rough = rough;
                     world.add_soft(soft.placed(Vec3::Y * 0.5, Quat::IDENTITY));
                     let at = aside + Vec3::Y * (0.55 + radius);
-                    let mut ball = free(Shape::Ball { radius }, at);
+                    let mut ball = free(orb(radius), at);
                     ball.velocity = Vec3::NEG_Y * speed;
                     let ball = world.add(ball);
                     let mut on = 0.0;
@@ -353,13 +334,9 @@ fn a_rough_one_bears_what_lies_on_it_where_it_is_pinned() {
 
 #[test]
 fn a_rough_pinned_one_bears_a_stuffed_and_a_bendy_thing() {
-    let stick = [0.0, 0.2].map(|x| Slice {
-        at: Vec3::X * x,
-        wide: 0.01,
-        thick: 0.01,
-    });
+    let stick = [0.0, 0.2].map(|x| slice(Vec3::X * x, 0.01, 0.01));
     let things = [
-        Soft::stuffed([Shape::Ball { radius: 0.04 }], 0.04),
+        Soft::stuffed([orb(0.04)], 0.04),
         Soft::bendy(stick, Vec3::Z, 500.0, 3),
     ];
     for thing in things {

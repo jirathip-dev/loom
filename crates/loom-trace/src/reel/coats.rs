@@ -138,6 +138,23 @@ mod tests {
         );
         let (world, settled) = kept(&vec![vec![1.0; 16]; 3]);
         assert_eq!((world.strands.len(), settled), (1, vec![true; 3]));
+        let coats = |next| kept(&[vec![1.0; 16], vec![2.0; next]]).0.strands.len();
+        assert_eq!(
+            [31, 32].map(coats),
+            [1, 2],
+            "the next is held twice as long"
+        );
+    }
+
+    #[test]
+    fn each_of_two_coats_holds_still_by_itself() {
+        let (mut coats, mut world) = (Coats::default(), World::default());
+        for _ in 0..2 {
+            let mut both = grown(1.0);
+            both.things.extend(grown(2.0).things);
+            coats.settle(&mut world, &mut [both]);
+        }
+        assert_eq!(world.strands.len(), 2);
     }
 
     #[test]

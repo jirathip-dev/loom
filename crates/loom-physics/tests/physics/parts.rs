@@ -1,5 +1,5 @@
 use crate::joints::centre;
-use crate::{TICK, block, fixed, run};
+use crate::{TICK, block, capsule, dense, drum, fixed, orb, run, weightless};
 use loom_physics::{Kind, Part, Piece, Quat, Shape, Vec3, World};
 use std::f32::consts::FRAC_PI_2;
 
@@ -8,11 +8,8 @@ fn at(shape: Shape, at: Vec3) -> Part {
 }
 
 fn dumbbell() -> Vec<Part> {
-    let ball = Shape::Ball { radius: 0.15 };
-    let bar = Shape::Capsule {
-        half: 0.4,
-        radius: 0.04,
-    };
+    let ball = orb(0.15);
+    let bar = capsule(0.4, 0.04);
     let bar = Part {
         turn: Quat::from_rotation_z(FRAC_PI_2),
         ..bar.into()
@@ -26,10 +23,7 @@ fn balls() -> Vec<Part> {
 
 fn hammer() -> Vec<Part> {
     let head = at(block(Vec3::new(0.15, 0.06, 0.06)), Vec3::Y * 0.4);
-    let head = Part {
-        density: 5000.0,
-        ..head
-    };
+    let head = dense(head, 5000.0);
     vec![block(Vec3::new(0.04, 0.4, 0.04)).into(), head]
 }
 
@@ -43,14 +37,8 @@ fn table() -> Vec<Part> {
 }
 
 fn spool() -> Vec<Part> {
-    let end = Shape::Drum {
-        half: 0.05,
-        radius: 0.25,
-    };
-    let pole = Shape::Drum {
-        half: 0.4,
-        radius: 0.04,
-    };
+    let end = drum(0.05, 0.25);
+    let pole = drum(0.4, 0.04);
     vec![at(end, Vec3::Y * 0.4), at(end, Vec3::Y * -0.4), pole.into()]
 }
 
@@ -69,12 +57,6 @@ fn thrown(parts: &[Part], (from, nth): (Vec3, f32), velocity: Vec3) -> Piece {
     piece.spin = Vec3::new((nth * 1.9) % 7.0, (nth * 2.3) % 5.0, nth % 3.0) * (nth % 2.0) * 2.0;
     (piece.drag, piece.spin_drag) = (0.0, 0.0);
     piece
-}
-
-fn weightless() -> World {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    world
 }
 
 fn stopped_by_a_wall(parts: &[Part]) {

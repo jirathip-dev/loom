@@ -1,14 +1,6 @@
-use crate::joints::{FAR, arm, centre};
-use crate::{TICK, cube, fixed, flat, free, run};
+use crate::joints::{FAR, arm, centre, hinge};
+use crate::{TICK, cube, fixed, flat, free, run, weightless, with_piece};
 use loom_physics::{Hold, Rope, Vec3, World};
-
-fn motor(limits: Option<[f32; 2]>, speed: f32) -> Hold {
-    Hold::Hinge {
-        limits,
-        speed,
-        torque: 500.0,
-    }
-}
 
 #[test]
 fn a_joint_holds_the_same_load_whatever_the_step() {
@@ -77,18 +69,23 @@ fn a_load_asleep_on_a_hook_follows_when_the_hook_goes() {
 fn a_slow_motor_keeps_turning_and_one_at_its_limit_sleeps() {
     for speed in [0.05, -0.05] {
         let mut world = World::default();
-        let (sail, _) = arm(&mut world, motor(None, speed), Vec3::Z);
+        let (sail, _) = arm(&mut world, hinge(None, speed, 500.0), Vec3::Z);
         run(&mut world, 600, &flat);
         let way = centre(&world, sail) - FAR;
         let turned = way.y.atan2(way.x);
         assert!((turned - speed * 10.0).abs() < 0.02, "it turned {turned}");
         let mut world = World::default();
-        let door = motor(Some([-0.2, 0.2]), speed * 10.0);
+        let door = hinge(Some([-0.2, 0.2]), speed * 10.0, 500.0);
         let (door, _) = arm(&mut world, door, Vec3::Y);
         run(&mut world, 240, &flat);
         assert!(world.piece(door).unwrap().asleep(), "at {speed}");
         let way = centre(&world, door) - FAR;
         assert!((way.z.abs() - 0.5 * 0.2_f32.sin()).abs() < 0.01, "{way}");
+        let mut world = World::default();
+        let idle = hinge(None, speed, 0.0);
+        let (idle, _) = arm(&mut world, idle, Vec3::Y);
+        run(&mut world, 240, &flat);
+        assert!(world.piece(idle).unwrap().asleep(), "a motor of no torque");
     }
 }
 
@@ -112,8 +109,7 @@ fn a_rope_hangs_between_two_points_of_one_piece() {
 
 #[test]
 fn a_rope_that_cannot_hang_leaves_the_world_as_it_was() {
-    let mut world = World::default();
-    let hook = world.add(fixed(cube(0.1), FAR));
+    let (mut world, hook) = with_piece(World::default(), fixed(cube(0.1), FAR));
     let load = world.add(free(cube(0.1), Vec3::Y));
     let gone = world.add(free(cube(0.1), Vec3::X * 9.0));
     world.remove(gone);
@@ -160,8 +156,7 @@ fn a_jolt_breaks_a_joint_whatever_the_substeps() {
             (100.0, 4000.0, false),
             (100.0, 10_000.0, true),
         ] {
-            let mut world = World::default();
-            world.gravity = Vec3::ZERO;
+            let mut world = weightless();
             world.substeps = substeps;
             let (shelf, joint) = arm(&mut world, Hold::Weld, Vec3::X);
             world.joint_mut(joint).unwrap().strength = Some(strength);
@@ -186,8 +181,7 @@ fn a_tie_pulled_taut_breaks_wherever_the_crate_set_out() {
             (60_000.0, true),
         ] {
             for i in 0..40_u8 {
-                let mut world = World::default();
-                world.gravity = Vec3::ZERO;
+                let mut world = weightless();
                 world.substeps = substeps;
                 let hook = world.add(fixed(cube(0.1), FAR));
                 let from = FAR + Vec3::X * (0.5 + f32::from(i) * 0.005);

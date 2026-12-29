@@ -1,6 +1,6 @@
 use crate::cloth::{coarse, lowest, sheet, strain};
-use crate::{TICK, cube, flat, free, run};
-use loom_physics::{Cloth, Quat, Shape, Soft, SoftId, Vec2, Vec3, World};
+use crate::{TICK, cube, flat, free, orb, roughly, run, weightless};
+use loom_physics::{Cloth, Quat, Soft, SoftId, Vec2, Vec3, World};
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
 
@@ -9,11 +9,9 @@ fn middle(world: &World, id: SoftId) -> Vec3 {
 }
 
 fn adrift(at: Vec3, speed: Vec3, (of, rough, parts): (Cloth, bool, u8)) -> [Vec3; 2] {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     world.substeps = parts;
-    let mut soft = sheet(1.0, 1.0, of);
-    soft.rough = rough;
+    let soft = roughly(sheet(1.0, 1.0, of), rough);
     let mut soft = soft.placed(at, Quat::IDENTITY);
     soft.throw(speed, Vec3::ZERO);
     let id = world.add_soft(soft);
@@ -56,8 +54,7 @@ fn far_out_in_the_world_it_goes_as_far_as_its_speed_takes_it() {
 #[test]
 fn what_is_too_slow_to_tell_in_one_step_adds_up_over_many() {
     let far = Vec3::Y * 512.0;
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     let id = world.add_soft(sheet(0.3, 0.3, coarse()).placed(far, Quat::IDENTITY));
     let speed = Vec3::Y * 0.001;
     let from = middle(&world, id);
@@ -82,10 +79,7 @@ fn copy(at: Vec3) -> (World, [SoftId; 3], [Soft; 3]) {
     let mut sewn = sheet(0.4, 0.4, coarse());
     sewn.hold(Vec3::ZERO);
     let sewn = world.add_soft(sewn.placed(at + Vec3::new(-2.0, 1.0, 0.0), Quat::IDENTITY));
-    let ball = world.add(free(
-        Shape::Ball { radius: 0.05 },
-        at + Vec3::new(-1.6, 0.95, 0.4),
-    ));
+    let ball = world.add(free(orb(0.05), at + Vec3::new(-1.6, 0.95, 0.4)));
     world
         .sew(ball, sewn, at + Vec3::new(-1.6, 1.0, 0.4))
         .unwrap();

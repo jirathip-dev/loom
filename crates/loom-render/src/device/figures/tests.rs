@@ -61,15 +61,7 @@ fn stage() -> Stage {
 }
 
 fn roots(count: usize) -> Vec<Root> {
-    let root = Root {
-        corners: [1, 2, 3],
-        share: [0.25, 0.25],
-        colour: [255; 4],
-        length: 1.0,
-        widest: 0.0,
-        number: 0,
-    };
-    vec![root; count]
+    vec![combed::root([1, 2, 3]); count]
 }
 
 fn seen_from(metres: f32) -> Scene {

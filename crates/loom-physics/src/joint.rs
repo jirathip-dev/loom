@@ -131,7 +131,7 @@ impl Joint {
             return false;
         };
         let [low, high, _] = self.load.stopped;
-        let limit = if speed > 0.0 { high } else { low };
+        let limit = if speed.is_sign_negative() { low } else { high };
         speed != 0.0 && torque > 0.0 && limit <= 0.0
     }
 

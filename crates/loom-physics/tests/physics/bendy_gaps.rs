@@ -1,25 +1,19 @@
 use crate::bendy_knocked::even;
-use crate::bendy_strict::{rod, still};
-use crate::{TICK, flat, free, run};
-use loom_physics::{Piece, Press, Quat, Shape, Slice, Soft, Vec2, Vec3, World};
+use crate::bendy_strict::rod;
+use crate::{TICK, after, firm, flat, free, meets, none, orb, run, slice, weightless, with_soft};
+use loom_physics::{Piece, Press, Quat, Soft, Vec3, World};
 use std::f32::consts::{FRAC_PI_2, PI};
 
-fn none(_: Vec2) -> f32 {
-    f32::NAN
-}
-
 fn small(radius: f32, at: Vec3) -> Piece {
-    free(Shape::Ball { radius }, at)
+    free(orb(radius), at)
 }
 
 fn sheet(wide: f32, thick: f32, links: u8) -> Soft {
-    let mut sheet = even(0.3, wide, thick, links);
-    sheet.firmness = 1e9;
-    sheet
+    firm(even(0.3, wide, thick, links), 1e9)
 }
 
 fn swept(soft: &Soft, gives: f32, (angle, share, far): (f32, f32, f32), sleeps: bool) -> [f32; 2] {
-    let mut world = still();
+    let mut world = weightless();
     let marks = [-0.15, 0.15].map(|x| soft.bind(Vec3::new(x, 0.14, 0.0)));
     let id = world.add_soft(soft.clone());
     let from = Quat::from_rotation_y(angle * share) * (Vec3::X * far) + Vec3::Y * 1.14;
@@ -75,15 +69,13 @@ fn a_pose_that_turns_sweeps_along_what_is_off_the_straight_way() {
 fn a_step_that_a_pose_turns_far_in_is_the_same_for_all_else() {
     let mut calls = Vec::new();
     for (angle, beside) in [(0.0, false), (PI, false), (PI, true)] {
-        let mut world = World::default();
-        let id = world.add_soft(sheet(0.3, 0.004, 6));
+        let (mut world, id) = with_soft(World::default(), sheet(0.3, 0.004, 6));
         let far = world.add(free(crate::cube(0.1), Vec3::X * 50.0 + Vec3::Y * 5.0));
         if beside {
             world.add(small(0.01, Vec3::new(0.0, 1.1, 0.1)));
         }
         let lies = world.add_soft(
-            Soft::stuffed([Shape::Ball { radius: 0.1 }], 0.1)
-                .placed(Vec3::X * 9.0 + Vec3::Y * 5.0, Quat::IDENTITY),
+            Soft::stuffed([orb(0.1)], 0.1).placed(Vec3::X * 9.0 + Vec3::Y * 5.0, Quat::IDENTITY),
         );
         world.lead(id, &|at| at + Vec3::Y, 0.0);
         run(&mut world, 1, &flat);
@@ -128,8 +120,7 @@ fn a_step_that_a_pose_turns_far_in_is_the_same_for_all_else() {
 }
 
 fn thin((wide, thick, links): (f32, f32, u8), at: Vec3, turn: Quat) -> Soft {
-    let mut thin = even(0.2, wide, thick, links);
-    thin.firmness = 1e8;
+    let thin = firm(even(0.2, wide, thick, links), 1e8);
     thin.placed(at - turn * (Vec3::Y * 0.1), turn)
 }
 
@@ -153,14 +144,10 @@ fn nothing_thin_goes_between_the_lines_of_a_broad_one() {
                         let at = Vec3::new(aside * wide, 0.15, -0.02);
                         let mut thin = thin(form, at, Quat::from_rotation_z(lean));
                         thin.throw(Vec3::Z * speed, Vec3::ZERO);
-                        let mut world = still();
+                        let mut world = weightless();
                         world.add_soft(broad.clone());
                         let thin = world.add_soft(thin);
-                        let mut told = false;
-                        for _ in 0..20 {
-                            run(&mut world, 1, &none);
-                            told |= !world.presses().is_empty();
-                        }
+                        let told = meets(&mut world, 20);
                         let at = world.soft(thin).unwrap().centre();
                         let which = format!("{links} links, {wide} wide, {form:?}, {lean}");
                         assert!(told && at.z < 0.0, "{which}, {aside}, {speed}: {told} {at}");
@@ -200,7 +187,7 @@ fn what_is_thin_lies_still_on_a_broad_one_wherever_it_is_laid() {
 fn the_first_pose_goes_there_from_where_it_is() {
     for up in [0.0, 0.03, 0.15, 0.28] {
         let push = |first: bool| {
-            let mut world = still();
+            let mut world = weightless();
             let rod = rod().held(Vec3::ZERO).held(Vec3::Y * 0.3);
             let id = world.add_soft(rod.placed(Vec3::Y, Quat::IDENTITY));
             let from = Vec3::new(0.0, 1.0 + up, 0.1);
@@ -240,12 +227,10 @@ fn a_broad_one_on_its_edge_stands_on_the_ground_with_few_links() {
             let edges = edges.flat_map(|at| [at, at + Vec3::Y * 0.3]);
             let edges: Vec<_> = edges.map(|at| strip.bind(at)).collect();
             let down = Quat::from_rotation_arc(side.normalize(), Vec3::Y);
-            let mut world = World::default();
-            let id = world.add_soft(strip.placed(Vec3::Y * 0.04, down));
+            let (mut world, id) = with_soft(World::default(), strip.placed(Vec3::Y * 0.04, down));
             let which = format!("{links} links, {broad} by {thin}, {swapped}, {rough}");
             for tick in 0..400 {
-                run(&mut world, 1, &flat);
-                let soft = world.soft(id).unwrap();
+                let soft = after(&mut world, 1, id);
                 let low = edges
                     .iter()
                     .map(|on| soft.at(on).y)
@@ -261,8 +246,7 @@ fn a_broad_one_on_its_edge_stands_on_the_ground_with_few_links() {
 fn what_is_changed_anywhere_by_a_broad_one_wakes_it() {
     for links in [1, 8, 64] {
         let sleeps = |at: Vec3| {
-            let mut world = still();
-            let id = world.add_soft(sheet(0.6, 0.004, links));
+            let (mut world, id) = with_soft(weightless(), sheet(0.6, 0.004, links));
             run(&mut world, 60, &none);
             assert!(world.soft(id).unwrap().asleep());
             world.wake_near(at, 0.005);
@@ -285,14 +269,9 @@ fn it_is_met_alike_whichever_way_its_sizes_are_told() {
         for aside in [0.0, 0.01, 0.025, 0.036] {
             let [one, other] = [(0.08, 0.004, Vec3::X), (0.004, 0.08, Vec3::Z)].map(|cut| {
                 let (wide, thick, across) = cut;
-                let ends = [0.0, 0.3].map(|up| Slice {
-                    at: Vec3::Y * up,
-                    wide,
-                    thick,
-                });
-                let mut strip = Soft::bendy(ends, across, 500.0, links);
-                strip.firmness = 1e9;
-                let mut world = still();
+                let ends = [0.0, 0.3].map(|up| slice(Vec3::Y * up, wide, thick));
+                let strip = firm(Soft::bendy(ends, across, 500.0, links), 1e9);
+                let mut world = weightless();
                 world.add_soft(strip.held(Vec3::ZERO).held(Vec3::Y * 0.3));
                 let mut shot = small(0.005, Vec3::new(aside, 0.14, -0.05));
                 shot.velocity = Vec3::Z;

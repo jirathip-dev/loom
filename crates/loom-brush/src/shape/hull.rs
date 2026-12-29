@@ -14,9 +14,9 @@ const DEEP: f32 = 0.42;
 const FLOOR: f32 = 0.203;
 
 fn wide(t: f32) -> f32 {
-    let end = (t * 2.0 - 1.0).abs();
-    let fine = if t > 0.5 { 2.3 } else { 3.6 };
-    0.5 * (1.0 - end.powf(fine)).max(0.0).powf(0.62)
+    let along = t * 2.0 - 1.0;
+    let fine = if along.is_sign_positive() { 2.3 } else { 3.6 };
+    0.5 * (1.0 - along.abs().powf(fine)).max(0.0).powf(0.62)
 }
 
 fn side(t: f32, u: f32, inside: bool) -> Vec3 {

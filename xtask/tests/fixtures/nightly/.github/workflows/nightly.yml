@@ -1,0 +1,27 @@
+name: nightly
+on:
+  workflow_dispatch:
+    inputs:
+      mutants:
+        description: "Run each weekly gate"
+        type: boolean
+        default: false
+jobs:
+  each:
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [near, far]
+    steps:
+      - run: ./.gatekeeper/run check --ci --nightly --leg ${{ matrix.leg }} ${{ inputs.mutants && format('--gate local/{0}', matrix.leg) || '' }}
+  solo:
+    timeout-minutes: 2
+    steps:
+      - env:
+          A: 2
+        run: ./.gatekeeper/run check --ci --nightly --leg solo ${{ inputs.mutants && '--gate rust/week' || '' }}
+  daily:
+    timeout-minutes: 2
+    steps:
+      - run: ./.gatekeeper/run check --ci --nightly --leg daily

@@ -106,14 +106,9 @@ impl Soft {
                 }
             }
             let form = Mat3::from_cols(form[0], form[1], form[2]);
-            let flat = form.determinant().abs() <= f32::MIN_POSITIVE;
             let off = form.inverse() * (at - middle);
-            let off = if flat || !off.is_finite() {
-                Vec3::ZERO
-            } else {
-                off
-            };
-            off + 0.5
+            let flat = !off.is_finite();
+            0.5 + if flat { Vec3::ZERO } else { off }
         };
         let out = |cell: &Cell| {
             let at = within(cell);

@@ -1,5 +1,6 @@
-use super::{Sums, Tally, left, rounds, tally};
+use super::{Sums, Tally, left, luma, rounds, sides, tally};
 use crate::take::Frame;
+use crate::tests::Chance;
 
 fn split(samples: u32, grain: f32, moments: u32) -> Vec<[u32; 2]> {
     let ask = Frame {
@@ -168,4 +169,74 @@ fn a_pixel_that_chance_showed_nothing_goes_on_while_those_about_it_do() {
     speck[5].1 = 0.5;
     let left = row(&speck);
     assert!((left[5] - 0.5).abs() < 1e-9 && left[0] <= 0.0, "{left:?}");
+}
+
+#[test]
+fn a_tally_is_what_plain_sums_of_its_means_say() {
+    const SHARES: [f64; 3] = [0.2126, 0.7152, 0.0722];
+    let mut chance = Chance(3);
+    let mut by_cover = 0;
+    for case in 0..2_000 {
+        let samples: u32 = 2 + case % 60;
+        let n = f64::from(samples);
+        let sums = Sums {
+            light: chance.three(0.0, 40.0),
+            front: chance.three(0.0, 9.0),
+            open: chance.three(0.0, 40.0),
+            cover: chance.next() * crate::words::real(samples),
+            colours: chance.within(0.0, 90.0),
+            parts: chance.within(0.0, 90.0),
+        };
+        let [light, front, open] =
+            [sums.light, sums.front, sums.open].map(|own| own.map(|own| f64::from(own) / n));
+        let whole = |of: &dyn Fn(usize) -> f64| (0..3).map(|at| SHARES[at] * of(at)).sum::<f64>();
+        let grey = whole(&|at| light[at] + open[at]);
+        let cover = f64::from(sums.cover) / n;
+        let colours = f64::from(sums.colours) / n - whole(&|at| (light[at] + open[at]).powi(2));
+        let things =
+            whole(&|at| (light[at] - front[at]).powi(2) + front[at].powi(2) + open[at].powi(2));
+        let parts = f64::from(sums.parts) / n - things;
+        let edge = (cover - cover * cover) * grey * grey;
+        by_cover += u32::from(edge > colours.max(parts));
+        let spread = colours.max(parts).max(edge).max(0.0) / (n - 1.0);
+        let got = tally(&sums, samples);
+        assert!((got.grey - grey).abs() < 1e-9, "{sums:?}");
+        assert!(
+            (got.spread - spread).abs() < 1e-9 * (1.0 + spread),
+            "{sums:?}: {got:?}, not {spread}"
+        );
+    }
+    assert!((500..1_900).contains(&by_cover), "{by_cover}");
+    assert!((luma([1.0, 10.0, 100.0]) - 14.5846).abs() < 1e-12);
+}
+
+#[test]
+fn the_grain_of_a_pixel_is_judged_with_those_two_about_it_each_way() {
+    let mut chance = Chance(17);
+    for [width, height] in [[7_u32, 6_u32], [1, 9], [9, 1], [5, 5]] {
+        let [wide, high] = sides([width, height]).unwrap();
+        let seen: Vec<_> = (0..wide * high)
+            .map(|_| Tally {
+                grey: f64::from(chance.next()),
+                spread: f64::from(chance.next()),
+            })
+            .collect();
+        let mean = seen.iter().map(|own| own.grey).sum::<f64>() / f64::from(width * height);
+        let got = left([width, height], &seen).unwrap();
+        assert_eq!(got.len(), seen.len());
+        for (at, got) in got.iter().enumerate() {
+            let (x, y) = (at % wide, at / wide);
+            let near = seen
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| (at % wide).abs_diff(x) <= 2 && (at / wide).abs_diff(y) <= 2);
+            let near: Vec<_> = near.map(|(_, own)| own).collect();
+            let many = f64::from(u32::try_from(near.len()).unwrap());
+            let light = near.iter().map(|own| own.grey).sum::<f64>() / many;
+            let spread = near.iter().map(|own| own.spread).sum::<f64>() / many;
+            let error = seen[at].spread.max(spread).sqrt();
+            let wanted = error / light.max((light * mean).sqrt());
+            assert!((got - wanted).abs() < 1e-9, "{x} {y} of {width}x{height}");
+        }
+    }
 }

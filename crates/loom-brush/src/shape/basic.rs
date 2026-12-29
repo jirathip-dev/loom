@@ -15,16 +15,20 @@ fn vertex(at: Vec3, n: Vec3, uv: [f32; 2]) -> Vertex {
     }
 }
 
+pub(crate) const SIDES: [(Vec3, Vec3); 6] = [
+    (Vec3::X, Vec3::Z),
+    (Vec3::Y, Vec3::X),
+    (Vec3::Z, Vec3::X),
+    (Vec3::NEG_X, Vec3::Z),
+    (Vec3::NEG_Y, Vec3::X),
+    (Vec3::NEG_Z, Vec3::X),
+];
+
 pub(crate) fn block() -> Mesh {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
     let axis = [-0.5, -0.43, 0.43, 0.5];
-    for normal in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z] {
-        let u = if normal.x.abs() > 0.9 {
-            Vec3::Z
-        } else {
-            Vec3::X
-        };
+    for (normal, u) in SIDES {
         let v = normal.cross(u);
         let offset = units::vertex_index(vertices.len());
         for &y in &axis {

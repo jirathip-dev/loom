@@ -1,6 +1,6 @@
 use crate::cars::{car, go, state};
 use crate::joints::centre;
-use crate::{TICK, block, fixed, flat, free, run};
+use crate::{TICK, block, fixed, flat, free, run, with_piece};
 use loom_physics::{Car, Drive, Kind, Piece, PieceId, Quat, Vec2, Vec3, World};
 
 const LONG: Vec3 = Vec3::new(2.0, 0.1, 2.0);
@@ -9,10 +9,10 @@ const IDLE: Drive = Drive {
     steer: 0.0,
     brake: 0.0,
 };
+const BRAKED: Drive = Drive { brake: 1.0, ..IDLE };
 
 fn parked(floor: Piece) -> (World, Car, PieceId) {
-    let mut world = World::default();
-    let floor = world.add(floor);
+    let (mut world, floor) = with_piece(World::default(), floor);
     let mut car = car(&mut world, Vec3::Y * 5.6);
     go(&mut world, &mut car, IDLE, 600, &flat);
     assert!(world.piece(car.body).unwrap().asleep());
@@ -74,32 +74,22 @@ fn a_car_and_the_loose_floor_under_it_sleep_and_wake_as_one() {
     assert!(serde_json::from_str::<World>(&saved).is_ok());
 }
 
-#[test]
-fn a_car_asleep_on_a_slope_rolls_when_its_brake_is_let_go() {
+fn goes_down(ask: Drive, grip: Option<f32>) -> f32 {
     let slope = |at: Vec2| at.y * 0.25;
     let mut world = World::default();
     let mut car = car(&mut world, Vec3::Y * 0.47);
-    let ask = Drive { brake: 1.0, ..IDLE };
-    go(&mut world, &mut car, ask, 600, &slope);
+    go(&mut world, &mut car, BRAKED, 600, &slope);
     let (stood, _, _) = state(&world, &car);
     assert!(world.piece(car.body).unwrap().asleep());
-    go(&mut world, &mut car, IDLE, 300, &slope);
-    let (at, _, _) = state(&world, &car);
-    assert!(at.z < stood.z - 3.0, "it went from {stood} to {at}");
+    car.grip = grip.unwrap_or(car.grip);
+    go(&mut world, &mut car, ask, 300, &slope);
+    stood.z - state(&world, &car).0.z
 }
 
 #[test]
-fn a_car_asleep_on_a_slope_slides_when_the_road_turns_to_ice() {
-    let slope = |at: Vec2| at.y * 0.25;
-    let mut world = World::default();
-    let mut car = car(&mut world, Vec3::Y * 0.47);
-    let ask = Drive { brake: 1.0, ..IDLE };
-    go(&mut world, &mut car, ask, 600, &slope);
-    let (stood, _, _) = state(&world, &car);
-    car.grip = 0.02;
-    go(&mut world, &mut car, ask, 300, &slope);
-    let (at, _, _) = state(&world, &car);
-    assert!(at.z < stood.z - 3.0, "it went from {stood} to {at}");
+fn a_car_asleep_on_a_slope_goes_when_its_brake_is_let_go_or_the_road_turns_to_ice() {
+    assert!(goes_down(IDLE, None) > 3.0, "it rolls");
+    assert!(goes_down(BRAKED, Some(0.02)) > 3.0, "it slides");
 }
 
 #[test]

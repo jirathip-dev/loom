@@ -176,5 +176,5 @@ hold a film to the samples of the live mixer.
 1, the voices in use stay within the limit, an ended voice never plays again, and the same calls give the same samples
 however many `fill` calls they are pulled in.
 
-Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-audio` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test").

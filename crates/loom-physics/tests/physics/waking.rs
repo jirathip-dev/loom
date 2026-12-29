@@ -1,12 +1,11 @@
 use crate::cars::{car, go};
-use crate::{TICK, block, cube, flat, free, run};
-use loom_physics::{Drive, Kind, Part, Piece, PieceId, Quat, Surface, Vec3, World};
+use crate::{TICK, block, cube, dense, flat, free, run, weightless, with_piece};
+use loom_physics::{Drive, Kind, Piece, PieceId, Quat, Vec3, World};
 
 const ASIDE: Vec3 = Vec3::new(0.55, 0.25, 0.0);
 
 fn asleep() -> (World, PieceId) {
-    let mut world = World::default();
-    let crate_ = world.add(free(cube(0.25), Vec3::Y * 0.25));
+    let (mut world, crate_) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 0.25));
     run(&mut world, 60, &flat);
     assert!(world.piece(crate_).unwrap().asleep());
     (world, crate_)
@@ -59,10 +58,7 @@ fn a_block_put_or_pushed_under_the_wheel_of_a_sleeping_car_lifts_it() {
         assert!(body.asleep());
         let before = body.centre().y;
         let hub = body.matrix().transform_point3(car.wheels[0].at);
-        let slab = Part {
-            density: 5000.0,
-            ..block(Vec3::new(0.2, 0.05, 0.2)).into()
-        };
+        let slab = dense(block(Vec3::new(0.2, 0.05, 0.2)), 5000.0);
         let slab = Piece::new(kind, [slab]);
         world.add(slab.placed(Vec3::new(hub.x, 0.05, hub.z), Quat::IDENTITY));
         go(&mut world, &mut car, Drive::default(), 120, &flat);
@@ -79,15 +75,11 @@ fn what_sleeps_wakes_when_gravity_or_the_ground_changes() {
     assert!(world.piece(crate_).unwrap().centre().y > 1.0);
 
     let slope = |at: loom_physics::Vec2| at.x * 0.3;
-    let mut world = World::default();
-    let crate_ = world.add(free(cube(0.25), Vec3::Y * 0.35));
+    let (mut world, crate_) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 0.35));
     run(&mut world, 120, &slope);
     let before = world.piece(crate_).unwrap().centre().x;
     assert!(world.piece(crate_).unwrap().asleep());
-    world.ground = Surface {
-        friction: 0.0,
-        ..Surface::default()
-    };
+    world.ground.friction = 0.0;
     run(&mut world, 60, &slope);
     let after = world.piece(crate_).unwrap().centre().x;
     assert!(after < before - 0.5, "{before} became {after}");
@@ -126,11 +118,14 @@ fn what_sinks_slowly_through_thick_air_does_not_stop_in_it() {
 
 #[test]
 fn what_floats_at_rest_where_nothing_weighs_sleeps() {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    let id = world.add(free(cube(0.25), Vec3::Y * 3.0));
-    run(&mut world, 60, &flat);
-    assert!(world.piece(id).unwrap().asleep());
+    for speed in [0.0, 0.06_f32.next_down(), 0.06] {
+        let mut world = weightless();
+        let mut floats = free(cube(0.25), Vec3::Y * 3.0);
+        (floats.velocity, floats.drag) = (Vec3::X * speed, 0.0);
+        let id = world.add(floats);
+        run(&mut world, 60, &flat);
+        assert_eq!(world.piece(id).unwrap().asleep(), speed < 0.06, "{speed}");
+    }
 }
 
 #[test]

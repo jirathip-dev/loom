@@ -269,6 +269,7 @@ gives another pattern of grain; so may another GPU or driver.
 `tests/rays` sends six rays at one triangle and at one box that holds a ball of the test's own maths, and checks what each
 meets and how far away. It builds each shape in a submission of its own and waits for it. Without a GPU it is skipped, or fails under `LOOM_GPU=required`. On a GPU without ray hardware, such
 as a hosted runner's, it is always skipped and says so.
+What a `Reel` makes of a scene needs no rays, so the tests in `shots.rs` that look at that alone run on any GPU.
 
 `tests/rays/shots.rs` writes shots with `loom-film` and draws both the draft and the final frame of each. In blocks of eight pixels the
 two agree: moving things, plants, glass, a lamp, smoke and a mark; wool; a pond; misty air with sunlight in it; wet ground, lying snow, and
@@ -306,3 +307,8 @@ The wool example tests itself: a hundred scenes of shapes just made smaller each
 right with its edges in order; a ray along a fibre still gets three square axes; each search of the tree is counted once; a path that chance may cut short keeps its light
 on average, the window's gleam too; a camera that draws nothing is refused; so are a picture and a number of fibres one past each limit of a GPU; so is one sample past the most, and that many still add up; memory in use is told apart from memory reserved; and grain is told
 only where it can be measured. The first five need ray hardware and are skipped or fail as above.
+
+Every mutant of `grain`, `keep`, `paint/pixel`, `pick`, `reel/coats`, `reel/missing`, `take` and `words` fails a test, and `local/mutants-trace` keeps it
+so (`docs/architecture/crates/loom-core.md`, "Laws under test"). No gate judges the rest yet: `JUDGED_BY_NONE_YET`
+in `xtask/src/gates.rs` names it. `gpu`, `lib`, `paint`, `scene` and `shapes` do their work on ray hardware, which a hosted
+runner has not.

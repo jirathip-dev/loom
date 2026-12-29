@@ -1,4 +1,4 @@
-use super::least;
+use super::{WORLD, least};
 use crate::take::{
     Ball, Beam, Body, Copied, Corner, Decal, Frame, Kind, Laid, Lamp, Mesh, Moment, Pane, Picture,
     Shafts, Sky, StrandLook, Strands, Studio, Sun, Surface, Thing, Weather, World,
@@ -44,6 +44,7 @@ fn surfaces() -> Vec<Surface> {
             None,
         ),
         surface(Kind::Falling { flake: true }, Laid::Uv, None),
+        surface(Kind::Falling { flake: false }, Laid::Uv, None),
     ]
 }
 
@@ -139,6 +140,25 @@ fn a_film_comes_back_from_its_bytes_as_it_was() {
     assert_eq!(World::from_bytes(&bytes).unwrap(), world());
     let bytes = frame().into_bytes().unwrap();
     assert_eq!(Frame::from_bytes(&bytes).unwrap(), frame());
+}
+
+#[test]
+fn what_falls_is_snow_over_a_half_and_rain_up_to_it() {
+    let falling = |flake: f32| {
+        let words = [WORLD, 0, 0, 1, 4, 0, 0, 0, 0, 0, 0, flake.to_bits()];
+        let mut bytes: Vec<u8> = words.into_iter().flat_map(u32::to_le_bytes).collect();
+        bytes.resize(
+            4 * (least::<World>().unwrap() + 1 + least::<Surface>().unwrap()),
+            0,
+        );
+        World::from_bytes(&bytes).unwrap().surfaces[0].kind
+    };
+    for rain in [f32::NAN, -1.0, 0.0, f32::MIN_POSITIVE, 0.25, 0.5] {
+        assert_eq!(falling(rain), Kind::Falling { flake: false }, "{rain}");
+    }
+    for snow in [0.5_f32.next_up(), 0.75, 1.0, f32::INFINITY] {
+        assert_eq!(falling(snow), Kind::Falling { flake: true }, "{snow}");
+    }
 }
 
 #[test]

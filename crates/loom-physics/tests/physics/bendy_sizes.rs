@@ -1,23 +1,19 @@
-use crate::bendy_strict::still;
-use crate::{block, free, run};
-use loom_physics::{Quat, Shape, Slice, Soft, Vec2, Vec3, World};
+use crate::{block, firm, free, meets, none, orb, run, slice, weightless, with_soft};
+use loom_physics::{Quat, Shape, Soft, Vec3, World};
 
 const LONG: f32 = 0.3;
 pub(crate) const LINKS: [u8; 8] = [1, 2, 3, 4, 5, 8, 24, 64];
 
-fn none(_: Vec2) -> f32 {
-    f32::NAN
-}
-
 fn beam(sizes: &[(f32, f32)], links: u8) -> Soft {
     let last = u8::try_from(sizes.len() - 1).unwrap();
-    let slices = (0_u8..).zip(sizes).map(|(i, (wide, thick))| Slice {
-        at: Vec3::Y * (LONG * f32::from(i) / f32::from(last)),
-        wide: *wide,
-        thick: *thick,
+    let slices = (0_u8..).zip(sizes).map(|(i, (wide, thick))| {
+        slice(
+            Vec3::Y * (LONG * f32::from(i) / f32::from(last)),
+            *wide,
+            *thick,
+        )
     });
-    let mut beam = Soft::bendy(slices, Vec3::X, 500.0, links);
-    beam.firmness = 1e10;
+    let beam = firm(Soft::bendy(slices, Vec3::X, 500.0, links), 1e10);
     (0..=links).fold(beam, |beam, i| {
         beam.held(Vec3::Y * (LONG * f32::from(i) / f32::from(links)))
     })
@@ -43,7 +39,7 @@ impl Flown {
 }
 
 fn flies(beam: Soft, shape: Shape, from: Vec3) -> Flown {
-    let mut world = still();
+    let mut world = weightless();
     world.add_soft(beam);
     let mut shot = free(shape, from);
     shot.velocity = Vec3::Z;
@@ -64,12 +60,12 @@ fn flies(beam: Soft, shape: Shape, from: Vec3) -> Flown {
 }
 
 fn ball(beam: Soft, aside: f32, up: f32) -> Flown {
-    let shot = Shape::Ball { radius: 0.005 };
+    let shot = orb(0.005);
     flies(beam, shot, Vec3::new(aside, up, -0.15))
 }
 
 pub(crate) fn ball_past(soft: Soft, from: Vec3) -> bool {
-    let own = flies(soft, Shape::Ball { radius: 0.005 }, from);
+    let own = flies(soft, orb(0.005), from);
     assert_eq!(own.straight(), !own.told, "from {from} to {}", own.at);
     own.told
 }
@@ -106,24 +102,15 @@ fn a_box_and_a_rod_go_by_the_thin_end_of_a_taper_too() {
                 let own = flies(round.clone(), block(half), from);
                 let which = format!("{links} links, a box {half}, {off}, {up} up: {}", own.at);
                 assert_eq!(own.straight(), clear, "{which}");
-                let rod = [-1.0, 1.0].map(|end| Slice {
-                    at: Vec3::Y * (end * 0.01),
-                    wide: 0.01,
-                    thick: 0.01,
-                });
-                let mut rod = Soft::bendy(rod, Vec3::X, 500.0, 1);
-                rod.firmness = 1e9;
+                let rod = [-1.0, 1.0].map(|end| slice(Vec3::Y * (end * 0.01), 0.01, 0.01));
+                let rod = firm(Soft::bendy(rod, Vec3::X, 500.0, 1), 1e9);
                 let from = Vec3::new(wide + 0.005 + off * 1.5, up, -0.15);
                 let mut rod = rod.placed(from, Quat::IDENTITY);
                 rod.throw(Vec3::Z, Vec3::ZERO);
-                let mut world = still();
+                let mut world = weightless();
                 world.add_soft(round);
                 let rod = world.add_soft(rod);
-                let mut told = false;
-                for _ in 0..30 {
-                    run(&mut world, 1, &none);
-                    told |= !world.presses().is_empty();
-                }
+                let told = meets(&mut world, 30);
                 let which = format!("{links} links, a rod, {off}, {up} up");
                 assert_eq!(told, !clear || half == broad && off < 0.0, "{which}");
                 let by = world.soft(rod).unwrap().centre() - from;
@@ -163,13 +150,9 @@ fn a_bow_between_two_links_is_met_where_it_is() {
     for links in LINKS {
         let bow = || {
             let slices = [0.0, 0.05, 0.0].into_iter().zip([0.0, 0.5, 1.0]);
-            let slices = slices.map(|(aside, share)| Slice {
-                at: Vec3::new(aside, LONG * share, 0.0),
-                wide: 0.01,
-                thick: 0.01,
-            });
-            let mut bow = Soft::bendy(slices, Vec3::X, 500.0, links);
-            bow.firmness = 1e10;
+            let slices =
+                slices.map(|(aside, share)| slice(Vec3::new(aside, LONG * share, 0.0), 0.01, 0.01));
+            let bow = firm(Soft::bendy(slices, Vec3::X, 500.0, links), 1e10);
             bow.held(Vec3::ZERO).held(Vec3::Y * LONG)
         };
         let own = ball(bow(), 0.05, 0.15);
@@ -183,11 +166,7 @@ fn a_bow_between_two_links_is_met_where_it_is() {
 fn a_taper_lies_on_the_ground_on_all_its_length() {
     for links in LINKS {
         let mut taper = Soft::bendy(
-            [(0.0, 0.1), (LONG, 0.01)].map(|(up, wide)| Slice {
-                at: Vec3::Y * up,
-                wide,
-                thick: wide,
-            }),
+            [(0.0, 0.1), (LONG, 0.01)].map(|(up, wide)| slice(Vec3::Y * up, wide, wide)),
             Vec3::X,
             500.0,
             links,
@@ -195,8 +174,7 @@ fn a_taper_lies_on_the_ground_on_all_its_length() {
         (taper.firmness, taper.damping) = (1e9, 10.0);
         let marks = [0.0, LONG].map(|up| taper.bind(Vec3::Y * up));
         let lying = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-        let mut world = World::default();
-        let id = world.add_soft(taper.placed(Vec3::Y * 0.06, lying));
+        let (mut world, id) = with_soft(World::default(), taper.placed(Vec3::Y * 0.06, lying));
         run(&mut world, 600, &|_| 0.0);
         let soft = world.soft(id).unwrap();
         let [thick, thin] = marks.map(|mark| soft.at(&mark).y);

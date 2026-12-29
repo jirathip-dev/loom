@@ -1,4 +1,4 @@
-use crate::scenes::{flat, lens, small, stood, strands, thing};
+use crate::scenes::{flat, lens, small, stood, strands, thing, world_of};
 use crate::tracer;
 use loom_render::{Exposed, Gpu};
 use loom_trace::{
@@ -70,6 +70,14 @@ fn ask(number: u32, (samples, grain): (u32, f32), moments: Vec<Moment>) -> Frame
     }
 }
 
+fn taken(tracer: Tracer) -> impl Fn(u32, f32) -> Painted {
+    let painter = painter(tracer);
+    move |samples, grain| {
+        let ask = ask(1, (samples, grain), vec![moment(0.0, -1.0)]);
+        painter.paint(&ask).unwrap()
+    }
+}
+
 fn cells() -> u64 {
     u64::from(SIZE[0]) * u64::from(SIZE[1])
 }
@@ -94,11 +102,7 @@ fn sum(film: &Painted) -> f32 {
 #[test]
 fn a_pixel_takes_samples_until_its_grain_is_under_the_level() {
     let Some(tracer) = tracer() else { return };
-    let painter = painter(tracer);
-    let film = |samples, grain| {
-        let ask = ask(1, (samples, grain), vec![moment(0.0, -1.0)]);
-        painter.paint(&ask).unwrap()
-    };
+    let film = taken(tracer);
     let (all, some) = (film(400, 0.0), film(400, 0.12));
     assert_eq!((all.samples, all.over), (400 * cells(), 0));
     let taken = some.samples;
@@ -113,11 +117,7 @@ fn a_pixel_takes_samples_until_its_grain_is_under_the_level() {
 #[test]
 fn a_frame_that_ran_out_of_samples_with_too_much_grain_left_says_so() {
     let Some(tracer) = tracer() else { return };
-    let painter = painter(tracer);
-    let film = |samples, grain| {
-        let ask = ask(1, (samples, grain), vec![moment(0.0, -1.0)]);
-        painter.paint(&ask).unwrap()
-    };
+    let film = taken(tracer);
     let short = film(40, 0.001);
     assert!(u64::from(short.over) > cells() / 2, "{}", short.over);
     let gap = less(&greys(&short), &greys(&film(40, 0.0)));
@@ -241,11 +241,7 @@ fn snow_as_bright_as_the_sky_is_still_there_once_a_clean_frame_is_toned() {
         gloss: 0.0,
         ..Surface::default()
     };
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![flake],
-        ..World::default()
-    };
+    let world = world_of(vec![flat()], vec![flake]);
     let mut falls = thing(Body::Mesh(0), 0);
     let places = (0..24_u8).map(|n| [f32::from(n % 6), f32::from(n / 6)]);
     let places = places.map(|[x, y]| [0.9 * x - 2.2, 0.9 * y - 1.3, 0.0]);
@@ -307,16 +303,15 @@ fn fibres_before_the_sky_are_cleaned_too() {
 fn edge(tracer: Tracer, from: f32) -> (Painter, Moment) {
     let mut wall = thing(Body::Mesh(0), 0);
     wall.copies = vec![stood([from + 4.0, 0.0, 0.0], 1.0)];
-    let world = World {
-        meshes: vec![flat()],
-        surfaces: vec![Surface {
+    let world = world_of(
+        vec![flat()],
+        vec![Surface {
             colour: [0.0; 3],
             glow: [0.125; 3],
             gloss: 0.0,
             ..Surface::default()
         }],
-        ..World::default()
-    };
+    );
     let half = Moment {
         lens: lens(),
         studio: Studio {

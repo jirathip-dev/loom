@@ -129,3 +129,54 @@ impl Soft {
         [posed + off, posed]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ALIKE, OUTWARD};
+    use crate::{Bound, Shape, Slice, Soft};
+    use glam::Vec3;
+
+    #[test]
+    fn a_pose_takes_what_is_out_of_reach_and_none_that_is_no_good_counts() {
+        let bar = [0.0, 1.0].map(|x| Slice {
+            at: Vec3::X * x,
+            wide: 0.1,
+            thick: 0.1,
+        });
+        let ball = [Shape::Ball { radius: 0.1 }];
+        for mut soft in [
+            Soft::stuffed(ball, 0.1),
+            Soft::bendy(bar, Vec3::Y, 500.0, 4),
+        ] {
+            soft.throw(Vec3::X, Vec3::ZERO);
+            let thrown = soft.speeds.clone();
+            soft.lead(&|at| at, 0.0);
+            assert_eq!(soft.speeds, thrown, "it was there");
+            soft.lead(&|at| at - Vec3::X, 1.0);
+            let led = soft.led.clone();
+            soft.lead(&|_| Vec3::NAN, 0.5);
+            soft.lead(&|at| at, f32::NAN);
+            assert_eq!(soft.led, led);
+            assert!(soft.at_limit(0, Vec3::X));
+            assert!(!soft.at_limit(0, Vec3::X * OUTWARD));
+        }
+    }
+
+    #[test]
+    fn a_place_goes_by_itself_as_far_from_its_pose_as_it_may() {
+        let mut soft = Soft::stuffed([Shape::Ball { radius: 0.1 }], 0.1);
+        soft.lead(&|at| at, 0.5);
+        let mut on = Bound::default();
+        on.shares[0] = 1.0;
+        for (speed, held, off) in [
+            (2.0, false, 0.5),
+            (ALIKE, false, ALIKE),
+            (ALIKE * 0.5, false, 0.0),
+            (2.0, true, 0.0),
+        ] {
+            soft.speeds.fill(Vec3::X * speed);
+            let ways = soft.ways((&on, held), 1.0);
+            assert_eq!(ways, [Vec3::X * off, Vec3::ZERO], "{speed} {held}");
+        }
+    }
+}

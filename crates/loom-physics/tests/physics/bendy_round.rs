@@ -1,13 +1,8 @@
 use crate::bendy_knocked::even;
 use crate::bendy_sizes::{LINKS, ball_past};
-use crate::bendy_strict::still;
-use crate::{free, run};
-use loom_physics::{Quat, Shape, Slice, Soft, Vec2, Vec3};
+use crate::{firm, free, none, orb, run, slice, weightless, with_soft};
+use loom_physics::{Quat, Soft, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
-
-fn none(_: Vec2) -> f32 {
-    f32::NAN
-}
 
 struct Struck {
     told: bool,
@@ -15,9 +10,8 @@ struct Struck {
 }
 
 fn swept(soft: &Soft, (about, by): (Vec3, Quat), (at, parts): (Vec3, u8)) -> Struck {
-    let mut world = still();
-    let id = world.add_soft(soft.clone());
-    let hit = world.add(free(Shape::Ball { radius: 0.01 }, at));
+    let (mut world, id) = with_soft(weightless(), soft.clone());
+    let hit = world.add(free(orb(0.01), at));
     let mut told = false;
     for part in 0..=parts {
         let turn = Quat::IDENTITY.slerp(by, f32::from(part) / f32::from(parts));
@@ -35,8 +29,7 @@ fn a_pose_that_turns_about_any_point_strikes_what_is_on_its_way_round() {
     for links in LINKS {
         for (wide, thick) in [(0.3, 0.004), (0.01, 0.01)] {
             for held in [false, true] {
-                let mut soft = even(0.3, wide, thick, links);
-                soft.firmness = 1e9;
+                let mut soft = firm(even(0.3, wide, thick, links), 1e9);
                 if held {
                     soft.hold(Vec3::ZERO);
                 }
@@ -85,13 +78,8 @@ fn a_pose_that_turns_pushes_nothing_beyond_its_way_round() {
 fn mixed(base: f32, tip: (f32, f32), links: u8) -> (Soft, f32) {
     let from = base * 1.5;
     let cuts = [(0.0, (base, base)), (from, tip), (from + 0.3, tip)];
-    let slices = cuts.map(|(up, (wide, thick))| Slice {
-        at: Vec3::Y * up,
-        wide,
-        thick,
-    });
-    let mut soft = Soft::bendy(slices, Vec3::X, 500.0, links);
-    soft.firmness = 1e10;
+    let slices = cuts.map(|(up, (wide, thick))| slice(Vec3::Y * up, wide, thick));
+    let soft = firm(Soft::bendy(slices, Vec3::X, 500.0, links), 1e10);
     let ups = (0..=links).map(|i| (from + 0.3) * f32::from(i) / f32::from(links));
     (ups.fold(soft, |soft, up| soft.held(Vec3::Y * up)), from)
 }

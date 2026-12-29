@@ -1,11 +1,8 @@
-use crate::{cube, fixed};
+use crate::{capsule, cube, fixed, orb};
 use loom_physics::{Shape, Vec3, World};
 
-const BALL: Shape = Shape::Ball { radius: 0.05 };
-const CAPSULE: Shape = Shape::Capsule {
-    half: 0.5,
-    radius: 0.3,
-};
+const BALL: Shape = orb(0.05);
+const CAPSULE: Shape = capsule(0.5, 0.3);
 
 fn ways() -> impl Iterator<Item = Vec3> {
     (0..1000_u16).map(|i| {
@@ -23,7 +20,7 @@ fn thick(shape: Shape) -> f32 {
 
 #[test]
 fn a_ray_at_the_middle_of_a_round_piece_meets_it_however_far_it_set_out() {
-    for shape in [BALL, Shape::Ball { radius: 0.1 }, CAPSULE] {
+    for shape in [BALL, orb(0.1), CAPSULE] {
         for far in [1.0, 30.0, 100.0, 300.0, 1000.0] {
             let mut world = World::default();
             world.add(fixed(shape, Vec3::ZERO));
@@ -48,7 +45,7 @@ fn a_ray_at_the_middle_of_a_round_piece_meets_it_however_far_it_set_out() {
 fn a_ray_from_afar_grazes_a_ball_and_goes_by_just_beside_it() {
     for far in [30.0, 300.0] {
         let mut world = World::default();
-        world.add(fixed(Shape::Ball { radius: 0.1 }, Vec3::ZERO));
+        world.add(fixed(orb(0.1), Vec3::ZERO));
         for (side, meets) in [(0.0, true), (0.08, true), (0.098, true), (0.102, false)] {
             let from = Vec3::new(-far, side, 0.0);
             let struck = world.ray(from, Vec3::X, far * 2.0, None);

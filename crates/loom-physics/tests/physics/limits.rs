@@ -1,5 +1,6 @@
-use crate::{TICK, cube, fixed, flat, free, run};
-use loom_physics::{Hold, Kind, Piece, PieceId, Quat, Shape, Surface, Vec3, World};
+use crate::joints::hinge;
+use crate::{TICK, cube, fixed, flat, free, orb, run, swings, with_piece};
+use loom_physics::{Hold, Kind, Piece, PieceId, Quat, Surface, Vec3, World};
 
 const MOST: f32 = f32::MAX;
 
@@ -56,8 +57,7 @@ fn a_force_past_all_measure_does_no_lasting_harm() {
 
 #[test]
 fn a_huge_push_goes_the_way_it_was_given() {
-    let mut world = World::default();
-    let id = world.add(free(cube(0.02), Vec3::Y * 100.0));
+    let (mut world, id) = with_piece(World::default(), free(cube(0.02), Vec3::Y * 100.0));
     let at = world.piece(id).unwrap().centre();
     world.press(id, Vec3::X * MOST, at);
     world.press(id, Vec3::X * MOST, at);
@@ -66,20 +66,19 @@ fn a_huge_push_goes_the_way_it_was_given() {
     world.piece_mut(id).unwrap().velocity = Vec3::ZERO;
     world.push(id, Vec3::Z * MOST, at);
     assert!(world.piece(id).unwrap().velocity.z > 190.0);
+    let mut spun = |arm: f32| {
+        world.piece_mut(id).unwrap().spin = Vec3::ZERO;
+        world.push(id, Vec3::Z * 1e-12, at + Vec3::X * arm);
+        world.piece(id).unwrap().spin.y
+    };
+    let [near, far] = [2e6, 4e6].map(&mut spun);
+    assert!(near < 0.0 && far < near * 1.9, "{near} {far}");
 }
 
 #[test]
 fn joints_asked_for_what_no_number_holds_do_no_lasting_harm() {
-    let hinge = Hold::Hinge {
-        limits: None,
-        speed: MOST,
-        torque: MOST,
-    };
-    let ball = Hold::Ball {
-        swing: MOST,
-        twist: MOST,
-        stiffness: MOST,
-    };
+    let hinge = hinge(None, MOST, MOST);
+    let ball = swings(MOST, MOST, MOST);
     for hold in [hinge, ball, Hold::Weld, Hold::Rope { length: MOST }] {
         for at in [Vec3::ZERO, Vec3::splat(-MOST)] {
             let (mut world, ids) = stack(0.25);
@@ -96,20 +95,13 @@ fn joints_asked_for_what_no_number_holds_do_no_lasting_harm() {
 fn ground_that_feels_like_nothing_real_feels_like_the_nearest_that_is() {
     let bad = [-1.0, f32::NAN, f32::INFINITY, MOST];
     for of in bad {
-        for ground in [
-            Surface {
-                friction: of,
-                ..Surface::default()
-            },
-            Surface {
-                rolling: of,
-                ..Surface::default()
-            },
-        ] {
+        let mut grounds = [Surface::default(); 2];
+        (grounds[0].friction, grounds[1].rolling) = (of, of);
+        for ground in grounds {
             let mut world = World::default();
             world.ground = ground;
             world.add(free(cube(0.25), Vec3::Y * 0.25));
-            world.add(free(Shape::Ball { radius: 0.2 }, Vec3::new(2.0, 0.2, 0.0)));
+            world.add(free(orb(0.2), Vec3::new(2.0, 0.2, 0.0)));
             run(&mut world, 60, &flat);
             world.ground = Surface::default();
             let mut world = loads(&world);
@@ -125,7 +117,7 @@ fn ground_that_feels_like_nothing_real_feels_like_the_nearest_that_is() {
 fn ground_gives_back_no_more_than_all_the_speed() {
     let mut world = World::default();
     world.ground.bounce = 1.5;
-    let ball = world.add(free(Shape::Ball { radius: 0.2 }, Vec3::Y * 1.2));
+    let ball = world.add(free(orb(0.2), Vec3::Y * 1.2));
     for _ in 0..300 {
         world.step(TICK, &flat);
         let at = world.piece(ball).unwrap().centre();
@@ -135,8 +127,7 @@ fn ground_gives_back_no_more_than_all_the_speed() {
 
 #[test]
 fn a_world_with_bad_gravity_loads_again() {
-    let mut world = World::default();
-    let id = world.add(free(cube(0.25), Vec3::Y * 5.0));
+    let (mut world, id) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 5.0));
     world.gravity = Vec3::NAN;
     world.step(0.0, &flat);
     let mut world = loads(&world);
@@ -148,8 +139,7 @@ fn a_world_with_bad_gravity_loads_again() {
 
 #[test]
 fn a_piece_put_or_carried_past_the_end_of_the_world_can_come_back() {
-    let mut world = World::default();
-    let crate_ = world.add(free(cube(0.25), Vec3::Y * 5.0));
+    let (mut world, crate_) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 5.0));
     let hand = Piece::new(Kind::Moved, [cube(0.25)]);
     let hand = world.add(hand.placed(Vec3::Y * 9.0, Quat::IDENTITY));
     world.add(fixed(cube(1.0), Vec3::X * 20.0));
@@ -188,11 +178,7 @@ fn meddle(world: &mut World, ids: &[PieceId], dice: &mut Dice) {
         bounce: a.y,
         rolling: a.z,
     };
-    let hinge = Hold::Hinge {
-        limits: Some([b.x, b.y]),
-        speed: a.x,
-        torque: a.y,
-    };
+    let hinge = hinge(Some([b.x, b.y]), a.x, a.y);
     match dice.below(10) {
         0 => world.push(one, a, b),
         1 => world.press(one, a, b),
@@ -212,7 +198,7 @@ fn whatever_finite_numbers_a_game_gives_the_world_loads_again() {
     for seed in 0..200 {
         let mut dice = Dice(seed * 7919);
         let mut world = World::default();
-        let shapes = [cube(0.2), Shape::Ball { radius: 0.2 }, cube(0.1)];
+        let shapes = [cube(0.2), orb(0.2), cube(0.1)];
         let hand = Piece::new(Kind::Moved, [cube(0.1)]).placed(Vec3::X * 0.3, Quat::IDENTITY);
         let mut ids = vec![world.add(hand)];
         for (shape, y) in shapes.into_iter().zip([0.2, 0.6, 1.0]) {

@@ -246,6 +246,6 @@ plain account of its lift, its distance and its wrapped yaw. `src/pads.rs` and `
 from a key, a pad's button, a wheel and a drag to an input, and that an unplugged pad lets go; `src/touch.rs` checks the
 table of fingers. What only a window system or a real pad can call is left out of the mutants.
 
-Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-app` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test"). That gate runs on Linux, where `src/pads.rs`
 is not compiled, so it skips its mutants without a word: only `ci/mutants loom-app` on macOS or Windows judges them.

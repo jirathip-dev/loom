@@ -1,19 +1,10 @@
-use crate::joints::arm;
-use crate::{TICK, cube, fixed, flat, run};
-use loom_physics::{Hold, JointId, Kind, Piece, PieceId, Quat, Shape, Vec3, World};
+use crate::joints::{arm, hinge};
+use crate::{TICK, capsule, cube, fixed, flat, run, swings, weightless, with_piece};
+use loom_physics::{Hold, JointId, Kind, Piece, PieceId, Quat, Vec3, World};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
-fn hinge(limits: [f32; 2], speed: f32, torque: f32) -> Hold {
-    Hold::Hinge {
-        limits: Some(limits),
-        speed,
-        torque,
-    }
-}
-
 fn lid(hold: Hold) -> (World, PieceId, JointId) {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     let (lid, joint) = arm(&mut world, hold, Vec3::Z);
     let piece = world.piece_mut(lid).unwrap();
     (piece.drag, piece.spin_drag) = (0.0, 0.0);
@@ -67,7 +58,7 @@ fn stays_within(limits: [f32; 2], hold: Hold, start: f32) {
 fn a_lid_thrown_open_stops_at_its_limit_however_far_that_is() {
     for limits in LIMITS {
         for start in [-12.0, -3.0, 0.7, 3.0, 12.0] {
-            stays_within(limits, hinge(limits, 0.0, 0.0), start);
+            stays_within(limits, hinge(Some(limits), 0.0, 0.0), start);
         }
     }
 }
@@ -76,7 +67,7 @@ fn a_lid_thrown_open_stops_at_its_limit_however_far_that_is() {
 fn a_motor_does_not_push_through_a_limit_of_half_a_turn() {
     for limits in LIMITS {
         for speed in [-5.0, 5.0] {
-            stays_within(limits, hinge(limits, speed, 500.0), 0.0);
+            stays_within(limits, hinge(Some(limits), speed, 500.0), 0.0);
         }
     }
 }
@@ -84,7 +75,7 @@ fn a_motor_does_not_push_through_a_limit_of_half_a_turn() {
 #[test]
 fn a_lid_at_half_a_turn_is_held_there_after_a_load_and_after_a_new_limit() {
     let (world, lid, joint) = {
-        let (mut world, lid, joint) = lid(hinge([-PI, PI], 5.0, 500.0));
+        let (mut world, lid, joint) = lid(hinge(Some([-PI, PI]), 5.0, 500.0));
         run(&mut world, 120, &flat);
         (world, lid, joint)
     };
@@ -94,7 +85,7 @@ fn a_lid_at_half_a_turn_is_held_there_after_a_load_and_after_a_new_limit() {
     run(&mut world, 120, &flat);
     let angle = turned(&world, lid, PI);
     assert!((angle - PI).abs() < 0.02, "loaded, it is at {angle}");
-    world.joint_mut(joint).unwrap().hold = hinge([0.0, 1.0], 0.0, 0.0);
+    world.joint_mut(joint).unwrap().hold = hinge(Some([0.0, 1.0]), 0.0, 0.0);
     let mut last = angle;
     for _ in 0..240 {
         run(&mut world, 1, &flat);
@@ -105,15 +96,11 @@ fn a_lid_at_half_a_turn_is_held_there_after_a_load_and_after_a_new_limit() {
 
 #[test]
 fn a_sail_that_went_round_many_times_does_not_unwind_when_it_gets_limits() {
-    let free = Hold::Hinge {
-        limits: None,
-        speed: 6.0,
-        torque: 500.0,
-    };
+    let free = hinge(None, 6.0, 500.0);
     let (mut world, sail, joint) = lid(free);
     run(&mut world, 700, &flat);
     let from = turned(&world, sail, 0.0);
-    world.joint_mut(joint).unwrap().hold = hinge([-PI, PI], 0.0, 500.0);
+    world.joint_mut(joint).unwrap().hold = hinge(Some([-PI, PI]), 0.0, 500.0);
     let (mut last, mut gone) = (from, 0.0);
     for _ in 0..240 {
         run(&mut world, 1, &flat);
@@ -125,25 +112,16 @@ fn a_sail_that_went_round_many_times_does_not_unwind_when_it_gets_limits() {
 }
 
 fn limb(swing: f32, twist: f32, (nth, push): (f32, f32)) -> f32 {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    let socket = world.add(fixed(cube(0.05), Vec3::ZERO));
+    let (mut world, socket) = with_piece(weightless(), fixed(cube(0.05), Vec3::ZERO));
     let turn = Quat::from_rotation_z(-FRAC_PI_2);
-    let capsule = Shape::Capsule {
-        half: 0.12,
-        radius: 0.05,
-    };
+    let capsule = capsule(0.12, 0.05);
     let mut limb = Piece::new(Kind::Free, [capsule]).placed(Vec3::X * 0.17, turn);
     (limb.drag, limb.spin_drag) = (0.0, 0.0);
     let way = |by: f32| (nth * by).sin() * push;
     limb.velocity = Vec3::new(way(1.3), way(2.9), way(4.7));
     limb.spin = Vec3::new(way(3.1), way(5.3), way(0.9)) * 5.0;
     let limb = world.add(limb);
-    let hold = Hold::Ball {
-        swing,
-        twist,
-        stiffness: 0.0,
-    };
+    let hold = swings(swing, twist, 0.0);
     world.join([socket, limb], Vec3::ZERO, Vec3::X, hold);
     world.step(TICK, &|_| f32::NAN);
     let energy = |world: &World| world.piece(limb).unwrap().energy();

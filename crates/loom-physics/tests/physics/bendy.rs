@@ -1,5 +1,5 @@
-use crate::{TICK, flat, run};
-use loom_physics::{Bound, Quat, Slice, Soft, SoftId, Vec2, Vec3, World};
+use crate::{TICK, after, firm, flat, none, run, settles, slice, weightless, with_soft};
+use loom_physics::{Bound, Quat, Soft, SoftId, Vec3, World};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 pub(crate) const EAR: f32 = 0.24;
@@ -7,26 +7,18 @@ pub(crate) const BLADE: f32 = 0.3;
 
 pub(crate) fn tapered(long: f32, sizes: [(f32, f32); 3], density: f32, links: u8) -> Soft {
     let slices = sizes.into_iter().zip([0.0, 0.5, 1.0]);
-    let slices = slices.map(|((wide, thick), share)| Slice {
-        at: Vec3::Y * (long * share),
-        wide,
-        thick,
-    });
+    let slices = slices.map(|((wide, thick), share)| slice(Vec3::Y * (long * share), wide, thick));
     Soft::bendy(slices, Vec3::X, density, links)
 }
 
 fn ear_of(density: f32) -> Soft {
     let sizes = [(0.05, 0.014), (0.08, 0.012), (0.03, 0.008)];
-    let mut ear = tapered(EAR, sizes, density, 8);
-    ear.firmness = 4e5;
-    ear
+    firm(tapered(EAR, sizes, density, 8), 4e5)
 }
 
 fn blade_of(density: f32) -> Soft {
     let sizes = [(0.006, 6e-4), (0.005, 5e-4), (0.001, 2e-4)];
-    let mut blade = tapered(BLADE, sizes, density, 6);
-    blade.firmness = 5e9;
-    blade
+    firm(tapered(BLADE, sizes, density, 6), 5e9)
 }
 
 pub(crate) fn ear() -> Soft {
@@ -92,10 +84,6 @@ fn middles(soft: &Soft, long: f32) -> Vec<Bound> {
     each.map(|at| soft.bind(at)).collect()
 }
 
-fn none(_: Vec2) -> f32 {
-    f32::NAN
-}
-
 struct Bar {
     long: f32,
     wide: f32,
@@ -114,11 +102,7 @@ const BAR: Bar = Bar {
 
 impl Bar {
     fn soft(&self, links: u8) -> Soft {
-        let slices = [0.0, self.long].map(|x| Slice {
-            at: Vec3::X * x,
-            wide: self.wide,
-            thick: self.thick,
-        });
+        let slices = [0.0, self.long].map(|x| slice(Vec3::X * x, self.wide, self.thick));
         let mut soft = Soft::bendy(slices, Vec3::Z, self.density, links);
         (soft.firmness, soft.drag) = (self.firmness, 0.0);
         soft.held(Vec3::ZERO)
@@ -168,8 +152,7 @@ fn it_bends_less_along_its_width_and_when_it_is_firmer() {
 }
 
 fn swings(links: u8, damping: f32, dt: f32) -> Vec<(f32, f32)> {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     let mut soft = BAR.soft(links);
     soft.damping = damping;
     soft.throw(Vec3::ZERO, Vec3::Z * 3.0);
@@ -235,8 +218,7 @@ fn what_is_held_in_two_places_sags_between_them_and_falls_once_let_go() {
         for y in ends {
             soft.hold(Vec3::Y * y);
         }
-        let mut world = World::default();
-        let id = world.add_soft(soft);
+        let (mut world, id) = with_soft(World::default(), soft);
         run(&mut world, 300, &flat);
         assert!(world.soft(id).unwrap().asleep(), "{name} still moves");
         for (mark, y) in marks.iter().zip(ends) {
@@ -246,8 +228,7 @@ fn what_is_held_in_two_places_sags_between_them_and_falls_once_let_go() {
         let sag = 1.0 - at(&world, id, &middle).y;
         assert!(sag > 1e-5 && sag < long * 0.3, "{name} sags {sag}");
         world.soft_mut(id).unwrap().let_go();
-        run(&mut world, 400, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 400, id);
         assert!(soft.asleep() && soft.centre().y < 0.03, "{name}");
     }
 }
@@ -259,9 +240,7 @@ fn free_in_air_that_goes_with_it_it_keeps_its_speed_and_its_spin() {
         let marks = middles(&soft, long);
         let mut soft = soft.placed(Vec3::Y * 9.0, Quat::from_rotation_x(0.7));
         soft.throw(Vec3::new(1.0, 0.5, -2.0), Vec3::new(2.0, 1.0, 4.0));
-        let mut world = World::default();
-        world.gravity = Vec3::ZERO;
-        let id = world.add_soft(soft);
+        let (mut world, id) = with_soft(weightless(), soft);
         let carried = |world: &World| {
             let soft = world.soft(id).unwrap();
             let (at, turn) = soft.place();
@@ -284,25 +263,10 @@ fn from_the_softest_to_the_firmest_it_gains_no_energy_and_lies_still() {
             for (name, mut soft, _) in both() {
                 soft.firmness = firmness;
                 soft = soft.placed(Vec3::Y * 0.4, Quat::from_rotation_z(0.6));
-                let mut world = World::default();
-                let id = world.add_soft(soft);
-                let whole = |world: &World| {
-                    let soft = world.soft(id).unwrap();
-                    soft.energy() + soft.mass() * 9.81 * soft.centre().y
-                };
-                let most = whole(&world);
-                let mut left = 12.0;
-                while left > 0.0 && !world.soft(id).unwrap().asleep() {
-                    world.step(dt, &flat);
-                    left -= dt;
-                    let now = whole(&world);
-                    assert!(
-                        now < most * 1.02,
-                        "{name} {firmness} {dt}: {most} became {now}"
-                    );
-                }
+                let (mut world, id) = with_soft(World::default(), soft);
+                let told = format!("{name} {firmness} {dt}");
+                world = settles((world, id), (dt, 12.0), true, &told);
                 let soft = world.soft(id).unwrap();
-                assert!(soft.asleep(), "{name} {firmness} {dt}");
                 assert!(low(soft) > -0.004, "{name} {firmness} {dt}: {}", low(soft));
             }
         }
@@ -332,31 +296,22 @@ fn it_does_not_stop_on_its_way_back_however_much_it_is_damped() {
 
 #[test]
 fn a_curl_a_ring_or_no_line_at_all_is_still_a_thing() {
-    let slice = |at: Vec3| Slice {
-        at,
-        wide: 0.01,
-        thick: 0.004,
-    };
+    let thin = |at: Vec3| slice(at, 0.01, 0.004);
     let ring = (0..24_u8).map(|i| {
         let turn = f32::from(i) * 0.26;
-        slice(Vec3::new(turn.sin(), turn.cos(), 0.0) * 0.1)
+        thin(Vec3::new(turn.sin(), turn.cos(), 0.0) * 0.1)
     });
-    let bad = Slice {
-        at: Vec3::NAN,
-        wide: f32::NAN,
-        thick: -1.0,
-    };
+    let bad = slice(Vec3::NAN, f32::NAN, -1.0);
     let odd = [
         Soft::bendy(ring, Vec3::Z, 300.0, 16),
-        Soft::bendy([slice(Vec3::ZERO); 3], Vec3::ZERO, f32::NAN, 0),
+        Soft::bendy([thin(Vec3::ZERO); 3], Vec3::ZERO, f32::NAN, 0),
         Soft::bendy([], Vec3::NAN, 1e30, 255),
-        Soft::bendy([bad, slice(Vec3::X * 1e5), bad], Vec3::Y, 0.0, 9),
+        Soft::bendy([bad, thin(Vec3::X * 1e5), bad], Vec3::Y, 0.0, 9),
     ];
     for (which, soft) in odd.into_iter().enumerate() {
         let mut world = World::default();
         let id = world.add_soft(soft.placed(Vec3::Y * 0.3, Quat::IDENTITY));
-        run(&mut world, 60, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 60, id);
         assert!(soft.centre().is_finite(), "{which}");
         assert!(soft.energy().is_finite() && soft.mass() > 0.0, "{which}");
     }

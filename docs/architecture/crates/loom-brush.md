@@ -68,3 +68,10 @@ out to a line. Bytes cut short anywhere are no mesh. A stencil bends the same wh
 throws no shadow, and tells a reach that every vertex stays in. Water is open until it is said to be
 shallow. `Sight` keeps what throws a shadow into view, under a low sun and one that hardly leans into view too, down to
 the lowest ground. It keeps a thin post, and leaves out a shadow that passes a corner of the view.
+
+Every shape, texture and bend is also worked out a second, plainer way in the unit tests, point by point, and compared with what
+the crate makes.
+
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-brush` keeps it so
+(`docs/architecture/crates/loom-core.md`, "Laws under test"). That gate names each part
+of the crate, so a new source file is added to it: `cargo xtask mutant-gates` tells which one it misses.

@@ -54,21 +54,13 @@ pub fn blend(from: u32, to: u32, share: f32) -> u32 {
 #[must_use]
 pub fn tone(tint: u32, bits: u32, most: f32) -> u32 {
     let off = (rand(bits) - 0.5) * 2.0 * most;
-    let to = if off > 0.0 { 0x00ff_f0d8 } else { 0x0028_1a18 };
+    let to = if off.is_sign_positive() {
+        0x00ff_f0d8
+    } else {
+        0x0028_1a18
+    };
     blend(tint, to, off.abs())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn noise_holds_at_any_finite_place() {
-        for far in [2_147_483_648., -2_147_483_648., f32::MAX, f32::MIN] {
-            for (x, z) in [(far, 0.), (0., far), (far, far)] {
-                let bump = noise(x, z);
-                assert!((-0.5..=0.5).contains(&bump), "{bump} at {x}, {z}");
-            }
-        }
-    }
-}
+mod tests;

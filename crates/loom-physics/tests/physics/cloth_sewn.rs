@@ -1,6 +1,6 @@
 use crate::cloth::{coarse, sheet};
 use crate::cloth_rests::all_over;
-use crate::{block, fixed, run};
+use crate::{block, fixed, orb, roughly, run};
 use loom_physics::{Press, Quat, Soft, SoftId, Thing, Vec3, World};
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
@@ -20,8 +20,7 @@ fn on_it(world: &World, id: SoftId, other: Thing) -> Option<Press> {
 
 fn lies(seams: &[Vec3], rough: bool) -> (World, SoftId, Thing) {
     let (mut world, table) = table(Vec3::ZERO);
-    let mut soft = sheet(0.4, 0.4, coarse());
-    soft.rough = rough;
+    let soft = roughly(sheet(0.4, 0.4, coarse()), rough);
     let at = Vec3::Y * (TOP + 0.003);
     let id = world.add_soft(soft.placed(at, Quat::IDENTITY));
     for seam in seams {
@@ -64,7 +63,7 @@ fn where_each_triangle_has_a_corner_in_a_seam_nothing_pushes_it_away() {
 #[test]
 fn a_soft_thing_that_is_no_cloth_is_not_pushed_by_what_it_is_sewn_to() {
     let (mut world, table) = table(Vec3::ZERO);
-    let ball = loom_physics::Shape::Ball { radius: 0.1 };
+    let ball = orb(0.1);
     let at = Vec3::Y * (TOP + 0.05);
     let id = world.add_soft(Soft::stuffed([ball], 0.1).placed(at, Quat::IDENTITY));
     world.sew(table, id, at).unwrap();

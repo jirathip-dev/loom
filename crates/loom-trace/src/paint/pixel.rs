@@ -136,6 +136,10 @@ impl Pixel {
     }
 }
 
+fn too_grainy(ask: &Frame, left: f64) -> bool {
+    ask.grain > 0.0 && left > f64::from(ask.grain)
+}
+
 pub(super) fn go_on(ask: &Frame, pixels: &mut [Pixel]) -> Result<bool, PaintError> {
     for which in 0..2 {
         let seen = pixels.iter().filter_map(|own| own.halves.get(which));
@@ -145,7 +149,7 @@ pub(super) fn go_on(ask: &Frame, pixels: &mut [Pixel]) -> Result<bool, PaintErro
             .iter_mut()
             .filter_map(|own| own.halves.get_mut(which));
         for (half, left) in halves.zip(left) {
-            half.still &= ask.grain > 0.0 && left > f64::from(ask.grain);
+            half.still &= too_grainy(ask, left);
         }
     }
     Ok(pixels.iter().any(Pixel::still))
@@ -154,11 +158,9 @@ pub(super) fn go_on(ask: &Frame, pixels: &mut [Pixel]) -> Result<bool, PaintErro
 pub(super) fn over(ask: &Frame, pixels: &[Pixel]) -> Result<u32, PaintError> {
     let seen: Vec<Tally> = pixels.iter().map(Pixel::tally).collect();
     let left = left(ask.size, &seen)?;
-    let grainy = pixels.iter().zip(left);
-    let grainy = grainy.filter(|(own, left)| {
-        ask.grain > 0.0 && own.samples == ask.samples && *left > f64::from(ask.grain)
-    });
-    count(grainy.count())
+    let out = pixels.iter().zip(left);
+    let out = out.filter(|(own, left)| own.samples == ask.samples && too_grainy(ask, *left));
+    count(out.count())
 }
 
 #[cfg(test)]

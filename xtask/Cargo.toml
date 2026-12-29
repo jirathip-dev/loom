@@ -13,5 +13,5 @@ path = "tests/xtask/main.rs"
 [lints]
 workspace = true
 
-[dev-dependencies]
+[dependencies]
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }

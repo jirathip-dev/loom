@@ -1,22 +1,15 @@
 use crate::bendy::tapered;
 use crate::bendy_knocked::even;
-use crate::bendy_strict::still;
-use crate::{TICK, cube, fixed, free, run};
-use loom_physics::{Hold, Kind, Piece, Quat, Shape, Slice, Soft, SoftId, Vec2, Vec3, World};
+use crate::{TICK, cube, firm, fixed, free, meets, none, orb, roughly, run, slice, weightless};
+use loom_physics::{Hold, Kind, Piece, Quat, Soft, SoftId, Vec3, World};
 use std::f32::consts::FRAC_PI_2;
 
-fn none(_: Vec2) -> f32 {
-    f32::NAN
-}
-
 fn small(radius: f32, at: Vec3) -> Piece {
-    free(Shape::Ball { radius }, at)
+    free(orb(radius), at)
 }
 
 fn sheet(wide: f32, links: u8) -> Soft {
-    let mut sheet = even(0.3, wide, 0.004, links);
-    sheet.firmness = 1e9;
-    sheet
+    firm(even(0.3, wide, 0.004, links), 1e9)
 }
 
 fn turned(world: &mut World, id: SoftId, turn: Quat, gives: f32) {
@@ -27,7 +20,7 @@ fn turned(world: &mut World, id: SoftId, turn: Quat, gives: f32) {
 #[test]
 fn a_joint_far_from_a_sweeping_pose_breaks_at_the_same_jolt() {
     let holds = |strength: f32, (sweeps, substeps): (bool, u8)| {
-        let mut world = still();
+        let mut world = weightless();
         world.substeps = substeps;
         let id = world.add_soft(sheet(0.3, 6));
         let ball = world.add(small(0.01, Vec3::new(0.0, 0.14, 0.1)));
@@ -63,7 +56,7 @@ fn a_first_pose_that_turns_no_edge_too_far_goes_there_and_misses_nothing() {
     for links in [1, 2, 3, 12] {
         for (gives, goes) in [(0.06, true), (0.05, false)] {
             let push = |first: bool| {
-                let mut world = still();
+                let mut world = weightless();
                 let held = sheet(0.08, links).held(Vec3::ZERO).held(Vec3::Y * 0.3);
                 let id = world.add_soft(held);
                 let from = Vec3::new(0.02, 0.07, -0.02);
@@ -83,16 +76,12 @@ fn a_first_pose_that_turns_no_edge_too_far_goes_there_and_misses_nothing() {
 }
 
 fn shot_at(soft: Soft, from: Vec3) -> (bool, Vec3) {
-    let mut world = still();
+    let mut world = weightless();
     world.add_soft(soft.held(Vec3::ZERO).held(Vec3::Y * 0.3));
     let mut shot = small(0.005, from);
     shot.velocity = Vec3::Z;
     let shot = world.add(shot);
-    let mut told = false;
-    for _ in 0..12 {
-        run(&mut world, 1, &none);
-        told |= !world.presses().is_empty();
-    }
+    let told = meets(&mut world, 12);
     (told, world.piece(shot).unwrap().centre())
 }
 
@@ -125,19 +114,14 @@ fn a_leaf_is_met_where_it_is_broad_however_few_its_links() {
 
 #[test]
 fn a_step_in_a_leaf_or_a_bulb_on_a_stem_is_met_as_it_was_told() {
-    let cut = |(up, wide): (f32, f32), thick: f32| Slice {
-        at: Vec3::Y * up,
-        wide,
-        thick,
-    };
+    let cut = |(up, wide): (f32, f32), thick: f32| slice(Vec3::Y * up, wide, thick);
     let step = [(0.0, 0.02), (0.15, 0.02), (0.15, 0.2), (0.3, 0.2)];
     let turned = step.map(|(up, wide)| (0.3 - up, wide));
     for links in [1, 2, 3, 7] {
         for (cuts, up) in [(step, 0.17), (turned, 0.13)] {
             let mut cuts = cuts.map(|own| cut(own, 0.004));
             cuts.sort_by(|a, b| a.at.y.total_cmp(&b.at.y));
-            let mut leaf = Soft::bendy(cuts, Vec3::X, 500.0, links);
-            leaf.firmness = 1e9;
+            let leaf = firm(Soft::bendy(cuts, Vec3::X, 500.0, links), 1e9);
             let (told, at) = shot_at(leaf, Vec3::new(0.07, up, -0.05));
             assert!(told && at.z < 0.0, "a step, {links} links: {told} {at}");
         }
@@ -149,8 +133,7 @@ fn a_step_in_a_leaf_or_a_bulb_on_a_stem_is_met_as_it_was_told() {
             (0.3, 0.01),
         ];
         let bulb = bulb.map(|own| cut(own, own.1));
-        let mut bulb = Soft::bendy(bulb, Vec3::X, 500.0, links);
-        bulb.firmness = 1e9;
+        let bulb = firm(Soft::bendy(bulb, Vec3::X, 500.0, links), 1e9);
         let (told, at) = shot_at(bulb, Vec3::new(0.02, 0.15, -0.12));
         assert!(told && at.z < 0.0, "a bulb, {links} links: {told} {at}");
     }
@@ -161,11 +144,10 @@ fn nothing_sends_it_off_faster_than_a_soft_thing_goes() {
     for links in [1, 6] {
         for rough in [false, true] {
             for far in [1.0, 4.0, 10.0] {
-                let mut world = still();
-                let mut sheet = sheet(0.3, links);
-                sheet.rough = rough;
+                let mut world = weightless();
+                let sheet = roughly(sheet(0.3, links), rough);
                 let id = world.add_soft(sheet);
-                let bat = Piece::new(Kind::Moved, [Shape::Ball { radius: 0.05 }]);
+                let bat = Piece::new(Kind::Moved, [orb(0.05)]);
                 let start = Vec3::new(0.0, 0.15, -0.1);
                 let bat = world.add(bat.placed(start, Quat::IDENTITY));
                 run(&mut world, 1, &none);

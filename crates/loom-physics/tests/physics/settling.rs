@@ -1,5 +1,5 @@
-use crate::{block, cube, fixed, flat, free};
-use loom_physics::{Hold, Kind, Piece, PieceId, Quat, Rope, Shape, Vec3, World};
+use crate::{block, cube, fixed, flat, free, orb, swings};
+use loom_physics::{Kind, Piece, PieceId, Quat, Rope, Vec3, World};
 
 const PACES: [&[f32]; 6] = [
     &[1.0 / 30.0, 1.0 / 144.0],
@@ -60,11 +60,7 @@ fn what_hangs_settles_however_the_length_of_a_step_changes() {
             let top = Vec3::new(3.0, 4.0 - 0.4 * f32::from(i), 0.0);
             let link = free(block(Vec3::new(0.05, 0.18, 0.05)), top - Vec3::Y * 0.2);
             let link = world.add(link);
-            let hold = Hold::Ball {
-                swing: 0.8,
-                twist: 0.3,
-                stiffness: 0.3,
-            };
+            let hold = swings(0.8, 0.3, 0.3);
             world.join([last, link], top, Vec3::NEG_Y, hold).unwrap();
             last = link;
         }
@@ -79,7 +75,7 @@ fn what_hangs_settles_however_the_length_of_a_step_changes() {
 fn a_carried_piece_gets_there_in_a_step_of_any_length() {
     for dt in [0.001, 1.0 / 60.0, 0.05, 0.1, 5.0] {
         let mut world = World::default();
-        let hand = Piece::new(Kind::Moved, [Shape::Ball { radius: 0.1 }]);
+        let hand = Piece::new(Kind::Moved, [orb(0.1)]);
         let hand = world.add(hand.placed(Vec3::Y * 5.0, Quat::IDENTITY));
         let to = Vec3::new(1.0, 5.0, 0.0);
         world.carry(hand, to, Quat::IDENTITY, dt);

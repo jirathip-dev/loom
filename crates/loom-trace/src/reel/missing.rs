@@ -85,7 +85,7 @@ impl Reel {
             (*cutaway, Missing::Cutaway),
             (*masked, Missing::Visibility),
             (
-                !coats.is_empty() && wet + lying > 0.0,
+                !coats.is_empty() && wet.max(*lying) > 0.0,
                 Missing::WeatherOnFibres,
             ),
         ]);

@@ -1,6 +1,6 @@
 use crate::stuffed::{both, figure, lying, pillow, top};
-use crate::{TICK, block, cube, fixed, flat, free, run};
-use loom_physics::{Kind, Piece, Quat, Shape, Soft, SoftId, Vec3, World};
+use crate::{TICK, block, cube, fixed, flat, free, orb, run, weightless, with_soft};
+use loom_physics::{Kind, Piece, Quat, Soft, SoftId, Vec3, World};
 
 const WALL: f32 = 1.98;
 
@@ -70,9 +70,7 @@ fn no_part_of_a_limp_thing_stays_behind_a_thin_wall() {
 #[test]
 fn a_thin_wall_that_is_carried_into_it_takes_it_along() {
     for (name, soft) in both() {
-        let mut world = World::default();
-        world.gravity = Vec3::ZERO;
-        let id = world.add_soft(soft.placed(Vec3::Y, Quat::IDENTITY));
+        let (mut world, id) = with_soft(weightless(), soft.placed(Vec3::Y, Quat::IDENTITY));
         let wall = Piece::new(Kind::Moved, [block(Vec3::new(0.02, 2.0, 2.0))]);
         let mut at = Vec3::new(2.0, 1.0, 0.0);
         let wall = world.add(wall.placed(at, Quat::IDENTITY));
@@ -115,8 +113,7 @@ fn lead_at(world: &mut World, id: SoftId, up: f32, ticks: usize) {
 #[test]
 fn what_sleeps_on_a_led_piece_falls_once_that_is_put_elsewhere_or_goes_soft() {
     let still = || {
-        let mut world = World::default();
-        let id = world.add_soft(pillow());
+        let (mut world, id) = with_soft(World::default(), pillow());
         lead_at(&mut world, id, 1.0, 1);
         let high = top(&world, id);
         let load = world.add(free(cube(0.1), Vec3::Y * (high + 0.1)));
@@ -142,8 +139,7 @@ fn what_sleeps_on_a_led_piece_falls_once_that_is_put_elsewhere_or_goes_soft() {
 
 #[test]
 fn a_seam_to_what_sleeps_pulls_from_where_that_is() {
-    let mut world = World::default();
-    let led = world.add_soft(pillow());
+    let (mut world, led) = with_soft(World::default(), pillow());
     let hung = world.add_soft(pillow().placed(Vec3::Y * 1.8, Quat::IDENTITY));
     world.lead(led, &|at| at + Vec3::Y * 2.0, 0.03);
     for x in [-0.2, 0.2] {
@@ -177,7 +173,7 @@ fn saved(world: &World) -> World {
 
 #[test]
 fn a_part_far_from_the_middle_of_its_space_still_makes_a_thing_with_weight() {
-    let ball = Shape::Ball { radius: 0.005 };
+    let ball = orb(0.005);
     let far = [
         Vec3::X * 1e6,
         Vec3::splat(-1e6),
@@ -199,8 +195,7 @@ fn a_part_far_from_the_middle_of_its_space_still_makes_a_thing_with_weight() {
                 soft.mass() > 0.0 && soft.skin().count() > 0,
                 "{off} {grain}"
             );
-            let mut world = World::default();
-            let there = world.add_soft(soft.clone());
+            let (mut world, there) = with_soft(World::default(), soft.clone());
             let here = world.add_soft(soft.placed(Vec3::Y - off, Quat::IDENTITY));
             run(&mut world, 3, &flat);
             let world = saved(&world);
@@ -224,7 +219,7 @@ fn a_hit_on_what_sleeps_on_it_is_borne_in_the_same_step() {
     run(&mut world, 300, &flat);
     assert!(world.soft(id).unwrap().asleep() && world.piece(load).unwrap().asleep());
     let high = world.piece(load).unwrap().centre().y + 0.1;
-    let mut ball = free(Shape::Ball { radius: 0.05 }, Vec3::Y * (high + 0.3));
+    let mut ball = free(orb(0.05), Vec3::Y * (high + 0.3));
     ball.velocity = Vec3::Y * -10.0;
     world.add(ball);
     let mut ticks = 0;
@@ -251,8 +246,7 @@ fn a_hit_on_what_sleeps_on_it_is_borne_in_the_same_step() {
 fn no_step_however_short_leaves_a_bad_number_in_what_is_saved() {
     let nan = f32::NAN;
     for dt in [0.0, -1.0, 1e-9, nan, f32::INFINITY, TICK] {
-        let mut world = World::default();
-        let id = world.add_soft(figure());
+        let (mut world, id) = with_soft(World::default(), figure());
         let bad: [fn(&mut Soft); 5] = [
             |soft| soft.firmness = f32::NAN,
             |soft| soft.damping = f32::INFINITY,

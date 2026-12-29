@@ -1,22 +1,14 @@
 use super::Picture;
 use crate::grain::sides;
+use crate::tests::Chance;
 use crate::{Detail, Painted};
 
 const WIDTH: u32 = 48;
 const HEIGHT: u32 = 32;
 const ERROR: f32 = 0.05;
 
-struct Chance(u32);
-
-impl Chance {
-    fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        f32::from(u16::try_from(self.0 >> 16).unwrap()) / 65_536.0
-    }
-
-    fn off(&mut self) -> f32 {
-        (0..12).map(|_| self.next()).sum::<f32>() - 6.0
-    }
+fn strayed(chance: &mut Chance) -> f32 {
+    (0..12).map(|_| chance.next()).sum::<f32>() - 6.0
 }
 
 fn real(n: u32) -> f32 {
@@ -45,23 +37,32 @@ fn fibre(share: f32, light: f32) -> (f32, Detail) {
     (behind + (light - behind) * share, mixed)
 }
 
-fn picture(seed: u32, grain: f32, of: impl Fn(f32, f32) -> (f32, Detail)) -> Painted {
-    let mut chance = Chance(seed);
+fn drawn(mut of: impl FnMut(f32, f32) -> ([f32; 4], [[f32; 3]; 2], Detail)) -> Painted {
     let mut out = Painted {
         size: [WIDTH, HEIGHT],
         ..Painted::default()
     };
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            let (light, detail) = of(real(x), real(y));
-            let light = light + grain * detail.error * chance.off();
-            out.light.push([light, light, light, 1.0]);
-            out.front.push([0.25 * light; 3]);
-            out.open.push([0.0; 3]);
-            out.detail.push(detail);
-        }
+    for (y, x) in (0..HEIGHT).flat_map(|y| (0..WIDTH).map(move |x| (y, x))) {
+        let (light, [front, open], detail) = of(real(x), real(y));
+        out.light.push(light);
+        out.front.push(front);
+        out.open.push(open);
+        out.detail.push(detail);
     }
     out
+}
+
+fn picture(seed: u32, grain: f32, of: impl Fn(f32, f32) -> (f32, Detail)) -> Painted {
+    let mut chance = Chance(seed);
+    drawn(|x, y| {
+        let (light, detail) = of(x, y);
+        let light = light + grain * detail.error * strayed(&mut chance);
+        (
+            [light, light, light, 1.0],
+            [[0.25 * light; 3], [0.0; 3]],
+            detail,
+        )
+    })
 }
 
 fn greys(film: &Painted) -> Vec<f32> {
@@ -117,30 +118,25 @@ fn a_single_stray_fibre_stays() {
 
 fn sparse(seed: u32, share: impl Fn(f32, f32) -> f32) -> Painted {
     let mut chance = Chance(seed);
-    let mut out = Painted {
-        size: [WIDTH, HEIGHT],
-        ..Painted::default()
-    };
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            let own = share(real(x), real(y));
-            let hits = (0..32).filter(|_| chance.next() < own).count();
-            let met = real(u32::try_from(hits).unwrap()) / 32.0;
-            let off = (met * (1.0 - met) / 31.0).sqrt();
-            out.light.push([0.1 * met, 0.1 * met, 0.1 * met, met]);
-            out.front.push([0.0; 3]);
-            out.open.push([1.0 - met; 3]);
-            out.detail.push(Detail {
-                error: 0.9 * off,
-                parts: off,
-                cover: off,
-                fibre: met,
-                errors: [0.0, off, 0.0, 0.0],
-                ..Detail::default()
-            });
-        }
-    }
-    out
+    drawn(|x, y| {
+        let own = share(x, y);
+        let hits = (0..32).filter(|_| chance.next() < own).count();
+        let met = real(u32::try_from(hits).unwrap()) / 32.0;
+        let off = (met * (1.0 - met) / 31.0).sqrt();
+        let detail = Detail {
+            error: 0.9 * off,
+            parts: off,
+            cover: off,
+            fibre: met,
+            errors: [0.0, off, 0.0, 0.0],
+            ..Detail::default()
+        };
+        (
+            [0.1 * met, 0.1 * met, 0.1 * met, met],
+            [[0.0; 3], [1.0 - met; 3]],
+            detail,
+        )
+    })
 }
 
 fn covers(film: &Painted, column: impl Fn(u32) -> bool) -> f32 {

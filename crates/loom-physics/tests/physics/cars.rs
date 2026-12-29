@@ -1,5 +1,5 @@
-use crate::{TICK, block, cube, fixed, flat, free, run};
-use loom_physics::{Car, Drive, Hold, Part, Quat, Vec2, Vec3, Wheel, World};
+use crate::{TICK, block, cube, dense, fixed, flat, free, run, swings};
+use loom_physics::{Car, Drive, Quat, Vec2, Vec3, Wheel, World};
 
 pub(crate) fn car(world: &mut World, at: Vec3) -> Car {
     let body = world.add(free(block(Vec3::new(0.5, 0.2, 0.9)), at));
@@ -103,11 +103,7 @@ fn a_car_climbs_a_plank_and_pulls_a_cart() {
         (wheel.drives, wheel.steers) = (false, false);
     }
     let pin = Vec3::new(0.0, 0.4, -1.2);
-    let hold = Hold::Ball {
-        swing: 1.2,
-        twist: 0.5,
-        stiffness: 0.0,
-    };
+    let hold = swings(1.2, 0.5, 0.0);
     world
         .join([front.body, cart.body], pin, Vec3::NEG_Z, hold)
         .unwrap();
@@ -151,10 +147,7 @@ fn a_car_without_ground_falls_and_one_without_wheels_is_a_box() {
 fn a_wheel_that_meets_a_light_crate_in_the_air_does_not_shoot_it_away() {
     let mut world = World::default();
     let mut car = car(&mut world, Vec3::Y * 0.45);
-    let part = Part {
-        density: 80.0,
-        ..Part::from(cube(0.1))
-    };
+    let part = dense(cube(0.1), 80.0);
     let id = world.add(free(part, Vec3::new(-0.55, 0.26, 0.7)));
     let mut fastest = 0.0_f32;
     for _ in 0..60 {

@@ -1,20 +1,11 @@
 use crate::stuffed::{HIGH, lying, pillow, top};
-use crate::{TICK, block, cube, fixed, flat, free, run};
-use loom_physics::{Part, Press, Quat, Shape, Soft, SoftId, Thing, Vec2, Vec3, World};
+use crate::{TICK, block, cube, dense, fixed, flat, free, orb, run, weightless, with_soft};
+use loom_physics::{Press, Quat, Shape, Soft, SoftId, Thing, Vec2, Vec3, World};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 pub(crate) fn stuffed(shape: Shape, grain: f32) -> Soft {
-    let part = Part {
-        density: 60.0,
-        ..shape.into()
-    };
+    let part = dense(shape, 60.0);
     Soft::stuffed([part], grain)
-}
-
-pub(crate) fn weightless() -> World {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    world
 }
 
 pub(crate) fn nothing(_: Vec2) -> f32 {
@@ -42,8 +33,7 @@ const POSES: [(&str, Pose); 8] = [
 fn a_pose_turned_any_way_is_let_go_at_rest_and_saves() {
     for (name, pose) in POSES {
         for half in [0.125, 0.5] {
-            let mut world = weightless();
-            let id = world.add_soft(stuffed(cube(half), half));
+            let (mut world, id) = with_soft(weightless(), stuffed(cube(half), half));
             for _ in 0..3 {
                 world.lead(id, &pose, 0.0);
                 run(&mut world, 1, &nothing);
@@ -102,7 +92,7 @@ fn a_ball_that_hits_a_wall_keeps_its_volume_however_stiff_it_is_and_long_the_ste
     for firmness in [1e4, 1e6, 1e7] {
         for dt in [TICK, 0.03, 0.05] {
             for turn in [0.0, 0.93, 2.0] {
-                let ball = stuffed(Shape::Ball { radius: 0.1 }, 0.05);
+                let ball = stuffed(orb(0.1), 0.05);
                 let mut ball = ball.placed(Vec3::Y, Quat::from_rotation_z(turn));
                 ball.firmness = firmness;
                 hit(ball, (dt, 4), &format!("{firmness} {dt} {turn}"));
@@ -116,10 +106,7 @@ fn a_ball_of_any_size_grain_and_weight_keeps_its_volume_at_a_wall() {
     let steps = [(TICK, 4), (0.004, 4), (0.05, 4)];
     for radius in [0.05, 0.2, 0.5, 1.0] {
         for (across, density) in [(1.0, 500.0), (2.0, 60.0), (3.0, 100.0)] {
-            let part = Part {
-                density,
-                ..Shape::Ball { radius }.into()
-            };
+            let part = dense(orb(radius), density);
             let ball = Soft::stuffed([part], radius / across);
             for (firmness, step) in [1e4, 1e5].into_iter().flat_map(|f| steps.map(|s| (f, s))) {
                 let at = Vec3::new(1.9 - radius, 1.0, 0.0);
@@ -143,8 +130,7 @@ fn a_long_thin_thing_is_turned_as_its_pose_was_and_stays_so() {
     let ways = [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(0.6, 0.0, -0.8)];
     for (half, way) in halves.into_iter().flat_map(|h| ways.map(|w| (h, w))) {
         for angle in [0.3, FRAC_PI_2, 2.5, PI] {
-            let mut world = weightless();
-            let id = world.add_soft(stuffed(block(half), 0.02));
+            let (mut world, id) = with_soft(weightless(), stuffed(block(half), 0.02));
             let pose = Quat::from_axis_angle(way, angle);
             world.lead(id, &|at| pose * at, 0.0);
             for tick in 0..5 {
@@ -165,7 +151,7 @@ fn a_hit_beside_the_middle_does_not_spin_it_wider() {
             let mut world = weightless();
             world.substeps = substeps;
             world.add(fixed(post, Vec3::new(2.0, -off - 0.05, 0.0)));
-            let mut ball = stuffed(Shape::Ball { radius: 0.1 }, 0.05);
+            let mut ball = stuffed(orb(0.1), 0.05);
             ball.firmness = 1e5;
             ball.throw(Vec3::X * 40.0, Vec3::ZERO);
             let id = world.add_soft(ball);
@@ -197,8 +183,7 @@ fn falls(world: &mut World, id: SoftId, x: f32) {
 
 #[test]
 fn a_landing_after_a_put_is_new_and_one_that_lasts_is_not() {
-    let mut world = World::default();
-    let id = world.add_soft(pillow());
+    let (mut world, id) = with_soft(World::default(), pillow());
     for x in [0.0, 10.0, 0.0] {
         falls(&mut world, id, x);
         world = saved(&world);

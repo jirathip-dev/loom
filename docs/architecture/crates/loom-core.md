@@ -204,11 +204,12 @@ or, on any day, with its `mutants` input on. The workflow has no schedule of its
 Sunday the gate is manual; by hand it is `./.gatekeeper/run check --nightly --gate rust/mutants`.
 Code whose mutant no test can tell apart is redundant, so it is simplified and not listed. Every source file of the crate
 is under it, `lib.rs` too, as a constant there has mutants, but for the files no build ships (`small_map.rs`, `steer/length.rs`,
-`steer/tests.rs` and the proofs) and `body/stride.rs`, whose search for a way along an edge still has surviving mutants.
+`steer/tests.rs` and the proofs).
 
-`loom-app`, `loom-ui`, `loom-procgen`, `loom-audio`, `loom-render` and `loom-film` have the same rule from `local/engine-mutants`, in the
-same weekly job. `xtask/tests/xtask/mutant_gates.rs` fails on a crate, or a source file of this one, that neither gate judges, unless its
-list of what is still owed names it: `loom-physics`, `loom-brush`, `loom-trace` and `body/stride.rs`. The gate runs `ci/mutants`, which
+The other engine crates have the same rule, each from a gate of its own, `local/mutants-<crate>`, in a weekly job of its
+own (`engine-mutants` in `nightly.yml`). `xtask/tests/xtask/mutant_gates.rs` (and `cargo xtask mutant-gates`, by hand) fails on a crate, or a source file of a crate
+judged in parts as this one is, that no gate judges, unless `JUDGED_BY_NONE_YET` in `xtask/src/gates.rs`, the list of what is still owed, names it: part of `loom-physics` and of
+`loom-trace`. That list only gets shorter. Each gate runs `ci/mutants`, which
 builds all the mutants of a crate into one test binary and picks one by number when the process starts, so a crate is
 compiled once and not once a mutant. A first run notes which functions each test reaches, and a mutant meets only those
 tests. `.cargo/mutants.toml` leaves out what no test can meet, each with its reason. A file is left out whole by its path, and only if no
@@ -216,5 +217,9 @@ library, binary or build script loads it but under `#[cfg(kani)]` or `#[cfg(test
 place in a function that has it, or an inline module of proofs, named in one file: the same test refuses a wider entry, and a
 `mutants::` attribute in a source. It reads the targets from `cargo metadata` and follows each `mod` to its file, so code outside `src/` is
 owed too, by the path `cargo mutants --list` gives it. What ships from a file that `cargo-mutants` does not find is refused: one taken in by
-`include!`, declared in a macro, or named by a `path` in a `cfg_attr`; give each file its own `mod` under its own `cfg`. By hand it is `ci/mutants <crate>`, and
-`--only <regex>` picks the mutants whose name matches.
+`include!`, declared in a macro, or named by a `path` in a `cfg_attr`; give each file its own `mod` under its own `cfg`. By hand it is
+`ci/mutants <crate>`, or `ci/mutants <crate>/<part>` for the files whose path under `src` starts so, and `--only <regex>` picks the
+mutants whose name matches.
+
+A fixed bug has a test whose name starts with `bug_<n>_`, the number of its issue, and that test was seen to fail with the
+defect put back.

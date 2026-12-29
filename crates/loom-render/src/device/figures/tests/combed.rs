@@ -137,6 +137,22 @@ pub fn measured<T: bytemuck::Pod>(
     readback(gpu, &back).unwrap()
 }
 
+const TINY: [[f32; 3]; 3] = half_square(1.0 / 4096.0);
+const STILL: [Skin; 3] = [Skin::rigid(0); 3];
+
+const fn half_square(edge: f32) -> [[f32; 3]; 3] {
+    [[0.0; 3], [edge, 0.0, 0.0], [0.0, edge, 0.0]]
+}
+
+const fn level<'a>(corners: &'a [[f32; 3]], skins: &'a [Skin]) -> Body<'a> {
+    Body {
+        corners,
+        skins,
+        normal: Vec3::Y,
+        grows_on: [0, 1, 2],
+    }
+}
+
 fn combed(
     device: &mut Device,
     coat: &Coat,
@@ -297,12 +313,7 @@ fn a_larger_bone_grows_its_own_fur_and_loosens_no_other() {
 #[test]
 fn the_smallest_lock_still_coils_its_fibres_as_wide_as_it_is() {
     let Some(mut device) = opened() else { return };
-    let body = Body {
-        corners: &[[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
-        skins: &[0, 0, 0].map(Skin::rigid),
-        normal: Vec3::Y,
-        grows_on: [0, 1, 2],
-    };
+    let body = level(&[[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]], &STILL);
     let mut coils = |wool: f32| {
         let shape = Coat { wool, ..SHAPE };
         let fibres = combed(&mut device, &shape, &body, Mat4::IDENTITY, &[]);
@@ -328,13 +339,8 @@ fn the_smallest_lock_still_coils_its_fibres_as_wide_as_it_is() {
 #[test]
 fn a_moved_figure_keeps_the_fur_its_larger_bone_grew() {
     let Some(mut device) = opened() else { return };
-    let edge = 1.0 / 1024.0;
-    let body = Body {
-        corners: &[[0.0; 3], [edge, 0.0, 0.0], [0.0, edge, 0.0]],
-        skins: &[0, 0, 0].map(Skin::rigid),
-        normal: Vec3::Y,
-        grows_on: [0, 1, 2],
-    };
+    let corners = half_square(1.0 / 1024.0);
+    let body = level(&corners, &STILL);
     let still = combed(&mut device, &SHAPE, &body, Mat4::IDENTITY, &[]);
     let turn = Mat4::from_rotation_z(0.7) * Mat4::from_rotation_x(0.4);
     let larger = [Mat4::from_scale(Vec3::splat(4.0))];
@@ -352,7 +358,6 @@ fn a_moved_figure_keeps_the_fur_its_larger_bone_grew() {
 #[test]
 fn a_bone_moved_far_off_keeps_the_fur_it_grew() {
     let Some(mut device) = opened() else { return };
-    let edge = 1.0 / 4096.0;
     let shared = |joints, first| Skin {
         joints,
         weights: [first, 1.0 - first, 0.0, 0.0],
@@ -367,12 +372,7 @@ fn a_bone_moved_far_off_keeps_the_fur_it_grew() {
         [1, 2, 2].map(Skin::rigid),
         blend,
     ] {
-        let body = Body {
-            corners: &[[0.0; 3], [edge, 0.0, 0.0], [0.0, edge, 0.0]],
-            skins: &skins,
-            normal: Vec3::Y,
-            grows_on: [0, 1, 2],
-        };
+        let body = level(&TINY, &skins);
         let still = combed(&mut device, &SHAPE, &body, Mat4::IDENTITY, &[]);
         for way in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(-1.0, 0.5, -1.0)] {
             for metres in [0.0, 128.0, 256.0, 512.0, 10_000.0] {
@@ -390,7 +390,6 @@ fn a_bone_moved_far_off_keeps_the_fur_it_grew() {
 #[test]
 fn a_joint_that_pulls_nothing_changes_no_fur() {
     let Some(mut device) = opened() else { return };
-    let edge = 1.0 / 4096.0;
     let moved = Mat4::from_translation(Vec3::X * 128.0);
     let palette = [
         Mat4::IDENTITY,
@@ -398,12 +397,7 @@ fn a_joint_that_pulls_nothing_changes_no_fur() {
         moved * Mat4::from_scale(Vec3::splat(4.0)) * Mat4::from_translation(Vec3::Y * 0.01),
     ];
     let mut grow = |skins: [Skin; 3], place, palette: &[Mat4]| {
-        let body = Body {
-            corners: &[[0.0; 3], [edge, 0.0, 0.0], [0.0, edge, 0.0]],
-            skins: &skins,
-            normal: Vec3::Y,
-            grows_on: [0, 1, 2],
-        };
+        let body = level(&TINY, &skins);
         combed(&mut device, &SHAPE, &body, place, palette)
     };
     let still = grow([Skin::rigid(1); 3], Mat4::IDENTITY, &[]);
@@ -431,18 +425,12 @@ fn a_joint_that_pulls_nothing_changes_no_fur() {
 #[test]
 fn bones_that_pull_every_corner_alike_leave_the_fur_as_long() {
     let Some(mut device) = opened() else { return };
-    let edge = 1.0 / 4096.0;
     let long = Coat {
         length: 0.2,
         ..SHAPE
     };
     let mut grow = |skins: &[Skin; 3], palette: &[Mat4]| {
-        let body = Body {
-            corners: &[[0.0; 3], [edge, 0.0, 0.0], [0.0, edge, 0.0]],
-            skins,
-            normal: Vec3::Y,
-            grows_on: [0, 1, 2],
-        };
+        let body = level(&TINY, skins);
         combed(&mut device, &long, &body, Mat4::IDENTITY, palette)
     };
     let still = grow(&[Skin::rigid(0); 3], &[]);

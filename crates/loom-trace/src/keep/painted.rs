@@ -11,7 +11,7 @@ impl Kept for u64 {
         });
         halves.walk(by)?;
         let [low, high] = halves.map(Self::from);
-        *self = high << 32 | low;
+        *self = (high << 32) + low;
         Ok(())
     }
 }

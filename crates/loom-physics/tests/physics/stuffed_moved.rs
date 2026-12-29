@@ -1,16 +1,10 @@
 use crate::stuffed::{HIGH, both, figure, lying, pillow, top};
-use crate::{TICK, block, cube, fixed, flat, free, run};
+use crate::{TICK, block, cube, fixed, flat, free, run, weightless, with_soft};
 use loom_physics::{Kind, PieceId, Quat, SoftId, Thing, Vec3, World};
 use std::f32::consts::PI;
 
 const GIVES: f32 = 0.03;
 const CLEAR: Vec3 = Vec3::new(0.0, HIGH + 0.02 + 0.01, 0.0);
-
-fn weightless() -> World {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    world
-}
 
 fn lead(world: &mut World, id: SoftId, to: Vec3) {
     world.lead(id, &|at| at + to, GIVES);
@@ -90,8 +84,7 @@ fn a_first_pose_wakes_what_sleeps_where_it_is_put() {
 
 #[test]
 fn a_first_pose_that_only_nudges_it_still_wakes_what_it_leans_on() {
-    let mut world = weightless();
-    let id = world.add_soft(pillow());
+    let (mut world, id) = with_soft(weightless(), pillow());
     let load = world.add(free(cube(0.4), Vec3::Y * (HIGH + 0.4 + 0.015)));
     run(&mut world, 60, &|_| f32::NAN);
     assert!(world.piece(load).unwrap().asleep());
@@ -183,8 +176,7 @@ fn a_seam_as_far_off_as_a_number_goes_leaves_a_world_that_loads() {
     let turn = Quat::from_rotation_z(0.7) * Quat::from_rotation_x(1.1);
     for (name, soft) in both() {
         for at in places {
-            let mut world = World::default();
-            let one = world.add_soft(soft.clone().placed(Vec3::Y, turn));
+            let (mut world, one) = with_soft(World::default(), soft.clone().placed(Vec3::Y, turn));
             let other = world.add_soft(soft.clone().placed(Vec3::Y * 3.0, turn));
             let post = world.add(fixed(cube(0.1), Vec3::X * 2.0).placed(Vec3::X * 2.0, turn));
             let load = world.add(free(cube(0.1), Vec3::ZERO).placed(Vec3::X * 4.0, turn));

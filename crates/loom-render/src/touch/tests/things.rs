@@ -1,8 +1,15 @@
 use crate::cases::Cases;
-use crate::touch::{Posed, Touchable};
+use crate::touch::{Level, Posed, Touchable};
 use crate::{Coat, Skin, Vertex};
 use glam::{Mat4, Quat, Vec2, Vec3};
 use std::collections::BTreeMap;
+
+pub const LEVELS: [Level; 4] = [
+    Level::Exact,
+    Level::Within(1e-6),
+    Level::LIVE,
+    Level::Within(0.05),
+];
 
 pub fn vertex(at: Vec3, normal: Vec3) -> Vertex {
     Vertex {
@@ -11,6 +18,20 @@ pub fn vertex(at: Vec3, normal: Vec3) -> Vertex {
         uv: [0.0; 2],
         colour: [255; 4],
     }
+}
+
+/// A square of two triangles that share no corner.
+pub fn square() -> (Vec<Vertex>, Vec<u32>) {
+    let at = [
+        (0.0, 0.0),
+        (0.0, 1.0),
+        (1.0, 0.0),
+        (1.0, 0.0),
+        (0.0, 1.0),
+        (1.0, 1.0),
+    ];
+    let vertices = at.map(|(x, z)| vertex(Vec3::new(x, 0.0, z), Vec3::Y));
+    (vertices.to_vec(), (0..6).collect())
 }
 
 pub fn some(cases: &mut Cases, reach: f32) -> Vec3 {

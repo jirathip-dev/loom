@@ -1,7 +1,7 @@
 use crate::cloth::{coarse, sheet};
 use crate::cloth_sure::pinned;
-use crate::{cube, free, run};
-use loom_physics::{Piece, Press, Quat, Shape, Soft, SoftId, Vec3, World};
+use crate::{cube, free, orb, run, with_soft};
+use loom_physics::{Piece, Press, Quat, Soft, SoftId, Vec3, World};
 
 type Led = Option<(Vec3, f32)>;
 
@@ -15,8 +15,7 @@ fn led(world: &mut World, (id, at): (SoftId, Vec3), led: Led) {
 }
 
 fn pressed((soft, at): (&Soft, Vec3), thing: Option<Piece>, how: Led, ground: f32) -> [Press; 2] {
-    let mut world = World::default();
-    let id = world.add_soft(soft.clone().placed(at, Quat::IDENTITY));
+    let (mut world, id) = with_soft(World::default(), soft.clone().placed(at, Quat::IDENTITY));
     if let Some(thing) = thing {
         world.add(thing);
     }
@@ -54,7 +53,7 @@ fn it_takes_as_much_to_stop_a_loose_one_whether_or_not_a_pose_says_where_it_may_
 #[test]
 fn it_takes_all_of_a_ball_to_stop_it_on_what_cannot_go_away() {
     let ball = |at: Vec3| {
-        let mut ball = free(Shape::Ball { radius: 0.05 }, at);
+        let mut ball = free(orb(0.05), at);
         ball.velocity = Vec3::NEG_Y * 5.0;
         ball
     };
@@ -119,8 +118,7 @@ fn close_layers_stay_two_however_close_they_are_made() {
             for corner in square(0.0) {
                 soft.hold(corner);
             }
-            let mut world = World::default();
-            let id = world.add_soft(soft.clone());
+            let (mut world, id) = with_soft(World::default(), soft.clone());
             world.soft_mut(id).unwrap().throw(Vec3::Y, Vec3::ZERO);
             run(&mut world, 6, &|_| f32::MIN);
             let now = world.soft(id).unwrap();

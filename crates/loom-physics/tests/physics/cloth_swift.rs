@@ -1,5 +1,5 @@
 use crate::cloth::{coarse, sheet, strain};
-use crate::{TICK, run};
+use crate::{TICK, roughly, run, with_soft};
 use loom_physics::{Quat, Soft, Vec3, World};
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
@@ -51,8 +51,7 @@ fn a_pose_takes_it_along_however_fast_that_goes() {
     ];
     let mut wrong = Vec::new();
     for rough in [false, true] {
-        let mut soft = sheet(0.5, 0.5, coarse());
-        soft.rough = rough;
+        let soft = roughly(sheet(0.5, 0.5, coarse()), rough);
         for goes in &ways {
             for gives in [0.0, 0.005, 0.1, 2.0] {
                 for gravity in [Vec3::ZERO, Vec3::NEG_Y * 9.81] {
@@ -76,8 +75,7 @@ fn what_hangs_free_from_pins_that_go_fast_is_not_left_behind() {
     for x in 0..6_u8 {
         soft.hold(Vec3::X * (f32::from(x) * 0.1));
     }
-    let mut world = World::default();
-    let id = world.add_soft(soft.clone());
+    let (mut world, id) = with_soft(World::default(), soft.clone());
     let (mut by, mut most) = (Vec3::ZERO, 0.0_f32);
     for tick in 0..60_u8 {
         by.x += 5.0 * (f32::from(tick) / 40.0).min(1.0);
@@ -91,8 +89,7 @@ fn what_hangs_free_from_pins_that_go_fast_is_not_left_behind() {
 
 #[test]
 fn one_without_a_pose_goes_no_faster_than_all_else() {
-    let mut world = World::default();
-    let id = world.add_soft(sheet(0.5, 0.5, coarse()));
+    let (mut world, id) = with_soft(World::default(), sheet(0.5, 0.5, coarse()));
     for by in [0.0, 10.0] {
         world.lead(id, &|own| own + Vec3::X * by, 0.0);
         run(&mut world, 1, &|_| NOWHERE);

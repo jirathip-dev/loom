@@ -1,7 +1,8 @@
-use super::{Pixel, Rows, Taken, go_on, over};
+use super::{Pixel, Rows, Taken, go_on, over, too_grainy};
 use crate::Painted;
 use crate::grain::rounds;
 use crate::take::Frame;
+use crate::tests::Chance;
 use crate::words::real;
 
 fn grey(samples: u32, error: f32) -> Taken {
@@ -80,6 +81,9 @@ fn a_half_is_stopped_by_what_the_other_saw_and_never_by_itself() {
     assert!(!go_on(&ask, &mut own).unwrap());
     let kept = own[0].halves.map(|half| half.taken.samples);
     assert_eq!((kept, own[0].samples), ([24, 16], 48));
+    let [one, other] = own[0].halves.map(|half| half.taken.tally().grey);
+    assert!((own[0].tally().grey - f64::midpoint(one, other)).abs() < 1e-12);
+    assert!(!too_grainy(&ask, f64::from(0.1_f32)) && too_grainy(&ask, 0.11));
     let named = |samples, grain| {
         let ask = Frame {
             samples,
@@ -112,6 +116,11 @@ fn a_frame_that_never_stops_early_has_one_half_that_judges_itself() {
     own[0].developed(&mut out);
     assert!((out.detail[0].cover - 0.0).abs() < 1e-9 && out.light[0][3] >= 1.0);
     assert!((own[0].tally().spread.sqrt() - 0.05).abs() < 1e-4);
+    let mut bright = grey(16, 0.1);
+    bright.rows[0] = [48.0; 4];
+    own[0] = Pixel::default();
+    own[0].took(&[grey(16, 0.1), bright]);
+    assert!((own[0].tally().grey - 2.0).abs() < 1e-6, "between 1 and 3");
 }
 
 #[test]
@@ -140,15 +149,6 @@ fn halves_of_unlike_length_weigh_the_same_and_their_error_says_so() {
     let wanted = (0.1875 * (80.0 / 79.0) * 0.25 * (1.0 / 64.0 + 1.0 / 16.0_f32)).sqrt();
     let cover = out.detail[0].cover;
     assert!((cover - wanted).abs() < 1e-6, "{cover}, not {wanted}");
-}
-
-struct Chance(u32);
-
-impl Chance {
-    fn hit(&mut self, share: f32) -> bool {
-        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        real(self.0 >> 16) < share * 65_536.0
-    }
 }
 
 fn strands(seed: u32) -> (f32, u32) {

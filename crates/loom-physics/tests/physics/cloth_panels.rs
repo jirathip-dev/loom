@@ -1,5 +1,5 @@
-use crate::cloth::strain;
-use crate::{flat, run};
+use crate::cloth::{grained, strain};
+use crate::{after, flat, run, weightless, with_soft};
 use loom_physics::{Cloth, Panel, Quat, Soft, Vec3, World};
 
 type Corners = [(f32, f32); 4];
@@ -66,10 +66,7 @@ fn ways(corners: &Corners) -> Vec<Corners> {
 }
 
 fn made(corners: &[[Vec3; 4]], grain: f32) -> Soft {
-    let of = Cloth {
-        grain,
-        ..Cloth::default()
-    };
+    let of = grained(grain);
     Soft::cloth(corners.iter().copied(), of)
 }
 
@@ -115,9 +112,7 @@ fn arrow(angle: f32, deep: f32, arms: [f32; 2]) -> Corners {
 
 fn strays(mut soft: Soft, rough: bool) -> f32 {
     soft.rough = rough;
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    let id = world.add_soft(soft.clone().placed(Vec3::Y, Quat::IDENTITY));
+    let (mut world, id) = with_soft(weightless(), soft.clone().placed(Vec3::Y, Quat::IDENTITY));
     let mut most = 0.0_f32;
     for _ in 0..12 {
         run(&mut world, 10, &flat);
@@ -173,10 +168,7 @@ fn so_does_a_rough_one() {
 
 #[test]
 fn a_narrow_one_stays_as_it_is_made() {
-    let of = Cloth {
-        grain: 0.1,
-        ..Cloth::default()
-    };
+    let of = grained(0.1);
     for high in [0.001, 0.0035, 0.01, 0.02, 0.05] {
         let [from, to] = [Vec3::ZERO, Vec3::X * 1.2];
         let [near, far] = [from, to].map(|at| at + Vec3::Z * high);
@@ -256,8 +248,7 @@ fn a_hollow_one_lies_flat_and_keeps_its_form() {
             let soft = made(&[laid(&corners)], grain);
             let mut world = World::default();
             let id = world.add_soft(soft.clone().placed(Vec3::Y * 0.05, Quat::IDENTITY));
-            run(&mut world, 200, &flat);
-            let own = world.soft(id).unwrap();
+            let own = after(&mut world, 200, id);
             let [least, most] = strain(own, &soft);
             assert!(least > -0.02 && most < 0.02, "{name}: {least} to {most}");
             let high = own.places().iter().map(|at| at.y).fold(0.0, f32::max);

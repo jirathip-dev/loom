@@ -1,0 +1,9 @@
+about = "weekly: no mutant of the judged parts of loom-trace survives its crate's tests"
+fix = "a survivor names code no test checks: hold it to a law that fails under that mutant, or simplify the code if nothing can tell them apart"
+budget_secs = 7200
+when = "nightly"
+weekday = "sunday"
+leg = "mutants-trace"
+setup = ["rust"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", ".cargo/**", "ci/mutants", "ci/lavapipe"]
+run = "ci/lavapipe ci/mutants loom-trace/grain loom-trace/keep loom-trace/paint/pixel loom-trace/pick loom-trace/reel/coats loom-trace/reel/missing loom-trace/take loom-trace/words"

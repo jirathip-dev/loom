@@ -1,7 +1,7 @@
-use crate::cloth::{coarse, sheet};
+use crate::cloth::{coarse, grained, sheet};
 use crate::cloth_sure::pinned;
-use crate::{TICK, cube, flat, free, run};
-use loom_physics::{Cloth, Kind, Piece, Quat, Shape, Slice, Soft, SoftId, Thing, Vec3, World};
+use crate::{TICK, cube, flat, free, orb, run, slice, with_soft};
+use loom_physics::{Kind, Piece, Quat, Soft, SoftId, Thing, Vec3, World};
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
 const TOP: f32 = 0.5;
@@ -12,16 +12,9 @@ fn lies(rough: bool, thing: &str) -> (World, SoftId, Thing) {
     soft.rough = rough;
     let id = world.add_soft(soft.placed(Vec3::Y * TOP, Quat::IDENTITY));
     let at = Vec3::new(0.43, TOP + 0.003, 0.43);
-    let stick = [0.0, 0.1].map(|x| Slice {
-        at: Vec3::X * x,
-        wide: 0.01,
-        thick: 0.01,
-    });
+    let stick = [0.0, 0.1].map(|x| slice(Vec3::X * x, 0.01, 0.01));
     let limp = |soft: Soft, up: f32| soft.placed(at + Vec3::Y * up, Quat::IDENTITY);
-    let fine = Cloth {
-        grain: 0.03,
-        ..Cloth::default()
-    };
+    let fine = grained(0.03);
     let radius = 0.03;
     let thing = match thing {
         "a patch" => world
@@ -29,12 +22,10 @@ fn lies(rough: bool, thing: &str) -> (World, SoftId, Thing) {
             .into(),
         "a fine patch" => world.add_soft(limp(sheet(0.12, 0.12, fine), 0.0)).into(),
         "a strip" => world.add_soft(limp(sheet(0.2, 0.01, fine), 0.0)).into(),
-        "a ball" => world
-            .add(free(Shape::Ball { radius }, at + Vec3::Y * radius))
-            .into(),
+        "a ball" => world.add(free(orb(radius), at + Vec3::Y * radius)).into(),
         "a crate" => world.add(free(cube(radius), at + Vec3::Y * radius)).into(),
         "a stuffed ball" => {
-            let ball = Soft::stuffed([Shape::Ball { radius }], 0.03);
+            let ball = Soft::stuffed([orb(radius)], 0.03);
             world.add_soft(limp(ball, radius)).into()
         }
         _ => world
@@ -144,7 +135,7 @@ fn one_that_takes_the_place_of_another_is_new() {
 #[test]
 fn what_left_while_the_other_slept_is_new_when_it_is_back() {
     let radius = 0.1;
-    let pillow = Soft::stuffed([Shape::Ball { radius }], 0.1);
+    let pillow = Soft::stuffed([orb(radius)], 0.1);
     let mut patch = sheet(0.2, 0.2, coarse());
     patch.surface.friction = 1.0;
     let from = Vec3::new(-0.1, 0.0, -0.1);
@@ -157,8 +148,7 @@ fn what_left_while_the_other_slept_is_new_when_it_is_back() {
         ),
         ("a patch", patch, from + Vec3::Y * 0.002, Vec3::Y * 0.11),
     ] {
-        let mut world = World::default();
-        let id = world.add_soft(soft.placed(at, Quat::IDENTITY));
+        let (mut world, id) = with_soft(World::default(), soft.placed(at, Quat::IDENTITY));
         let block = Piece::new(Kind::Moved, [cube(0.1)]);
         let block = world.add(block.placed(start * 2.0, Quat::IDENTITY));
         let way = start.normalize();

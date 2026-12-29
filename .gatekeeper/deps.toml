@@ -1,7 +1,7 @@
 growth = 10
 
 [cargo]
-serde_json = "loom-physics tests: a saved world resumed; xtask tests: the crate-rules graph test reads cargo metadata; loom-core: the state registry values and the JSON-lines input log; loom-streams: a saved stream"
+serde_json = "loom-physics tests: a saved world resumed; xtask: the crate-rules graph test and the reader of the mutant gates read cargo metadata; loom-core: the state registry values and the JSON-lines input log; loom-streams: a saved stream"
 bevy_ecs = "loom-core: the ECS world, queries for in_order and the single-threaded schedule runner; loom-streams: Streams is a resource (decision 001)"
 rand_pcg = "loom-streams: one PCG stream per system (decision 001)"
 serde = "loom-physics: the world is saved and hashed with its game's state; loom-procgen: the recipe types; loom-core: the canonical writer is a serde Serializer; state, logs and headers derive it; loom-streams: the seed and the streams are saved (decision 001)"

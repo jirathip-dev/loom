@@ -4,5 +4,5 @@ budget_secs = 300
 when = "nightly"
 setup = ["rust"]
 leg = "macos"
-paths = ["crates/**", "xtask/**", "Cargo.toml", "Cargo.lock", "ci/lock", "ci/mutants", ".cargo/mutants.toml", ".gatekeeper/config.toml", ".gatekeeper/gates/engine-mutants.toml"]
+paths = ["crates/**", "xtask/**", "Cargo.toml", "Cargo.lock", "ci/lock", "ci/mutants", ".cargo/mutants.toml", ".gatekeeper/config.toml", ".gatekeeper/gates/mutants-*.toml"]
 run = "LOOM_GPU=required {tool:cargo-nextest} nextest run --workspace --locked"

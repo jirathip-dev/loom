@@ -1,0 +1,7 @@
+#!/bin/sh
+echo '{"jobs": [{"gates": [
+  {"gate": {"id": "local/near", "when": "nightly", "weekday": "sunday", "leg": "near", "budget": 60}},
+  {"gate": {"id": "local/far", "when": "nightly", "weekday": "sunday", "leg": "far", "budget": 60}},
+  {"gate": {"id": "rust/week", "when": "nightly", "weekday": "sunday", "leg": "solo", "budget": 30}},
+  {"gate": {"id": "rust/day", "when": "nightly", "leg": "solo", "budget": 30}},
+  {"gate": {"id": "local/day", "when": "nightly", "leg": "daily", "budget": 60}}]}]}'

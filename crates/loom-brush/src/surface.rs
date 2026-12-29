@@ -78,7 +78,8 @@ fn soil(u: f32, v: f32) -> f32 {
 }
 fn weave(u: f32, v: f32) -> f32 {
     let (x, y) = (u * 8., v * 8.);
-    let over = units::sample(x.floor() + y.floor()).rem_euclid(2) == 0;
+    let odd = |t: f32| units::sample(t).rem_euclid(2);
+    let over = odd(x) == odd(y);
     let (along, across) = if over { (x, y) } else { (y, x) };
     let bow = |t: f32| (t.fract() * TAU * 0.5).sin().max(0.);
     0.16 + 0.68 * bow(across).sqrt() * (0.6 + 0.4 * bow(along)) + 0.16 * grain(u, v, 24, 51)
@@ -138,10 +139,24 @@ const RIM: Rim = Rim {
     colour: [1., 0.86, 0.62],
     strength: 0.6,
 };
+const RIVER: River = River {
+    deep: [0.022, 0.105, 0.120],
+    shallow: [0.105, 0.310, 0.285],
+    foam: [0.42, 0.47, 0.42],
+    wave_scale: 0.9,
+    wave_speed: 0.95,
+    clarity: 0.6,
+};
+
 pub(crate) fn palette(gpu: &mut Gpu) -> Vec<(Surface, MaterialId)> {
-    let mut all = fibres(gpu);
-    all.extend(minerals(gpu));
-    all.extend(lights(gpu));
+    let mut all = Vec::new();
+    for (surface, material) in fibres(gpu) {
+        all.push((surface, gpu.material(&material)));
+    }
+    for (surface, material) in minerals(gpu).into_iter().chain(lights(gpu)) {
+        all.push((surface, gpu.surface(&material)));
+    }
+    all.push((Surface::Water, gpu.water(&RIVER)));
     all
 }
 
@@ -149,7 +164,7 @@ fn detail(gpu: &mut Gpu, relief: f32, floor: f32, height: fn(f32, f32) -> f32) -
     bake(gpu, &height_normal_map(DETAIL, relief, floor, height))
 }
 
-fn fibres(gpu: &mut Gpu) -> Vec<(Surface, MaterialId)> {
+fn fibres(gpu: &mut Gpu) -> [(Surface, Material); 7] {
     let boards = soft(detail(gpu, 0.05, 0.62, planks), 1.);
     let plates = soft(detail(gpu, 0.09, 0.42, furrows), 1.);
     let mut leaves = soft(detail(gpu, 0.02, 0.8, leaf), 1.);
@@ -189,11 +204,9 @@ fn fibres(gpu: &mut Gpu) -> Vec<(Surface, MaterialId)> {
         (Surface::Check, check),
         (Surface::Fur, fur),
     ]
-    .map(|(surface, material)| (surface, gpu.material(&material)))
-    .to_vec()
 }
 
-fn minerals(gpu: &mut Gpu) -> Vec<(Surface, MaterialId)> {
+fn minerals(gpu: &mut Gpu) -> [(Surface, PbrSurface); 3] {
     let soil = ground(detail(gpu, 0.024, 0.62, soil), 0.97, 0.62, 0.6);
     let stone = PbrSurface {
         colour: [1.6; 3],
@@ -208,11 +221,9 @@ fn minerals(gpu: &mut Gpu) -> Vec<(Surface, MaterialId)> {
         (Surface::Stone, stone),
         (Surface::Metal, metal),
     ]
-    .map(|(surface, material)| (surface, gpu.surface(&material)))
-    .to_vec()
 }
 
-fn lights(gpu: &mut Gpu) -> [(Surface, MaterialId); 3] {
+fn lights(gpu: &mut Gpu) -> [(Surface, PbrSurface); 2] {
     let plain = ground(gpu.texture(&[128, 128, 255, 255], (1, 1)), 1., 0., 0.);
     let glow = PbrSurface {
         colour: [0.2; 3],
@@ -224,40 +235,8 @@ fn lights(gpu: &mut Gpu) -> [(Surface, MaterialId); 3] {
         emissive: [0.42; 3],
         ..plain
     };
-    let river = River {
-        deep: [0.022, 0.105, 0.120],
-        shallow: [0.105, 0.310, 0.285],
-        foam: [0.42, 0.47, 0.42],
-        wave_scale: 0.9,
-        wave_speed: 0.95,
-        clarity: 0.6,
-    };
-    [
-        (Surface::Glow, gpu.surface(&glow)),
-        (Surface::Mark, gpu.surface(&mark)),
-        (Surface::Water, gpu.water(&river)),
-    ]
+    [(Surface::Glow, glow), (Surface::Mark, mark)]
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn baked_details_tile_without_seams_and_differ_between_surfaces() {
-        let all = [
-            stone, planks, furrows, soil, weave, ribs, squares, hammered, leaf,
-        ];
-        for (n, height) in all.into_iter().enumerate() {
-            for step in 0..64_u8 {
-                let t = f32::from(step) / 64.;
-                assert!((height(0., t) - height(1., t)).abs() < 1e-3, "{n} at {t}");
-                assert!((height(t, 0.) - height(t, 1.)).abs() < 1e-3, "{n} at {t}");
-            }
-        }
-        let maps = all.map(|height| height_normal_map(32, 0.06, 0.5, height).rgba);
-        for (n, map) in maps.iter().enumerate() {
-            assert!(!maps.iter().skip(n + 1).any(|other| other == map));
-        }
-    }
-}
+mod tests;

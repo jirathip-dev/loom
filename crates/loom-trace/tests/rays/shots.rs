@@ -15,6 +15,15 @@ pub struct Taken {
     pub ends: Vec<(loom_film::Moment, f32, Settings)>,
 }
 
+pub fn exposed(film: &Painted) -> Exposed<'_> {
+    Exposed {
+        size: SIZE,
+        light: &film.light,
+        front: &film.front,
+        sky: &film.open,
+    }
+}
+
 fn taken(gpu: &mut Gpu, set: Set, which: Range<u32>, samples: u32) -> Taken {
     taken_of(gpu, &yard::film(set), which, (samples, 4))
 }
@@ -40,6 +49,13 @@ pub fn taken_of(
     });
     done.unwrap();
     Taken { reel, frames, ends }
+}
+
+fn gpu() -> Option<Gpu> {
+    let must = std::env::var("LOOM_GPU").is_ok_and(|gpu| gpu == "required");
+    let opened = Gpu::offscreen(SIZE);
+    assert!(opened.is_ok() || !must, "LOOM_GPU=required, but no GPU");
+    opened.ok()
 }
 
 fn blocks(pixels: &[u8]) -> Vec<[f32; 3]> {
@@ -71,12 +87,7 @@ fn pair_of(film: &Film<Yard>, number: u32) -> Option<[Vec<[f32; 3]>; 2]> {
     assert_eq!(own.reel.missing, BTreeSet::new());
     let painter = Painter::new(tracer, own.reel.world).unwrap();
     let light = painter.paint(&own.frames[0]).unwrap();
-    let light = Exposed {
-        size: SIZE,
-        light: &light.light,
-        front: &light.front,
-        sky: &light.open,
-    };
+    let light = exposed(&light);
     let (moment, stops, settings) = &own.ends[0];
     let end = (*moment, *stops, settings);
     let pixels = film.finished(&mut gpu, end, light).unwrap();
@@ -119,9 +130,7 @@ fn wool_has_the_colour_of_its_draft() {
 
 #[test]
 fn a_coat_keeps_the_colour_of_its_tips() {
-    let Some(mut gpu) = tracer().map(|_| Gpu::offscreen(SIZE).unwrap()) else {
-        return;
-    };
+    let Some(mut gpu) = gpu() else { return };
     let own = taken(&mut gpu, yard::furry, 0..1, 1);
     let [coat] = &own.reel.world.strands[..] else {
         panic!("a coat that holds still is the world's");
@@ -154,9 +163,7 @@ fn water_and_misty_air_look_as_in_the_draft() {
 #[test]
 fn a_mark_on_a_pond_in_a_gale_looks_as_in_the_draft() {
     agrees(yard::marked_pond, 3, (5.0, 35.0), "a marked pond");
-    let Some(mut gpu) = tracer().map(|_| Gpu::offscreen(SIZE).unwrap()) else {
-        return;
-    };
+    let Some(mut gpu) = gpu() else { return };
     let own = taken(&mut gpu, yard::marked_pond, 3..4, 1);
     let moments = &own.frames[0].moments;
     assert!(moments.iter().all(|moment| moment.studio.wind == GALE));
@@ -217,28 +224,20 @@ fn a_pane_beside_a_parallel_camera_has_the_edge_of_its_draft() {
 
 #[test]
 fn a_reel_takes_the_scenes_of_one_gpu() {
-    if tracer().is_none() {
+    let (Some(mut first), Some(mut second)) = (gpu(), gpu()) else {
         return;
-    }
-    let mut gpus = [0, 1].map(|_| Gpu::offscreen(SIZE).unwrap());
-    let texels = [[200, 0, 0, 255], [0, 200, 0, 255]];
-    let mut scenes = Vec::new();
-    for (gpu, texel) in gpus.iter_mut().zip(texels) {
-        scenes.push(yard::painted(gpu, texel));
-    }
-    let [(one, ids), (other, same_ids)] = &scenes[..] else {
-        unreachable!()
     };
+    let (one, ids) = yard::painted(&mut first, [200, 0, 0, 255]);
+    let (other, same_ids) = yard::painted(&mut second, [0, 200, 0, 255]);
     assert_eq!(ids, same_ids, "the ids of two GPUs collide");
-    let [first, second] = &mut gpus;
     let mut reel = Reel::default();
-    let before = reel.moment(first, one).unwrap();
+    let before = reel.moment(&mut first, &one).unwrap();
     let seen = reel.world.clone();
-    assert_eq!(reel.moment(second, other), Err(GpuError::OtherGpu));
+    assert_eq!(reel.moment(&mut second, &other), Err(GpuError::OtherGpu));
     assert_eq!(reel.world, seen, "nothing of the other GPU is taken");
-    assert_eq!(reel.moment(first, one).unwrap().things, before.things);
+    assert_eq!(reel.moment(&mut first, &one).unwrap().things, before.things);
     let mut own = Reel::default();
-    own.moment(second, other).unwrap();
+    own.moment(&mut second, &other).unwrap();
     assert_ne!(own.world.pictures, seen.pictures);
 }
 
@@ -249,9 +248,7 @@ fn a_shot_that_replaces_its_mesh_looks_as_its_draft_does() {
 
 #[test]
 fn a_coat_that_moves_is_not_kept_for_the_whole_film() {
-    let Some(mut gpu) = tracer().map(|_| Gpu::offscreen(SIZE).unwrap()) else {
-        return;
-    };
+    let Some(mut gpu) = gpu() else { return };
     for scenes in [1, 2] {
         let film = yard::film(yard::woolly);
         let own = taken_of(&mut gpu, &film, 0..6, (1, scenes));
@@ -351,9 +348,7 @@ fn a_frame_of_a_shot_is_the_same_alone_and_in_a_range() {
 
 #[test]
 fn what_a_frame_does_not_show_is_told() {
-    let Some(mut gpu) = tracer().map(|_| Gpu::offscreen(SIZE).unwrap()) else {
-        return;
-    };
+    let Some(mut gpu) = gpu() else { return };
     let own = taken(&mut gpu, yard::lacking, 0..1, 1);
     let told: Vec<_> = own.reel.missing.iter().copied().collect();
     let wanted = [

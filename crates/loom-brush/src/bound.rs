@@ -26,3 +26,6 @@ impl Bound {
         still + (one.sway.abs() * x.length() + wind.pushes(one)) * self.top * self.top
     }
 }
+
+#[cfg(test)]
+mod tests;

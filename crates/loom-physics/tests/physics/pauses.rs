@@ -1,5 +1,5 @@
 use crate::joints::centre;
-use crate::{TICK, block, cube, flat, free, run};
+use crate::{TICK, block, cube, flat, free, run, with_piece};
 use loom_physics::{Car, Drive, Vec3, Wheel, World};
 
 const PAUSES: [f32; 5] = [0.0, 1e-9, 5e-7, -1.0, f32::NAN];
@@ -8,8 +8,7 @@ const PAUSES: [f32; 5] = [0.0, 1e-9, 5e-7, -1.0, f32::NAN];
 fn presses_do_not_pile_up_while_a_game_is_paused() {
     for pause in PAUSES {
         for ticks in [1, 60, 600] {
-            let mut world = World::default();
-            let id = world.add(free(cube(0.25), Vec3::Y * 2.0));
+            let (mut world, id) = with_piece(World::default(), free(cube(0.25), Vec3::Y * 2.0));
             let press = |world: &mut World| {
                 let piece = world.piece(id).unwrap();
                 let (weight, at) = (Vec3::Y * 9.81 * piece.mass(), piece.centre());

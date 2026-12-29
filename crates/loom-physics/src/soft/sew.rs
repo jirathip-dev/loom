@@ -207,3 +207,47 @@ impl World {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::soft::Ahead;
+    use crate::{Kind, Piece, Shape, Soft, World};
+    use glam::{Quat, Vec3};
+
+    #[test]
+    fn a_seam_tells_where_the_next_step_takes_what_a_thing_is_sewn_to() {
+        let ball = [Shape::Ball { radius: 0.1 }];
+        let (at, on) = (Vec3::new(5.0, 6.0, 7.0), Vec3::new(0.01, 0.05, 0.02));
+        let (speed, spin, gravity) = (Vec3::new(3.0, 1.0, -2.0), Vec3::X * 2.0, Vec3::Y * -10.0);
+        let dt = 0.1;
+        let mut world = World::default();
+        let soft = Soft::stuffed(ball, 0.1).placed(at, Quat::IDENTITY);
+        let mut thrown = soft.clone();
+        thrown.throw(speed, Vec3::ZERO);
+        let mut piece = Piece::new(Kind::Free, ball).placed(at, Quat::IDENTITY);
+        (piece.velocity, piece.spin) = (speed, spin);
+        let own = world.add_soft(soft);
+        let [flies, lies] = [(); 2].map(|()| world.add(piece.clone()));
+        let turned = Quat::from_scaled_axis(spin * dt) * on;
+        let cases: [(super::Thing, Vec3); 3] = [
+            (world.add_soft(thrown).into(), at + on + speed * dt),
+            (flies.into(), at + turned + (speed + gravity * dt) * dt),
+            (lies.into(), at + on),
+        ];
+        for (other, _) in cases {
+            world.sew(own, other, at + on).unwrap();
+        }
+        world.pieces[1].as_mut().unwrap().asleep = Some(0);
+        let ahead = Ahead {
+            dt,
+            gravity,
+            ..Ahead::default()
+        };
+        for (seam, (other, wanted)) in world.softs.seams.iter().flatten().zip(cases) {
+            let all = (&world.pieces[..], &world.softs.each[..]);
+            let (_, to) = seam.takes(0, all, &ahead).unwrap();
+            assert!(to.distance(wanted) < 1e-5, "{other:?}: {to}, not {wanted}");
+            assert_eq!(seam.nodes(9), [0; 0], "it holds nothing of another");
+        }
+    }
+}

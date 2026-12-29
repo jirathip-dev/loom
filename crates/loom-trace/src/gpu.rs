@@ -103,7 +103,7 @@ pub(crate) fn read(tracer: &Tracer, buffer: &wgpu::Buffer) -> Result<Vec<u8>, Pa
     let copy = blank(
         tracer,
         buffer.size(),
-        BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        BufferUsages::MAP_READ.union(BufferUsages::COPY_DST),
     );
     let (tell, told) = std::sync::mpsc::channel();
     run(tracer, |work| {

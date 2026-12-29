@@ -1,11 +1,8 @@
+use crate::cell;
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use glam::Vec2;
-use loom_core::{AreaShape, CellPos, NavGrid, TileCost};
-
-fn cell(x: i32, z: i32) -> CellPos {
-    CellPos::new(x, z)
-}
+use loom_core::{AreaShape, NavGrid, TileCost};
 
 fn cone(toward: Vec2, angle: f32, range: f32) -> AreaShape {
     AreaShape::Cone {

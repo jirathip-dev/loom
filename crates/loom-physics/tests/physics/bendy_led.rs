@@ -1,6 +1,6 @@
 use crate::bendy::{at, blade, both, ear, low};
-use crate::{TICK, cube, flat, free, run};
-use loom_physics::{Bound, Part, Quat, Soft, Vec3, World};
+use crate::{TICK, after, cube, dense, flat, free, marks, off, run, with_soft};
+use loom_physics::{Quat, Vec3, World};
 
 fn nods(secs: f32) -> impl Fn(Vec3) -> Vec3 {
     let secs = secs.min(2.0);
@@ -8,16 +8,6 @@ fn nods(secs: f32) -> impl Fn(Vec3) -> Vec3 {
         let bend = Quat::from_rotation_x(0.7 * (secs * 6.0).sin() * (0.3 + at.y));
         bend * at + Vec3::new(0.3 * secs, 1.0, 0.0)
     }
-}
-
-fn marks(soft: &Soft) -> Vec<(Bound, Vec3)> {
-    let skin = soft.skin().map(|(at, _)| at);
-    skin.map(|at| (soft.bind(at), at)).collect()
-}
-
-fn off(soft: &Soft, marks: &[(Bound, Vec3)], pose: &dyn Fn(Vec3) -> Vec3) -> f32 {
-    let far = |(on, rest): &(Bound, Vec3)| soft.at(on).distance(pose(*rest));
-    marks.iter().map(far).fold(0.0, f32::max)
 }
 
 #[test]
@@ -36,8 +26,7 @@ fn it_lags_behind_its_pose_by_no_more_than_it_may_and_then_is_there() {
             for tick in 0..420_u16 {
                 let pose = nods(f32::from(tick) * TICK);
                 world.lead(id, &pose, gives);
-                run(&mut world, 1, &flat);
-                let soft = world.soft(id).unwrap();
+                let soft = after(&mut world, 1, id);
                 most = most.max(off(soft, &marks, &pose));
                 let foot = soft.at(&foot).distance(pose(Vec3::ZERO));
                 assert!(foot < 3e-4, "{name}: its foot is {foot} off");
@@ -60,14 +49,10 @@ fn a_heavy_crate_pushes_it_no_further_from_its_pose_than_it_gives() {
         let marks = marks(&soft);
         let turn = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
         let pose = |at: Vec3| turn * at + Vec3::Y;
-        let mut world = World::default();
-        let id = world.add_soft(soft);
+        let (mut world, id) = with_soft(World::default(), soft);
         world.lead(id, &pose, 0.03);
         run(&mut world, 1, &flat);
-        let load = Part {
-            density: 5e3,
-            ..cube(0.05).into()
-        };
+        let load = dense(cube(0.05), 5e3);
         world.add(free(load, Vec3::new(0.0, 1.2, long * 0.6)));
         let mut deepest = 0.0_f32;
         for _ in 0..90 {
@@ -85,14 +70,12 @@ fn a_heavy_crate_pushes_it_no_further_from_its_pose_than_it_gives() {
 fn led_no_more_it_falls_and_takes_its_own_form_again() {
     for (name, soft, _) in both() {
         let marks = marks(&soft);
-        let mut world = World::default();
-        let id = world.add_soft(soft);
+        let (mut world, id) = with_soft(World::default(), soft);
         for tick in 0..60_u8 {
             world.lead(id, &nods(f32::from(tick) * TICK), 0.05);
             run(&mut world, 1, &flat);
         }
-        run(&mut world, 600, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 600, id);
         assert!(soft.asleep() && low(soft) > -0.004, "{name}");
         assert!(soft.centre().y < 0.03, "{name} {}", soft.centre());
         let (from, turn) = soft.place();
@@ -103,8 +86,7 @@ fn led_no_more_it_falls_and_takes_its_own_form_again() {
 
 #[test]
 fn a_pose_that_is_far_off_or_no_good_does_no_harm() {
-    let mut world = World::default();
-    let id = world.add_soft(ear());
+    let (mut world, id) = with_soft(World::default(), ear());
     let foot = ear().bind(Vec3::ZERO);
     world.lead(id, &|at| at + Vec3::X * 50.0, 0.01);
     run(&mut world, 1, &flat);
@@ -115,14 +97,12 @@ fn a_pose_that_is_far_off_or_no_good_does_no_harm() {
         world.lead(id, &|_| Vec3::Y, 0.0);
         run(&mut world, 1, &flat);
     }
-    run(&mut world, 300, &flat);
-    let soft = world.soft(id).unwrap();
+    let soft = after(&mut world, 300, id);
     assert!(soft.centre().is_finite() && soft.asleep());
 }
 
 fn full() -> (World, [loom_physics::SoftId; 3]) {
-    let mut world = World::default();
-    let led = world.add_soft(ear());
+    let (mut world, led) = with_soft(World::default(), ear());
     let stands = world.add_soft(blade().held(Vec3::ZERO));
     let falls = blade().placed(Vec3::new(0.02, 0.4, 0.0), Quat::from_rotation_x(1.2));
     let falls = world.add_soft(falls);

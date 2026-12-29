@@ -157,3 +157,21 @@ fn each_row_is_the_brush_it_names() {
     plain.grow(Shape::Fern, Mat4::IDENTITY, SIZE, 7, 0.4);
     assert_eq!(format!("{rowed:?}"), format!("{plain:?}"));
 }
+
+#[test]
+fn a_mirrored_row_under_a_mirrored_place_is_turned_back_again() {
+    let rows = [on([30., 0., 50.]).four(), one([1., 0., 2.]).four()];
+    let all: std::collections::BTreeSet<_> = laid(&rows)
+        .iter()
+        .map(|[at, _]| [at.x, at.z].map(|n| n.round().to_string()))
+        .collect();
+    assert_eq!(all.len(), 16, "{all:?}");
+    let turned = one([1., 0., 2.]).turn(Y(FRAC_PI_2)).both();
+    let middle = [on([0.; 3]).both(), turned];
+    let ways = laid(&middle);
+    let plain = laid(&[turned, turned]);
+    assert_eq!(ways.len(), 4);
+    for (one, other) in ways.iter().flatten().zip(plain.iter().flatten()) {
+        assert!(one.distance(*other) < 1e-4, "{one}, not {other}");
+    }
+}

@@ -1,4 +1,7 @@
-use crate::{TICK, block, cube, fixed, flat, free, run};
+use crate::{
+    TICK, after, block, capsule, cube, dense, firm, fixed, flat, free, marks, orb, run, settles,
+    weightless, with_soft,
+};
 use loom_physics::{Bound, Kind, Part, Piece, PieceId, Quat, Shape, Soft, SoftId, Vec3, World};
 
 pub(crate) const HIGH: f32 = 0.09;
@@ -18,12 +21,9 @@ pub(crate) fn pillow() -> Soft {
 }
 
 pub(crate) fn figure() -> Soft {
-    let ball = |y: f32, radius: f32| stuffing(Shape::Ball { radius }, Vec3::Y * y, Quat::IDENTITY);
+    let ball = |y: f32, radius: f32| stuffing(orb(radius), Vec3::Y * y, Quat::IDENTITY);
     let limb = |x: f32, y: f32, turn: f32| {
-        let shape = Shape::Capsule {
-            half: 0.09,
-            radius: 0.05,
-        };
+        let shape = capsule(0.09, 0.05);
         stuffing(shape, Vec3::new(x, y, 0.0), Quat::from_rotation_z(turn))
     };
     let parts = [
@@ -65,11 +65,6 @@ fn low(world: &World, id: SoftId) -> f32 {
     skin.map(|(at, _)| at.y).fold(f32::MAX, f32::min)
 }
 
-fn marks(soft: &Soft) -> Vec<(Bound, Vec3)> {
-    let skin = soft.skin().map(|(at, _)| at);
-    skin.map(|at| (soft.bind(at), at)).collect()
-}
-
 fn given(soft: &Soft, marks: &[(Bound, Vec3)]) -> Vec<f32> {
     let (at, turn) = soft.place();
     let far = |(on, rest): &(Bound, Vec3)| soft.at(on).distance(at + turn * *rest);
@@ -77,7 +72,7 @@ fn given(soft: &Soft, marks: &[(Bound, Vec3)]) -> Vec<f32> {
 }
 
 fn finger(world: &mut World, at: Vec3) -> PieceId {
-    let ball = Piece::new(Kind::Moved, [Shape::Ball { radius: 0.06 }]);
+    let ball = Piece::new(Kind::Moved, [orb(0.06)]);
     world.add(ball.placed(at, Quat::IDENTITY))
 }
 
@@ -96,8 +91,7 @@ fn a_stuffed_thing_gives_where_it_is_pressed_and_springs_back() {
             world.carry(finger, at, Quat::IDENTITY, TICK);
             run(&mut world, 1, &flat);
         }
-        run(&mut world, 60, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 60, id);
         let far = given(soft, &marks);
         let most = far.iter().copied().fold(0.0, f32::max);
         let still = far.iter().filter(|far| **far < most * 0.4).count();
@@ -109,8 +103,7 @@ fn a_stuffed_thing_gives_where_it_is_pressed_and_springs_back() {
             "{name} has {volume} of it left"
         );
         world.remove(finger);
-        run(&mut world, 240, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 240, id);
         let most = given(soft, &marks).into_iter().fold(0.0, f32::max);
         assert!(most < 0.012, "{name} kept a dent of {most}");
         assert!((soft.volume() - 1.0).abs() < 0.005, "{}", soft.volume());
@@ -121,14 +114,10 @@ fn a_stuffed_thing_gives_where_it_is_pressed_and_springs_back() {
 #[test]
 fn a_crate_sinks_deeper_into_what_is_softer_or_when_it_is_heavier() {
     let sunk = |firmness: f32, density: f32| {
-        let mut soft = pillow();
-        soft.firmness = firmness;
+        let soft = firm(pillow(), firmness);
         let (mut world, id) = lying(soft);
         let before = top(&world, id);
-        let load = Part {
-            density,
-            ..cube(0.1).into()
-        };
+        let load = dense(cube(0.1), density);
         let load = world.add(free(load, Vec3::Y * (before + 0.11)));
         run(&mut world, 400, &flat);
         assert!(world.piece(load).unwrap().asleep(), "{firmness} {density}");
@@ -142,8 +131,7 @@ fn a_crate_sinks_deeper_into_what_is_softer_or_when_it_is_heavier() {
 #[test]
 fn hard_and_soft_push_each_other_and_keep_their_momentum() {
     for (name, soft) in both() {
-        let mut world = World::default();
-        world.gravity = Vec3::ZERO;
+        let mut world = weightless();
         let mut soft = soft.placed(Vec3::new(-0.6, 5.0, 0.03), Quat::IDENTITY);
         soft.drag = 0.0;
         soft.throw(Vec3::X * 3.0, Vec3::Y);
@@ -170,8 +158,7 @@ fn hard_and_soft_push_each_other_and_keep_their_momentum() {
 
 #[test]
 fn it_turns_in_the_air_as_a_hard_thing_does() {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     let mut soft = pillow().placed(Vec3::Y * 5.0, Quat::IDENTITY);
     (soft.drag, soft.firmness) = (0.0, 5e4);
     soft.throw(Vec3::ZERO, Vec3::Y * 2.0);
@@ -205,6 +192,14 @@ fn two_stuffed_things_press_each_other() {
 }
 
 #[test]
+fn a_place_is_bound_where_it_is_in_a_form_far_from_its_own_space() {
+    let at = Vec3::new(2.0, -1.0, 3.0);
+    let soft = Soft::stuffed([stuffing(cube(0.1), at, Quat::IDENTITY)], 0.08);
+    let mark = at + Vec3::splat(0.03);
+    assert!(soft.at(&soft.bind(mark)).distance(mark) < 1e-5);
+}
+
+#[test]
 fn it_holds_on_a_gentle_slope() {
     let slope = |at: loom_physics::Vec2| at.x * 0.3;
     let mut world = World::default();
@@ -228,8 +223,7 @@ fn it_does_not_pass_a_thin_wall() {
             let mut soft = soft.clone().placed(Vec3::Y, Quat::from_rotation_y(0.5));
             soft.throw(Vec3::X * speed, Vec3::ZERO);
             let id = world.add_soft(soft);
-            run(&mut world, 180, &flat);
-            let soft = world.soft(id).unwrap();
+            let soft = after(&mut world, 180, id);
             let far = soft.skin().map(|(at, _)| at.x).fold(f32::MIN, f32::max);
             assert!(far < 2.0, "{name} at {speed} m/s is at {far}");
             assert!((soft.volume() - 1.0).abs() < 0.02, "{}", soft.volume());
@@ -242,20 +236,15 @@ fn a_heavy_weight_flattens_it_and_it_still_comes_back() {
     for (name, soft) in both() {
         let marks = marks(&soft);
         let (mut world, id) = lying(soft);
-        let load = Part {
-            density: 2e4,
-            ..cube(0.15).into()
-        };
+        let load = dense(cube(0.15), 2e4);
         let at = world.soft(id).unwrap().centre().with_y(0.8);
         let load = world.add(free(load, at));
         for _ in 0..240 {
-            run(&mut world, 1, &flat);
-            let soft = world.soft(id).unwrap();
+            let soft = after(&mut world, 1, id);
             assert!(soft.energy() < 60.0, "{name} has {} J", soft.energy());
         }
         world.remove(load);
-        run(&mut world, 300, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 300, id);
         let most = given(soft, &marks).into_iter().fold(0.0, f32::max);
         assert!(most < 0.015, "{name} kept a dent of {most}");
     }
@@ -273,28 +262,12 @@ fn from_the_softest_to_the_firmest_it_gains_no_energy_and_lies_still() {
         for (name, mut soft) in both() {
             soft.firmness = firmness;
             soft = soft.placed(Vec3::Y * 0.6, Quat::from_rotation_z(0.4));
-            let mut world = World::default();
-            let id = world.add_soft(soft);
-            let whole = |world: &World| {
-                let soft = world.soft(id).unwrap();
-                soft.energy() + soft.mass() * 9.81 * soft.centre().y
-            };
-            let most = whole(&world);
-            let mut left = 6.0;
-            while left > 0.0 {
-                world.step(dt, &flat);
-                left -= dt;
-                let now = whole(&world);
-                assert!(
-                    now < most * 1.02,
-                    "{name} {firmness} {dt}: {most} became {now}"
-                );
-            }
-            let soft = world.soft(id).unwrap();
-            assert!(
-                soft.asleep(),
-                "{name} {firmness} {dt} has {} J",
-                soft.energy()
+            let (world, id) = with_soft(World::default(), soft);
+            settles(
+                (world, id),
+                (dt, 6.0),
+                false,
+                &format!("{name} {firmness} {dt}"),
             );
         }
     }
@@ -304,10 +277,8 @@ fn from_the_softest_to_the_firmest_it_gains_no_energy_and_lies_still() {
 fn steps_of_changing_length_stir_nothing_up() {
     for firmness in [1e3, 1e5] {
         for lengths in [[0.016, 0.004], [0.03, 0.004]] {
-            let mut world = World::default();
-            world.gravity = Vec3::ZERO;
-            let mut soft = pillow();
-            soft.firmness = firmness;
+            let mut world = weightless();
+            let mut soft = firm(pillow(), firmness);
             soft.throw(Vec3::ZERO, Vec3::new(1.0, 0.5, 0.3));
             let id = world.add_soft(soft);
             let before = world.soft(id).unwrap().energy();

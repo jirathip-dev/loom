@@ -1,23 +1,15 @@
 use crate::bendy::both;
 use crate::bendy_knocked::even;
-use crate::{flat, free, run};
-use loom_physics::{Bound, Press, Quat, Shape, Slice, Soft, SoftId, Vec3, World};
+use crate::{after, firm, flat, free, meets, orb, run, slice, weightless, with_soft};
+use loom_physics::{Bound, Press, Quat, Slice, Soft, SoftId, Vec3, World};
 use std::f32::consts::PI;
 
 pub(crate) fn rod() -> Soft {
-    let mut rod = even(0.3, 0.01, 0.01, 6);
-    rod.firmness = 1e9;
-    rod
-}
-
-pub(crate) fn still() -> World {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    world
+    firm(even(0.3, 0.01, 0.01, 6), 1e9)
 }
 
 pub(crate) fn ball(at: Vec3) -> loom_physics::Piece {
-    free(Shape::Ball { radius: 0.03 }, at)
+    free(orb(0.03), at)
 }
 
 pub(crate) fn led(world: &mut World, id: SoftId, (from, to): (Vec3, Vec3), gives: f32) {
@@ -32,8 +24,7 @@ fn a_pose_that_sets_off_from_rest_does_not_pass_through_what_is_on_its_way() {
     for (name, soft) in [("a rod", rod()), ("an ear", both()[0].1.clone())] {
         for gives in [0.0, 0.02, 1.0] {
             for sleeps in [false, true] {
-                let mut world = still();
-                let id = world.add_soft(soft.clone());
+                let (mut world, id) = with_soft(weightless(), soft.clone());
                 let hit = world.add(ball(Vec3::new(0.0, 1.05, 0.2)));
                 if sleeps {
                     run(&mut world, 60, &flat);
@@ -54,9 +45,8 @@ fn a_pose_that_sets_off_from_rest_does_not_pass_through_what_is_on_its_way() {
 
 #[test]
 fn a_pose_that_sets_off_from_rest_pushes_a_stuffed_thing_on_its_way() {
-    let mut world = still();
-    let id = world.add_soft(rod());
-    let soft = Soft::stuffed([Shape::Ball { radius: 0.05 }], 0.05);
+    let (mut world, id) = with_soft(weightless(), rod());
+    let soft = Soft::stuffed([orb(0.05)], 0.05);
     let hit = world.add_soft(soft.placed(Vec3::new(0.0, 1.05, 0.2), Quat::IDENTITY));
     led(&mut world, id, (Vec3::ZERO, Vec3::Z * 0.4), 0.0);
     let at = world.soft(hit).unwrap().centre();
@@ -68,8 +58,7 @@ fn a_pose_that_stops_short_of_a_thing_does_not_push_it() {
     for (name, soft) in [("a rod", rod()), ("an ear", both()[0].1.clone())] {
         for by in [0.014, 0.1, 0.4] {
             for short in [0.0002, 0.001, 0.005] {
-                let mut world = still();
-                let id = world.add_soft(soft.clone());
+                let (mut world, id) = with_soft(weightless(), soft.clone());
                 world.lead(id, &|at| at + Vec3::Y, 0.0);
                 run(&mut world, 1, &flat);
                 let front = world.soft(id).unwrap().skin().map(|(at, _)| at.z);
@@ -96,8 +85,7 @@ fn a_half_turn_in_one_step_is_made() {
             ] {
                 let marks = [0.0, 0.5, 1.0].map(|share| Vec3::Y * (long * share));
                 let marks = marks.map(|at| (soft.bind(at + Vec3::X * 0.0005), at));
-                let mut world = still();
-                let id = world.add_soft(soft.clone());
+                let (mut world, id) = with_soft(weightless(), soft.clone());
                 let mut turn = Quat::IDENTITY;
                 for _ in 0..4 {
                     world.lead(id, &|at| turn * at + Vec3::Y, 0.0);
@@ -117,8 +105,7 @@ fn a_half_turn_in_one_step_is_made() {
 type Marks = Vec<(Bound, Vec3)>;
 
 fn strip(links: u8) -> (Soft, Marks) {
-    let mut strip = even(0.24, 0.08, 0.002, links);
-    strip.firmness = 1e5;
+    let strip = firm(even(0.24, 0.08, 0.002, links), 1e5);
     let ups = (0..=24_u8).map(|up| f32::from(up) * 0.01);
     let each = ups.flat_map(|up| [-0.04, -0.039, 0.0, 0.04].map(|aside| (aside, up)));
     let marks = each.map(|(aside, up)| Vec3::new(aside, up, 0.0));
@@ -132,15 +119,10 @@ fn leaf(links: u8) -> (Soft, Marks) {
         .zip(0..6_u8);
     let slices = cuts.map(|(wide, i)| {
         let up = f32::from(i) * 0.05;
-        Slice {
-            at: Vec3::new(0.0, up, 0.03 * (up * 20.0).sin()),
-            wide,
-            thick: 0.004,
-        }
+        slice(Vec3::new(0.0, up, 0.03 * (up * 20.0).sin()), wide, 0.004)
     });
     let slices: Vec<Slice> = slices.collect();
-    let mut leaf = Soft::bendy(slices.clone(), Vec3::X, 200.0, links);
-    leaf.firmness = 1e6;
+    let leaf = firm(Soft::bendy(slices.clone(), Vec3::X, 200.0, links), 1e6);
     let edges = slices.into_iter().flat_map(|slice| {
         let half = Vec3::new(slice.wide, 0.0, 0.0) * 0.5;
         [slice.at - half, slice.at, slice.at + half]
@@ -150,15 +132,13 @@ fn leaf(links: u8) -> (Soft, Marks) {
 }
 
 fn lags((soft, marks): &(Soft, Marks), gives: f32, (axis, shift): (Vec3, Vec3)) -> f32 {
-    let mut world = still();
-    let id = world.add_soft(soft.clone());
+    let (mut world, id) = with_soft(weightless(), soft.clone());
     let mut most = 0.0_f32;
     for share in [0.0, 1.0, 1.0, 1.0, -1.0, -1.0] {
         let turn = Quat::from_axis_angle(axis, 0.4 * share);
         let pose = |at: Vec3| turn * at + shift * share + Vec3::Y;
         world.lead(id, &pose, gives);
-        run(&mut world, 1, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 1, id);
         let far = marks.iter();
         let far = far.map(|(on, at)| soft.at(on).distance(pose(*at)));
         most = far.fold(most, f32::max);
@@ -193,8 +173,7 @@ fn air_that_is_not_told_of_lies_still() {
         let thrown = |told: bool| {
             let mut soft = soft.clone().placed(Vec3::Y * 9.0, Quat::IDENTITY);
             soft.throw(Vec3::new(0.0, 1.0, 10.0), Vec3::new(3.0, 0.0, 1.0));
-            let mut world = still();
-            let id = world.add_soft(soft);
+            let (mut world, id) = with_soft(weightless(), soft);
             for _ in 0..30 {
                 if told {
                     world.blow(id, &|_| Vec3::ZERO);
@@ -215,10 +194,10 @@ fn a_rough_one_is_pushed_by_no_soft_thing_where_it_is_held() {
     let meets = |rough: bool, (up, first): (f32, bool)| {
         let mut stem = even(0.3, 0.01, 0.01, 1).held(Vec3::ZERO);
         (stem.firmness, stem.rough) = (1e9, rough);
-        let shot = Soft::stuffed([Shape::Ball { radius: 0.03 }], 0.03);
+        let shot = Soft::stuffed([orb(0.03)], 0.03);
         let mut shot = shot.placed(Vec3::new(0.0, up, -0.1), Quat::IDENTITY);
         shot.throw(Vec3::Z * 2.0, Vec3::ZERO);
-        let mut world = still();
+        let mut world = weightless();
         let shot = if first {
             let shot = world.add_soft(shot);
             world.add_soft(stem);
@@ -227,11 +206,7 @@ fn a_rough_one_is_pushed_by_no_soft_thing_where_it_is_held() {
             world.add_soft(stem);
             world.add_soft(shot)
         };
-        let mut told = false;
-        for _ in 0..12 {
-            run(&mut world, 1, &|_| f32::NAN);
-            told |= !world.presses().is_empty();
-        }
+        let told = meets(&mut world, 12);
         (told, world.soft(shot).unwrap().velocity().z)
     };
     for first in [false, true] {

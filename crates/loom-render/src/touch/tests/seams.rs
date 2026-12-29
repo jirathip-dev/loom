@@ -1,4 +1,4 @@
-use super::things::{ball, globe, moved, sides, some, still, upright, vertex};
+use super::things::{ball, globe, moved, sides, some, square, still, upright, vertex};
 use super::{FAR, exact};
 use crate::cases::Cases;
 use crate::touch::tips::tips;
@@ -11,19 +11,6 @@ use std::collections::BTreeMap;
 fn to_tips(at: Vec3, thing: &Posed) -> Gap {
     let met = touch(&moved(&ball(0.0), at), thing, FAR, Level::Exact);
     met.unwrap().tips.unwrap()
-}
-
-fn square() -> (Vec<Vertex>, Vec<u32>) {
-    let at = [
-        (0.0, 0.0),
-        (0.0, 1.0),
-        (1.0, 0.0),
-        (1.0, 0.0),
-        (0.0, 1.0),
-        (1.0, 1.0),
-    ];
-    let vertices = at.map(|(x, z)| vertex(Vec3::new(x, 0.0, z), Vec3::Y));
-    (vertices.to_vec(), (0..6).collect())
 }
 
 fn shifted(vertices: &[Vertex], by: impl Fn(usize) -> Vec3) -> Vec<Vertex> {

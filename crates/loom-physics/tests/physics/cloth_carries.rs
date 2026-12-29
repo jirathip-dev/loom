@@ -1,6 +1,6 @@
-use crate::cloth::{coarse, sheet};
-use crate::{TICK, cube, free};
-use loom_physics::{Cloth, Part, Piece, Quat, Shape, Slice, Soft, SoftId, Thing, Vec3, World};
+use crate::cloth::{coarse, sheet, woven};
+use crate::{TICK, cube, dense, free, orb, roughly, slice};
+use loom_physics::{Part, Piece, Quat, Soft, SoftId, Thing, Vec3, World};
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
 const HIGH: Vec3 = Vec3::new(0.0, 5.0, 0.0);
@@ -20,20 +20,13 @@ fn limp(soft: Soft, at: Vec3) -> Load {
 
 fn heavy(radius: f32, mass: f32) -> Part {
     let volume = 4.0 / 3.0 * std::f32::consts::PI * radius * radius * radius;
-    Part {
-        density: mass / volume,
-        ..Shape::Ball { radius }.into()
-    }
+    dense(orb(radius), mass / volume)
 }
 
 fn loads(at: Vec3) -> Vec<(&'static str, Load)> {
     let under = |far: f32| at - Vec3::Y * far;
-    let ball = |radius: f32| Shape::Ball { radius };
-    let stick = [0.0, -0.3].map(|y| Slice {
-        at: Vec3::Y * y,
-        wide: 0.02,
-        thick: 0.02,
-    });
+    let ball = |radius: f32| orb(radius);
+    let stick = [0.0, -0.3].map(|y| slice(Vec3::Y * y, 0.02, 0.02));
     let hangs = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let mut patch = sheet(0.3, 0.3, coarse());
     patch = patch.placed(at, hangs);
@@ -167,8 +160,7 @@ fn what_is_sewn_to_a_corner_of_one_in_a_pose_goes_no_further_than_that_gives() {
 
 #[test]
 fn nor_from_the_middle_of_a_rough_one() {
-    let mut soft = sheet(0.4, 0.4, coarse());
-    soft.rough = true;
+    let soft = roughly(sheet(0.4, 0.4, coarse()), true);
     holds(&soft, MIDDLE, (TICK, 4));
 }
 
@@ -186,17 +178,13 @@ fn nor_in_longer_steps_or_steps_of_one_part() {
 
 #[test]
 fn nor_does_a_cloth_that_hangs_from_a_stuffed_thing_in_a_pose() {
-    let shape = Shape::Ball { radius: 0.2 };
+    let shape = orb(0.2);
     let own = Soft::stuffed([shape], 0.1);
     let foot = Vec3::NEG_Y * 0.19;
     let hangs = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     for (name, pose) in POSES {
         for gives in [0.0, 0.05] {
-            let of = Cloth {
-                weight: 5.0,
-                ..coarse()
-            };
-            let cape = sheet(0.4, 0.4, of).placed(HIGH + foot, hangs);
+            let cape = sheet(0.4, 0.4, woven([0.001, 5.0, 5e-5, 0.1])).placed(HIGH + foot, hangs);
             let mut held = Held::new(&own, Load::Limp(Box::new(cape)), &[foot]);
             for tick in 1..=60_u8 {
                 let off = held.off(f32::from(tick) * TICK, TICK, (gives, pose));
@@ -209,7 +197,7 @@ fn nor_does_a_cloth_that_hangs_from_a_stuffed_thing_in_a_pose() {
 #[test]
 fn a_ball_hangs_at_rest_from_a_pose_that_gives_nothing() {
     let soft = sheet(0.4, 0.4, coarse());
-    let load = hard(Shape::Ball { radius: 0.1 }, HIGH - Vec3::Y * 0.1);
+    let load = hard(orb(0.1), HIGH - Vec3::Y * 0.1);
     let mut held = Held::new(&soft, load, CORNER);
     for tick in 0..600 {
         let off = held.off(0.0, TICK, (0.0, &still));

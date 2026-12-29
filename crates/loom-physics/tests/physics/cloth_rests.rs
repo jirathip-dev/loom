@@ -1,6 +1,8 @@
-use crate::cloth::{coarse, lowest, sheet, strain};
-use crate::{TICK, block, cube, fixed, flat, free, run};
-use loom_physics::{Cloth, Kind, Part, Piece, Quat, Shape, Soft, SoftId, Vec3, World};
+use crate::cloth::{coarse, grained, lowest, sheet, strain, woven};
+use crate::{
+    TICK, block, capsule, cube, dense, drum, fixed, flat, free, orb, run, weightless, with_soft,
+};
+use loom_physics::{Kind, Part, Piece, Quat, Shape, Soft, SoftId, Vec3, World};
 
 const RADIUS: f32 = 0.12;
 
@@ -42,10 +44,7 @@ pub(crate) fn deepest(world: &World, id: SoftId, piece: &Piece, shape: Shape) ->
 }
 
 fn over(world: &mut World, up: f32) -> (SoftId, Soft) {
-    let of = Cloth {
-        grain: 0.07,
-        ..Cloth::default()
-    };
+    let of = grained(0.07);
     let soft = sheet(0.8, 0.8, of);
     let at = Vec3::new(-0.37, up, -0.42);
     let id = world.add_soft(soft.clone().placed(at, Quat::from_rotation_y(0.1)));
@@ -55,22 +54,10 @@ fn over(world: &mut World, up: f32) -> (SoftId, Soft) {
 #[test]
 fn it_wraps_round_any_hard_shape_and_none_shows_through() {
     let shapes = [
-        (Shape::Ball { radius: 0.2 }, Quat::IDENTITY),
+        (orb(0.2), Quat::IDENTITY),
         (block(Vec3::new(0.15, 0.2, 0.2)), Quat::IDENTITY),
-        (
-            Shape::Capsule {
-                half: 0.15,
-                radius: RADIUS,
-            },
-            Quat::from_rotation_z(1.5),
-        ),
-        (
-            Shape::Drum {
-                half: 0.2,
-                radius: 0.15,
-            },
-            Quat::IDENTITY,
-        ),
+        (capsule(0.15, RADIUS), Quat::from_rotation_z(1.5)),
+        (drum(0.2, 0.15), Quat::IDENTITY),
     ];
     for (shape, turn) in shapes {
         let mut world = World::default();
@@ -97,20 +84,12 @@ fn it_wraps_round_any_hard_shape_and_none_shows_through() {
 
 #[test]
 fn it_lies_on_a_pillow_and_presses_it() {
-    let filling = Part {
-        density: 60.0,
-        ..block(Vec3::new(0.17, 0.07, 0.13)).into()
-    };
+    let filling = dense(block(Vec3::new(0.17, 0.07, 0.13)), 60.0);
     let mut pillow = Soft::stuffed([filling], 0.08);
     pillow.firmness = 8000.0;
     let mut world = World::default();
     let under = world.add_soft(pillow.placed(Vec3::Y * 0.08, Quat::IDENTITY));
-    let of = Cloth {
-        weight: 0.4,
-        grain: 0.06,
-        ..Cloth::default()
-    };
-    let soft = sheet(0.8, 0.7, of);
+    let soft = sheet(0.8, 0.7, woven([0.001, 0.4, 5e-5, 0.06]));
     let id = world.add_soft(
         soft.clone()
             .placed(Vec3::new(-0.4, 0.5, -0.35), Quat::from_rotation_x(0.12)),
@@ -164,17 +143,16 @@ fn net() -> (World, SoftId, Soft) {
     for at in edge.collect::<Vec<Vec3>>() {
         soft.hold(at);
     }
-    let mut world = World::default();
-    let id = world.add_soft(soft.clone().placed(Vec3::Y, Quat::IDENTITY));
+    let (world, id) = with_soft(
+        World::default(),
+        soft.clone().placed(Vec3::Y, Quat::IDENTITY),
+    );
     (world, id, soft)
 }
 
 fn ball(mass: f32) -> Part {
     let volume = 4.0 / 3.0 * std::f32::consts::PI * RADIUS.powi(3);
-    Part {
-        density: mass / volume,
-        ..Shape::Ball { radius: RADIUS }.into()
-    }
+    dense(orb(RADIUS), mass / volume)
 }
 
 #[test]
@@ -211,8 +189,7 @@ fn what_is_thrown_at_it_does_not_go_through() {
 fn it_does_not_go_through_a_wall_it_is_thrown_at() {
     for speed in [5.0, 20.0, 60.0] {
         for turn in [Quat::from_rotation_x(1.4), Quat::from_rotation_x(0.3)] {
-            let mut world = World::default();
-            world.gravity = Vec3::ZERO;
+            let mut world = weightless();
             world.add(fixed(block(Vec3::new(4.0, 4.0, 0.02)), Vec3::ZERO));
             let mut soft = sheet(0.5, 0.5, coarse()).placed(Vec3::Z * 0.6, turn);
             soft.throw(Vec3::NEG_Z * speed, Vec3::ZERO);

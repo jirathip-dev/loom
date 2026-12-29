@@ -241,5 +241,5 @@ hills, hem and river added up, the two nearest climates of a point, and a dry li
 one quad a crossed edge. `steps/mod.rs` holds stepped ground to its tiles mixed across each soft edge. `model.rs` and
 `light.rs` do the same for the stand-in models and the time of day.
 
-Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-procgen` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test").

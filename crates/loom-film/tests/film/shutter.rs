@@ -1,7 +1,7 @@
 use crate::film::Props;
 use crate::picture::{alike, drawn, shapes};
 use crate::raw::linear;
-use crate::{RATE, SIZE, gpu, made};
+use crate::{DARK, RATE, SIZE, gpu, made};
 use loom_film::{Camera, Film, Moment, Shot, Shutter, Title};
 use loom_render::{
     Exposed, Gpu, GpuError, Instance, Light, Mat4, MeshId, Scene, Settings, Vec3, Vertex, Water,
@@ -9,6 +9,15 @@ use loom_render::{
 use std::ops::Range;
 
 const PIXELS: usize = 64 * 96;
+
+fn seen<'a>(light: &'a [[f32; 4]], none: &'a [[f32; 3]]) -> Exposed<'a> {
+    Exposed {
+        size: SIZE,
+        light,
+        front: none,
+        sky: none,
+    }
+}
 
 fn opened(gpu: &mut Gpu, which: Range<u32>, shutter: Shutter) -> Vec<(u32, usize, f32)> {
     let mut props = Props::new(gpu);
@@ -67,12 +76,7 @@ fn a_finished_frame_has_the_films_titles_and_an_error_stops_the_film() {
     (title.from, title.fade) = (0.6, 0.0);
     film.titles.push(title);
     let (light, none) = (vec![[0.0; 4]; PIXELS], vec![[0.0; 3]; PIXELS]);
-    let picture = Exposed {
-        size: SIZE,
-        light: &light,
-        front: &none,
-        sky: &none,
-    };
+    let picture = seen(&light, &none);
     let by = gpu.settings();
     for (moment, titled) in film.moments().zip([[false; 6], [true; 6]].concat()) {
         let frame = film
@@ -97,12 +101,7 @@ fn a_frame_is_finished_at_the_films_size_on_a_gpu_of_another() {
     };
     let film = made(&[("one", 0.1)]);
     let (light, none) = (vec![[0.5, 0.2, 0.1, 1.0]; PIXELS], vec![[0.0; 3]; PIXELS]);
-    let picture = Exposed {
-        size: SIZE,
-        light: &light,
-        front: &none,
-        sky: &none,
-    };
+    let picture = seen(&light, &none);
     let now = film.moments().next().unwrap();
     let mut both = || {
         let own = gpu.settings();
@@ -176,11 +175,7 @@ fn flat(shot: &str, secs: f32, set: fn(&mut Gpu, Moment)) -> Shot<()> {
     Shot::new(shot, secs, move |gpu, (), now| {
         set(gpu, now);
         let eye = Camera::new(Vec3::Z, Vec3::ZERO).eye(now.aspect);
-        let sun = Light {
-            towards: Vec3::Y,
-            colour: [0.0; 3],
-        };
-        Scene::new(eye, sun, [0.5; 3], [0.0; 3])
+        Scene::new(eye, DARK, [0.5; 3], [0.0; 3])
     })
 }
 
@@ -198,12 +193,7 @@ fn moody() -> Film<()> {
 fn finished(gpu: &mut Gpu, which: Range<u32>) -> Vec<(Settings, Vec<u8>)> {
     let film = moody();
     let (light, none) = (vec![[0.5, 0.5, 0.5, 1.0]; PIXELS], vec![[0.0; 3]; PIXELS]);
-    let picture = Exposed {
-        size: SIZE,
-        light: &light,
-        front: &none,
-        sky: &none,
-    };
+    let picture = seen(&light, &none);
     let mut frames = Vec::new();
     let shutter = Shutter::default();
     let done = film.open((gpu, &mut ()), which, shutter, |gpu, mut frame| {

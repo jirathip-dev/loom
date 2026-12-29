@@ -1,7 +1,7 @@
-use crate::cloth::{coarse, sheet};
+use crate::cloth::{coarse, grained, sheet};
 use crate::cloth_sure::pinned;
-use crate::{block, free, run};
-use loom_physics::{Quat, Shape, Slice, Soft, Vec3, World};
+use crate::{block, capsule, drum, firm, free, orb, roughly, run, slice};
+use loom_physics::{Quat, Shape, Soft, Vec3, World};
 use std::f32::consts::FRAC_PI_2;
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
@@ -38,8 +38,7 @@ fn on(soft: &Soft, wide: f32, (shape, at, turn): (Shape, Vec3, Quat), speed: f32
 }
 
 fn each_way(rough: bool) -> [Soft; 2] {
-    let mut soft = sheet(0.4, 0.4, coarse());
-    soft.rough = rough;
+    let soft = roughly(sheet(0.4, 0.4, coarse()), rough);
     [pinned(soft.clone()), brim(&soft, 0.4)]
 }
 
@@ -49,7 +48,7 @@ fn the_ball_that_fell_through_beside_a_place_lies_there() {
         for speed in [0.0, 5.0] {
             let mut soft = pinned(sheet(1.0, 1.0, coarse()));
             soft.rough = rough;
-            let ball = Shape::Ball { radius: 0.005 };
+            let ball = orb(0.005);
             let at = Vec3::new(0.4, 0.055, 0.404);
             let up = on(&soft, 1.0, (ball, at, Quat::IDENTITY), speed);
             assert!(up > 0.0, "rough {rough}, {speed} m/s: at {up}");
@@ -72,7 +71,7 @@ fn a_ball_of_any_size_is_held_by_places_sides_and_triangles_alike() {
             for speed in speeds {
                 for (rough, off) in beside() {
                     let at = PLACE + off + Vec3::Y * (0.05 + radius);
-                    let ball = (Shape::Ball { radius }, at, Quat::IDENTITY);
+                    let ball = (orb(radius), at, Quat::IDENTITY);
                     let up = on(&ways[rough][held], 0.4, ball, speed);
                     let what = format!("{radius} wide by {off} at {speed} m/s, {held}, {rough}");
                     assert!(up > least, "{what}: at {up}");
@@ -94,27 +93,9 @@ fn a_small_box_plate_rod_or_drum_is_held_wherever_it_falls() {
             Quat::from_rotation_y(0.6),
         ),
         (block(Vec3::splat(0.005)), Quat::from_rotation_x(0.4)),
-        (
-            Shape::Drum {
-                half: 0.002,
-                radius: 0.01,
-            },
-            upright,
-        ),
-        (
-            Shape::Capsule {
-                half: 0.02,
-                radius: 0.004,
-            },
-            upright,
-        ),
-        (
-            Shape::Capsule {
-                half: 0.02,
-                radius: 0.004,
-            },
-            Quat::from_rotation_x(1.2),
-        ),
+        (drum(0.002, 0.01), upright),
+        (capsule(0.02, 0.004), upright),
+        (capsule(0.02, 0.004), Quat::from_rotation_x(1.2)),
     ];
     let ways = [false, true].map(|rough| each_way(rough)[0].clone());
     for (shape, turn) in things {
@@ -140,24 +121,18 @@ fn thing_on(soft: &Soft, thing: Soft, speed: f32) -> f32 {
 }
 
 fn stick(half: Vec3, thick: f32, links: u8) -> Soft {
-    let ends = [-half, half].map(|at| Slice {
-        at,
-        wide: thick,
-        thick,
-    });
-    let mut stick = Soft::bendy(ends, half.any_orthogonal_vector(), 500.0, links);
-    stick.firmness = 1e9;
-    stick
+    let ends = [-half, half].map(|at| slice(at, thick, thick));
+    firm(
+        Soft::bendy(ends, half.any_orthogonal_vector(), 500.0, links),
+        1e9,
+    )
 }
 
 #[test]
 fn a_small_stuffed_or_bendy_thing_or_a_patch_is_held_wherever_it_falls() {
-    let fine = loom_physics::Cloth {
-        grain: 0.02,
-        ..coarse()
-    };
+    let fine = grained(0.02);
     let things = [
-        Soft::stuffed([Shape::Ball { radius: 0.01 }], 0.02),
+        Soft::stuffed([orb(0.01)], 0.02),
         stick(Vec3::X * 0.025, 0.006, 1),
         sheet(0.02, 0.02, fine),
     ];
@@ -179,17 +154,10 @@ fn a_small_stuffed_or_bendy_thing_or_a_patch_is_held_wherever_it_falls() {
 fn what_lies_across_a_narrow_strip_is_held_by_its_sides_alone() {
     let rods = [
         (block(Vec3::new(0.002, 0.002, 0.06)), Quat::IDENTITY),
-        (
-            Shape::Capsule {
-                half: 0.06,
-                radius: 0.003,
-            },
-            Quat::from_rotation_x(FRAC_PI_2),
-        ),
+        (capsule(0.06, 0.003), Quat::from_rotation_x(FRAC_PI_2)),
     ];
     for rough in [false, true] {
-        let mut soft = sheet(0.4, 0.05, coarse());
-        soft.rough = rough;
+        let soft = roughly(sheet(0.4, 0.05, coarse()), rough);
         let soft = pinned(soft).placed(Vec3::Z * 0.175, Quat::IDENTITY);
         for x in OFFS.into_iter().chain([0.007, 0.03, 0.091, 0.096, 0.099]) {
             let at = PLACE + Vec3::new(x, 0.03, 0.0);
@@ -252,7 +220,7 @@ fn a_ridge_and_a_valley_hold_a_ball_as_a_flat_one_does() {
             for x in [0.0, 0.0019, 0.0051, 0.05] {
                 for z in [-0.01, -0.004, -0.001, 0.0, 0.0005, 0.0019] {
                     let at = PLACE + Vec3::new(x, 0.05 + radius, z);
-                    let up = over(slope, (Shape::Ball { radius }, at), speed);
+                    let up = over(slope, (orb(radius), at), speed);
                     let what = format!("slope {slope}, {radius} wide by {x} and {z}");
                     assert!(up > 0.0, "{what} at {speed} m/s: {up}");
                 }
@@ -263,10 +231,7 @@ fn a_ridge_and_a_valley_hold_a_ball_as_a_flat_one_does() {
 
 #[test]
 fn what_topples_along_a_ridge_is_held_as_its_far_end_comes_down() {
-    let shape = Shape::Capsule {
-        half: 0.02,
-        radius: 0.004,
-    };
+    let shape = capsule(0.02, 0.004);
     for slope in [0.3, 1.0, 3.0] {
         for x in [0.0019, 0.0051, 0.03] {
             let up = over(slope, (shape, PLACE + Vec3::new(x, 0.074, 0.0)), 1.0);

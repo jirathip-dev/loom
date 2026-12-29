@@ -1,8 +1,8 @@
 use crate::joints::centre;
-use crate::{TICK, block, cube, free};
+use crate::{TICK, block, capsule, cube, drum, free, orb, with_piece};
 use loom_physics::{Quat, Shape, Vec2, Vec3, World};
 
-const BALL: Shape = Shape::Ball { radius: 0.2 };
+const BALL: Shape = orb(0.2);
 const SPEEDS: [f32; 6] = [3.0, 12.0, 15.0, 25.0, 40.0, 70.0];
 const FASTER: [f32; 3] = [100.0, 150.0, 200.0];
 
@@ -37,8 +37,7 @@ fn hits((name, hill, slant): (&str, Hill, f32), (shape, turn): (Shape, Quat), sp
         let from = Vec3::Y * high;
         let mut piece = free(shape, from).placed(from, turn);
         piece.velocity = Vec3::X * speed;
-        let mut world = World::default();
-        let id = world.add(piece);
+        let (mut world, id) = with_piece(World::default(), piece);
         let what = format!("{shape:?} at {speed} m/s, {high} m up, into the {name}");
         for _ in 0..90 {
             world.step(TICK, &hill);
@@ -57,14 +56,8 @@ fn hits((name, hill, slant): (&str, Hill, f32), (shape, turn): (Shape, Quat), sp
 
 #[test]
 fn nothing_fast_goes_into_a_steep_ridge() {
-    let drum = Shape::Drum {
-        half: 0.3,
-        radius: 0.2,
-    };
-    let capsule = Shape::Capsule {
-        half: 0.3,
-        radius: 0.2,
-    };
+    let drum = drum(0.3, 0.2);
+    let capsule = capsule(0.3, 0.2);
     let lying = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let shapes = [
         (BALL, Quat::IDENTITY),

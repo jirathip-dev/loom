@@ -29,6 +29,7 @@ paths = ["crates/loom-core/**", "crates/loom-streams/**", "crates/loom-audio/**"
 cap_secs = 7200
 paths = [
   "crates/loom-core/src/body.rs",
+  "crates/loom-core/src/body/stride.rs",
   "crates/loom-core/src/canonical.rs",
   "crates/loom-core/src/economy.rs",
   "crates/loom-core/src/ids.rs",
@@ -57,7 +58,39 @@ setup = ["rust"]
 platform = "linux"
 setup = ["rust"]
 
-[legs.mutants]
+[legs.mutants-app]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-audio]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-brush]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-film]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-physics]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-procgen]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-render]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-trace]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-ui]
 platform = "linux"
 setup = ["rust"]
 

@@ -139,7 +139,7 @@ impl World {
                 sum.spent += spent;
                 sum.at += dab.live.met;
                 sum.normal += dab.normal * spent;
-                sum.slide += dab.live.slides * spent;
+                sum.slide = sum.slide.lerp(dab.live.slides, spent / sum.spent);
                 sum.speed = sum.speed.max(dab.live.coming);
                 sum.depth = sum.depth.max(self.softs.depth(dabs, dab, &mut poises));
                 for (sum, share) in sum.yields.iter_mut().zip(self.softs.yields(dabs, dab)) {
@@ -156,7 +156,7 @@ impl World {
                 depth: sum.depth,
                 speed: sum.speed,
                 impulse: sum.speed * self.together(sum, *other),
-                slide: (sum.slide / sum.spent).length(),
+                slide: sum.slide.length(),
                 force: sum.normal.length() / dt,
                 new: !self.touched(&(*slot, *other)),
             })

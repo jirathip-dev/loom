@@ -1,12 +1,11 @@
 use crate::joints::centre;
-use crate::{TICK, cube, fixed, flat, free, run};
-use loom_physics::{Kind, Part, Piece, Quat, Shape, Vec3, World};
+use crate::{TICK, capsule, cube, fixed, flat, free, orb, run, weightless, with_piece};
+use loom_physics::{Kind, Part, Piece, Quat, Vec3, World};
 
 #[test]
 fn a_piece_made_fixed_stays_and_is_free_again_with_the_weight_it_had() {
     for high in [0.2, 3.0] {
-        let mut world = World::default();
-        let id = world.add(free(cube(0.2), Vec3::Y * high));
+        let (mut world, id) = with_piece(World::default(), free(cube(0.2), Vec3::Y * high));
         world.piece_mut(id).unwrap().velocity = Vec3::X;
         let mass = world.piece(id).unwrap().mass();
         assert!(mass > 0.0);
@@ -26,8 +25,7 @@ fn a_piece_made_fixed_stays_and_is_free_again_with_the_weight_it_had() {
 
 #[test]
 fn a_shelf_let_go_falls_with_the_crate_that_slept_on_it() {
-    let mut world = World::default();
-    let shelf = world.add(fixed(cube(0.25), Vec3::Y * 3.0));
+    let (mut world, shelf) = with_piece(World::default(), fixed(cube(0.25), Vec3::Y * 3.0));
     let load = world.add(free(cube(0.2), Vec3::Y * 3.45));
     run(&mut world, 120, &flat);
     assert!(world.piece(load).unwrap().asleep());
@@ -39,8 +37,7 @@ fn a_shelf_let_go_falls_with_the_crate_that_slept_on_it() {
 
 #[test]
 fn a_free_piece_taken_in_hand_is_carried_and_not_pushed() {
-    let mut world = World::default();
-    let id = world.add(free(cube(0.2), Vec3::Y * 0.2));
+    let (mut world, id) = with_piece(World::default(), free(cube(0.2), Vec3::Y * 0.2));
     world.piece_mut(id).unwrap().kind = Kind::Moved;
     for i in 1..=60_u8 {
         let at = Vec3::new(0.0, 0.2 + f32::from(i) * 0.02, 0.0);
@@ -65,12 +62,8 @@ fn a_ray_with_a_reach_that_is_none_finds_nothing() {
 
 #[test]
 fn a_ray_from_inside_a_round_piece_does_not_meet_it() {
-    let capsule = Shape::Capsule {
-        half: 0.5,
-        radius: 0.3,
-    };
-    let mut world = World::default();
-    let id = world.add(fixed(capsule, Vec3::ZERO));
+    let capsule = capsule(0.5, 0.3);
+    let (world, id) = with_piece(World::default(), fixed(capsule, Vec3::ZERO));
     let ways = [Vec3::Y, Vec3::NEG_Y, Vec3::X, Vec3::new(0.3, 1.0, -0.2)];
     for from in [0.0, 0.3, 0.5, 0.7, 0.79].map(|up| Vec3::Y * up) {
         for way in ways {
@@ -85,8 +78,7 @@ fn a_ray_from_inside_a_round_piece_does_not_meet_it() {
 
 #[test]
 fn a_copy_of_a_sleeping_piece_is_awake_and_its_own() {
-    let mut world = World::default();
-    let id = world.add(free(cube(0.2), Vec3::Y * 0.2));
+    let (mut world, id) = with_piece(World::default(), free(cube(0.2), Vec3::Y * 0.2));
     run(&mut world, 120, &flat);
     assert!(world.piece(id).unwrap().asleep());
     let copy = world.piece(id).unwrap().clone();
@@ -103,9 +95,7 @@ fn a_copy_of_a_sleeping_piece_is_awake_and_its_own() {
 
 #[test]
 fn a_copy_of_a_pressed_piece_is_not_pressed() {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    let id = world.add(free(cube(0.2), Vec3::Y));
+    let (mut world, id) = with_piece(weightless(), free(cube(0.2), Vec3::Y));
     world.press(id, Vec3::X * 900.0, Vec3::Y * 1.2);
     let copy = world.piece(id).unwrap().clone();
     let copy = world.add(copy.placed(Vec3::Y * 9.0, Quat::IDENTITY));
@@ -118,7 +108,7 @@ fn a_copy_of_a_pressed_piece_is_not_pressed() {
 fn a_piece_of_huge_numbers_is_still_finite() {
     for density in [1e6, 1e20, 1e38, f32::MAX] {
         for (at, size) in [(0.0, 1.0), (1e38, 1.0), (f32::MAX, 1e9), (1.0, 1e9)] {
-            for shape in [Shape::Ball { radius: size }, cube(size)] {
+            for shape in [orb(size), cube(size)] {
                 let part = Part {
                     at: Vec3::X * at,
                     density,
@@ -130,16 +120,14 @@ fn a_piece_of_huge_numbers_is_still_finite() {
                 assert!(piece.centre().is_finite(), "{what}");
                 assert!(piece.matrix().is_finite(), "{what}");
                 piece = piece.placed(Vec3::Y * 3.0, Quat::IDENTITY);
-                let mut world = World::default();
-                let id = world.add(piece);
+                let (mut world, id) = with_piece(World::default(), piece);
                 run(&mut world, 5, &flat);
                 assert!(world.piece(id).unwrap().matrix().is_finite(), "{what}");
                 assert!(world.piece(id).unwrap().energy().is_finite(), "{what}");
             }
         }
     }
-    let mut world = World::default();
-    let id = world.add(free(cube(0.05), Vec3::Y));
+    let (mut world, id) = with_piece(World::default(), free(cube(0.05), Vec3::Y));
     world.push(id, Vec3::splat(f32::MAX), Vec3::ZERO);
     let piece = world.piece(id).unwrap();
     assert!(piece.velocity.is_finite() && piece.spin.is_finite());

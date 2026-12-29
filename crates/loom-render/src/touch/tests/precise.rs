@@ -1,14 +1,7 @@
-use super::things::{ball, moved, still};
+use super::things::{LEVELS, ball, moved, still};
 use super::{exact, sound};
 use crate::touch::{Gap, Level, Posed, Touchable, touch};
 use glam::{Vec2, Vec3};
-
-const LEVELS: [Level; 4] = [
-    Level::Exact,
-    Level::Within(1e-6),
-    Level::LIVE,
-    Level::Within(0.05),
-];
 
 fn met(one: &Posed, other: &Posed, reach: f32, level: Level) -> Option<Gap> {
     touch(one, other, reach, level).map(|met| met.skin)

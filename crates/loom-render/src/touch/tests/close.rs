@@ -1,17 +1,10 @@
 use super::things::{
-    ball, block, capsule, from_core, moved, placed, some, still, turned, upright, vertex,
+    LEVELS, ball, block, capsule, from_core, moved, placed, some, square, still, turned, upright,
 };
 use super::{FAR, exact, sound};
 use crate::cases::Cases;
 use crate::touch::{Gap, Level, Posed, Touchable, touch};
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
-
-const LEVELS: [Level; 4] = [
-    Level::Exact,
-    Level::Within(1e-6),
-    Level::LIVE,
-    Level::Within(0.05),
-];
 
 fn line(from: Vec3, to: Vec3, round: f32) -> Posed {
     still(&Touchable::hull(&[from, to], &[[0, 1, 1]], round))
@@ -299,16 +292,8 @@ fn net_in_box(half: Vec3, [from, to]: [Vec3; 2]) -> f32 {
 
 #[test]
 fn fibres_end_at_a_seam_where_their_mask_does() {
-    let at = [
-        (0.0, 0.0),
-        (0.0, 1.0),
-        (1.0, 0.0),
-        (1.0, 0.0),
-        (0.0, 1.0),
-        (1.0, 1.0),
-    ];
-    let vertices = at.map(|(x, z)| vertex(Vec3::new(x, 0.0, z), Vec3::Y));
-    let square = Touchable::mesh(&vertices, &[0, 1, 2, 3, 4, 5]);
+    let (vertices, indices) = square();
+    let square = Touchable::mesh(&vertices, &indices);
     let grown = |mask: &[f32]| still(&square.clone().with_coat(&upright(0.1), mask));
     let half = grown(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
     let bead = |x: f32, high: f32| moved(&ball(0.05), Vec3::new(x, high, x));

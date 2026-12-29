@@ -8,6 +8,8 @@ pub mod parts;
 mod shape;
 pub mod sight;
 pub mod surface;
+#[cfg(test)]
+mod tests;
 pub mod units;
 
 pub use brushes::{Brushes, Shape, Stencil, tr};

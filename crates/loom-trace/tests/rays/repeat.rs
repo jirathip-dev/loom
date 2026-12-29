@@ -1,8 +1,8 @@
-use crate::shots::{Taken, taken_of};
+use crate::shots::{Taken, exposed, taken_of};
 use crate::tracer;
 use crate::yard::{self, SIZE, Yard};
 use loom_film::{Film, Fingerprint, Limit, Maker, Raw, Record, Repeat};
-use loom_render::{Exposed, Gpu, wgpu};
+use loom_render::{Gpu, wgpu};
 use loom_trace::Painter;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -26,12 +26,7 @@ impl Studio {
             frame.number += chances;
             frame.grain = GRAIN;
             let light = painter.paint(&frame).unwrap().cleaned();
-            let light = Exposed {
-                size: SIZE,
-                light: &light.light,
-                front: &light.front,
-                sky: &light.open,
-            };
+            let light = exposed(&light);
             let end = (moment, stops, &settings);
             let raw = self.film.finished_raw(&mut self.gpu, end, light).unwrap();
             drawn.push((moment.frame, raw));

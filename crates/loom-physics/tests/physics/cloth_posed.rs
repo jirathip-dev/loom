@@ -1,9 +1,9 @@
-use crate::cloth::{coarse, sheet};
+use crate::cloth::{coarse, grained, sheet};
 use crate::cloth_sure::pinned;
-use crate::{TICK, block, cube, fixed, free, run};
-use loom_physics::{
-    Cloth, Part, Piece, Press, Quat, Shape, Slice, Soft, SoftId, Thing, Vec3, World,
+use crate::{
+    TICK, block, capsule, cube, fixed, free, orb, roughly, run, slice, weightless, with_soft,
 };
+use loom_physics::{Cloth, Part, Piece, Press, Quat, Soft, SoftId, Thing, Vec3, World};
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
 const FAR: Vec3 = Vec3::new(300.0, 1.0, -200.0);
@@ -62,8 +62,7 @@ struct Hit {
 }
 
 fn hit(soft: &Soft, load: Load, (at, gives): (Vec3, Option<f32>)) -> Hit {
-    let mut world = World::default();
-    let id = world.add_soft(soft.clone().placed(at, Quat::IDENTITY));
+    let (mut world, id) = with_soft(World::default(), soft.clone().placed(at, Quat::IDENTITY));
     let thing = load.add(&mut world);
     let (mut most, mut low, mut first) = (0.0_f32, f32::MAX, None);
     for _ in 0..40 {
@@ -87,38 +86,18 @@ fn hit(soft: &Soft, load: Load, (at, gives): (Vec3, Option<f32>)) -> Hit {
 
 fn loads(at: Vec3, speed: f32) -> Vec<(&'static str, Load)> {
     let on = |x: f32, up: f32| at + Vec3::new(x, 0.03 + up, 0.47);
-    let stick = [-0.15, 0.15].map(|x| Slice {
-        at: Vec3::X * x,
-        wide: 0.02,
-        thick: 0.02,
-    });
+    let stick = [-0.15, 0.15].map(|x| slice(Vec3::X * x, 0.02, 0.02));
     let patch = sheet(0.25, 0.25, coarse());
-    let rod = Shape::Capsule {
-        half: 0.2,
-        radius: 0.01,
-    };
+    let rod = capsule(0.2, 0.01);
     vec![
-        (
-            "a small ball",
-            hard(Shape::Ball { radius: 0.01 }, on(0.53, 0.01), speed),
-        ),
-        (
-            "a ball",
-            hard(Shape::Ball { radius: 0.05 }, on(0.53, 0.05), speed),
-        ),
-        (
-            "a wide ball",
-            hard(Shape::Ball { radius: 0.12 }, on(0.5, 0.12), speed),
-        ),
+        ("a small ball", hard(orb(0.01), on(0.53, 0.01), speed)),
+        ("a ball", hard(orb(0.05), on(0.53, 0.05), speed)),
+        ("a wide ball", hard(orb(0.12), on(0.5, 0.12), speed)),
         ("a crate", hard(cube(0.08), on(0.46, 0.08), speed)),
         ("a rod on its end", hard(rod, on(0.5, 0.21), speed)),
         (
             "a stuffed ball",
-            limp(
-                Soft::stuffed([Shape::Ball { radius: 0.08 }], 0.08),
-                on(0.5, 0.08),
-                speed,
-            ),
+            limp(Soft::stuffed([orb(0.08)], 0.08), on(0.5, 0.08), speed),
         ),
         (
             "a stick",
@@ -137,8 +116,7 @@ const ALL: [(Vec3, f32); 5] = [
 ];
 
 fn falls_on(of: Cloth, rough: bool, poses: &[(Vec3, f32)]) {
-    let mut soft = sheet(1.0, 1.0, of);
-    soft.rough = rough;
+    let soft = roughly(sheet(1.0, 1.0, of), rough);
     let mut wrong = Vec::new();
     for (at, gives) in poses.iter().copied() {
         for speed in [0.0, 5.0, 20.0] {
@@ -168,11 +146,7 @@ fn nor_does_it_take_a_rough_one() {
 
 #[test]
 fn nor_does_it_take_a_fine_one() {
-    let fine = Cloth {
-        grain: 0.06,
-        ..coarse()
-    };
-    falls_on(fine, false, &[(Vec3::Y, 0.0), (FAR, 0.02)]);
+    falls_on(grained(0.06), false, &[(Vec3::Y, 0.0), (FAR, 0.02)]);
 }
 
 #[test]
@@ -183,7 +157,7 @@ fn one_that_gives_nothing_stops_a_ball_as_one_that_is_pinned_all_over() {
         for speed in [2.0, 5.0, 20.0] {
             let ball = || {
                 let at = Vec3::new(0.53, 1.05 + radius, 0.47);
-                hard(Shape::Ball { radius }, at, speed)
+                hard(orb(radius), at, speed)
             };
             let [led, pins] = [(&loose, Some(0.0)), (&held, None)]
                 .map(|(soft, gives)| hit(soft, ball(), (Vec3::Y, gives)));
@@ -225,11 +199,9 @@ fn a_heavy_stack_on_it_sinks_no_further_than_it_gives() {
 
 fn set_off(soft: &Soft, way: Vec3, (far, gives): (f32, f32)) -> (Press, f32, Vec3) {
     let turn = Quat::from_rotation_arc(Vec3::Y, way);
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    let id = world.add_soft(soft.clone().placed(Vec3::ZERO, turn));
+    let (mut world, id) = with_soft(weightless(), soft.clone().placed(Vec3::ZERO, turn));
     let at = turn * Vec3::new(0.53, 0.032, 0.47);
-    let ball = world.add(free(Shape::Ball { radius: 0.03 }, at));
+    let ball = world.add(free(orb(0.03), at));
     for by in [0.0, far] {
         world.lead(id, &|own| turn * own + way * by, gives);
         run(&mut world, 1, &|_| NOWHERE);
@@ -267,27 +239,26 @@ fn a_pose_that_sets_off_from_rest_tells_how_hard_it_meets() {
 #[test]
 fn a_pose_that_moves_less_than_it_gives_tells_of_no_blow() {
     let soft = sheet(1.0, 1.0, coarse());
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    let id = world.add_soft(soft);
-    world.add(free(
-        Shape::Ball { radius: 0.03 },
-        Vec3::new(0.53, 0.032, 0.47),
-    ));
+    let (mut world, id) = with_soft(weightless(), soft);
+    let ball = free(orb(0.03), Vec3::new(0.53, 0.032, 0.47));
+    let ball = world.add(ball);
+    world.piece_mut(ball).unwrap().velocity = Vec3::NEG_Y * 0.05;
+    let mut met = 0;
     for by in [0.0, 0.05, 0.05, 0.05] {
         world.lead(id, &|own| own + Vec3::Y * by, 0.1);
         run(&mut world, 1, &|_| NOWHERE);
         for press in world.presses() {
             assert!(press.speed < 0.1, "{press:?}");
+            met += 1;
         }
     }
+    assert!(met > 0, "it touches nothing");
 }
 
 #[test]
 fn a_wall_still_holds_it_off_its_pose_and_so_does_a_ball_between() {
     for gives in [0.0, 0.02] {
-        let mut world = World::default();
-        world.gravity = Vec3::ZERO;
+        let mut world = weightless();
         world.add(fixed(block(Vec3::new(2.0, 0.05, 2.0)), Vec3::Y * -0.05));
         let soft = sheet(1.0, 1.0, coarse());
         let id = world.add_soft(soft.placed(Vec3::Y * 0.2, Quat::IDENTITY));

@@ -9,6 +9,16 @@ use std::f32::consts::{PI, TAU};
 
 pub const SIZE: (u32, u32) = (96, 64);
 pub const GALE: f32 = 12.0;
+const DAY: Light = light(Vec3::new(-0.4, 1.0, 0.5), [2.2, 2.1, 1.9]);
+const DARK: Light = light(Vec3::Y, [0.0; 3]);
+
+const fn light(towards: Vec3, colour: [f32; 3]) -> Light {
+    Light { towards, colour }
+}
+
+const fn clear(colour: [f32; 4], glow: [f32; 3], edge: f32) -> Translucent {
+    Translucent { colour, glow, edge }
+}
 
 pub struct Yard {
     ball: MeshId,
@@ -211,31 +221,15 @@ impl Yard {
             red: paint(gpu, [0.6, 0.12, 0.08], [0.9, 0.0]),
             gold: paint(gpu, [0.9, 0.6, 0.2], [0.6, 1.0]),
             pond: gpu.water(&Water::default()),
-            glass: gpu.translucent(&Translucent {
-                colour: [0.2, 0.5, 0.9, 0.5],
-                glow: [0.0; 3],
-                edge: 0.3,
-            }),
+            glass: gpu.translucent(&clear([0.2, 0.5, 0.9, 0.5], [0.0; 3], 0.3)),
             drawn: gpu.material(&stylised(flat)),
-            ward: gpu.translucent(&Translucent {
-                colour: [0.0; 4],
-                glow: [0.2, 0.5, 0.9],
-                edge: 0.0,
-            }),
-            rim: gpu.translucent(&Translucent {
-                colour: [0.0; 4],
-                glow: [1.0, 0.8, 0.6],
-                edge: 1.0,
-            }),
+            ward: gpu.translucent(&clear([0.0; 4], [0.2, 0.5, 0.9], 0.0)),
+            rim: gpu.translucent(&clear([0.0; 4], [1.0, 0.8, 0.6], 1.0)),
             lit: gpu.surface(&lit(flat)),
             broken: gpu.surface(&broken_numbers(flat)),
             striped: striped(gpu, [[128, 128, 255, 255], [128, 128, 255, 20]]),
             bumpy: striped(gpu, [[60, 128, 235, 255], [196, 128, 235, 255]]),
-            veil: gpu.translucent(&Translucent {
-                colour: [1.0, 1.0, 1.0, 0.25],
-                glow: [0.0; 3],
-                edge: 0.0,
-            }),
+            veil: gpu.translucent(&clear([1.0, 1.0, 1.0, 0.25], [0.0; 3], 0.0)),
             dim: dim(gpu),
             last: None,
         }
@@ -254,12 +248,7 @@ pub fn film(set: Set) -> Film<Yard> {
 
 pub fn film_of(size: (u32, u32), set: Set) -> Film<Yard> {
     let shot = Shot::new("yard", 1.0, move |_, yard: &mut Yard, now| {
-        let sun = Light {
-            towards: Vec3::new(-0.4, 1.0, 0.5),
-            colour: [2.2, 2.1, 1.9],
-        };
-        let ambient = [0.45, 0.48, 0.52];
-        let mut scene = Scene::new(eye(now), sun, [0.35, 0.5, 0.75], ambient);
+        let mut scene = Scene::new(eye(now), DAY, [0.35, 0.5, 0.75], [0.45, 0.48, 0.52]);
         scene = scene.with_time(now.clock());
         let wide = at(Vec3::ZERO, Vec3::new(60.0, 1.0, 60.0));
         scene.draw(yard.floor, yard.plaster, &wide);
@@ -306,10 +295,7 @@ pub fn dim_wool(_: Scene, yard: &Yard, now: Moment) -> Scene {
 }
 
 fn close_to(now: Moment) -> Scene {
-    let sun = Light {
-        towards: Vec3::new(-0.4, 1.0, 0.5),
-        colour: [1.5; 3],
-    };
+    let sun = light(Vec3::new(-0.4, 1.0, 0.5), [1.5; 3]);
     let middle = Vec3::Y * 1.1;
     let eye = Camera::new(middle + Vec3::Z * 2.2, middle).eye(now.aspect);
     Scene::new(eye, sun, [0.0; 3], [0.5; 3])
@@ -445,12 +431,12 @@ fn parallel(now: Moment, tall: f32, aside: f32) -> Eye {
 
 /// Two balls of one size, one far behind the other, seen by a parallel camera.
 pub fn plan(_: Scene, yard: &Yard, now: Moment) -> Scene {
-    let sun = Light {
-        towards: Vec3::new(-0.4, 1.0, 0.5),
-        colour: [2.2, 2.1, 1.9],
-    };
-    let ambient = [0.45, 0.48, 0.52];
-    let mut scene = Scene::new(parallel(now, 3.0, 0.0), sun, [0.35, 0.5, 0.75], ambient);
+    let mut scene = Scene::new(
+        parallel(now, 3.0, 0.0),
+        DAY,
+        [0.35, 0.5, 0.75],
+        [0.45, 0.48, 0.52],
+    );
     let wide = at(Vec3::ZERO, Vec3::new(16.0, 1.0, 16.0));
     scene.draw(yard.floor, yard.plaster, &wide);
     for place in [Vec3::new(-2.0, 0.9, 3.0), Vec3::new(2.0, 0.9, -6.0)] {
@@ -461,14 +447,10 @@ pub fn plan(_: Scene, yard: &Yard, now: Moment) -> Scene {
 
 /// A pane a metre before a parallel camera that shows at its edges alone.
 pub fn rimmed(_: Scene, yard: &Yard, now: Moment) -> Scene {
-    let sun = Light {
-        towards: Vec3::Y,
-        colour: [0.0; 3],
-    };
     let eye = parallel(now, 3.0, 0.0);
     let turned = Mat4::from_translation(-Vec3::Z) * Mat4::from_rotation_x(PI / 2.0);
     let place = eye.view.inverse() * turned * Mat4::from_scale(Vec3::ONE * 20.0);
-    let mut scene = Scene::new(eye, sun, [0.0; 3], [0.0; 3]);
+    let mut scene = Scene::new(eye, DARK, [0.0; 3], [0.0; 3]);
     scene.translucent(yard.floor, yard.rim, &[Instance::new(place, [1.0; 4])]);
     scene
 }
@@ -483,10 +465,7 @@ pub fn painted(gpu: &mut Gpu, texel: [u8; 4]) -> (Scene, (MeshId, TextureId, Mat
 }
 
 pub fn skewed(now: Moment) -> [Scene; 2] {
-    let sun = Light {
-        towards: Vec3::Y,
-        colour: [1.0; 3],
-    };
+    let sun = light(Vec3::Y, [1.0; 3]);
     let mut aslant = eye(now);
     aslant.proj.z_axis.x += 0.2;
     [aslant, parallel(now, 3.0, 0.2)].map(|eye| Scene::new(eye, sun, [0.0; 3], [0.0; 3]))
@@ -504,10 +483,7 @@ pub fn remeshed() -> Film<Yard> {
         }
         let made = gpu.mesh(&corners, &order);
         yard.last = Some(made);
-        let sun = Light {
-            towards: Vec3::Y,
-            colour: [2.0; 3],
-        };
+        let sun = light(Vec3::Y, [2.0; 3]);
         let mut scene = Scene::new(eye(now), sun, [0.3; 3], [0.4; 3]);
         scene.draw(made, yard.red, &at(MIDDLE, Vec3::ONE * 2.0));
         scene
@@ -598,10 +574,7 @@ pub fn lacking(scene: Scene, yard: &Yard, now: Moment) -> Scene {
 }
 
 fn empty(now: Moment) -> Scene {
-    let sun = Light {
-        towards: Vec3::Y,
-        colour: [3.0; 3],
-    };
+    let sun = light(Vec3::Y, [3.0; 3]);
     Scene::new(eye(now), sun, [0.0; 3], [0.0; 3])
 }
 
@@ -623,11 +596,7 @@ pub fn ward(_: Scene, yard: &Yard, now: Moment) -> Scene {
 
 /// A white pane, a quarter of it there, that fills the view before a black sky.
 pub fn veiled(_: Scene, yard: &Yard, now: Moment) -> Scene {
-    let sun = Light {
-        towards: Vec3::Y,
-        colour: [0.0; 3],
-    };
-    let mut scene = Scene::new(eye(now), sun, [0.0; 3], [1.0; 3]);
+    let mut scene = Scene::new(eye(now), DARK, [0.0; 3], [1.0; 3]);
     let turned = Mat4::from_translation(-Vec3::Z * 4.0) * Mat4::from_rotation_x(PI / 2.0);
     let place = eye(now).view.inverse() * turned * Mat4::from_scale(Vec3::ONE * 20.0);
     scene.translucent(yard.floor, yard.veil, &[Instance::new(place, [1.0; 4])]);
@@ -635,11 +604,7 @@ pub fn veiled(_: Scene, yard: &Yard, now: Moment) -> Scene {
 }
 
 pub fn smoke(_: Scene, _: &Yard, now: Moment) -> Scene {
-    let sun = Light {
-        towards: Vec3::Y,
-        colour: [0.0; 3],
-    };
-    let mut scene = Scene::new(eye(now), sun, [0.0; 3], [1.0; 3]);
+    let mut scene = Scene::new(eye(now), DARK, [0.0; 3], [1.0; 3]);
     let smoke = Emitter::smoke(2, MIDDLE - Vec3::Y, now.at + 5.0);
     scene.emitter(Emitter {
         size: [0.4, 0.8, 0.3],
@@ -651,11 +616,7 @@ pub fn smoke(_: Scene, _: &Yard, now: Moment) -> Scene {
 /// Two balls, each before a lamp of its own: neither lamp throws a shadow, both do, or the nearer alone.
 pub fn lamplit(lamps: Option<u32>) -> Film<Yard> {
     let shot = Shot::new("lamplit", 1.0, move |_, yard: &mut Yard, now| {
-        let sun = Light {
-            towards: Vec3::Y,
-            colour: [0.0; 3],
-        };
-        let mut scene = Scene::new(eye(now), sun, [0.0; 3], [0.15; 3]);
+        let mut scene = Scene::new(eye(now), DARK, [0.0; 3], [0.15; 3]);
         let wide = at(Vec3::ZERO, Vec3::new(60.0, 1.0, 60.0));
         scene.draw(yard.floor, yard.plaster, &wide);
         for (x, z) in [(-1.8, 0.2), (1.8, 0.0)] {
@@ -683,10 +644,7 @@ pub fn far_off() -> Film<Yard> {
     let shot = Shot::new("far-off", 1.0, move |_, yard: &mut Yard, now| {
         let middle = Vec3::splat(10_000.0);
         let eye = Camera::new(middle, middle + Vec3::new(-3.0, -2.0, -4.0)).eye(now.aspect);
-        let sun = Light {
-            towards: Vec3::new(0.4, 1.0, 0.5),
-            colour: [2.2, 2.1, 1.9],
-        };
+        let sun = light(Vec3::new(0.4, 1.0, 0.5), [2.2, 2.1, 1.9]);
         let mut scene = Scene::new(eye, sun, [0.0; 3], [0.15; 3]);
         let ball = middle + Vec3::new(-3.0, -2.0, -4.0);
         scene.draw(yard.ball, yard.red, &at(ball, Vec3::ONE * 2.0));
@@ -733,9 +691,6 @@ pub fn broken(mut scene: Scene, yard: &Yard, _: Moment) -> Scene {
 
 pub fn stretched() -> Scene {
     let camera = Camera::new(Vec3::Z, Vec3::ZERO);
-    let sun = Light {
-        towards: Vec3::Y,
-        colour: [1.0; 3],
-    };
+    let sun = light(Vec3::Y, [1.0; 3]);
     Scene::new(camera.eye(3.0), sun, [0.0; 3], [0.0; 3])
 }

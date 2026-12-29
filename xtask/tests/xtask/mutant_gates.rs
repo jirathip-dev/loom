@@ -1,210 +1,44 @@
-use crate::declared::{UNSHIPPED, inline_is_unshipped, times_in_function, tokens};
-use crate::modules::{Loaded, Target, normal, targets};
-use serde_json::Value;
+use crate::declared::UNSHIPPED;
+use crate::gates::{self, JUDGED_BY_NONE_YET, faults, judged, names_one_thing};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-
-const JUDGED_BY_NONE_YET: [&str; 4] = [
-    "crates/loom-brush/",
-    "crates/loom-core/src/body/stride.rs",
-    "crates/loom-physics/",
-    "crates/loom-trace/",
-];
-const AS_JSON: &str =
-    "import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], 'rb'))))";
-
-fn repo() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap()
-}
-
-fn toml(file: &Path) -> Value {
-    let mut python = Command::new("python3");
-    let out = python.args(["-c", AS_JSON]).arg(file).output().unwrap();
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "{}: {said}", file.display());
-    serde_json::from_slice(&out.stdout).unwrap()
-}
-
-fn strings(list: &Value) -> BTreeSet<&str> {
-    let list = list.as_array().unwrap().iter();
-    list.map(|one| one.as_str().unwrap()).collect()
-}
-
-fn entries(dir: &Path) -> BTreeSet<String> {
-    let all = std::fs::read_dir(dir).unwrap();
-    all.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| !name.starts_with('.'))
-        .collect()
-}
-
-fn sources(root: &Path, dir: &str, found: &mut BTreeSet<String>) {
-    for name in entries(&root.join(dir)) {
-        let path = format!("{dir}/{name}");
-        if root.join(&path).is_dir() {
-            sources(root, &path, found);
-        } else if Path::new(&name).extension().is_some_and(|it| it == "rs") {
-            found.insert(path);
-        }
-    }
-}
-
-fn crates(root: &Path) -> BTreeSet<String> {
-    let mut dirs = entries(&root.join("crates"));
-    dirs.retain(|name| root.join("crates").join(name).join("Cargo.toml").is_file());
-    dirs
-}
-
-fn judged_whole(root: &Path) -> Result<BTreeSet<String>, String> {
-    let gate = toml(&root.join(".gatekeeper/gates/engine-mutants.toml"));
-    let run = gate["run"].as_str().unwrap();
-    let named = run.strip_prefix("ci/lavapipe ci/mutants ").ok_or(run)?;
-    let known = crates(root);
-    let crate_only = |word: &str| known.get(word).cloned().ok_or(word.to_owned());
-    named.split(' ').map(crate_only).collect()
-}
-
-fn ships(target: &Target) -> bool {
-    !["test", "bench", "example"].contains(&&*target.kind)
-}
-
-fn has_mutants(target: &Target) -> bool {
-    ships(target) && target.kind != "custom-build"
-}
 
 fn unjudged(root: &Path) -> BTreeSet<String> {
-    let whole = judged_whole(root).expect("the gate runs ci/mutants on crates and nothing else");
-    let config = toml(&root.join(".gatekeeper/config.toml"));
-    let by_file = strings(&config["rust"]["mutants"]["paths"]);
-    let mutants = toml(&root.join(".cargo/mutants.toml"));
-    let left_out = strings(&mutants["exclude_globs"]);
-    let targets = targets(root);
-    let all = targets.values().flatten();
-    let mut open = Loaded::by(root, all.filter(|it| ships(it))).unfollowed;
-    for name in crates(root).difference(&whole) {
-        let own = format!("crates/{name}/");
-        if !by_file.iter().any(|file| file.starts_with(&own)) {
-            open.insert(own);
-            continue;
-        }
-        let of_it = targets.get(name).into_iter().flatten();
-        let shipped = Loaded::by(root, of_it.filter(|it| has_mutants(it))).shipped;
-        let mut files = shipped.clone();
-        sources(root, &format!("{own}src"), &mut files);
-        let is_judged = |file: &str| by_file.contains(file) || left_out.contains(file);
-        let is_judged_as = |file: String| shipped.contains(&file) && is_judged(&file);
-        files.retain(|file| !is_judged(file) && !normal(file).is_some_and(is_judged_as));
-        open.append(&mut files);
-    }
-    open
-}
-
-fn text(root: &Path, file: &str) -> String {
-    std::fs::read_to_string(root.join(file)).unwrap_or_default()
-}
-
-fn literal(pattern: &str) -> Option<String> {
-    let is_meta = |c: char| r"\.+*?()|[]{}^$".contains(c);
-    let (mut plain, mut chars) = (String::new(), pattern.chars());
-    while let Some(c) = chars.next() {
-        plain.push(match c {
-            '\\' => chars.next().filter(|c| is_meta(*c))?,
-            _ if is_meta(c) => return None,
-            _ => c,
-        });
-    }
-    Some(plain)
-}
-
-fn selected(pattern: &str) -> Option<(String, Option<String>)> {
-    let within = pattern.strip_prefix("(replace|in) ");
-    if let Some(function) = within.and_then(|it| it.strip_suffix("( |$)")) {
-        return Some((literal(function)?, None));
-    }
-    let mutation = literal(pattern.strip_suffix('$')?)?;
-    let Some((what, function)) = mutation.rsplit_once(" in ") else {
-        let (body, _) = mutation.strip_prefix("replace ")?.split_once(" with ")?;
-        return Some((body.split(" -> ").next()?.to_owned(), None));
-    };
-    let gone = if let Some(what) = what.strip_prefix("replace ") {
-        let (gone, _) = what.rsplit_once(" with ")?;
-        gone.strip_prefix("match guard ").unwrap_or(gone)
-    } else {
-        let gone = what.strip_prefix("delete ")?;
-        gone.strip_prefix("match arm ").unwrap_or(gone)
-    };
-    Some((function.to_owned(), Some(gone.to_owned())))
-}
-
-fn names_one_thing(root: &Path, pattern: &str) -> bool {
-    let named = pattern.strip_prefix('^');
-    let Some((file, chosen)) = named.and_then(|it| it.split_once(r"\.rs:.* ")) else {
-        return false;
-    };
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || "/_-".contains(c);
-    if !file.starts_with("crates/") || !file.chars().all(is_plain) {
-        return false;
-    }
-    let source = text(root, &format!("{file}.rs"));
-    let within = chosen.strip_prefix("(replace|in) ");
-    if let Some(module) = within.and_then(|it| it.strip_suffix("::")) {
-        return inline_is_unshipped(&source, module);
-    }
-    selected(chosen).is_some_and(|(function, gone)| {
-        let name = function.rsplit("::").next().unwrap_or(&function);
-        let times = times_in_function(&source, name, gone.as_deref().unwrap_or_default());
-        times.is_some_and(|times| gone.is_none() || times == 1)
-    })
+    gates::unjudged(root).unwrap()
 }
 
 fn too_wide(root: &Path) -> BTreeSet<String> {
-    let mutants = toml(&root.join(".cargo/mutants.toml"));
-    let globs = strings(&mutants["exclude_globs"]).into_iter();
-    let names = strings(&mutants["exclude_re"]).into_iter();
-    let targets = targets(root);
-    let loaded = Loaded::by(root, targets.values().flatten().filter(|it| ships(it)));
-    let other = mutants.as_object().unwrap().keys().map(String::as_str);
-    globs
-        .filter(|glob| !loaded.leaves_unshipped(glob))
-        .chain(names.filter(|name| !names_one_thing(root, name)))
-        .chain(other.filter(|key| !["exclude_globs", "exclude_re"].contains(key)))
-        .map(str::to_owned)
-        .collect()
+    gates::too_wide(root).unwrap()
+}
+
+fn marked(root: &Path) -> BTreeSet<String> {
+    gates::marked(root).unwrap()
 }
 
 #[test]
 fn every_source_is_under_a_mutant_gate_or_owed_by_name() {
-    let owed = JUDGED_BY_NONE_YET.map(str::to_owned).into();
-    assert_eq!(
-        unjudged(repo()),
-        owed,
-        "put new code under a mutant gate; the list of what is owed only gets shorter"
-    );
-}
-
-fn marked(root: &Path) -> BTreeSet<String> {
-    let mut files = BTreeSet::new();
-    for name in crates(root) {
-        sources(root, &format!("crates/{name}"), &mut files);
-    }
-    files.retain(|file| {
-        let source = text(root, file);
-        let tokens = tokens(&source);
-        tokens
-            .windows(3)
-            .any(|three| three == ["mutants", ":", ":"])
-    });
-    files
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    assert_eq!(faults(repo, JUDGED_BY_NONE_YET), Ok(Vec::new()));
 }
 
 #[test]
-fn no_source_leaves_itself_out() {
-    assert_eq!(marked(repo()), BTreeSet::new());
-}
-
-#[test]
-fn what_is_left_out_is_named_by_its_path_and_ships_in_no_build() {
-    assert_eq!(too_wide(repo()), BTreeSet::new());
+fn each_way_to_escape_the_gates_and_each_paid_debt_is_told() {
+    let root = checkout("faults", RUN, "[rust.mutants]\npaths = []\n", &[APP, LOG]);
+    let core = "crates/loom-core/";
+    assert_eq!(faults(&root, &[core]), Ok(Vec::new()));
+    leave_out(&root, &[LOG], &[]);
+    write(&root, APP, "#[mutants::skip]\nfn a() {}\n");
+    let told = faults(&root, &["crates/loom-app/"]).unwrap();
+    let names: Vec<_> = told.iter().map(|it| it.split_once(": ").unwrap()).collect();
+    let paid = "it is owed no more, so take it off the list";
+    let wide = "it leaves out more than one thing, or a file that ships";
+    let wanted = [
+        (core, "no mutant gate judges it"),
+        ("crates/loom-app/", paid),
+        (LOG, wide),
+        (APP, "it leaves out its own mutants"),
+    ];
+    assert_eq!(names, wanted);
 }
 
 fn checkout(case: &str, run: &str, config: &str, files: &[&str]) -> PathBuf {
@@ -213,7 +47,7 @@ fn checkout(case: &str, run: &str, config: &str, files: &[&str]) -> PathBuf {
         std::fs::remove_dir_all(&root).unwrap();
     }
     let gate = format!("about = \"ci/mutants loom-ui\"\n{run}\n");
-    write(&root, ".gatekeeper/gates/engine-mutants.toml", &gate);
+    write(&root, GATE, &gate);
     write(&root, ".gatekeeper/config.toml", config);
     leave_out(&root, &[], &[]);
     let mut members = BTreeSet::new();
@@ -246,6 +80,7 @@ fn leave_out(root: &Path, globs: &[&str], names: &[&str]) {
     write(root, ".cargo/mutants.toml", &text);
 }
 
+const GATE: &str = ".gatekeeper/gates/mutants-app.toml";
 const RUN: &str = r#"run = "ci/lavapipe ci/mutants loom-app""#;
 const APP: &str = "crates/loom-app/src/run.rs";
 const LOG: &str = "crates/loom-core/src/log.rs";
@@ -293,24 +128,57 @@ fn only_a_crate_the_gate_runs_is_under_it_whole() {
 }
 
 #[test]
+fn each_gate_of_its_own_adds_the_crates_and_the_parts_it_runs() {
+    let [grain, painted, grown] =
+        ["grain", "keep/painted", "grown"].map(|file| format!("crates/loom-trace/src/{file}.rs"));
+    let files = [APP, LOG, &grain, &painted, &grown];
+    let root = checkout("parts", RUN, "[rust.mutants]\npaths = []\n", &files);
+    let backup = ".gatekeeper/gates/mutants-trace.toml.bak";
+    write(&root, backup, &RUN.replace("loom-app", "loom-trace"));
+    let open = |words: &str| {
+        let gate = format!("run = \"ci/lavapipe ci/mutants {words}\"\n");
+        write(&root, ".gatekeeper/gates/mutants-trace.toml", &gate);
+        judged(&root)?;
+        Ok::<_, String>(unjudged(&root))
+    };
+    let core = "crates/loom-core/".to_owned();
+    let left = |files: &[&String]| Ok(files.iter().copied().cloned().collect());
+    assert_eq!(open("loom-trace"), left(&[&core]));
+    assert_eq!(open("loom-trace/grain"), left(&[&core, &grown, &painted]));
+    assert_eq!(open("loom-trace/gr"), left(&[&core, &painted]));
+    let two = "loom-trace/grain loom-trace/keep";
+    assert_eq!(open(two), left(&[&core, &grown]));
+    assert_eq!(open("loom-core loom-trace/keep/"), left(&[&grain, &grown]));
+    for word in [
+        "loom-trace/",
+        "loom-trace/gone",
+        "loom-trace/grain.rs",
+        "loom-trace/../src/grain",
+        "loom-trace/*",
+        "loom-trace/{grain,keep}",
+        "loom-gone/grain",
+        "/grain",
+    ] {
+        assert_eq!(open(word), Err(word.to_owned()));
+    }
+    let trace = "crates/loom-trace/src/lib.rs";
+    write(&root, trace, "#[cfg(test)]\nmod grown;\nmod grain;");
+    let open = open("loom-trace/grain loom-trace/keep loom-trace/lib");
+    assert_eq!(open, left(&[&core]), "a file for tests alone has no mutant");
+}
+
+#[test]
 fn a_command_that_is_more_than_a_list_of_crates_is_refused() {
-    let root = checkout(
-        "command",
-        RUN,
-        "",
-        &["crates/loom-app/a", "crates/loom-ui/a"],
-    );
-    let judged = |command: &str| {
+    let files = ["crates/loom-app/a", "crates/loom-ui/a"];
+    let root = checkout("command", RUN, "", &files);
+    let told = |command: &str| {
         let gate = format!("run = {command:?}\n");
-        write(&root, ".gatekeeper/gates/engine-mutants.toml", &gate);
-        judged_whole(&root)
+        write(&root, GATE, &gate);
+        judged(&root)
     };
     let start = "ci/lavapipe ci/mutants";
-    let both = ["loom-app", "loom-ui"].map(str::to_owned);
-    assert_eq!(
-        judged(&format!("{start} loom-app loom-ui")),
-        Ok(both.into())
-    );
+    let both = ["crates/loom-app/", "crates/loom-ui/"].map(str::to_owned);
+    assert_eq!(told(&format!("{start} loom-app loom-ui")), Ok(both.into()));
     for rest in [
         "loom-app # loom-ui",
         "loom-app #loom-ui",
@@ -340,7 +208,7 @@ fn a_command_that_is_more_than_a_list_of_crates_is_refused() {
         "loom-app loom-ui ",
         "",
     ] {
-        assert!(judged(&format!("{start} {rest}")).is_err(), "{rest:?}");
+        assert!(told(&format!("{start} {rest}")).is_err(), "{rest:?}");
     }
     for command in [
         "ci/mutants loom-app loom-ui",
@@ -348,7 +216,7 @@ fn a_command_that_is_more_than_a_list_of_crates_is_refused() {
         "# ci/lavapipe ci/mutants loom-app loom-ui",
         "ci/lavapipe ci/mutants",
     ] {
-        assert!(judged(command).is_err(), "{command:?}");
+        assert!(told(command).is_err(), "{command:?}");
     }
 }
 
@@ -463,9 +331,8 @@ fn a_file_that_a_target_ships_is_left_out_by_no_glob() {
         write(&root, "crates/loom-core/Cargo.toml", &inline);
         assert!(is_refused(&root), "{path}");
         assert!(!refused(&target("example")), "{path}");
-        assert!(!refused(
-            &target("bin").replace('[', "# [").replace('\n', "\n# ")
-        ));
+        let commented = target("bin").replace('[', "# [").replace('\n', "\n# ");
+        assert!(!refused(&commented));
     }
     let unrelated = "[package.metadata.a]\npath = \"src/count.rs\"\n";
     assert!(!refused(unrelated));
@@ -481,7 +348,7 @@ fn a_file_that_a_target_ships_is_left_out_by_no_glob() {
 fn a_file_that_another_module_ships_is_left_out_by_no_glob() {
     let root = with_count_left_out("module-ships");
     let refused = |file: &str, source: &str| {
-        let was = text(&root, file);
+        let was = std::fs::read_to_string(root.join(file)).unwrap_or_default();
         write(&root, file, &format!("{was}\n{source}"));
         let refused = is_refused(&root);
         write(&root, file, &was);
@@ -507,11 +374,8 @@ fn a_file_that_another_module_ships_is_left_out_by_no_glob() {
     ] {
         assert!(!refused(LOG, unrelated), "{unrelated}");
     }
-    write(
-        &root,
-        ROOT,
-        "#[cfg(test)]\nmod count;\n#[cfg(kani)]\nmod log;",
-    );
+    let both = "#[cfg(test)]\nmod count;\n#[cfg(kani)]\nmod log;";
+    write(&root, ROOT, both);
     assert!(!refused(LOG, "#[path = \"count.rs\"]\nmod a;"));
 }
 
@@ -587,7 +451,7 @@ fn code_that_ships_where_cargo_mutants_does_not_look_is_refused() {
     for (source, name) in [
         ("include!(\"../extra.rs\");", "include"),
         (
-            "#[cfg_attr(unix, path = \"../extra.rs\")] mod extra;",
+            r#"#[cfg_attr(a, path = "../extra.rs")] mod extra;"#,
             "extra",
         ),
         ("macro_rules! m { () => { mod extra; } }", "extra"),
@@ -707,10 +571,8 @@ fn a_mutation_is_left_out_only_while_it_has_one_place() {
     let is_one = |mutation: &str, body: &str| {
         let source = format!("fn b() {{ x || y; -x; x == y }}\nfn a() -> [u8; 2] {{ {body} }}\n");
         write(&root, APP, &source);
-        names_one_thing(
-            &root,
-            &format!(r"^crates/loom-app/src/run\.rs:.* {mutation}$"),
-        )
+        let name = format!(r"^crates/loom-app/src/run\.rs:.* {mutation}$");
+        names_one_thing(&root, &name)
     };
     for (mutation, one, none) in [
         (r"replace \|\| with && in a", "x || y", "x | y"),
@@ -732,7 +594,7 @@ fn a_mutation_is_left_out_only_while_it_has_one_place() {
         (
             r"delete field b from struct S expression in a",
             "S { b: 1 }",
-            "S { b: 1 }",
+            "S",
         ),
     ] {
         let is_known = !mutation.contains("field");
@@ -751,10 +613,8 @@ fn a_mutation_is_left_out_only_while_it_has_one_place() {
     let or = r"replace \|\| with && in a";
     assert!(!is_one(or, "x || y || z"));
     assert!(!is_one(or, "x || y } fn a() { x || z"));
-    assert!(is_one(
-        r"replace a -> \[u8; 2\] with \[0; 2\]",
-        "x || y || z"
-    ));
+    let whole = r"replace a -> \[u8; 2\] with \[0; 2\]";
+    assert!(is_one(whole, "x || y || z"));
 }
 
 const WIDER: &[&str] = &[
@@ -820,13 +680,8 @@ fn a_name_that_could_leave_out_more_is_refused() {
     let one = format!("{whole} (replace|in) scale( |$)");
     leave_out(&root, &[], &[&one, whole]);
     assert_eq!(too_wide(&root), BTreeSet::from([whole.to_owned()]));
-    write(
-        &root,
-        ".cargo/mutants.toml",
-        "exclude_globs = []\nexclude_re = []\nexamine_globs = []\n",
-    );
-    assert_eq!(
-        too_wide(&root),
-        BTreeSet::from(["examine_globs".to_owned()])
-    );
+    let more = "exclude_globs = []\nexclude_re = []\nexamine_globs = []\n";
+    write(&root, ".cargo/mutants.toml", more);
+    let told = BTreeSet::from(["examine_globs".to_owned()]);
+    assert_eq!(too_wide(&root), told);
 }

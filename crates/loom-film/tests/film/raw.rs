@@ -1,8 +1,8 @@
 use crate::film::Props;
 use crate::picture::shapes;
-use crate::{RATE, SIZE, gpu};
+use crate::{DARK, RATE, SIZE, gpu};
 use loom_film::{Camera, Film, Limit, Raw, Shot, Title};
-use loom_render::{Gpu, GpuError, Light, Scene, Vec3};
+use loom_render::{Gpu, GpuError, Scene, Vec3};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -75,12 +75,8 @@ fn a_shot_that_ends_before_the_chosen_frames_is_not_drawn() {
     let shot = |id: &str| {
         Shot::new(id, 0.2, |_, asked: &mut Vec<u32>, now| {
             asked.push(now.frame);
-            let sun = Light {
-                towards: Vec3::Y,
-                colour: [0.0; 3],
-            };
             let eye = Camera::new(Vec3::Z, Vec3::ZERO).eye(now.aspect);
-            Scene::new(eye, sun, [0.5; 3], [0.0; 3])
+            Scene::new(eye, DARK, [0.5; 3], [0.0; 3])
         })
     };
     let film = Film::new(SIZE, RATE, vec![shot("one"), shot("two")]).unwrap();

@@ -1,4 +1,4 @@
-use crate::{TICK, cube, fixed, flat, free, run};
+use crate::{TICK, cube, fixed, flat, free, orb, run, weightless};
 use loom_physics::{Kind, Part, Piece, Quat, Shape, Vec3, World};
 
 const LONG: [(f32, f32); 6] = [
@@ -79,7 +79,7 @@ fn the_exact_weight_of_a_thin_drum_is_found_however_it_lies() {
 fn no_piece_of_parts_is_turned_for_nothing() {
     let ball = |at: Vec3| Part {
         at,
-        ..Shape::Ball { radius: 0.005 }.into()
+        ..orb(0.005).into()
     };
     for far in [0.1, 10.0, 1e3, 1e6] {
         for turn in turns() {
@@ -97,7 +97,7 @@ fn no_piece_of_parts_is_turned_for_nothing() {
 fn a_dumbbell_of_two_parts_weighs_what_it_should() {
     let ball = |at: Vec3| Part {
         at,
-        ..Shape::Ball { radius: 0.1 }.into()
+        ..orb(0.1).into()
     };
     for turn in turns() {
         let ends = [1.0, -1.0].map(|end| ball(Vec3::splat(4.0) + turn * Vec3::Y * end));
@@ -144,8 +144,7 @@ fn a_carried_piece_turns_as_far_as_it_was_asked_to() {
 
 fn tumbles(shape: Shape, i: u8, over_a_block: bool, substeps: u8) -> f32 {
     let nth = f32::from(i);
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
+    let mut world = weightless();
     world.substeps = substeps;
     let turn = Quat::from_rotation_z(nth * 0.37) * Quat::from_rotation_x(nth * 0.9);
     let mut stick = free(shape, Vec3::ZERO).placed(Vec3::Y * (1.33 + nth * 0.013), turn);

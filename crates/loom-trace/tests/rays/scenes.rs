@@ -1,10 +1,23 @@
+use crate::tracer;
 use loom_trace::{
-    Ball, Body, Copied, Corner, Dome, Frame, Haze, Kind, Laid, Lamp, Lens, Mesh, Moment, Pane,
-    Picture, StrandLook, Strands, Studio, Sun, Surface, Thing, World,
+    Ball, Body, Copied, Corner, Dome, Frame, Haze, Kind, Laid, Lamp, Lens, Mesh, Moment, Painter,
+    Pane, Picture, StrandLook, Strands, Studio, Sun, Surface, Thing, World,
 };
 
 pub fn small(n: u32) -> f32 {
     f32::from(u16::try_from(n).unwrap())
+}
+
+pub fn world_of(meshes: Vec<Mesh>, surfaces: Vec<Surface>) -> World {
+    World {
+        meshes,
+        surfaces,
+        ..World::default()
+    }
+}
+
+pub fn painter(meshes: Vec<Mesh>, surfaces: Vec<Surface>) -> Option<Painter> {
+    tracer().map(|tracer| Painter::new(tracer, world_of(meshes, surfaces)).unwrap())
 }
 
 pub fn corner(at: [f32; 3], uv: [f32; 2]) -> Corner {

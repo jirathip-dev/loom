@@ -1,7 +1,7 @@
 use crate::joints::{centre, doll};
 use crate::stuffed::{HIGH, both, figure, lying, pillow, top};
-use crate::{TICK, block, cube, fixed, flat, free, run};
-use loom_physics::{Hold, Kind, Piece, Quat, Shape, SoftId, Thing, Vec2, Vec3, World};
+use crate::{TICK, block, cube, fixed, flat, free, none, orb, run, swings, weightless, with_soft};
+use loom_physics::{Kind, Piece, Quat, SoftId, Thing, Vec2, Vec3, World};
 use std::cell::Cell;
 
 fn hard() -> World {
@@ -92,18 +92,12 @@ fn a_press_says_where_how_deep_and_how_hard() {
     }
     let first = news.first().unwrap();
     let fell = (2.0 * 9.81 * 0.2_f32).sqrt();
-    assert!(
-        (first.speed - fell).abs() < 0.3,
-        "{} for {fell}",
-        first.speed
-    );
+    let speed = first.speed;
+    assert!((speed - fell).abs() < 0.3, "{speed} for {fell}");
     let light = 1.0 / (1.0 / mass + 1.0 / world.soft(id).unwrap().mass());
     assert!((first.impulse / first.speed - light).abs() < 0.01);
-    assert!(
-        first.at.distance(Vec3::new(0.1, before, 0.05)) < 0.12,
-        "{}",
-        first.at
-    );
+    let at = first.at;
+    assert!(at.distance(Vec3::new(0.1, before, 0.05)) < 0.12, "{at}");
     assert!(deepest > 0.01 && deepest < HIGH, "{deepest}");
     assert!(news.len() < 4, "one landing is told {} times", news.len());
 }
@@ -129,7 +123,37 @@ fn a_press_that_lasts_bears_the_weight_and_a_slide_has_its_speed() {
     assert!((force / weight - 1.0).abs() < 0.1, "{force} for {weight}");
     world.piece_mut(load).unwrap().velocity = Vec3::X * 2.0;
     run(&mut world, 1, &flat);
-    assert!(of(&world).slide > 1.0, "{}", of(&world).slide);
+    let slide = of(&world).slide;
+    assert!((slide - 2.0).abs() < 0.1, "{slide}");
+}
+
+#[test]
+fn a_press_of_two_soft_things_tells_of_both() {
+    let meets = |other: fn(&mut World)| {
+        let mut world = weightless();
+        let mut soft = pillow().placed(Vec3::Y * 0.1, Quat::IDENTITY);
+        soft.throw(-Vec3::Y, Vec3::ZERO);
+        world.add_soft(soft);
+        other(&mut world);
+        let mut told = Vec::new();
+        for _ in 0..30 {
+            run(&mut world, 1, &none);
+            told.extend_from_slice(world.presses());
+        }
+        let depths = told.iter().map(|press| press.depth);
+        (told[0], depths.fold(0.0, f32::max))
+    };
+    let (_, wall) = meets(|world| {
+        world.add(fixed(cube(1.0), -Vec3::Y));
+    });
+    let (first, both) = meets(|world| {
+        let mut soft = pillow().placed(Vec3::Y * -0.1, Quat::IDENTITY);
+        soft.throw(Vec3::Y, Vec3::ZERO);
+        world.add_soft(soft);
+    });
+    assert!((both / wall - 2.0).abs() < 0.5, "{both} beside {wall}");
+    let light = first.impulse / first.speed;
+    assert!((light / pillow().mass() - 0.5).abs() < 0.01, "{light}");
 }
 
 #[test]
@@ -163,11 +187,7 @@ fn jointed_bones_carry_the_soft_piece_they_are_sewn_into() {
     let id = world.add_soft(figure().placed(up, Quat::IDENTITY));
     let bone = |y: f32| free(block(Vec3::new(0.02, 0.05, 0.02)), up + Vec3::Y * y);
     let (chest, head) = (world.add(bone(0.0)), world.add(bone(0.26)));
-    let hold = Hold::Ball {
-        swing: 0.4,
-        twist: 0.4,
-        stiffness: 0.1,
-    };
+    let hold = swings(0.4, 0.4, 0.1);
     world
         .join([chest, head], up + Vec3::Y * 0.13, Vec3::Y, hold)
         .unwrap();
@@ -184,11 +204,8 @@ fn jointed_bones_carry_the_soft_piece_they_are_sewn_into() {
     }
     let soft = world.soft(id).unwrap();
     let place = centre(&world, head) - Vec3::Y * 0.26;
-    assert!(
-        soft.centre().distance(place) < 0.15,
-        "{} {place}",
-        soft.centre()
-    );
+    let centre = soft.centre();
+    assert!(centre.distance(place) < 0.15, "{centre} {place}");
     assert!((soft.volume() - 1.0).abs() < 0.02, "{}", soft.volume());
 }
 
@@ -219,7 +236,7 @@ fn what_sleeps_together_wakes_together() {
     assert!(wakes(&|world, _, _| world.gravity.y = -5.0));
     assert!(wakes(&|world, _, _| world.wake_near(Vec3::ZERO, 0.1)));
     assert!(wakes(&|world, _, _| {
-        let mut ball = free(Shape::Ball { radius: 0.05 }, Vec3::new(-0.45, 0.08, 0.0));
+        let mut ball = free(orb(0.05), Vec3::new(-0.45, 0.08, 0.0));
         ball.velocity = Vec3::X * 8.0;
         world.add(ball);
         run(world, 1, &flat);
@@ -228,8 +245,7 @@ fn what_sleeps_together_wakes_together() {
 
 #[test]
 fn names_and_seams_end_with_what_they_name() {
-    let mut world = World::default();
-    let one = world.add_soft(pillow());
+    let (mut world, one) = with_soft(World::default(), pillow());
     let post = world.add(fixed(cube(0.1), Vec3::Y * 3.0));
     let other = world.add(fixed(cube(0.1), Vec3::Y * 4.0));
     assert!(
@@ -308,8 +324,10 @@ fn a_wide_thin_thing_is_made_of_few_places_and_still_lies_on_what_is_under_it() 
     let quilt = loom_physics::Soft::stuffed([block(Vec3::new(1.2, 0.02, 1.0))], 0.05);
     let places = quilt.skin().count();
     assert!(places < 3000, "{places}");
-    let mut world = World::default();
-    let id = world.add_soft(quilt.placed(Vec3::Y * 0.5, Quat::IDENTITY));
+    let (mut world, id) = with_soft(
+        World::default(),
+        quilt.placed(Vec3::Y * 0.5, Quat::IDENTITY),
+    );
     world.add(fixed(cube(0.2), Vec3::Y * 0.2));
     run(&mut world, 90, &flat);
     let skin = world.soft(id).unwrap().skin();

@@ -39,3 +39,18 @@ pub fn of_late(before: Option<Vec3>, impulse: Vec3, step: &Step) -> Vec3 {
     let now = impulse / step.h;
     before.map_or(now, |before| before.lerp(now, share(step.dt(), REMEMBERED)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Pace, Step, Vec3};
+
+    #[test]
+    fn it_stiffens_by_and_by_when_the_parts_of_a_step_get_shorter() {
+        let mut pace = Pace::default();
+        for (h, wanted) in [(1.0, (false, 0.25)), (0.25, (true, 0.625))] {
+            let (count, gravity) = (8, Vec3::ZERO);
+            let changed = pace.change(&Step { h, count, gravity });
+            assert_eq!((changed, pace.hertz()), wanted);
+        }
+    }
+}

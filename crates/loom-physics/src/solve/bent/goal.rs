@@ -7,7 +7,6 @@ use std::f64::consts::TAU;
 
 const HALF: f64 = 3.1;
 const ASIDE: f64 = 0.0005;
-const STRAIGHT: f64 = 1e-9;
 
 /// The way that one place of a bendy thing goes in a pose: straight on, and turning evenly.
 pub struct Goal {
@@ -44,10 +43,13 @@ impl Goal {
         self.by.normalize_or(DVec3::Y)
     }
 
+    fn half(&self) -> f64 {
+        self.by.length() * 0.5
+    }
+
     fn round(&self, share: f64) -> Place {
-        let half = self.by.length() * 0.5;
-        let own = self.at(share);
-        if half < STRAIGHT {
+        let (half, own) = (self.half(), self.at(share));
+        if half == 0.0 {
             return own;
         }
         let [along, aside] = self.aside();
@@ -60,8 +62,8 @@ impl Goal {
     }
 
     fn off(&self, arm: DVec3) -> f64 {
-        let half = self.by.length() * 0.5;
-        if half < STRAIGHT {
+        let half = self.half();
+        if half == 0.0 {
             return 0.0;
         }
         let [_, aside] = self.aside();
@@ -143,8 +145,9 @@ impl Path {
 mod tests {
     use super::super::super::link::{Place, turn_by};
     use super::super::super::six::NONE;
-    use super::{Goal, alike};
-    use glam::DVec3;
+    use super::{Goal, HALF, Path, alike};
+    use crate::{Slice, Soft};
+    use glam::{DVec3, Quat, Vec3};
     use std::f64::consts::PI;
 
     #[test]
@@ -178,7 +181,36 @@ mod tests {
                     assert!(own.turn.angle_between(told.turn) < 1e-6, "{which}");
                     let straight = goal.at(share).at.distance(own.at);
                     assert!(straight <= goal.bulge() + 1e-9, "{which}: {straight}");
+                    let least = if (share - 0.5).abs() < 0.01 {
+                        goal.bulge() - 1e-9
+                    } else {
+                        0.0
+                    };
+                    assert!(straight >= least, "{which}: {straight}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_far_way_bends_aside_only_as_much_as_it_turns() {
+        for far in [0.001, 1.0, 1e3, 1e6] {
+            for angle in [0.0, 1e-200, 1e-12, 1e-9, 2e-9, 1e-6, 1e-3] {
+                let [from, to] = [0.0, far].map(|x| Place {
+                    at: DVec3::X * x,
+                    turn: turn_by(DVec3::ZERO),
+                    speed: NONE,
+                });
+                let by = DVec3::Y * angle;
+                let goal = Goal { from, to, by };
+                for share in [0.0, 0.25, 0.5, 1.0] {
+                    let aside = far * angle * share * (1.0 - share) * 0.5;
+                    let told = DVec3::new(far * share, 0.0, aside);
+                    let off = goal.round(share).at.distance(told);
+                    assert!(off <= far * (angle * angle + 1e-15), "{far} by {angle}");
+                }
+                let bent = if angle > 1e-100 { far } else { 0.0 };
+                assert!((angle * goal.off(DVec3::ZERO) - bent).abs() <= far * 1e-6);
             }
         }
     }
@@ -193,7 +225,25 @@ mod tests {
                 assert!(own.distance(last) < 1e-3, "{by} beside {last}: {own}");
             }
         }
-        let small = DVec3::X * 0.1;
-        assert_eq!(alike(small, -half), small);
+        for small in [DVec3::X * 0.1, DVec3::X * HALF] {
+            assert_eq!(alike(small, -half), small);
+        }
+    }
+
+    #[test]
+    fn a_path_is_in_as_many_parts_wherever_its_own_space_begins() {
+        let bar = [0.0, 1.0].map(|x| Slice {
+            at: Vec3::X * x,
+            wide: 0.1,
+            thick: 0.1,
+        });
+        let mut soft = Soft::bendy(bar, Vec3::Y, 500.0, 4);
+        soft.lead(&|at| Quat::from_rotation_z(2.0) * at, 9.0);
+        let (row, led) = (soft.row().unwrap(), soft.led.as_ref().unwrap());
+        let parts = [0.0, 5.0].map(|by| {
+            let rest: Vec<Vec3> = soft.at.iter().map(|at| *at + by).collect();
+            Path::of(row, led).parts(row, &rest)
+        });
+        assert!((parts[0] - parts[1]).abs() < 0.5, "{parts:?}");
     }
 }

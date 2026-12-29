@@ -156,5 +156,5 @@ vertex buffer only grows, and the glyph colour mode of each target format.
 blending and its slices, and text. With `dev`, a hidden overlay draws nothing, a shown one does, and `FrameTimes` keeps
 its last frames; the `local/test-ui-dev` gate runs them.
 
-Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-ui` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test").

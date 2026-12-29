@@ -849,7 +849,7 @@ The `tests.rs` under each module of `src/` hold it to a second account of itself
 closed form, a coat's roots to the area of each triangle, the tiles in reach to a scan of the whole grid, a picking ray
 to a march along it, a touch to the distance of a box, to nets of places on both things and, for the rough level, to the exact one, and a frame's figures, draws and passes to the lists written out by hand.
 
-Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/engine-mutants` keeps it so
+Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-render` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test").
 
 Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`, a mesh's triangles, `Cutaway`,

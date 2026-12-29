@@ -1,4 +1,4 @@
-use crate::{TICK, flat, run};
+use crate::{TICK, after, flat, run, weightless, with_soft};
 use loom_physics::{Cloth, Quat, Soft, SoftId, Vec3, World};
 
 pub(crate) fn sheet(wide: f32, long: f32, of: Cloth) -> Soft {
@@ -6,11 +6,24 @@ pub(crate) fn sheet(wide: f32, long: f32, of: Cloth) -> Soft {
     Soft::cloth([corners.map(|(x, z)| Vec3::new(x, 0.0, z))], of)
 }
 
-pub(crate) fn coarse() -> Cloth {
+pub(crate) fn grained(grain: f32) -> Cloth {
     Cloth {
-        grain: 0.1,
+        grain,
         ..Cloth::default()
     }
+}
+
+pub(crate) const fn woven([thick, weight, bend, grain]: [f32; 4]) -> Cloth {
+    Cloth {
+        thick,
+        weight,
+        bend,
+        grain,
+    }
+}
+
+pub(crate) fn coarse() -> Cloth {
+    grained(0.1)
 }
 
 pub(crate) fn strain(now: &Soft, rest: &Soft) -> [f32; 2] {
@@ -40,15 +53,13 @@ pub(crate) fn hung(of: Cloth) -> (World, SoftId, Soft) {
 
 #[test]
 fn it_weighs_what_it_is_told_and_the_ground_bears_it() {
-    let of = Cloth {
-        weight: 0.4,
-        ..coarse()
-    };
-    let soft = sheet(1.5, 0.8, of);
+    let soft = sheet(1.5, 0.8, woven([0.001, 0.4, 5e-5, 0.1]));
     let mass = 1.5 * 0.8 * 0.4;
     assert!((soft.mass() / mass - 1.0).abs() < 0.001, "{}", soft.mass());
-    let mut world = World::default();
-    let id = world.add_soft(soft.placed(Vec3::Y * 0.05, Quat::IDENTITY));
+    let (mut world, id) = with_soft(
+        World::default(),
+        soft.placed(Vec3::Y * 0.05, Quat::IDENTITY),
+    );
     run(&mut world, 20, &flat);
     let mut borne = 0.0;
     for _ in 0..10 {
@@ -64,8 +75,7 @@ fn it_weighs_what_it_is_told_and_the_ground_bears_it() {
 #[test]
 fn it_hangs_as_long_as_it_is_from_where_it_is_pinned_and_sleeps() {
     let (mut world, id, rest) = hung(coarse());
-    run(&mut world, 600, &flat);
-    let soft = world.soft(id).unwrap();
+    let soft = after(&mut world, 600, id);
     for corner in [Vec3::ZERO, Vec3::X] {
         let pin = corner + Vec3::Y * 2.0;
         assert!(soft.places().iter().any(|at| at.distance(pin) < 1e-5));
@@ -116,8 +126,7 @@ fn droop(bend: f32, grain: f32) -> f32 {
     for at in clamped {
         soft.hold(at);
     }
-    let mut world = World::default();
-    let id = world.add_soft(soft.placed(Vec3::Y, Quat::IDENTITY));
+    let (mut world, id) = with_soft(World::default(), soft.placed(Vec3::Y, Quat::IDENTITY));
     run(&mut world, 240, &flat);
     1.0 - lowest(world.soft(id).unwrap())
 }
@@ -155,8 +164,7 @@ fn tent(bend: f32) -> f32 {
     for at in ridge.collect::<Vec<Vec3>>() {
         soft.hold(at);
     }
-    let mut world = World::default();
-    let id = world.add_soft(soft.placed(Vec3::Y * 0.5, Quat::IDENTITY));
+    let (mut world, id) = with_soft(World::default(), soft.placed(Vec3::Y * 0.5, Quat::IDENTITY));
     run(&mut world, 240, &flat);
     let ends = world.soft(id).unwrap().places().iter().map(|at| at.x);
     let [low, high] = ends.fold([0.0_f32; 2], |[low, high], x| [low.min(x), high.max(x)]);
@@ -183,16 +191,10 @@ fn what_is_made_bent_does_not_spin_by_itself() {
             Vec3::Z * 0.3,
         ]
     };
-    let of = Cloth {
-        weight: 20.0,
-        bend: 2.0,
-        ..Cloth::default()
-    };
+    let of = woven([0.001, 20.0, 2.0, 0.05]);
     let soft = Soft::cloth([-0.2, 0.2].map(side), of).placed(Vec3::Y, Quat::IDENTITY);
     let rest = soft.places().to_vec();
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    let id = world.add_soft(soft);
+    let (mut world, id) = with_soft(weightless(), soft);
     let middle =
         |all: &[Vec3]| all.iter().sum::<Vec3>() / f32::from(u16::try_from(all.len()).unwrap());
     let off = |world: &World| {
@@ -228,8 +230,10 @@ fn it_streams_in_the_wind_and_hangs_once_that_is_gone() {
     for up in 0..7_u8 {
         soft.hold(Vec3::Y * (f32::from(up) * 0.1));
     }
-    let mut world = World::default();
-    let id = world.add_soft(soft.clone().placed(Vec3::Y, Quat::IDENTITY));
+    let (mut world, id) = with_soft(
+        World::default(),
+        soft.clone().placed(Vec3::Y, Quat::IDENTITY),
+    );
     let out = |world: &World| world.soft(id).unwrap().centre();
     for tick in 0..240 {
         let nudge = if tick < 20 { 1.0 } else { 0.0 };

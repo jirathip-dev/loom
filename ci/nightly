@@ -2,28 +2,127 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 ./.gatekeeper/run list --json | python3 -c '
-import json, re, sys
+import concurrent.futures, json, os, re, subprocess, sys, tempfile
 
-text = open(".github/workflows/nightly.yml").read().split("\njobs:\n")[1]
+# Read with no YAML parser, so each shape is one written out here, and any other key or line is told: it may skip or hide a run.
+text = re.sub(r"^ *(#.*)?\n", "", open(".github/workflows/nightly.yml").read() + "\n", flags=re.M)
+top, text = re.split(r"^jobs:\n", text, maxsplit=1, flags=re.M)
 parts = re.split(r"^  ([\w-]+):\n", text, flags=re.M)[1:]
 jobs = dict(zip(parts[::2], parts[1::2]))
-reports = re.search(r"needs: \[(.*)\]", jobs["issue"])[1].split(", ")
-budgets = {}
+# One plain list of legs, as an exclude, an include or a second axis would change which of them run.
+plain = r"^    strategy:\n(?:      fail-fast: \w+\n)?      matrix:\n        leg: \[(.*)\]\n(?=    \S|\Z)"
+each = {n: re.search(plain, body, flags=re.M) for n, body in jobs.items()}
+each = {n: found[1].split(", ") for n, found in each.items() if found}
+def other_keys(text, indent, known):
+    """The keys at the indent or left of it that are not known, wherever among the others they stand."""
+    keys = re.findall(rf"^ {{0,{indent}}}([^ :][^:\n]*)", text, flags=re.M)
+    return [key for key in keys if key not in known]
+
+def run_of(leg, in_matrix):
+    """The step that runs the leg, and its weekly gates on any day once `inputs.mutants` asks for them."""
+    gates = weekly.get(leg, [])
+    named = in_matrix and gates == [f"local/{leg}"]
+    own = "format(\x27--gate local/{0}\x27, matrix.leg)" if named else "\x27" + " ".join(f"--gate {it}" for it in gates) + "\x27"
+    asked = f" ${{{{ inputs.mutants && {own} || \x27\x27 }}}}" if gates else ""
+    return "run: ./.gatekeeper/run check --ci --nightly --leg " + ("${{ matrix.leg }}" if in_matrix else leg) + asked
+
+def has_step(body, run):
+    """Whether a step of the job is that run and nothing else, such as a condition or a pardon for its failure."""
+    step = r"(?:env:\n(?:          .*\n)+        )?" + re.escape(run) + r"\n"
+    return any(re.fullmatch(step, it) for it in re.split(r"^      - ", body, flags=re.M)[1:])
+
+# A `gh` that writes down what it is asked, and lists the issues it is given as the real one does: by state and phrase in the
+# title, 30 unless told, with the fields asked for and no other. It fails at an option, a search or a field it does not know.
+GH = r"""#!/usr/bin/env python3
+import json, os, re, subprocess, sys
+asked = sys.argv[1:]
+with open("told", "a") as told:
+    print(json.dumps(asked), file=told)
+if asked[1] == os.environ["FAILS"]:
+    sys.exit(1)
+if asked[1] == "list":
+    options = dict(zip(asked[2::2], asked[3::2]))
+    if len(asked) % 2 or not options.keys() <= {"--state", "--search", "--limit", "--json", "--jq"}:
+        sys.exit(f"cannot tell what this lists: {asked}")
+    state, fields = options.get("--state", "open"), options["--json"].split(",")
+    phrase = re.fullmatch("\"([^\"]*)\" in:title", options.get("--search", "\"\" in:title"))[1]
+    issues = [it for it in json.loads(os.environ["ISSUES"]) if state in ("all", it["state"]) and phrase in it["title"]]
+    issues = [{name: it[name] for name in fields} for it in issues[:int(options.get("--limit", 30))]]
+    sys.exit(subprocess.run(["jq", "-r", options["--jq"]], input=json.dumps(issues), text=True).returncode)
+"""
+
+def reported(script, issues, fails):
+    """Whether the script ends well, and what it asks of `gh` beside its list, once a job failed and another was cancelled."""
+    with tempfile.TemporaryDirectory() as dir:
+        with open(f"{dir}/gh", "w") as gh:
+            gh.write(GH)
+        os.chmod(f"{dir}/gh", 0o755)
+        needs = {"well": "success", "broke": "failure", "left": "cancelled", "none": "skipped"}
+        env = dict(PATH=f"{dir}:" + os.environ["PATH"], ISSUES=json.dumps(issues), FAILS=fails, TITLE="a title", RUN="the run",
+                   NEEDS=json.dumps({n: {"result": it} for n, it in needs.items()}))
+        try:
+            done = subprocess.run(["bash", "-e", "-c", script], env=env, cwd=dir, capture_output=True, timeout=20)
+            told = [json.loads(line) for line in open(f"{dir}/told")]
+        except (OSError, subprocess.TimeoutExpired):
+            return False, []
+        return done.returncode == 0, [it for it in told if it[1] != "list"]
+
+def is_report(script):
+    """Whether the script opens an issue that names the red jobs and the run, or adds that to the open one, and fails where `gh` does."""
+    body = ["--body", "The nightly CI run failed in broke, left: the run"]
+    other = [dict(number=n, title="newer", state="open") for n in range(10, 40)]
+    other += [dict(number=3, title="a title of another", state="open"), dict(number=5, title="a title", state="closed")]
+    opened, added = ["issue", "create", "--title", "a title", *body], ["issue", "comment", "7", *body]
+    its_own = [*other, dict(number=7, title="a title", state="open")]
+    asked = [(other, ""), (its_own, ""), (other, "list"), (other, "create"), (its_own, "comment")]
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        first, again, *failed = pool.map(lambda it: reported(script, *it), asked)
+    return first == (True, [opened]) and again == (True, [added]) and not any(ends_well for ends_well, _ in failed)
+
+budgets, weekly = {}, {}
 for job in json.load(sys.stdin)["jobs"]:
     for gate in (planned["gate"] for planned in job["gates"]):
         if gate["when"] == "nightly":
             budgets[gate["leg"]] = budgets.get(gate["leg"], 0) + gate["budget"]
+            if gate.get("weekday"):
+                weekly.setdefault(gate["leg"], []).append(gate["id"])
 bad = [] if budgets else ["gatekeeper lists no nightly gate"]
+bad += [f"the workflow: {key} may change how its jobs run" for key in other_keys(top, 0, ["name", "on", "permissions"])]
+if weekly and not re.search(r"^      mutants:\n(?:        .*\n)*?        type: boolean\n", top, flags=re.M):
+    bad.append("the workflow: it has no input `mutants` that is true or false, so no weekly gate runs when it is asked for")
+issue = jobs.pop("issue", "")
+needs = re.search(r"^    needs: \[(.*)\]\n", issue, flags=re.M)
+reports = needs[1].split(", ") if needs else []
+met = re.search(r"^    if: \$\{\{ failure\(\) \|\| cancelled\(\) \}\}\n", issue, flags=re.M)
+script = re.search(r"^    steps:\n      - run: \|\n((?:          .*\n)+)\Z", issue, flags=re.M)
+if not met or not script or other_keys(issue, 5, ["needs", "if", "runs-on", "permissions", "env", "steps"]):
+    bad.append("job issue: it is not one script that runs whenever a job failed or was cancelled")
+elif not is_report(re.sub(r"^ {10}", "", script[1], flags=re.M)):
+    bad.append("job issue: its script does not open an issue that names the red jobs and the run, or add that to the open one")
+if not re.search(r"^    permissions:\n      issues: write\n(?=    \S)", issue, flags=re.M):
+    bad.append("job issue: its permissions are not `issues: write` alone, so it can open no issue or do more than that")
+given = {"GH_TOKEN": "github.token", "GH_REPO": "github.repository", "NEEDS": "toJSON(needs)",
+         "RUN": "github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id"}
+env = re.search(r"^    env:\n((?:      .*\n)+)", issue, flags=re.M)
+env = dict(re.findall(r"^      (\w+): (.+)\n", env[1], flags=re.M)) if env else {}
+wrong = [name for name, it in given.items() if env.get(name) != f"${{{{ {it} }}}}"] + ["TITLE"] * ("TITLE" not in env)
+bad += [f"job issue: its script is not given the right {name}" for name in wrong]
+bad += [f"job {n}: its strategy is more than one plain list of legs" for n, body in jobs.items() if "strategy:" in body and n not in each]
+odd = {n: other_keys(body, 5, ["runs-on", "timeout-minutes", "strategy", "steps"]) for n, body in jobs.items()}
+bad += [f"job {n}: {key} may skip it or hide its failure" for n, keys in odd.items() for key in keys]
 for leg, budget in sorted(budgets.items()):
-    runs = [n for n, body in jobs.items() if re.search(rf"check --ci --nightly --leg {leg}(\s|$)", body)]
+    wanted = {n: run_of(leg, leg in each.get(n, [])) for n in jobs}
+    runs = [n for n, body in jobs.items() if not odd[n] and has_step(body, wanted[n])]
     if not runs:
-        bad.append(f"no job runs the nightly gates of leg {leg}")
+        own = [wanted[n] for n, legs in each.items() if leg in legs] or [run_of(leg, False)]
+        bad.append(f"no job runs the nightly gates of leg {leg}: a step must be just `{own[0]}`")
     for name in runs:
-        limit = re.search(r"timeout-minutes: (\d+)", jobs[name])
+        limit = re.search(r"^    timeout-minutes: (\d+)\n", jobs[name], flags=re.M)
         if not limit or int(limit[1]) * 60 <= budget:
             bad.append(f"job {name}: timeout-minutes is not over the {budget} s its nightly gates may take")
         if name not in reports:
             bad.append(f"job {name}: not in the needs of the issue job, so its failure opens no issue")
+bad += [f"job {n}: its matrix names {leg}, which has no nightly gate" for n, legs in each.items() for leg in legs if leg not in budgets]
 print("\n".join(bad))
 sys.exit(bool(bad))
 '

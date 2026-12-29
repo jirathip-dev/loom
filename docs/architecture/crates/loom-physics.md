@@ -359,3 +359,9 @@ the gate limits the 4000 to 2 ms and to 10 times what 1000 take.
 Making the pillow took 3 ms. When the length of a step changes, what a soft piece looks ahead with is made again, which costs about as much, so
 keep `dt` the same where soft pieces are many. A hit harder than its spring can stop makes it again too, a few times until it is over: for a
 `firmness` of 10,000 and a `density` of 60 that is from about 6 m/s.
+
+## Mutants
+
+Every mutant of `joint`, `lib`, `outline`, `piece`, `ray`, `rod`, `rope`, `sleep`, `soft/bind`, `soft/blow`, `soft/give`, `soft/lead`, `soft/near`, `soft/poise`, `soft/press`,
+`soft/sew`, `solve/bent/goal`, `solve/ends`, `solve/pace` and `solve/six` fails a test, and `local/mutants-physics` keeps it so (`docs/architecture/crates/loom-core.md`, "Laws under test"). No gate judges
+the rest yet: `JUDGED_BY_NONE_YET` in `xtask/src/gates.rs` names each file. A file whose last survivor is gone is added to the gate and taken off that list.

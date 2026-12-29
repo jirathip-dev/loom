@@ -1,0 +1,9 @@
+about = "weekly: no mutant of the judged parts of loom-physics survives its crate's tests"
+fix = "a survivor names code no test checks: hold it to a law that fails under that mutant, or simplify the code if nothing can tell them apart"
+budget_secs = 7200
+when = "nightly"
+weekday = "sunday"
+leg = "mutants-physics"
+setup = ["rust"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", ".cargo/**", "ci/mutants", "ci/lavapipe"]
+run = "ci/lavapipe ci/mutants loom-physics/joint loom-physics/lib loom-physics/outline loom-physics/piece loom-physics/ray loom-physics/rod loom-physics/rope loom-physics/sleep loom-physics/soft/bind loom-physics/soft/blow loom-physics/soft/give loom-physics/soft/lead loom-physics/soft/near loom-physics/soft/poise loom-physics/soft/press loom-physics/soft/sew loom-physics/solve/bent/goal loom-physics/solve/ends loom-physics/solve/pace loom-physics/solve/six"

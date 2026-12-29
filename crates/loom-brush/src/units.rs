@@ -55,3 +55,18 @@ pub fn channel(value: f32) -> u8 {
 pub(crate) fn vertex_index(index: usize) -> u32 {
     u32::try_from(index).expect("mesh exceeds the GPU index range")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_becomes_the_nearest_the_renderer_takes() {
+        assert_eq!([scalar(-3), scalar(2.5)], [-3., 2.5]);
+        assert_eq!([0, 1, 70_000].map(whole), [0., 1., 70_000.]);
+        assert_eq!([0, 7, 65_535, 65_536].map(slot), [0., 7., 65_535., 65_535.]);
+        assert_eq!([-1.9, 0.9, 7., 1e12].map(sample), [-1, 0, 7, i32::MAX]);
+        assert_eq!([-1., 0.9, 254.9, 300.].map(channel), [0, 0, 254, 255]);
+        assert_eq!(vertex_index(70_000), 70_000);
+    }
+}

@@ -1,13 +1,10 @@
 use glam::Vec2;
-use loom_core::{CellPos, NavGrid, TileCost};
+use loom_core::{NavGrid, TileCost};
 
 use crate::cases::Cases;
+use crate::cell;
 
 const PLAIN: TileCost = TileCost(10);
-
-fn cell(x: i32, z: i32) -> CellPos {
-    CellPos::new(x, z)
-}
 
 #[test]
 fn a_world_path_over_open_ground_is_one_straight_leg() {

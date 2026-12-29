@@ -174,7 +174,7 @@ pub(crate) fn shrub() -> Mesh {
 }
 pub(crate) fn blossom() -> Mesh {
     bunch(|warm| {
-        if warm > 0.27 {
+        if (0.27..).contains(&warm) {
             Vec3::new(0.42, 0.62, 0.26)
         } else {
             Vec3::splat(0.9 + 0.3 * warm)

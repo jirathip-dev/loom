@@ -2,7 +2,7 @@ use crate::{
     grain::{hash, mix, ramp, rand},
     shape::{
         Mesh,
-        basic::{cap, flip, lathe, lid, seam, sheet, tinted},
+        basic::{SIDES, cap, flip, lathe, lid, seam, sheet, tinted},
     },
     units,
 };
@@ -26,12 +26,7 @@ fn lumps(at: Vec3, channel: i32) -> f32 {
 pub(crate) fn block(moss: f32) -> Mesh {
     let mut mesh = Mesh::default();
     let axis = [-0.5, -0.46, -0.4, -0.16, 0.16, 0.4, 0.46, 0.5];
-    for normal in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z] {
-        let u = if normal.x.abs() > 0.9 {
-            Vec3::Z
-        } else {
-            Vec3::X
-        };
+    for (normal, u) in SIDES {
         let v = normal.cross(u);
         sheet(&mut mesh, 7, 7, |i, j| {
             let at = |n: i32| {
@@ -69,12 +64,9 @@ pub(crate) fn rock(columns: i32, rows: i32, form: i32, moss: f32) -> Mesh {
     let reach = |dir: Vec3| {
         let (mut near, mut next) = (0.6_f32, 0.6_f32);
         for &(n, d) in &planes {
-            let facing = dir.dot(n);
-            if facing > 0.05 {
-                let r = d / facing;
-                next = next.min(r.max(near));
-                near = near.min(r);
-            }
+            let r = d / dir.dot(n).max(0.05);
+            next = next.min(r.max(near));
+            near = near.min(r);
         }
         let gap = ((next - near) / 0.055).clamp(0., 1.);
         let round = 0.016 * (1. - gap) * (1. - gap);
@@ -91,16 +83,14 @@ pub(crate) fn rock(columns: i32, rows: i32, form: i32, moss: f32) -> Mesh {
         let (r, edge) = reach(dir);
         let p = dir * r;
         let east = dir.cross(Vec3::Y).normalize_or(Vec3::X);
-        let north = east.cross(dir);
-        let step = 0.045;
+        let [east, north] = [east, east.cross(dir)].map(|way| way * 0.045);
         let side = |to: Vec3| {
-            let d = (dir + to * step).normalize();
+            let d = to.normalize();
             d * reach(d).0
         };
-        let n = (side(east) - side(-east))
-            .cross(side(north) - side(-north))
+        let n = (side(dir + north) - side(dir - north))
+            .cross(side(dir + east) - side(dir - east))
             .normalize_or(dir);
-        let n = if n.dot(dir) < 0. { -n } else { n };
         let stone = DUSTY.lerp(FRESH, 0.2 + 0.8 * edge) * (0.76 + 0.3 * lumps(p * 5.3 + 3., 6));
         let earth = 0.62 + 0.38 * ramp(-0.42, -0.1, p.y);
         let cover = ramp(0.55, 0.95, n.y + 0.9 * (lumps(p * 4.6 + 11., 7) - 0.42));
@@ -170,6 +160,18 @@ pub(crate) fn flame() -> Mesh {
     lid(&mut mesh, 0.05, 12, -Vec3::Y, |_| colour(0.));
     mesh
 }
+fn canvas(hand: f32, i: i32, j: i32, inside: bool) -> Vec3 {
+    let (z, t) = (units::scalar(i) / 18. - 0.5, units::scalar(j) / 10.);
+    let slack = (t * PI).sin() * (0.05 + 0.03 * (z * 21.).sin());
+    let hem = 0.045 * (z * PI * 5.).cos().abs() * t.powi(6);
+    let ridge = 1.42 - 0.07 * (1. - 4. * z * z);
+    let sink = if inside { 0.018 } else { 0. };
+    Vec3::new(
+        hand * (0.02 + 1.02 * t - slack - sink),
+        ridge * (1. - t) + hem - slack * 0.5 - sink,
+        z * 2.36,
+    )
+}
 pub(crate) fn tent() -> Mesh {
     const LONG: i32 = 18;
     const DOWN: i32 = 10;
@@ -181,29 +183,21 @@ pub(crate) fn tent() -> Mesh {
             (-1., DOWN - k)
         }
     };
-    let point = |hand: f32, i: i32, j: i32, inside: bool| {
-        let (z, t) = (units::scalar(i) / 18. - 0.5, units::scalar(j) / 10.);
-        let slack = (t * PI).sin() * (0.05 + 0.03 * (z * 21.).sin());
-        let hem = 0.045 * (z * PI * 5.).cos().abs() * t.powi(6);
-        let ridge = 1.42 - 0.07 * (1. - 4. * z * z);
-        let sink = if inside { 0.018 } else { 0. };
-        Vec3::new(
-            hand * (0.02 + 1.02 * t - slack - sink),
-            ridge * (1. - t) + hem - slack * 0.5 - sink,
-            z * 2.36,
-        )
-    };
     let mut mesh = Mesh::default();
     let cloth = Vec3::new(1., 0.97, 0.9);
     for inside in [false, true] {
         let first = mesh.1.len();
         sheet(&mut mesh, LONG, OVER, |i, k| {
             let (hand, j) = half(k);
-            let edge = |a: i32, b: i32| point(hand, a.clamp(0, LONG), b.clamp(0, DOWN), inside);
+            let edge = |a: i32, b: i32| canvas(hand, a.clamp(0, LONG), b.clamp(0, DOWN), inside);
             let n = (edge(i, j + 1) - edge(i, j - 1))
                 .cross(edge(i + 1, j) - edge(i - 1, j))
                 .normalize_or(Vec3::Y);
-            let n = if (n.x * hand < 0.) == inside { n } else { -n };
+            let n = if hand.is_sign_positive() == inside {
+                n
+            } else {
+                -n
+            };
             let stripe = if (i / 3) % 2 == 0 { 1. } else { 0.74 };
             let soil = 1. - 0.45 * ramp(0.72, 1., units::scalar(j) / 10.);
             let shade = if inside { 0.6 } else { 1. };
@@ -220,7 +214,7 @@ pub(crate) fn tent() -> Mesh {
     }
     let over = |i: i32, k: i32, inside: bool| {
         let (hand, j) = half(k);
-        point(hand, i, j, inside)
+        canvas(hand, i, j, inside)
     };
     let (hem, gable) = (cloth * 0.5, cloth * 0.7);
     seam(&mut mesh, LONG, hem, |i, outer| over(i, 0, !outer));

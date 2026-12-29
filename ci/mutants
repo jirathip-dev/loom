@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Tests every mutant of each crate named, from one build a crate.
 
-ci/mutants [--only REGEX] [--jobs N] <crate>...
+ci/mutants [--only REGEX] [--jobs N] <crate>[/<part>]...
+
+A part is the start of a path under the crate's `src`: `loom-physics/solve` is that folder, and `loom-physics/s` all that
+begins with an s. A crate whose mutants make too long a build is judged part by part.
 
 cargo-mutants names the mutants, and `.cargo/mutants.toml` leaves out those no test can meet. Each mutated function is
 copied once a mutant behind a `match` on a number read when the process starts, so one build holds them all. A first run
@@ -125,7 +128,7 @@ def switched(src, functions, dropped, consts):
 class Crate:
     def __init__(self, name, args):
         self.args = args
-        self.name = name
+        self.name, _, self.part = name.partition("/")
         self.dir = ROOT / "target" / "mutants" / self.name
         self.tree, self.plain = self.dir / "tree", self.dir / "plain"
         # Its own, as cargo would take a dependency another crate's run left mutated for this tree's.
@@ -155,6 +158,11 @@ class Crate:
             path.write_text(path.read_text().replace('"../src/', f'"{own}/unmutated/'))
             shutil.copytree(own / "src", own / "unmutated", dirs_exist_ok=True)
 
+        # A build script may ask git what source it builds, and the copy lies in a folder the repo ignores.
+        git = ["git", "-c", "user.name=mutants", "-c", "user.email=mutants@localhost", "-c", "commit.gpgsign=false"]
+        for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "copy"]):
+            subprocess.run([*git, *args], cwd=tree, check=True)
+
     def read(self):
         listed = sh(["cargo", "mutants", "--list", "--json", "-p", self.name], cwd=ROOT)
         if listed.returncode:
@@ -164,6 +172,8 @@ class Crate:
         # A file that two targets load, each by a path of its own, is one file with one set of mutants.
         found = {}
         for m in json.loads(listed.stdout):
+            if self.part and not m["file"].startswith(f"crates/{self.name}/src/{self.part}"):
+                continue
             if re.search(self.args.only, m["name"]) and not any(re.search(r, m["name"]) for r in out):
                 m["file"] = os.path.normpath(m["file"])
                 found.setdefault((m["file"], json.dumps(m["span"], sort_keys=True), m["replacement"]), m)
@@ -354,6 +364,17 @@ class Crate:
         return verdict
 
 
+def refuse_what_is_not_there(word):
+    """Ends the run at a word that is no crate and no part of one, by the rule of `start` in `xtask/src/gates.rs`."""
+    name, slash, part = word.partition("/")
+    if name not in {path.parent.name for path in ROOT.glob("crates/*/Cargo.toml")}:
+        sys.exit(f"no crate is at crates/{name}")
+    src = ROOT / "crates" / name / "src"
+    starts = any(path.relative_to(src).as_posix().startswith(part) for path in src.rglob("*.rs"))
+    if slash and not (re.fullmatch(r"[A-Za-z0-9/_]+", part) and starts):
+        sys.exit(f"no source is at crates/{name}/src/{part}")
+
+
 def survivors(name, args):
     crate = Crate(name, args)
     started = time.monotonic()
@@ -364,6 +385,8 @@ def survivors(name, args):
     crate.copy(crate.tree)
     crate.read()
     say(f"{len(crate.mutants)} mutants in {crate.functions} functions")
+    if not crate.mutants:
+        return 0
     say(f"{crate.probe()} of them are in code this build leaves out")
     exes = crate.build()
     say(f"built; {len(crate.dropped)} do not compile")
@@ -388,10 +411,12 @@ def survivors(name, args):
 
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ask.add_argument("crates", nargs="+")
+    ask.add_argument("crates", nargs="+", metavar="crate")
     ask.add_argument("--only", default="", help="a regex over the mutants' names")
     ask.add_argument("--jobs", type=int, default=4)
     args = ask.parse_args()
+    for word in args.crates:
+        refuse_what_is_not_there(word)
     return int(sum([survivors(name, args) for name in args.crates]) > 0)
 
 

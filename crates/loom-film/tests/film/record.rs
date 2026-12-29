@@ -80,6 +80,7 @@ fn a_text_that_is_no_record_is_refused_at_its_line() {
         ("frame 7 ", "frame 0 "),
         ("frame 7 ", "frame 7 0"),
         ("seed dust 0", "seed du\u{2003}st 0"),
+        ("seed dust 0", "seed dust 0 "),
         ("commit scene 1", "commit scene 1 "),
         ("commit scene 1", "commit scene 1\t1"),
     ] {

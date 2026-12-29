@@ -1,6 +1,6 @@
-use crate::cloth::{coarse, hung, lowest, sheet, strain};
-use crate::{cube, fixed, flat, free, run};
-use loom_physics::{Cloth, Quat, Soft, SoftId, Vec3, World};
+use crate::cloth::{coarse, grained, hung, lowest, sheet, strain, woven};
+use crate::{after, cube, fixed, flat, free, run, weightless};
+use loom_physics::{Quat, Soft, SoftId, Vec3, World};
 
 fn busy() -> (World, SoftId) {
     let mut world = World::default();
@@ -60,22 +60,10 @@ fn no_number_however_bad_does_harm() {
     ];
     for by in bad {
         for of in [
-            Cloth {
-                thick: by,
-                ..coarse()
-            },
-            Cloth {
-                weight: by,
-                ..coarse()
-            },
-            Cloth {
-                bend: by,
-                ..coarse()
-            },
-            Cloth {
-                grain: if by <= 1e-30 { 0.2 } else { by },
-                ..coarse()
-            },
+            woven([by, 0.15, 5e-5, 0.1]),
+            woven([0.001, by, 5e-5, 0.1]),
+            woven([0.001, 0.15, by, 0.1]),
+            grained(if by <= 1e-30 { 0.2 } else { by }),
         ] {
             cloths.push(Soft::cloth([corners], of));
         }
@@ -98,10 +86,7 @@ fn no_number_however_bad_does_harm() {
 
 #[test]
 fn a_grain_too_fine_is_made_coarser() {
-    let of = Cloth {
-        grain: 1e-4,
-        ..Cloth::default()
-    };
+    let of = grained(1e-4);
     let count = sheet(1.0, 1.0, of).places().len();
     assert!(count > 1000 && count <= 4096, "{count}");
 }
@@ -111,8 +96,7 @@ fn a_rough_one_ends_about_where_the_fine_one_does() {
     let ends = [false, true].map(|rough| {
         let (mut world, id, rest) = hung(coarse());
         world.soft_mut(id).unwrap().rough = rough;
-        run(&mut world, 420, &flat);
-        let soft = world.soft(id).unwrap();
+        let soft = after(&mut world, 420, id);
         assert!(strain(soft, &rest)[1] < 0.1);
         lowest(soft)
     });
@@ -173,8 +157,7 @@ fn pinned_all_round_it_lies_still_in_a_pose_that_moves_and_turns() {
     for axis in [Vec3::X, Vec3::Z, Vec3::new(0.6, 0.0, 0.8)] {
         for from in 0..8_u8 {
             for speed in [0.0, 1e-4, 1.0] {
-                let mut world = World::default();
-                world.gravity = Vec3::ZERO;
+                let mut world = weightless();
                 let pose = |tick: u8| {
                     let gone = f32::from(tick) * speed / 60.0;
                     let turn = Quat::from_axis_angle(axis, f32::from(from) * 0.8 + gone);

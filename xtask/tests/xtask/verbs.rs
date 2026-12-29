@@ -15,6 +15,13 @@ fn an_unknown_verb_is_refused_naming_the_verbs() {
 }
 
 #[test]
+fn mutant_gates_finds_no_fault_in_this_repo() {
+    let out = xtask(&["mutant-gates"]);
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
 #[cfg(unix)]
 fn check_passes_the_wrappers_exit_code_on() {
     let out = xtask(&["check", "--gate", "no/such-gate"]);

@@ -1,15 +1,11 @@
 use crate::bendy::{both, ear, planted};
 use crate::bendy_knocked::even;
-use crate::bendy_strict::{ball, led, rod, still};
-use crate::{block, free, run};
-use loom_physics::{Quat, Shape, Soft, SoftId, Thing, Vec2, Vec3, World};
-
-fn none(_: Vec2) -> f32 {
-    f32::NAN
-}
+use crate::bendy_strict::{ball, led, rod};
+use crate::{block, firm, free, meets, none, orb, run, weightless, with_soft};
+use loom_physics::{Quat, Soft, SoftId, Thing, Vec3, World};
 
 fn small(radius: f32, at: Vec3) -> loom_physics::Piece {
-    free(Shape::Ball { radius }, at)
+    free(orb(radius), at)
 }
 
 fn turns(world: &mut World, id: SoftId, about: Vec3, by: Quat) {
@@ -28,8 +24,7 @@ fn a_pose_that_turns_off_its_way_meets_what_is_on_the_new_one() {
                 if held {
                     rod.hold(Vec3::ZERO);
                 }
-                let mut world = still();
-                let id = world.add_soft(rod);
+                let (mut world, id) = with_soft(weightless(), rod);
                 let from = Vec3::new(0.8, 1.0 + up, 0.15);
                 let hit = world.add(ball(from));
                 let mut told = false;
@@ -58,8 +53,7 @@ fn a_pose_that_has_stopped_pushes_nothing_it_never_touched() {
                 }
                 let front = soft.skin().map(|(at, _)| at.z).fold(f32::MIN, f32::max);
                 let from = Vec3::new(0.0, 1.05, front + 0.4 + short + 0.03);
-                let mut world = still();
-                let id = world.add_soft(soft);
+                let (mut world, id) = with_soft(weightless(), soft);
                 let near = world.add(ball(from));
                 led(&mut world, id, (Vec3::ZERO, Vec3::Z * 0.4), gives);
                 for tick in 0..20 {
@@ -83,8 +77,7 @@ fn what_sleeps_is_struck_by_a_turning_end_as_what_is_awake_is() {
             for angle in [0.1, 0.4, -0.4, 0.8] {
                 for up in [0.02, 0.1, 0.2, 0.28] {
                     let strikes = |sleeps: bool| {
-                        let mut world = still();
-                        let id = world.add_soft(even(0.3, 0.01, 0.01, links));
+                        let (mut world, id) = with_soft(weightless(), even(0.3, 0.01, 0.01, links));
                         turns(&mut world, id, about, Quat::IDENTITY);
                         let turn = Quat::from_rotation_x(angle * 0.6);
                         let way = turn * (Vec3::Y * up - about) + about + Vec3::Y;
@@ -122,20 +115,15 @@ fn nothing_however_small_goes_through_a_broad_one() {
         for (radius, speed) in [(0.006, 1.0), (0.003, 0.5), (0.006, 8.0), (0.02, 3.0)] {
             for aside in [0.0, 0.1, 0.25, 0.4, 0.7, 0.9] {
                 for up in [0.04, 0.147] {
-                    let mut strip = even(0.3, wide, thick, links);
-                    strip.firmness = 1e9;
+                    let strip = firm(even(0.3, wide, thick, links), 1e9);
                     let strip = strip.held(Vec3::ZERO).held(Vec3::Y * 0.3);
-                    let mut world = still();
+                    let mut world = weightless();
                     world.add_soft(strip);
                     let from = Vec3::new(aside * wide * 0.5, up, -0.05);
                     let mut shot = small(radius, from);
                     shot.velocity = Vec3::Z * speed;
                     let shot = world.add(shot);
-                    let mut told = false;
-                    for _ in 0..30 {
-                        run(&mut world, 1, &none);
-                        told |= !world.presses().is_empty();
-                    }
+                    let told = meets(&mut world, 30);
                     let at = world.piece(shot).unwrap().centre();
                     let which = format!(
                         "{links} links {wide} wide, {radius} at {speed}, {aside} aside, {up} up"
@@ -162,11 +150,10 @@ fn a_ball_that_comes_aslant_and_rolls_does_not_go_through_a_broad_one() {
         (64, 0.08, 0.006),
     ] {
         for [aside, up, slant, size] in spread(83, 83) {
-            let mut strip = even(0.3, wide, thick, links);
-            strip.firmness = 1e10;
+            let strip = firm(even(0.3, wide, thick, links), 1e10);
             let ends = [0.0, 0.15, 0.3].map(|up| Vec3::Y * up);
             let strip = ends.into_iter().fold(strip, Soft::held);
-            let mut world = still();
+            let mut world = weightless();
             world.add_soft(strip);
             let radius = 0.009 + size * 0.006;
             let way = Vec3::new(slant, aside * 0.8, 1.0).normalize();
@@ -217,8 +204,7 @@ fn a_broad_one_that_is_led_misses_nothing_however_small_on_its_way() {
                 let last = first + Vec3::Z * 0.4;
                 let radius = 0.011 + size * 0.007;
                 let from = Vec3::new(aside * 0.02, 1.11 + up * 0.09, 0.15 + size * 0.05);
-                let mut world = still();
-                let id = world.add_soft(soft.clone());
+                let (mut world, id) = with_soft(weightless(), soft.clone());
                 let hit = world.add(small(radius, first + from));
                 let mut told = false;
                 for off in [Vec3::ZERO, first, last] {
@@ -256,8 +242,7 @@ fn a_curved_pose_is_met_where_it_is_held_and_at_every_link() {
                     [-0.5, 0.0, 0.5].map(|aside| Vec3::new(aside * wide, up, 0.0))
                 });
                 let marks: Vec<_> = marks.map(|at| (strip.bind(at), at)).collect();
-                let mut world = still();
-                let id = world.add_soft(strip);
+                let (mut world, id) = with_soft(weightless(), strip);
                 for _ in 0..3 {
                     world.lead(id, &arc, 0.0);
                     run(&mut world, 1, &none);
@@ -279,11 +264,10 @@ fn a_rough_one_that_is_led_stops_nothing_at_the_root_it_is_led_by() {
         if held {
             stem.hold(Vec3::ZERO);
         }
-        let mut world = still();
-        let id = world.add_soft(stem);
+        let (mut world, id) = with_soft(weightless(), stem);
         let at = Vec3::new(0.0, 0.08, -0.1);
         let shot = if stuffed {
-            let shot = Soft::stuffed([Shape::Ball { radius: 0.03 }], 0.03);
+            let shot = Soft::stuffed([orb(0.03)], 0.03);
             let mut shot = shot.placed(at, Quat::IDENTITY);
             shot.throw(Vec3::Z * 2.0, Vec3::ZERO);
             Thing::Soft(world.add_soft(shot))

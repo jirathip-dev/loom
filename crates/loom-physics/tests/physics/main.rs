@@ -54,12 +54,18 @@ mod stuffed_world;
 mod turning;
 mod waking;
 
-use loom_physics::{Kind, Part, Piece, Quat, Shape, Vec2, Vec3, World};
+use loom_physics::{
+    Bound, Hold, Kind, Part, Piece, PieceId, Quat, Shape, Slice, Soft, SoftId, Vec2, Vec3, World,
+};
 
 pub const TICK: f32 = 1.0 / 60.0;
 
 pub(crate) fn flat(_: Vec2) -> f32 {
     0.0
+}
+
+pub(crate) fn none(_: Vec2) -> f32 {
+    f32::NAN
 }
 
 pub(crate) fn block(half: Vec3) -> Shape {
@@ -68,6 +74,30 @@ pub(crate) fn block(half: Vec3) -> Shape {
 
 pub(crate) fn cube(half: f32) -> Shape {
     block(Vec3::splat(half))
+}
+
+pub(crate) const fn orb(radius: f32) -> Shape {
+    Shape::Ball { radius }
+}
+
+pub(crate) const fn capsule(half: f32, radius: f32) -> Shape {
+    Shape::Capsule { half, radius }
+}
+
+pub(crate) const fn drum(half: f32, radius: f32) -> Shape {
+    Shape::Drum { half, radius }
+}
+
+pub(crate) const fn slice(at: Vec3, wide: f32, thick: f32) -> Slice {
+    Slice { at, wide, thick }
+}
+
+pub(crate) const fn swings(swing: f32, twist: f32, stiffness: f32) -> Hold {
+    Hold::Ball {
+        swing,
+        twist,
+        stiffness,
+    }
 }
 
 pub(crate) fn free(shape: impl Into<Part>, at: Vec3) -> Piece {
@@ -82,4 +112,84 @@ pub(crate) fn run(world: &mut World, ticks: usize, ground: &dyn Fn(Vec2) -> f32)
     for _ in 0..ticks {
         world.step(TICK, ground);
     }
+}
+
+pub(crate) fn meets(world: &mut World, ticks: usize) -> bool {
+    let mut told = false;
+    for _ in 0..ticks {
+        run(world, 1, &none);
+        told |= !world.presses().is_empty();
+    }
+    told
+}
+
+pub(crate) fn weightless() -> World {
+    let mut world = World::default();
+    world.gravity = Vec3::ZERO;
+    world
+}
+
+pub(crate) fn with_soft(mut world: World, soft: Soft) -> (World, SoftId) {
+    let id = world.add_soft(soft);
+    (world, id)
+}
+
+pub(crate) fn with_piece(mut world: World, piece: Piece) -> (World, PieceId) {
+    let id = world.add(piece);
+    (world, id)
+}
+
+pub(crate) fn firm(mut soft: Soft, firmness: f32) -> Soft {
+    soft.firmness = firmness;
+    soft
+}
+
+pub(crate) fn roughly(mut soft: Soft, rough: bool) -> Soft {
+    soft.rough = rough;
+    soft
+}
+
+pub(crate) fn after(world: &mut World, ticks: usize, id: SoftId) -> &Soft {
+    run(world, ticks, &flat);
+    world.soft(id).unwrap()
+}
+
+pub(crate) fn dense(shape: impl Into<Part>, density: f32) -> Part {
+    Part {
+        density,
+        ..shape.into()
+    }
+}
+
+pub(crate) fn marks(soft: &Soft) -> Vec<(Bound, Vec3)> {
+    let skin = soft.skin().map(|(at, _)| at);
+    skin.map(|at| (soft.bind(at), at)).collect()
+}
+
+pub(crate) fn off(soft: &Soft, marks: &[(Bound, Vec3)], pose: &dyn Fn(Vec3) -> Vec3) -> f32 {
+    let far = |(on, rest): &(Bound, Vec3)| soft.at(on).distance(pose(*rest));
+    marks.iter().map(far).fold(0.0, f32::max)
+}
+
+pub(crate) fn settles(
+    (mut world, id): (World, SoftId),
+    (dt, secs): (f32, f32),
+    once_asleep: bool,
+    told: &str,
+) -> World {
+    let whole = |world: &World| {
+        let soft = world.soft(id).unwrap();
+        soft.energy() + soft.mass() * 9.81 * soft.centre().y
+    };
+    let most = whole(&world);
+    let mut left = secs;
+    while left > 0.0 && !(once_asleep && world.soft(id).unwrap().asleep()) {
+        world.step(dt, &flat);
+        left -= dt;
+        let now = whole(&world);
+        assert!(now < most * 1.02, "{told}: {most} became {now}");
+    }
+    let soft = world.soft(id).unwrap();
+    assert!(soft.asleep(), "{told} has {} J", soft.energy());
+    world
 }

@@ -1,0 +1,9 @@
+about = "weekly: no mutant of loom-brush survives its crate's tests, judged part by part, as one build of them all takes over 10 GB"
+fix = "a survivor names code no test checks: hold it to a law that fails under that mutant, or simplify the code if nothing can tell them apart"
+budget_secs = 7200
+when = "nightly"
+weekday = "sunday"
+leg = "mutants-brush"
+setup = ["rust"]
+paths = ["crates/**", "Cargo.toml", "Cargo.lock", ".cargo/**", "ci/mutants", "ci/lavapipe"]
+run = "ci/lavapipe ci/mutants loom-brush/bound loom-brush/brushes loom-brush/cutout loom-brush/grain loom-brush/lib loom-brush/parts loom-brush/shape/basic loom-brush/shape/bytes loom-brush/shape/carve loom-brush/shape/hull loom-brush/shape/mod loom-brush/shape/wild loom-brush/sight loom-brush/surface loom-brush/units"

@@ -7,12 +7,9 @@ use loom_core::{
 };
 
 use crate::cases::Cases;
+use crate::cell;
 
 const PRICES: [u16; 9] = [0, 0, 1, 3, 7, 10, 10, 16, u16::MAX];
-
-fn cell(x: i32, z: i32) -> CellPos {
-    CellPos::new(x, z)
-}
 
 struct Plan {
     grid: NavGrid,

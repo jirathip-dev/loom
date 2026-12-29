@@ -30,11 +30,17 @@ enum What<'a> {
 
 #[derive(Clone, Copy, Debug)]
 enum Times {
-    Mirrored(&'static [[f32; 2]]),
+    Mirrored(&'static [Sides]),
     Ring(i32, f32),
 }
 
-const ONCE: [f32; 2] = [1., 1.];
+type Sides = [bool; 2];
+
+const ONCE: Sides = [false, false];
+
+fn flipped(own: f32, over: bool) -> f32 {
+    if over { -own } else { own }
+}
 
 const fn part(what: What<'_>, at: [f32; 3]) -> Part<'_> {
     Part {
@@ -121,7 +127,7 @@ impl Part<'_> {
         self
     }
 
-    const fn mirrored(mut self, sides: &'static [[f32; 2]]) -> Self {
+    const fn mirrored(mut self, sides: &'static [Sides]) -> Self {
         self.times = Times::Mirrored(sides);
         self
     }
@@ -129,19 +135,19 @@ impl Part<'_> {
     /// On the left as on the right.
     #[must_use]
     pub const fn both(self) -> Self {
-        self.mirrored(&[[-1., 1.], [1., 1.]])
+        self.mirrored(&[[true, false], ONCE])
     }
 
     /// Behind as in front.
     #[must_use]
     pub const fn ends(self) -> Self {
-        self.mirrored(&[[1., -1.], [1., 1.]])
+        self.mirrored(&[[false, true], ONCE])
     }
 
     /// At all four corners.
     #[must_use]
     pub const fn four(self) -> Self {
-        self.mirrored(&[[-1., -1.], [1., -1.], [-1., 1.], [1., 1.]])
+        self.mirrored(&[[true, true], [false, true], [true, false], ONCE])
     }
 
     /// So many times round the middle, the first one `from` steps on.
@@ -151,10 +157,10 @@ impl Part<'_> {
         self
     }
 
-    fn places(&self, at: Mat4, sides: [f32; 2]) -> Vec<(Mat4, [f32; 2])> {
+    fn places(&self, at: Mat4, sides: Sides) -> Vec<(Mat4, Sides)> {
         match self.times {
             Times::Mirrored(all) => {
-                let sides = all.iter().map(|[x, z]| [x * sides[0], z * sides[1]]);
+                let sides = all.iter().map(|[x, z]| [x ^ sides[0], z ^ sides[1]]);
                 sides.map(|sides| (self.place(at, sides), sides)).collect()
             }
             Times::Ring(count, from) => {
@@ -165,20 +171,20 @@ impl Part<'_> {
         }
     }
 
-    fn place(&self, at: Mat4, sides: [f32; 2]) -> Mat4 {
+    fn place(&self, at: Mat4, sides: Sides) -> Mat4 {
         let [x, y, z] = self.at;
         let turns = self.turns.iter().flatten().map(|turn| turn.seen(sides));
-        let place = at * tr(x * sides[0], y, z * sides[1]);
+        let place = at * tr(flipped(x, sides[0]), y, flipped(z, sides[1]));
         turns.fold(place, |at, turn| at * turn) * Mat4::from_scale(Vec3::splat(self.scale))
     }
 }
 
 impl Turn {
-    fn seen(self, [x, z]: [f32; 2]) -> Mat4 {
+    fn seen(self, [x, z]: Sides) -> Mat4 {
         match self {
-            Self::X(turn) => Mat4::from_rotation_x(turn * z),
-            Self::Y(turn) => Mat4::from_rotation_y(turn * x * z),
-            Self::Z(turn) => Mat4::from_rotation_z(turn * x),
+            Self::X(turn) => Mat4::from_rotation_x(flipped(turn, z)),
+            Self::Y(turn) => Mat4::from_rotation_y(flipped(turn, x ^ z)),
+            Self::Z(turn) => Mat4::from_rotation_z(flipped(turn, x)),
         }
     }
 }
@@ -205,7 +211,7 @@ impl Held<'_> {
     }
 }
 
-fn lay(b: &mut Brushes, at: Mat4, sides: [f32; 2], rows: &[Part]) {
+fn lay(b: &mut Brushes, at: Mat4, sides: Sides, rows: &[Part]) {
     let mut under = vec![(at, sides)];
     for row in rows {
         if matches!(row.what, What::Place) {

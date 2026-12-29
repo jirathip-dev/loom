@@ -83,11 +83,11 @@ impl Field<'_, '_> {
 
     /// Parts two at once, giving them no speed: only what goes in strides is moved.
     pub fn shift(&mut self, ends: [End; 2], by: Vec3) {
-        for (end, side) in ends.into_iter().zip([-1.0, 1.0]) {
+        for (end, by) in ends.into_iter().zip([-by, by]) {
             if let End::Soft(at, hook) = end
                 && let Some(body) = self.bodies.get_mut(at).and_then(Option::as_mut)
             {
-                body.shift(hook, by * side);
+                body.shift(hook, by);
             }
         }
     }

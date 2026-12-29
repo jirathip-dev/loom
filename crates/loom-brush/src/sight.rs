@@ -289,4 +289,24 @@ mod tests {
         }
         assert!(kept > 100, "{kept}");
     }
+
+    #[test]
+    fn a_thing_at_the_very_edge_of_what_counts_is_left_out() {
+        let wide = Eye {
+            proj: glam::Mat4::from_scale(Vec3::splat(0.001)),
+            ..FLAT
+        };
+        let noon = Sight::new(wide, Vec3::Y, GROUND);
+        let covers = |far, reach| noon.covers(Vec3::Z * far, reach, 0.);
+        assert!(!covers(FARTHEST, 9.) && covers(FARTHEST.next_down(), 9.));
+        let least = SPECK * 250.;
+        assert!(!covers(250., least) && covers(250., least.next_up()));
+        let low = |up: f32| {
+            let mut sight = Sight::new(FLAT, Vec3::X, -0.1);
+            sight.sun = Vec3::new(-1., up, 0.);
+            sight.covers(Vec3::new(-200., 0., 0.5), 0.9, 0.)
+        };
+        assert!(low(LEVEL), "as good as level: its shadow never ends");
+        assert!(!low(LEVEL.next_up()), "it ends half-way");
+    }
 }

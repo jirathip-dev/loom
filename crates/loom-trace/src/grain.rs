@@ -60,7 +60,7 @@ pub(crate) fn rounds(ask: &Frame, moments: u32) -> impl Iterator<Item = Range<u3
     std::iter::from_fn(move || {
         let wanted = LEAST.max(from.saturating_add(from / 2));
         let whole = wanted.checked_next_multiple_of(both);
-        let to = whole.filter(|to| stops && *to < most).unwrap_or(most);
+        let to = whole.filter(|_| stops).unwrap_or(most).min(most);
         let round = from..to;
         from = to;
         (!round.is_empty()).then_some(round)

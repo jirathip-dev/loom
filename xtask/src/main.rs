@@ -1,5 +1,11 @@
 #![forbid(unsafe_code)]
 
+mod declared;
+mod gates;
+mod modules;
+mod token;
+
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -10,8 +16,19 @@ fn main() -> Result<ExitCode, String> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("check") => check(root, args),
-        other => Err(format!("unknown verb {other:?}; verbs: check")),
+        Some("mutant-gates") => mutant_gates(root),
+        other => Err(format!(
+            "unknown verb {other:?}; verbs: check, mutant-gates"
+        )),
     }
+}
+
+fn mutant_gates(root: &Path) -> Result<ExitCode, String> {
+    let faults = gates::faults(root, gates::JUDGED_BY_NONE_YET)?;
+    for fault in &faults {
+        writeln!(std::io::stderr(), "{fault}").map_err(|why| why.to_string())?;
+    }
+    Ok(ExitCode::from(u8::from(!faults.is_empty())))
 }
 
 fn check(root: &Path, args: impl Iterator<Item = String>) -> Result<ExitCode, String> {

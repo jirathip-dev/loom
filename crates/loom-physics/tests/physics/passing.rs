@@ -1,23 +1,11 @@
 use crate::joints::centre;
-use crate::{TICK, block, cube, fixed, free, run};
+use crate::{TICK, block, capsule, cube, drum, fixed, free, orb, run, weightless};
 use loom_physics::{Piece, PieceId, Quat, Shape, Vec3, World};
 use std::f32::consts::FRAC_PI_2;
 
-const BALL: Shape = Shape::Ball { radius: 0.25 };
-const CAPSULE: Shape = Shape::Capsule {
-    half: 0.3,
-    radius: 0.2,
-};
-const DRUM: Shape = Shape::Drum {
-    half: 0.3,
-    radius: 0.25,
-};
-
-fn weightless() -> World {
-    let mut world = World::default();
-    world.gravity = Vec3::ZERO;
-    world
-}
+const BALL: Shape = orb(0.25);
+const CAPSULE: Shape = capsule(0.3, 0.2);
+const DRUM: Shape = drum(0.3, 0.25);
 
 fn thrown(shape: Shape, (at, turn): (Vec3, Quat), velocity: Vec3) -> Piece {
     let mut piece = free(shape, at).placed(at, turn);
@@ -127,10 +115,7 @@ fn passes(shape: Shape, wide: f32, speed: f32, clear: f32) {
 
 #[test]
 fn what_would_miss_a_pillar_is_not_slowed_by_it() {
-    let drum = Shape::Drum {
-        half: 0.3,
-        radius: 0.25,
-    };
+    let drum = drum(0.3, 0.25);
     for (speed, clear) in [
         (0.5, 0.002),
         (2.0, 0.01),

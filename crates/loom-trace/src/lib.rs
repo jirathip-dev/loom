@@ -17,6 +17,8 @@ mod reel;
 mod scene;
 mod shapes;
 mod take;
+#[cfg(test)]
+mod tests;
 mod words;
 
 pub use paint::{Detail, PaintError, Painted, Painter};
@@ -70,7 +72,6 @@ impl Tracer {
         let adapter = pick::fastest(found, emulates, |gpu| (gpu.get_info(), gpu.features()))
             .ok_or_else(|| TraceError::NoRays(names.join(", ")))?;
         let wanted = wgpu::DeviceDescriptor {
-            label: Some("loom-trace"),
             required_features: RAYS,
             required_limits: adapter.limits(),
             experimental_features: experimental(),

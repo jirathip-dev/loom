@@ -6,7 +6,7 @@ use glam::Vec3;
 /// How far each corner of a soft piece goes for a push on each other, looked at one part of a step ahead.
 #[derive(Clone, Debug, Default)]
 pub struct Give {
-    made: Option<[u32; 3]>,
+    made: Option<([u32; 3], usize)>,
     rows: Vec<Vec<f32>>,
 }
 
@@ -46,7 +46,8 @@ impl Give {
     /// Makes it anew if it was made for something else.
     pub fn fit(&mut self, masses: &[f32], cells: &[Cell], made: Made) {
         let key = [made.h, made.most, made.held].map(f32::to_bits);
-        if self.made == Some(key) && self.rows.len() == masses.len() {
+        let key = (key, masses.len());
+        if self.made == Some(key) {
             return;
         }
         let mut rows = vec![vec![0.0_f64; masses.len()]; masses.len()];

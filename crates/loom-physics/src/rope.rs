@@ -36,11 +36,8 @@ impl Rope {
         let deep = 0.5 * (length * length - far.length_squared()).max(0.0).sqrt();
         let low = from + far * 0.5 - Vec3::Y * deep;
         move |share| {
-            if share < 0.5 {
-                from.lerp(low, share * 2.0)
-            } else {
-                low.lerp(to, share * 2.0 - 1.0)
-            }
+            let down = from.lerp(low, (share * 2.0).min(1.0));
+            down.lerp(to, (share * 2.0 - 1.0).max(0.0))
         }
     }
 
@@ -51,7 +48,7 @@ impl Rope {
         let link = |i: u16| {
             let [from, to] = [i, i + 1].map(|at| way(f32::from(at) / f32::from(count)));
             let long = from.distance(to);
-            if !from.is_finite() || !to.is_finite() || long > LONGEST {
+            if !(0.0..=LONGEST).contains(&long) {
                 return None;
             }
             let along = (to - from).try_normalize().unwrap_or(Vec3::NEG_Y);

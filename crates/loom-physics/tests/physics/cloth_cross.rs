@@ -1,16 +1,10 @@
+use crate::cloth::grained;
 use crate::cloth_sure::{pierced, pinned};
-use crate::run;
-use loom_physics::{Cloth, Quat, Soft, SoftId, Vec3, World};
+use crate::{run, weightless};
+use loom_physics::{Quat, Soft, SoftId, Vec3, World};
 use std::f32::consts::FRAC_PI_2;
 
 const NOWHERE: f32 = f32::NEG_INFINITY;
-
-fn grained(grain: f32) -> Cloth {
-    Cloth {
-        grain,
-        ..Cloth::default()
-    }
-}
 
 fn strip(wide: f32, grain: f32) -> Soft {
     let corners = [(-0.25, -0.5), (0.25, -0.5), (0.25, 0.5), (-0.25, 0.5)];
@@ -161,8 +155,7 @@ fn two_free_strips_that_fly_at_each_other_do_not_change_places() {
     for wide in [0.02, 0.08] {
         for speed in [1.0, 5.0] {
             for upper_first in [false, true] {
-                let mut world = World::default();
-                world.gravity = Vec3::ZERO;
+                let mut world = weightless();
                 let own = |up: f32, turn: f32| {
                     let at = Vec3::new(0.0, up, 0.0);
                     let mut soft = strip(wide, 0.1).placed(at, Quat::from_rotation_y(turn));

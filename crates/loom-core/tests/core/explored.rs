@@ -1,8 +1,5 @@
-use loom_core::{CellPos, Explored, NavGrid, Seen, TileCost, Viewer, canonical};
-
-fn cell(x: i32, z: i32) -> CellPos {
-    CellPos::new(x, z)
-}
+use crate::cell;
+use loom_core::{Explored, NavGrid, Seen, TileCost, Viewer, canonical};
 
 fn viewer(x: i32, z: i32, radius: f32) -> Viewer {
     Viewer {
