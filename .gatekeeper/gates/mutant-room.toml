@@ -1,0 +1,6 @@
+about = "the tests that hold mutants, in the `mutants` folders below a crate's tests, stay within 7,500 lines without blank ones; none sleeps, none ships, and `[tests] exclude` names the Rust in those folders alone (cargo xtask mutant-room)"
+fix = "say the same in fewer lines, or move a test that says what the code promises out of the folder; only the owner raises the limit, `LIMIT` in xtask/src/room.rs"
+budget_secs = 60
+setup = ["rust"]
+paths = ["crates/**", "xtask/src/**", "xtask/Cargo.toml", ".gatekeeper/config.toml", "Cargo.toml", "Cargo.lock"]
+run = "cargo xtask mutant-room"

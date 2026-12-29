@@ -221,5 +221,14 @@ owed too, by the path `cargo mutants --list` gives it. What ships from a file th
 `ci/mutants <crate>`, or `ci/mutants <crate>/<part>` for the files whose path under `src` starts so, and `--only <regex>` picks the
 mutants whose name matches.
 
+A test written so that a planted mistake is noticed, such as a second, plainer account of what a function makes, goes into a
+folder `mutants` below a `tests` folder of its crate: `src/shape/tests/mutants/solid.rs`, `tests/core/mutants/stride.rs`. A
+test that says what the code promises stays outside. `[tests] exclude` in `.gatekeeper/config.toml` keeps the Rust in
+those folders out of the ratio of tests to code, and `local/mutant-room` holds them to 7,500 lines together, blank ones
+not counted. Only the owner raises that. The gate also refuses a test there that sleeps or reads the clock, Rust there
+that ships, Rust that ships from where the gate cannot follow it, and any other name under `exclude`. Another language
+there counts as an ordinary test. `cargo xtask mutant-room` tells how many lines are left. A `use` names no path
+through a module `mutants`, as the guard above takes `mutants::` for the attribute: what others need from there gets a `#[path]`, like `loom-brush`'s `plain`.
+
 A fixed bug has a test whose name starts with `bug_<n>_`, the number of its issue, and that test was seen to fail with the
 defect put back.

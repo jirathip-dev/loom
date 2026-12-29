@@ -3,6 +3,9 @@ integration = "staging"
 
 [cache]
 
+[tests]
+exclude = ["crates/*/**/tests/**/mutants/**/*.rs"]
+
 [scope]
 graphs = ["cargo"]
 ignore = ["docs/**", "**/*.md"]

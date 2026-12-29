@@ -76,11 +76,11 @@ const GATES: &str = ".gatekeeper/gates";
 const AS_JSON: &str =
     "import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], 'rb'))))";
 
-fn toml(file: &Path) -> Result<Value, String> {
+pub(crate) fn toml(file: &Path) -> Result<Value, String> {
     json(Command::new("python3").args(["-c", AS_JSON]).arg(file))
 }
 
-fn strings<'a>(toml: &'a Value, at: &str) -> Result<BTreeSet<&'a str>, String> {
+pub(crate) fn strings<'a>(toml: &'a Value, at: &str) -> Result<BTreeSet<&'a str>, String> {
     let list = toml.pointer(at).and_then(Value::as_array);
     let all = list.and_then(|list| list.iter().map(Value::as_str).collect());
     all.ok_or_else(|| format!("no list of strings at {at}"))
@@ -151,7 +151,7 @@ pub fn judged(root: &Path) -> Result<Names, String> {
     Ok(starts)
 }
 
-fn ships(target: &Target) -> bool {
+pub(crate) fn ships(target: &Target) -> bool {
     !["test", "bench", "example"].contains(&&*target.kind)
 }
 
@@ -198,7 +198,7 @@ pub fn unjudged(root: &Path) -> Result<Names, String> {
     Ok(open)
 }
 
-fn text(root: &Path, file: &str) -> String {
+pub(crate) fn text(root: &Path, file: &str) -> String {
     std::fs::read_to_string(root.join(file)).unwrap_or_default()
 }
 

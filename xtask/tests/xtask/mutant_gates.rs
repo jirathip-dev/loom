@@ -3,7 +3,7 @@ use crate::gates::{self, JUDGED_BY_NONE_YET, faults, judged, names_one_thing};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-fn unjudged(root: &Path) -> BTreeSet<String> {
+pub fn unjudged(root: &Path) -> BTreeSet<String> {
     gates::unjudged(root).unwrap()
 }
 
@@ -41,7 +41,7 @@ fn each_way_to_escape_the_gates_and_each_paid_debt_is_told() {
     assert_eq!(names, wanted);
 }
 
-fn checkout(case: &str, run: &str, config: &str, files: &[&str]) -> PathBuf {
+pub fn checkout(case: &str, run: &str, config: &str, files: &[&str]) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mutant-gates-{case}"));
     if root.exists() {
         std::fs::remove_dir_all(&root).unwrap();
@@ -69,7 +69,7 @@ fn package(root: &Path, name: &str, targets: &str) {
     write(root, &format!("crates/{name}/Cargo.toml"), &text);
 }
 
-fn write(root: &Path, file: &str, text: &str) {
+pub fn write(root: &Path, file: &str, text: &str) {
     let path = root.join(file);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, text).unwrap();
@@ -80,10 +80,10 @@ fn leave_out(root: &Path, globs: &[&str], names: &[&str]) {
     write(root, ".cargo/mutants.toml", &text);
 }
 
-const GATE: &str = ".gatekeeper/gates/mutants-app.toml";
-const RUN: &str = r#"run = "ci/lavapipe ci/mutants loom-app""#;
+pub const GATE: &str = ".gatekeeper/gates/mutants-app.toml";
+pub const RUN: &str = r#"run = "ci/lavapipe ci/mutants loom-app""#;
 const APP: &str = "crates/loom-app/src/run.rs";
-const LOG: &str = "crates/loom-core/src/log.rs";
+pub const LOG: &str = "crates/loom-core/src/log.rs";
 const NAV: &str = "crates/loom-core/src/nav.rs";
 
 #[test]

@@ -2,3 +2,4 @@
 - before the first PR, and after each review finding, test the whole family of a fault and not only the reported case; for contact: fast, turning, starting from rest, stopping short, thin, wide, tapered, one link and many; for pictures: thin fibres, equal brightness, sky behind, one sample, the exact limit (enforced by: none)
 - before the first PR, turn every sentence of the issue that promises something into a test (enforced by: none)
 - commit after every finished step, also when it isn't perfect yet: only commits survive if the machine ends early (enforced by: none)
+- don't put an ordinary test, one that says what the code promises, into a `mutants` folder; a review asks of each test there which mutant it holds (enforced by: none)

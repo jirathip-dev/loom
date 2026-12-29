@@ -3,6 +3,7 @@
 mod declared;
 mod gates;
 mod modules;
+mod room;
 mod token;
 
 use std::io::Write;
@@ -16,19 +17,27 @@ fn main() -> Result<ExitCode, String> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("check") => check(root, args),
-        Some("mutant-gates") => mutant_gates(root),
+        Some("mutant-gates") => told(&gates::faults(root, gates::JUDGED_BY_NONE_YET)?),
+        Some("mutant-room") => mutant_room(root),
         other => Err(format!(
-            "unknown verb {other:?}; verbs: check, mutant-gates"
+            "unknown verb {other:?}; verbs: check, mutant-gates, mutant-room"
         )),
     }
 }
 
-fn mutant_gates(root: &Path) -> Result<ExitCode, String> {
-    let faults = gates::faults(root, gates::JUDGED_BY_NONE_YET)?;
-    for fault in &faults {
+fn told(faults: &[String]) -> Result<ExitCode, String> {
+    for fault in faults {
         writeln!(std::io::stderr(), "{fault}").map_err(|why| why.to_string())?;
     }
     Ok(ExitCode::from(u8::from(!faults.is_empty())))
+}
+
+fn mutant_room(root: &Path) -> Result<ExitCode, String> {
+    let (lines, faults) = room::room(root)?;
+    let (limit, left) = (room::LIMIT, room::LIMIT.saturating_sub(lines));
+    let used = format!("the mutants folders hold {lines} of {limit} lines: {left} left");
+    writeln!(std::io::stdout(), "{used}").map_err(|why| why.to_string())?;
+    told(&faults)
 }
 
 fn check(root: &Path, args: impl Iterator<Item = String>) -> Result<ExitCode, String> {
