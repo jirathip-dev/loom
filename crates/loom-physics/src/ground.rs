@@ -3,14 +3,16 @@ use crate::rod::Rod;
 use crate::shape::{Face, Hull, Placed};
 use glam::{Vec2, Vec3};
 
-const STEP: f32 = 0.05;
+/// How far to each side the ground is asked for, to tell how it slopes.
+pub const STEP: f32 = 0.05;
 const SLOW: f32 = 0.02;
 const STRIDE: f32 = 0.1;
 const FURTHEST: f32 = 10.0;
 const HALVINGS: u8 = 10;
 const LIFT: f32 = 0.01;
 const SLIDES: usize = 6;
-const STEEP: f32 = 0.7;
+/// Ground whose way out goes up by less is a wall.
+pub const STEEP: f32 = 0.7;
 const OWN: f32 = 1e-3;
 const ALIKE: f32 = 0.98;
 const PROBE: f32 = 0.2;
@@ -136,7 +138,8 @@ fn entry(height: Height, path: &Path) -> Option<Vec3> {
     Some(at(clear))
 }
 
-fn outward(height: Height, at: Vec3, up: Vec3) -> Option<Vec3> {
+/// The way out of ground so steep that it is a wall, by what is beside `at` and not under it.
+pub fn outward(height: Height, at: Vec3, up: Vec3) -> Option<Vec3> {
     let out = Vec3::new(up.x, 0.0, up.z).try_normalize()?;
     let beside = |off: Vec3| {
         let middle = at + off * STEP;

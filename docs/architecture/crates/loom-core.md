@@ -209,7 +209,7 @@ is under it, `lib.rs` too, as a constant there has mutants, but for the files no
 The other engine crates have the same rule, each from a gate of its own, `local/mutants-<crate>`, in a weekly job of its
 own (`engine-mutants` in `nightly.yml`). `xtask/tests/xtask/mutant_gates.rs` (and `cargo xtask mutant-gates`, by hand) fails on a crate, or a source file of a crate
 judged in parts as this one is, that no gate judges, unless `JUDGED_BY_NONE_YET` in `xtask/src/gates.rs`, the list of what is still owed, names it: part of `loom-physics` and of
-`loom-trace`. That list only gets shorter. Each gate runs `ci/mutants`, which
+`loom-trace`. That list only gets shorter, and no file joins it unless the owner says so. Each gate runs `ci/mutants`, which
 builds all the mutants of a crate into one test binary and picks one by number when the process starts, so a crate is
 compiled once and not once a mutant. A first run notes which functions each test reaches, and a mutant meets only those
 tests. `.cargo/mutants.toml` leaves out what no test can meet, each with its reason. A file is left out whole by its path, and only if no

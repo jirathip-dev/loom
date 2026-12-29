@@ -1,0 +1,306 @@
+mod around;
+mod clock;
+mod fall;
+mod floor;
+mod form;
+mod gather;
+mod liquid;
+mod now;
+mod one;
+mod path;
+mod rain;
+mod rim;
+mod room;
+mod run;
+mod view;
+
+pub use liquid::Liquid;
+pub use rain::Rain;
+pub use view::{Bead, Frame, Landing};
+
+use crate::World;
+use crate::shape::{at_most, finite_or, held_in};
+use crate::solve::FASTEST;
+use crate::world::LONGEST;
+use around::Around;
+use clock::{SURE, Time, exact, short};
+use fall::Air;
+use glam::{Vec2, Vec3};
+use liquid::Under;
+use now::Now;
+use one::One;
+use rain::SIZES;
+use room::Room;
+use serde::{Deserialize, Serialize};
+
+const FINE: f64 = 240.0;
+const ROUGH: f64 = 60.0;
+const LOOKS: f64 = 60.0;
+const DRY: f32 = 5e-5;
+const EARTH: f32 = 9.81;
+const CROWN: [u8; 2] = [12, 3];
+
+/// Drops that fall, burst where they land, run down, gather and drip. The caller keeps it beside its `World` and saves it with that. It moves only when stepped, and the same calls give the same bits.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Drops {
+    pub liquid: Liquid,
+    /// How fast the air goes, in metres a second.
+    pub wind: Vec3,
+    /// Where drops keep coming from.
+    pub rain: Vec<Rain>,
+    /// How much of its radius a drop that has landed loses a second, in metres. 0 keeps it for ever.
+    pub dries: f32,
+    /// How many seconds a drop may fall before it is gone. 0 lets it fall until it lands: set it where there is nothing under the drops, since one that falls gives way to none.
+    pub falls: f32,
+    /// The most drops there are at once. For a new one, that which has lain still for longest goes; if none lies, the new one does not come.
+    pub most: u32,
+    /// The smaller setting, for a live frame: a quarter as many steps, and fewer drops burst from one.
+    pub rough: bool,
+    each: Vec<One>,
+    named: u32,
+    #[serde(with = "clock::bits")]
+    looked: f64,
+    seen: u64,
+    pull: f32,
+    felt: Option<(Liquid, f32)>,
+    #[serde(with = "clock::bits")]
+    left: f64,
+    #[serde(with = "clock::bits")]
+    gone: f64,
+    start: Option<Start>,
+    #[serde(skip)]
+    landings: Vec<Landing>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Start {
+    now: Now,
+    pace: f64,
+}
+
+impl Default for Drops {
+    fn default() -> Self {
+        Self {
+            liquid: Liquid::default(),
+            wind: Vec3::ZERO,
+            rain: Vec::new(),
+            dries: 2e-5,
+            falls: 0.0,
+            most: 50_000,
+            rough: false,
+            each: Vec::new(),
+            named: 0,
+            looked: 0.0,
+            seen: 0,
+            pull: EARTH,
+            felt: None,
+            left: 1.0,
+            gone: 0.0,
+            start: None,
+            landings: Vec::new(),
+        }
+    }
+}
+
+fn next(named: &mut u32) -> u32 {
+    let name = *named;
+    *named = named.wrapping_add(1);
+    name
+}
+
+impl Drops {
+    /// Drops for a live frame: `rough`, no more than 2000 at once, and gone some seconds after they have come to lie.
+    #[must_use]
+    pub fn live() -> Self {
+        Self {
+            dries: 2.5e-4,
+            most: 2000,
+            rough: true,
+            ..Self::default()
+        }
+    }
+
+    /// Lets one drop go, as large as a ball of `radius`, and gives its number. None if a number is no good or there is no room.
+    pub fn add(&mut self, at: Vec3, radius: f32, velocity: Vec3) -> Option<u32> {
+        if !at.is_finite() || !radius.is_finite() || !velocity.is_finite() {
+            return None;
+        }
+        self.part();
+        if Room::new(&self.each, self.most).make(&mut self.each, 1, &|_| true) == 0 {
+            return None;
+        }
+        self.each.retain(|one| one.radius > 0.0);
+        let [least, most] = SIZES;
+        let name = next(&mut self.named);
+        let radius = radius.clamp(least, most);
+        let at = held_in(at).as_dvec3();
+        self.each
+            .push(One::new(name, at, radius, at_most(velocity, FASTEST)));
+        Some(name)
+    }
+
+    /// Takes all drops away, those that lie as well. `rain` goes on.
+    pub fn clear(&mut self) {
+        self.part();
+        self.each.clear();
+        self.landings.clear();
+    }
+
+    /// Moves the drops on by `dt` seconds, at most a twentieth, past and onto what stands still in `world`, over the same ground as `World::step` was given. Call it after that.
+    pub fn step(&mut self, dt: f32, world: &World, ground: &dyn Fn(Vec2) -> f32) {
+        let dt = finite_or(dt, 0.0).clamp(0.0, LONGEST);
+        self.landings.clear();
+        self.sane();
+        if dt <= 0.0 {
+            return;
+        }
+        let pace = if self.rough { ROUGH } else { FINE };
+        let by = exact(dt) * pace;
+        if self.each.is_empty() && self.rain.is_empty() {
+            self.pause(by);
+            return;
+        }
+        let around = Around::new(world, ground);
+        let gravity = world.pull();
+        self.pull = gravity.length();
+        let air = Air {
+            around: &around,
+            liquid: Under::new(self.liquid, self.pull),
+            gravity,
+            wind: self.wind,
+            dries: self.dries,
+            falls: exact(self.falls),
+            most: self.most,
+            crown: if self.rough { CROWN[1] } else { CROWN[0] },
+        };
+        let (mut now, mut told) = self.begin(&air, pace);
+        let mut end = self.time(pace).stop;
+        self.gone += by;
+        loop {
+            let mut time = self.time(pace);
+            let whole = self.whole();
+            if whole {
+                time.stop = 0.0;
+            } else if self.gone > SURE {
+                let now = now.clone();
+                self.start = Some(Start { now, pace });
+            } else {
+                break;
+            }
+            let landings = now.advance(&air, time).into_iter();
+            for mut landing in landings.filter(|landing| landing.after < told) {
+                landing.after = (short(end) - landing.after).clamp(0.0, dt);
+                self.landings.push(landing);
+            }
+            if !whole {
+                break;
+            }
+            told = f32::INFINITY;
+            end += 1.0 / pace;
+        }
+        self.rain = now.rain;
+        (self.each, self.named, self.looked) = (now.each, now.named, now.looked);
+    }
+
+    fn begin(&mut self, air: &Air, pace: f64) -> (Now, f32) {
+        let felt = Some((self.liquid, self.pull));
+        let other = std::mem::replace(&mut self.felt, felt) != felt;
+        let start = self.start.take().filter(|_| !other);
+        if let Some(start) = start.filter(|start| self.goes_on(start, air, pace)) {
+            return (start.now, short(self.time(pace).stop));
+        }
+        self.part();
+        (self.mend(air, other), f32::INFINITY)
+    }
+
+    fn pause(&mut self, by: f64) {
+        self.part();
+        self.looked = 0.0;
+        self.gone += by;
+        while self.whole() {}
+        self.part();
+    }
+
+    fn time(&self, pace: f64) -> Time {
+        Time {
+            h: self.left / pace,
+            stop: (self.left - self.gone) / pace,
+        }
+    }
+
+    fn whole(&mut self) -> bool {
+        let over = self.gone >= self.left - SURE;
+        if over {
+            self.gone -= self.left;
+            self.left = 1.0;
+        }
+        over
+    }
+
+    fn part(&mut self) {
+        self.start = None;
+        if self.gone > SURE {
+            self.left -= self.gone;
+            self.gone = 0.0;
+        }
+    }
+
+    fn goes_on(&self, start: &Start, air: &Air, pace: f64) -> bool {
+        let fits = usize::try_from(self.most).is_ok_and(|most| self.each.len() <= most);
+        let same = start.pace.to_bits() == pace.to_bits() && air.around.mark() == self.seen;
+        let same = same && fits;
+        let mut now = start.now.clone();
+        same && {
+            now.advance(air, self.time(pace));
+            now.each == self.each && now.rain == self.rain
+        }
+    }
+
+    fn mend(&mut self, air: &Air, other: bool) -> Now {
+        Room::new(&self.each, self.most).trim(&mut self.each);
+        let mut now = Now {
+            each: std::mem::take(&mut self.each),
+            rain: std::mem::take(&mut self.rain),
+            named: self.named,
+            looked: self.looked,
+        };
+        let seen = air.around.mark();
+        if seen != self.seen {
+            self.seen = seen;
+            now.settle(air.around);
+        }
+        for one in now.each.iter_mut().filter(|_| other) {
+            one.asks = true;
+        }
+        now
+    }
+
+    fn sane(&mut self) {
+        self.liquid = self.liquid.sound();
+        self.wind = at_most(self.wind, FASTEST);
+        self.dries = finite_or(self.dries, 0.0).clamp(0.0, 1.0);
+        self.falls = finite_or(self.falls, 0.0).max(0.0);
+        self.rain.iter_mut().for_each(Rain::sane);
+    }
+
+    /// Every drop as it is at the end of the last step, in the order they came.
+    pub fn beads(&self) -> impl Iterator<Item = Bead> {
+        let liquid = Under::new(self.liquid.sound(), self.pull);
+        self.each.iter().map(move |one| Bead::of(one, &liquid))
+    }
+
+    /// The drops that landed in the last step, for sounds and for what gets wet, in the order they did.
+    #[must_use]
+    pub fn landings(&self) -> &[Landing] {
+        &self.landings
+    }
+
+    /// The drops and landings of the last step as plain values: save one beside each frame of a film, and draw the film from those.
+    #[must_use]
+    pub fn frame(&self) -> Frame {
+        Frame {
+            beads: self.beads().collect(),
+            landings: self.landings.clone(),
+        }
+    }
+}

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod car;
+mod drops;
 mod find;
 mod ground;
 mod inertia;
@@ -19,6 +20,7 @@ mod solve;
 mod world;
 
 pub use car::{Car, Drive, Wheel};
+pub use drops::{Bead, Drops, Frame, Landing, Liquid, Rain};
 pub use glam::{Mat4, Quat, Vec2, Vec3};
 pub use joint::{Hold, Joint, JointId};
 pub use outline::Outline;
