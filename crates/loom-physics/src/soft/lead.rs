@@ -1,9 +1,12 @@
+use super::bind::pick;
 use super::{Bound, Soft};
-use crate::shape::{FURTHEST, held_in};
+use crate::shape::{FURTHEST, at_most, held_in};
+use crate::solve::FASTEST;
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 const ALIKE: f32 = 0.001;
+const OUTWARD: f32 = 0.5;
 
 /// The pose a caller leads a soft piece along, a step at a time.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -15,7 +18,21 @@ pub struct Led {
     pub asked: bool,
 }
 
+/// `speed`, held to what anything may have by itself, or to that much beside a pose that goes at `posed`: a pose may go as fast as it likes and takes along what it holds.
+pub fn paced(speed: Vec3, posed: Vec3) -> Vec3 {
+    if at_most(speed, FASTEST) == speed {
+        return speed;
+    }
+    posed + at_most(speed - posed, FASTEST)
+}
+
 impl Soft {
+    pub(crate) fn posed_speeds(&self) -> impl Iterator<Item = Vec3> {
+        let posed = self.led.as_ref().map(|led| led.speeds.as_slice());
+        let still = std::iter::repeat(Vec3::ZERO);
+        posed.unwrap_or(&[]).iter().copied().chain(still)
+    }
+
     pub(crate) fn lead(&mut self, pose: &dyn Fn(Vec3) -> Vec3, gives: f32) {
         let pose = |own: Vec3| pose(self.origin + own);
         let to: Vec<Vec3> = match &self.row {
@@ -37,13 +54,18 @@ impl Soft {
         };
         if far {
             self.at.clone_from(&to);
+            self.forget_gone();
             self.speeds.fill(Vec3::ZERO);
             self.put = true;
         }
         for cell in &mut self.cells {
             cell.turn = Quat::IDENTITY;
         }
-        let from = if self.row.is_some() { &self.at } else { &to };
+        let from = if self.row.is_some() || self.web.is_some() {
+            &self.at
+        } else {
+            &to
+        };
         let from = from.clone();
         if let Some(row) = self.row.as_mut().filter(|_| far) {
             row.face(&to);
@@ -70,7 +92,11 @@ impl Soft {
         }
         let ways = led.from.iter().zip(&led.to);
         let to = ways.map(|(from, to)| (*to - *from) / dt);
-        let goes = if self.row.is_some() { 0.0 } else { 1.0 };
+        let goes = if self.row.is_some() || self.web.is_some() {
+            0.0
+        } else {
+            1.0
+        };
         for ((own, last), to) in self.speeds.iter_mut().zip(&mut led.speeds).zip(to) {
             *own += (to - *last) * goes;
             *last = to;
@@ -80,6 +106,14 @@ impl Soft {
     pub(crate) fn holds(&self, place: usize) -> bool {
         let led = || place == 0 && self.led.is_some() && !self.is_held();
         self.row().is_some_and(|row| row.holds(place)) || led()
+    }
+
+    pub(super) fn at_limit(&self, node: u32, way: Vec3) -> bool {
+        self.led.as_ref().is_some_and(|led| {
+            let off = pick(&self.at, node) - pick(&led.to, node);
+            let far = off.length();
+            led.gives <= ALIKE || (far >= led.gives - ALIKE && off.dot(way) > far * OUTWARD)
+        })
     }
 
     pub(crate) fn ways(&self, (on, held): (&Bound, bool), dt: f32) -> [Vec3; 2] {

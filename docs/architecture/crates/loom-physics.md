@@ -1,6 +1,6 @@
 # loom-physics
 
-Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, and cars. A game that wants none of it leaves the crate out: nothing in
+Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, thin cloth that hangs and folds, and cars. A game that wants none of it leaves the crate out: nothing in
 loom depends on it. It is simulation code, so every rule in `../determinism.md` holds.
 
 May use: `glam`, `serde`. Never: another loom crate, a clock, a thread, randomness.
@@ -58,10 +58,14 @@ impl Rope { pub fn hang(&self, world: &mut World, pieces: (PieceId, Option<Piece
 
 pub struct Soft { pub surface: Surface, pub firmness: f32, pub damping: f32, pub drag: f32, pub rough: bool, .. }
 pub struct Slice { pub at: Vec3, pub wide: f32, pub thick: f32 }                      // a cut across a bendy thing
+pub enum Panel { Three([Vec3; 3]), Four([Vec3; 4]) }                                  // From the arrays
+pub struct Cloth { pub thick: f32, pub weight: f32, pub bend: f32, pub grain: f32 }   // m, kg/m², N·m, m
 impl Soft {
     pub fn stuffed(parts: impl IntoIterator<Item = impl Into<Part>>, grain: f32) -> Self;
     pub fn bendy(slices: impl IntoIterator<Item = Slice>, across: Vec3, density: f32, links: u8) -> Self;
-    pub fn held(self, at: Vec3) -> Self;                                              // and hold, let_go; a bendy one only
+    pub fn cloth(panels: impl IntoIterator<Item = impl Into<Panel>>, of: Cloth) -> Self;
+    pub fn held(self, at: Vec3) -> Self;                                              // and hold, let_go; a bendy one or a cloth
+    pub fn places(&self) -> &[Vec3];                                                  // of a cloth, and faces, its triangles
     pub fn placed(self, at: Vec3, turn: Quat) -> Self;
     pub fn put(&mut self, at: Vec3, turn: Quat);
     pub fn throw(&mut self, velocity: Vec3, spin: Vec3);
@@ -158,7 +162,8 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
   pose that stops short of a thing does not push it, however fast it came. One that goes through a thing in a single step presses it on the
   way; it may leave it behind, since what is pushed goes no faster than 200 m/s and a pose has no such limit.
 - **`sew`** holds a place of it to a piece or to another soft one: a thing hung by its ear, or bones inside. One seam turns freely, two are a
-  hinge, three hold fast. What is sewn together does not push each other away, so pieces with joints may be the bones. A point further out
+  hinge, three hold fast. What is sewn together does not push each other away, so pieces with joints may be the bones; of a cloth
+  that holds only next to the seam (see "Cloth"). A point further out
   than a piece may be from the middle of the world sews nothing.
 - **What is `put` somewhere else**, soft or hard, has no memory of the side of a wall it was on, nor of what pressed it there: what presses it
   next is `new`. So is a second hit once the two were more than 2 cm apart at the end of a step.
@@ -191,6 +196,30 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - `cargo run -p loom-physics --example bendy -- <folder>` shakes a head with two ears that are led, rolls a ball through a meadow in gusts, says how far each went,
   and draws them in the folder.
 
+## Cloth
+
+- **A cape, a blanket, a flag or a tent** is `Soft::cloth`: flat `Panel`s of three or four corners, sewn together wherever two share a side, and what they
+  are made of. Corners are one if each of their three numbers is the same but for rounding; close layers stay two. Far from the middle of
+  the world rounding is coarser, a tenth of a millimetre from 400 metres out, so make it nearer and put it there after. Which way round each panel is told does not matter. One of four corners may
+  have a corner bent inward, at any angle; one whose sides cross is left out. It keeps the form its panels have as far as `bend` lets it, so four that meet at a top are a tent. All that is said of a `Soft` above holds for it, but for
+  what is said of parts and volume.
+- **Its feel** is the `Cloth`: `weight` in kilograms a square metre (0.05 silk, 0.15 a shirt, 0.5 a blanket) and `bend` in newton metres (0.000001 silk, 0.00005 a shirt, 0.01
+  felt). `firmness` is what resists a stretch, 1,000,000 at first. More `damping` stops its wobble sooner, which a sheet that something bounces on needs.
+- **`grain`** is how far apart the places are that it is followed by. A fold narrower than two of them is not seen. It is made coarser where it would take more than 4096.
+- **To pin it**, `held` or `hold` the place nearest to a point, as often as needed. A pin bears its share of the load alone, so pin an edge at every `grain`.
+  `sew` hangs it on a piece or on another soft one. Unlike other soft things it still meets what it is sewn to: only its triangles that have a corner in the seam do not, so a cape
+  lies on the back it is sewn to. Two seams or three do not change that.
+- **To lead it along a pose**, `lead` it: what is held goes just where the pose has it. The rest is free, falls, blows and rests on things, `Fixed` and `Moved` ones as well, but goes no further than
+  `gives` from the pose, whatever falls on it; only the ground, `Fixed` and `Moved` pieces and pinned cloth hold it off that.
+  What is sewn to it goes no further from there either, however heavy it is, and a pose takes it along however fast that goes. `f32::INFINITY` leaves it all its freedom, as for a cape that hangs from two shoulders.
+- **Wind** is `blow`, as for a bendy thing. One that is given none is in still air. A flat cloth that is held upright by one side
+  stands like a board until something moves it, so give it a breath of wind.
+- **To draw it**, take `places` and `faces`, or `bind` the corners of a finer mesh.
+- **Two cloths** meet wherever they cross, however narrow they are. One does not meet itself where a strip of it that is narrower than its `grain` crosses another such strip: give it a finer `grain`.
+- **For a live frame** set `rough` and a `grain` twice as wide. A rough one does not look for itself nor for other rough ones, and is solved in fewer strides, so it stretches more.
+- `cargo run --release -p loom-physics --example cloth -- <folder>` hangs a cape on a figure that walks, turns and stands in a gust, drops a blanket over a crate, a ball and a pillow, says how far each was
+  stretched, and draws them in the folder.
+
 ## What it promises
 
 - The same calls give the same bits, and a saved world goes on as if it had not stopped.
@@ -214,7 +243,7 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
   |---|---|
   | density | 0.001 to a million kg/m³ |
   | a part from its piece's origin, a piece from the world's | a million metres each way |
-  | speed and spin of a free piece | 200 m/s and 10,000 rad/s, and 0.6 rad in a sub-step; a soft one has the 200 m/s, whatever pushes it, and the 0.6 rad |
+  | speed and spin of a free piece | 200 m/s and 10,000 rad/s, and 0.6 rad in a sub-step; a soft one has the 200 m/s, whatever pushes it, and the 0.6 rad; a cloth in a pose has the 200 m/s beside that of its pose |
   | a force or impulse, a joint's `torque` or `stiffness` | 10¹⁸ |
   | `friction` and `rolling`, `bounce`, of a piece and of `World::ground` | 0 to 1000, 0 to 1 |
   | `gravity` | a million m/s² |
@@ -248,6 +277,22 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - A soft piece let go from a pose that only turned it, by however much, stays at rest. A ball thrown at a wall at up to 60 m/s keeps its volume within 20 %
   from 10,000 of `firmness` up, in steps of up to a twentieth of a second; tried with a radius of 5 cm to 1 m, a `grain` of a quarter of that to all of it and a
   `density` of 40 to 500. What is softer may be squashed flat for a moment. The harder it hits, the less it bounces.
+- A cloth of a metre with a `grain` of 5 or 10 cm that hangs by two corners is stretched by less than 5 % and hangs within 4 cm of the same place in steps of 1/120 to 1/30 s and from 1 to 8 `substeps`. It bends half to 2.2 times as
+  far as a strip of its stiffness does, by how its triangles lie, and falls asleep.
+- One that nothing pulls on stays where it is made, be it narrow, pointed or with a corner bent inward: within 0.1 mm for 2 s, `rough` or not. The tests try pieces down to 1 mm across at a `grain` of 10 cm.
+- It lies on every hard shape, on a pillow and on the ground without either showing through by more than 4 mm, or by a centimetre as it lands on something soft. At up to 60 m/s it does not go through a wall 4 cm thick.
+  A ball of 10 or 24 cm thrown at one that is pinned all round does not go through it at up to 20 m/s.
+- A post or a rod 1 cm thick, hard or bendy, a sharp edge and a broad bendy thing hold it up wherever they stand under it, between its places as well, `rough` or not. What is carried or led into it at up to 10 m/s, and turns as it goes, takes it along.
+- A gust of up to 200 m/s, a pull of up to 1000 m/s² and a pose, a pin or a seam that sets off all at once do not take it through a wall 4 cm thick, though it lay still before.
+- A place that is pinned bears what is not `Fixed` or `Moved` as a wall does, `rough` or not. The tests drop things from rest and throw them on, a hair to either side of every line, corner and middle of its triangles: a ball
+  6 mm across or wider at up to 20 m/s; a box of 1 cm, a plate of 2 mm, a rod of 4 mm, a small drum, a stick, a patch and a stuffed ball at up to 5 m/s; and what lies across a strip narrower than itself at 1 m/s.
+- A pinned ridge holds a ball as a flat one does at up to 5 m/s, and a pinned valley at up to 1 m/s, or 5 where it is gentle. The tests try sides that go up or down by up to three times as far as they go along.
+- What is sewn to a cloth in a pose stays within 1 cm of where that lets it go, and within 3 cm in the first steps of a pose that sets off at 2 m/s from rest. The tests hang balls of 20 g to 40 kg, a crate, a stuffed ball, a stick and a
+  cloth from one that gives 0 to 30 cm, still and carried about.
+- Far out in the world a cloth goes as it does at the middle: 500 m out, one that drifts at 1 mm/s gets as far as it should, though that is less in a stride than its place there can tell.
+- Doubled over it stays in order, also under a crate, and so do two of them on each other. Two layers that are made less than its thickness apart keep off each other too, all but where they are joined.
+- What rests on it is `new` once, and again only after it has been more than 2 cm away, another cloth as well as all else. The `depth` of a `Press` on a cloth is told from its pose; one that hangs by its pins, or whose pose lets it go anywhere, is told from where those would hold it if it had kept its form, and a free one, or one whose pose holds nothing of it, from how it lies.
+- The `impulse` of a `Press` on a cloth goes by what can move there: none of it where it is pinned or its pose lets it go no further, and all that is not pinned elsewhere, whether or not a pose is told.
 - How hard a piece is to turn is found in `f64` and kept about its own three axes, so a drum of 5 mm by a kilometre is
   right to a thousandth however it lies in its piece.
 
@@ -255,7 +300,15 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 
 - A long beam of pieces welded end to end and held at one end sways for seconds, and may not stop while steps are of random
   length.
-- No cloth or water.
+- No water. A cloth does not tear, and does not stay creased.
+- A cloth keeps off itself in simple folds. Its places are kept off its triangles, not its sides off each other, so where it is crumpled in folds as narrow as its `grain`, some of it may
+  go through itself. There it is held where it is, not pushed out. A long strip that falls into a heap may go on trembling by a few centimetres a second.
+- What is thrown at a cloth pinned by its edge at 30 m/s or more may go through: it would have to stretch to three times its length. A ball 6 cm across or less may at 20 m/s, and a stuffed thing at 5 m/s or if it is narrower than the `grain` of the cloth.
+- Two narrow cloths may go through each other if one comes nearly edge on, mostly at 10 to 20 m/s, or if one of them is `rough` and comes fast.
+- A pinned cloth that is folded at a right angle or sharper may let something small through at the fold: a ball or a stick that is thrown into it at 5 m/s, or a box or a plate that spins or stands on its very edge.
+- A cloth may slip down over a tip thinner than 1 cm, and a `rough` one over one of 1 cm if it is thrown at it and not only falls.
+- Two layers that are made in one and the same place do not keep off each other: neither is the upper one.
+- How far a cloth bends depends on how its triangles lie; a finer `grain` brings it nearer to a strip of its stiffness.
 - A bendy thing does not break or stay bent, does not meet itself, and is not pushed within half a link of where it is held by what does not give way. A `rough` one is
   pushed there by nothing, hard or soft.
 - A box, a rod or a stuffed thing that is fast and comes aslant may still get past a leaf that weighs next to nothing beside it.
@@ -297,6 +350,11 @@ in one tuft, each in the way of each, they took no longer. The nightly `bench` g
 
 A pose that turns something broad looks for what is beside it in the same way. 800 sheets of 3 `links`, 2 m apart and each turned by a quarter in one step,
 took 9 to 11 ms a step on a busy M4. The gate limits them to 50 ms and to 10 times what 200 take, and every check counts what they look at (`src/soft/sweep.rs`).
+
+A cloth of a metre each way with 441 places, coming down over a box, took 9 to 11 ms a step on a busy M4, and one of 121 places that is `rough` 0.4 to 0.5 ms. Asleep they cost next to nothing.
+The nightly `bench` gate limits them to 20 ms and 3 ms. While a cloth whips together fast the whole step is made in parts, up to 8, so that it does not get through itself in between; that costs as many times more to look for what meets.
+Which cloths come together so fast is asked only of those that are near each other: 1000 small `rough` ones asleep took 0.06 ms a step on a busy M4 and 4000 took 0.26. Every check counts the pairs (`src/soft/sweep.rs`), and
+the gate limits the 4000 to 2 ms and to 10 times what 1000 take.
 
 Making the pillow took 3 ms. When the length of a step changes, what a soft piece looks ahead with is made again, which costs about as much, so
 keep `dt` the same where soft pieces are many. A hit harder than its spring can stop makes it again too, a few times until it is over: for a

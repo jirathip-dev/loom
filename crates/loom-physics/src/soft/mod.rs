@@ -1,12 +1,18 @@
+mod ahead;
 mod bind;
 mod blow;
 mod brace;
+mod cross;
+mod drape;
 mod find;
 mod form;
 mod give;
+mod layer;
 mod lead;
 mod met;
 mod near;
+mod panel;
+mod poise;
 mod press;
 mod rail;
 mod row;
@@ -14,16 +20,21 @@ mod sew;
 mod sheet;
 mod stretch;
 mod sweep;
+mod tile;
 mod view;
+mod web;
 mod world;
 
+pub use ahead::{Ahead, Gust};
 pub use bind::{Bound, Grip};
 pub use find::{Against, Dab, Dabs, Load};
 pub use give::Made;
-pub use lead::Led;
+pub use lead::{Led, paced};
+pub use panel::Panel;
 pub use press::Press;
 pub use row::{POINTS, Row, Sail, Slice};
 pub use sew::{Seam, SeamId, Thing};
+pub use web::{Cloth, Fold, Tie, Web};
 pub use world::Softs;
 
 use crate::shape::{at_most, finite_or, held_in, sound_part, unit};
@@ -35,6 +46,7 @@ use blow::Air;
 use form::{Bead, Cell};
 use give::Give;
 use glam::{Mat3, Quat, Vec3};
+use poise::Poise;
 use serde::{Deserialize, Serialize};
 use stretch::{Firm, strain, swelling, turned};
 
@@ -81,6 +93,8 @@ pub struct Soft {
     cells: Vec<Cell>,
     beads: Vec<Bead>,
     row: Option<Row>,
+    #[serde(default)]
+    web: Option<Web>,
     air: Option<Air>,
     pub(crate) at: Vec<Vec3>,
     pub(crate) speeds: Vec<Vec3>,
@@ -135,6 +149,7 @@ impl Soft {
             cells: form.cells,
             beads: Vec::new(),
             row: None,
+            web: None,
             air: None,
             turn: Quat::IDENTITY,
             led: None,
@@ -172,6 +187,7 @@ impl Soft {
         if let Some(row) = &mut self.row {
             row.turns.fill(turn);
         }
+        self.forget_gone();
         self.led = None;
         self.put = true;
     }
@@ -194,13 +210,17 @@ impl Soft {
         });
         let beads = self.beads.iter();
         let beads = beads.map(|bead| (self.at(&bead.on), self.out(bead)));
-        beads.chain(marks)
+        beads.chain(marks).chain(self.cloth_skin())
     }
 
     /// Its middle by weight.
     #[must_use]
     pub fn centre(&self) -> Vec3 {
-        self.mean(&self.at)
+        let Some(from) = self.at.first().filter(|_| self.web.is_some()) else {
+            return self.mean(&self.at);
+        };
+        let each: Vec<Vec3> = self.at.iter().map(|at| *at - *from).collect();
+        *from + self.mean(&each)
     }
 
     /// How fast its middle goes.
@@ -222,10 +242,10 @@ impl Soft {
         self.whole
     }
 
-    /// How many times the volume it has at rest it takes up now; a bendy one keeps it.
+    /// How many times the volume it has at rest it takes up now; a bendy one and a cloth keep it.
     #[must_use]
     pub fn volume(&self) -> f32 {
-        if self.row.is_some() {
+        if self.row.is_some() || self.web.is_some() {
             return 1.0;
         }
         let each = self
@@ -276,14 +296,20 @@ impl Soft {
     }
 
     pub(crate) fn grasp(&self, bead: u32, at: Vec3, out: Vec3) -> Option<(Grip, bool)> {
+        if self.web.is_some() {
+            let (on, held) = self.cloth_grasp(bead, at)?;
+            return Some((on.into(), held));
+        }
         match &self.row {
             Some(row) => row.on_rail(bead, (at, out), (&self.at, &|place| self.holds(place))),
             None => self.bead(bead).map(|bead| (bead.on.into(), false)),
         }
     }
 
-    pub(crate) fn dent(&self, on: &Bound) -> Vec3 {
-        let whole = if let Some(led) = &self.led {
+    pub(crate) fn dent(&self, on: &Bound, poise: Option<&Poise>) -> Vec3 {
+        let whole = if let Some(poise) = poise {
+            poise.place(on.blend(&self.rest))
+        } else if let Some(led) = &self.led {
             on.blend(&led.to)
         } else {
             let rest = on.blend(&self.rest);
@@ -318,7 +344,7 @@ impl Soft {
 
     pub(crate) fn near(&self, at: Vec3, reach: f32) -> bool {
         if self.row.is_some() {
-            return view::View::of(self, 0.0).reaches(at, reach);
+            return view::View::of(self, &Ahead::default()).reaches(at, reach);
         }
         self.skin()
             .any(|(place, _)| place.distance(at) <= reach + self.grain)
@@ -343,7 +369,7 @@ impl Soft {
 
     pub(crate) fn sane(&mut self) {
         self.surface = self.surface.sound();
-        let most = if self.row.is_some() {
+        let most = if self.row.is_some() || self.web.is_some() {
             STIFFEST
         } else {
             FIRMEST

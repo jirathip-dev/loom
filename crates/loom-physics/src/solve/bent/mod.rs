@@ -4,6 +4,7 @@ mod going;
 pub use goal::Path;
 
 use super::body::Body;
+use super::ends::Stood;
 use super::link::{Place, Tie, skew};
 use super::six::{Both, Chain, NONE, Six};
 use super::{FASTEST, FASTEST_TURN, Step};
@@ -282,6 +283,10 @@ impl<'a> Bent<'a> {
 }
 
 impl Body for Bent<'_> {
+    fn hooks(&self) -> usize {
+        self.hooks.len()
+    }
+
     fn hook(&mut self, Grip { on, roll }: Grip) -> usize {
         let size = self.soft.row().map_or(1.0, |row| row.size);
         let corners = self.soft.row().into_iter();
@@ -309,7 +314,7 @@ impl Body for Bent<'_> {
         self.hooks.len() - 1
     }
 
-    fn link(&mut self) {
+    fn link(&mut self, _: usize) {
         for hook in &mut self.hooks {
             for part in &mut hook.parts {
                 part.arm = part.arm_of(&self.places, hook.roll);
@@ -420,22 +425,25 @@ impl Body for Bent<'_> {
         soft.tidy();
     }
 
-    fn place(&self, hook: usize) -> Vec3 {
+    fn place(&self, hook: usize) -> Stood {
         let roll = self.hooks.get(hook).map_or(DVec3::ZERO, |hook| hook.roll);
         let on = self.at_hook(hook, |own, part| own.at * part.share + own.turn * part.off);
-        (on + roll).as_vec3()
+        (on + roll).as_vec3().into()
     }
 
-    fn posed(&self, hook: usize) -> (Vec3, Vec3) {
+    fn posed(&self, hook: usize) -> (Stood, Vec3) {
         let hook = self.hooks.get(hook).zip(self.soft.led.as_ref());
-        hook.map_or((Vec3::ZERO, Vec3::ZERO), |(hook, led)| {
+        hook.map_or((Stood::default(), Vec3::ZERO), |(hook, led)| {
             let [from, to] = [&led.from, &led.to].map(|all| hook.on.blend(all));
             let at = wide(from).lerp(wide(to), self.passed);
-            ((at + hook.roll).as_vec3(), hook.on.blend(&led.speeds))
+            (
+                (at + hook.roll).as_vec3().into(),
+                hook.on.blend(&led.speeds),
+            )
         })
     }
 
-    fn allowed(&self) -> Option<f32> {
+    fn allowed(&self, _: usize) -> Option<f32> {
         self.soft.led.as_ref().map(|led| led.gives)
     }
 

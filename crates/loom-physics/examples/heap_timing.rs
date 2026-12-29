@@ -4,7 +4,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::io::{self, Write};
 use std::time::Instant;
 
-use loom_physics::{Kind, Piece, Quat, Shape, Slice, Soft, SoftId, Vec3, World};
+use loom_physics::{Cloth, Kind, Piece, Quat, Shape, Slice, Soft, SoftId, Vec3, World};
 
 const TICK: f32 = 1.0 / 60.0;
 const BUSY_MS: f32 = 8.0;
@@ -19,6 +19,10 @@ const WINDY_MS: f32 = 6.0;
 const SHEETS: [u16; 2] = [200, 800];
 const TURNED_MS: f32 = 50.0;
 const TURNED: f32 = 10.0;
+const DRAPED_MS: [f32; 2] = [20.0, 3.0];
+const LAID: [u16; 2] = [1000, 4000];
+const LAID_MS: f32 = 2.0;
+const LAID_GROWS: f32 = 10.0;
 
 fn heap() -> World {
     let mut world = World::default();
@@ -153,6 +157,80 @@ fn turned(count: u16) -> f32 {
     took
 }
 
+fn draped(grain: f32, rough: bool) -> [f32; 2] {
+    let half = Vec3::new(0.2, 0.25, 0.2);
+    let mut world = World::default();
+    let table = Piece::new(Kind::Fixed, [Shape::Block { half }]);
+    world.add(table.placed(Vec3::Y * half.y, Quat::IDENTITY));
+    let corners = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)];
+    let of = Cloth {
+        grain,
+        ..Cloth::default()
+    };
+    let mut cloth = Soft::cloth([corners.map(|(x, z)| Vec3::new(x, 0.0, z))], of);
+    cloth.rough = rough;
+    let id = world.add_soft(cloth.placed(Vec3::Y * 0.55, Quat::from_rotation_y(0.3)));
+    fastest(&mut world, 20);
+    let falls = fastest(&mut world, 20);
+    fastest(&mut world, 600);
+    let lies = fastest(&mut world, 15);
+    let sleeps = world.soft(id).is_some_and(Soft::asleep);
+    [falls, if sleeps { lies } else { f32::INFINITY }]
+}
+
+fn drapes(out: &mut impl Write) -> io::Result<()> {
+    for ((name, grain, rough), limit) in [("fine", 0.05, false), ("rough", 0.1, true)]
+        .into_iter()
+        .zip(DRAPED_MS)
+    {
+        let [falls, lies] = draped(grain, rough);
+        writeln!(
+            out,
+            "a {name} cloth over a box: {falls:.2} ms a step at best as it comes to lie, limit {limit} ms, and {lies:.3} asleep, limit {CALM_MS} ms"
+        )?;
+        if falls > limit || lies > CALM_MS {
+            return Err(io::Error::other("the step is over its budget"));
+        }
+    }
+    Ok(())
+}
+
+fn laid(count: u16) -> f32 {
+    let corners = [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)];
+    let of = Cloth {
+        grain: 0.1,
+        ..Cloth::default()
+    };
+    let mut cloth = Soft::cloth([corners.map(|(x, z)| Vec3::new(x, 0.0, z))], of);
+    cloth.rough = true;
+    let mut world = World::default();
+    for i in 0..count {
+        let [x, z] = [i % 64, i / 64].map(f32::from);
+        let at = Vec3::new(x, 0.003, z);
+        world.add_soft(cloth.clone().placed(at, Quat::IDENTITY));
+    }
+    fastest(&mut world, 90);
+    let took = fastest(&mut world, 50);
+    if world.softs().all(|(_, soft)| soft.asleep()) {
+        took
+    } else {
+        f32::INFINITY
+    }
+}
+
+fn many_laid(out: &mut impl Write) -> io::Result<()> {
+    let [few, many] = LAID.map(laid);
+    writeln!(
+        out,
+        "rough cloths asleep apart from each other: {few:.3} ms a step at best for {}, {many:.3} for {}, limit {LAID_MS} ms and {LAID_GROWS} times as much",
+        LAID[0], LAID[1]
+    )?;
+    if many > LAID_MS || many > few * LAID_GROWS {
+        return Err(io::Error::other("the step is over its budget"));
+    }
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     let mut out = io::stdout().lock();
     let mut world = heap();
@@ -210,5 +288,6 @@ fn main() -> io::Result<()> {
     if many > TURNED_MS || many > few * TURNED {
         return Err(io::Error::other("the step is over its budget"));
     }
-    Ok(())
+    drapes(&mut out)?;
+    many_laid(&mut out)
 }

@@ -1,4 +1,4 @@
-use super::ends::{End, Field};
+use super::ends::{End, Field, Stood};
 use super::pace::of_late;
 use super::{Soft as Springy, Step, over};
 use crate::soft::{Dab, Dabs, Load};
@@ -7,6 +7,7 @@ use glam::Vec3;
 const SLOP: f32 = 0.001;
 const PUSH_OUT: f32 = 3.0;
 const DAMPING: f32 = 10.0;
+const DRAWN: f32 = 0.1;
 pub const HERTZ: f32 = 60.0;
 
 /// What holds two things off each other in this step: where their places are, and how far apart these were when the way between them was found.
@@ -25,7 +26,7 @@ pub struct Live {
     pub spent: f32,
     /// Where they met, by how hard they pushed there.
     pub met: Vec3,
-    began: Vec3,
+    began: Stood,
 }
 
 pub fn springy(h: f32) -> Springy {
@@ -54,7 +55,10 @@ impl Dab {
             Some(Line { ends, rest })
         };
         let lines = [Some(Line { ends, rest }), behind(one, 0), behind(other, 1)];
-        let speeds = lines.iter().flatten().map(|line| field.parting(line.ends));
+        let speeds = lines.iter().flatten().map(|line| {
+            let [one, other] = line.ends.map(|end| field.driven(end));
+            other - one
+        });
         let closes = |speed: &Vec3| -speed.dot(self.normal);
         let speed = speeds.max_by(|a, b| closes(a).total_cmp(&closes(b)));
         let speed = speed.unwrap_or(Vec3::ZERO);
@@ -78,29 +82,34 @@ impl Dab {
             return self.ends[1];
         };
         let gap = rest + field.apart(ends).dot(self.normal);
-        let share = if matches!(ends[0], End::Soft(..)) {
+        let share = if matches!(ends[0], End::Soft(..) | End::Posed(..)) {
             0.5
         } else {
             1.0
         };
-        self.ends[1] + field.place(ends[1]) - self.live.began - self.normal * (gap * share)
+        self.ends[1] + self.live.began.to(field.place(ends[1])) - self.normal * (gap * share)
     }
 
-    fn warm(&self, field: &mut Field) {
-        for (load, line) in self.loads.iter().zip(self.live.lines) {
-            if let Some(line) = line {
-                field.part(line.ends, self.normal * load.pushed + load.dragged);
-            }
+    fn held(&mut self) -> impl Iterator<Item = (&mut Load, Line)> {
+        let first = usize::from(self.strides);
+        let each = self.loads.iter_mut().zip(self.live.lines).skip(first);
+        each.filter_map(|(load, line)| Some((load, line?)))
+    }
+
+    fn warm(&mut self, field: &mut Field) {
+        if let Some(load) = self.loads.first_mut().filter(|_| self.strides) {
+            *load = Load::default();
+        }
+        let normal = self.normal;
+        for (load, line) in self.held() {
+            field.part(line.ends, normal * load.pushed + load.dragged);
         }
     }
 
     fn solve(&mut self, field: &mut Field, friction: f32, h: f32, soft: Option<Springy>) -> f32 {
         let normal = self.normal;
         let mut change = 0.0_f32;
-        for (load, line) in self.loads.iter_mut().zip(self.live.lines) {
-            let Some(Line { ends, rest }) = line else {
-                continue;
-            };
+        for (load, Line { ends, rest }) in self.held() {
             if load.pushed > 0.0 {
                 let speed = field.parting(ends);
                 let aside = speed - normal * speed.dot(normal);
@@ -139,11 +148,71 @@ impl Dab {
     }
 }
 
+impl Dab {
+    pub fn ends(&self) -> Option<[End; 2]> {
+        self.live.lines[0].map(|line| line.ends)
+    }
+
+    fn stride(&mut self, field: &mut Field, friction: f32, (gone, stride, h): (f32, f32, f32)) {
+        let Some(Line { ends, rest }) = self.live.lines[0] else {
+            return;
+        };
+        let normal = self.normal;
+        let gap = rest + field.apart_by(ends, (gone, h)).dot(normal);
+        let gives = field.give(ends, normal);
+        if gives <= 0.0 {
+            return;
+        }
+        let parting = field.parting(ends);
+        let speed = parting.dot(normal);
+        let push = -(speed + gap.max(0.0) / stride) / gives;
+        if push > 0.0 {
+            let aside = parting - normal * speed;
+            let far = aside.length();
+            let mut by = normal * push;
+            if far > 0.0 {
+                let way = aside / far;
+                let stop = far * over(field.give(ends, way));
+                by -= way * stop.min(friction * push);
+            }
+            field.part(ends, by);
+            if let Some(load) = self.loads.first_mut() {
+                load.pushed += push;
+            }
+        }
+        let deep = -(gap + SLOP);
+        let [first, second] = self.firm;
+        let poses = self.live.lines.iter().skip(1).zip([second, first]);
+        let yields = poses.filter(|(_, firm)| !firm);
+        let yields = yields.filter_map(|(line, _)| line.as_ref());
+        let left = yields.map(|line| line.rest + field.apart(line.ends).dot(normal) - gap);
+        let left = left.fold(f32::MAX, f32::min);
+        if deep > 0.0 && left > 0.0 {
+            let out = (deep * DRAWN).min(PUSH_OUT * stride).min(left);
+            let light = field.shifts(ends, h);
+            field.shift(ends, normal * (out * over(light)));
+        }
+    }
+}
+
 impl Dabs {
-    pub fn warm(&self, field: &mut Field) {
-        for dab in &self.each {
+    /// Holds a cloth off what it touches for one stride. It goes over all places in the same order each time: what is seen to but once would come to rest elsewhere in another.
+    pub fn stride(&mut self, field: &mut Field, on: (f32, f32, f32)) {
+        for dab in self.each.iter_mut().filter(|dab| dab.strides) {
+            dab.stride(field, self.friction, on);
+        }
+    }
+
+    /// Starts from what was pushed before. A cloth is held off anew in each stride.
+    pub fn warm(&mut self, field: &mut Field) {
+        for dab in &mut self.each {
             dab.warm(field);
         }
+    }
+
+    /// The two that the first of what goes in strides is between, if any does.
+    pub fn strides(&self) -> Option<[End; 2]> {
+        self.each.iter().find(|dab| dab.strides)?.ends()
     }
 
     /// Goes over them once each way, and gives the most the last of it changed the speed of any.

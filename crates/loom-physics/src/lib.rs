@@ -26,5 +26,5 @@ pub use piece::{Kind, Piece, PieceId, Surface};
 pub use ray::Strike;
 pub use rope::Rope;
 pub use shape::{Part, Shape};
-pub use soft::{Bound, Press, SeamId, Slice, Soft, SoftId, Thing};
+pub use soft::{Bound, Cloth, Panel, Press, SeamId, Slice, Soft, SoftId, Thing};
 pub use world::{Knock, World};

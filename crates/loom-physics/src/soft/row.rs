@@ -404,6 +404,7 @@ impl Soft {
             cells: Vec::new(),
             beads: Vec::new(),
             row: Some(row),
+            web: None,
             air: None,
             turn: Quat::IDENTITY,
             led: None,
@@ -416,9 +417,12 @@ impl Soft {
         }
     }
 
-    /// Holds a bendy thing by the place nearest to `at` of its own space: that stays where the thing was put, or goes just where it is led, and nothing pushes it aside. It may be held in many places. A stuffed thing is not held so; `World::sew` holds either to another.
+    /// Holds a bendy thing or a cloth by the place nearest to `at` of its own space: that stays where the thing was put, or goes just where it is led, and nothing pushes it aside. It may be held in many places. A stuffed thing is not held so; `World::sew` holds either to another.
     pub fn hold(&mut self, at: Vec3) {
         let at = at - self.origin;
+        if at.is_finite() {
+            self.hold_node(at);
+        }
         let Some(row) = self.row.as_mut().filter(|_| at.is_finite()) else {
             return;
         };
@@ -441,12 +445,15 @@ impl Soft {
         if let Some(row) = &mut self.row {
             row.held.fill(false);
         }
+        if let Some(web) = &mut self.web {
+            web.held.fill(false);
+        }
     }
 
     pub(crate) fn is_held(&self) -> bool {
-        self.row
-            .as_ref()
-            .is_some_and(|row| row.held.contains(&true))
+        let row = self.row.as_ref().map(|row| &row.held);
+        let held = row.or(self.web.as_ref().map(|web| &web.held));
+        held.is_some_and(|held| held.contains(&true))
     }
 
     pub(crate) fn weight_at(&self, place: usize) -> f32 {

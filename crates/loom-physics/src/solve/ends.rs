@@ -13,6 +13,33 @@ pub enum End {
     Posed(usize, usize),
 }
 
+/// Where an end is: where it stood, and how far it has gone from there. Far out in the world the two together could not tell so short a way.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Stood {
+    pub at: Vec3,
+    pub gone: Vec3,
+}
+
+impl From<Vec3> for Stood {
+    fn from(at: Vec3) -> Self {
+        let gone = Vec3::ZERO;
+        Self { at, gone }
+    }
+}
+
+impl Stood {
+    pub fn on(self, by: Vec3) -> Self {
+        Self {
+            gone: self.gone + by,
+            ..self
+        }
+    }
+
+    pub fn to(self, other: Self) -> Vec3 {
+        other.at - self.at + (other.gone - self.gone)
+    }
+}
+
 /// All that moves in one step, hard and soft.
 pub struct Field<'a, 'b> {
     pub motions: &'a mut Motions,
@@ -25,26 +52,66 @@ impl Field<'_, '_> {
         Some(&**body)
     }
 
+    /// In how many strides an end goes through a part of a step of `h`; none if it goes in one.
+    pub fn strides(&self, end: End, h: f32) -> u8 {
+        match end {
+            End::Soft(at, _) => self.body(at).map_or(0, |body| body.strides(h)),
+            End::Still | End::Fixed(_) | End::Piece(..) | End::Posed(..) => 0,
+        }
+    }
+
+    /// How far apart two are once `gone` seconds of a part of a step of `h` have passed. What goes in strides is there already.
+    pub fn apart_by(&self, ends: [End; 2], (gone, h): (f32, f32)) -> Vec3 {
+        let [a, b] = ends.map(|end| {
+            if self.strides(end, h) > 0 {
+                return self.place(end);
+            }
+            if let End::Soft(at, hook) = end {
+                let body = self.body(at);
+                return body.map_or(Stood::default(), |body| body.ahead(hook, gone));
+            }
+            self.place(end).on(self.speed(end) * gone)
+        });
+        a.to(b)
+    }
+
+    /// How far a `shift` by one parts them.
+    pub fn shifts(&self, ends: [End; 2], h: f32) -> f32 {
+        let own = ends.into_iter().filter(|end| self.strides(*end, h) > 0);
+        own.map(|end| self.moves(end, Vec3::X).x).sum()
+    }
+
+    /// Parts two at once, giving them no speed: only what goes in strides is moved.
+    pub fn shift(&mut self, ends: [End; 2], by: Vec3) {
+        for (end, side) in ends.into_iter().zip([-1.0, 1.0]) {
+            if let End::Soft(at, hook) = end
+                && let Some(body) = self.bodies.get_mut(at).and_then(Option::as_mut)
+            {
+                body.shift(hook, by * side);
+            }
+        }
+    }
+
     fn piece(&self, at: usize, (on, roll): (Vec3, Vec3)) -> (Motion, Vec3) {
         let motion = self.motions.get(at);
         (motion, motion.turn * on + roll)
     }
 
-    pub fn place(&self, end: End) -> Vec3 {
+    pub fn place(&self, end: End) -> Stood {
         match end {
-            End::Still => Vec3::ZERO,
-            End::Fixed(at) => at,
+            End::Still => Stood::default(),
+            End::Fixed(at) => at.into(),
             End::Piece(at, on, roll) => {
                 let (motion, arm) = self.piece(at, (on, roll));
-                motion.at + arm
+                (motion.at + arm).into()
             }
             End::Soft(at, hook) => {
                 let body = self.body(at);
-                body.map_or(Vec3::ZERO, |body| body.place(hook))
+                body.map_or(Stood::default(), |body| body.place(hook))
             }
             End::Posed(at, hook) => {
                 let body = self.body(at);
-                body.map_or(Vec3::ZERO, |body| body.posed(hook).0)
+                body.map_or(Stood::default(), |body| body.posed(hook).0)
             }
         }
     }
@@ -64,6 +131,17 @@ impl Field<'_, '_> {
                 let body = self.body(at);
                 body.map_or(Vec3::ZERO, |body| body.posed(hook).1)
             }
+        }
+    }
+
+    /// How fast an end is about to go: one that a pose takes along, as fast as that makes it.
+    pub fn driven(&self, end: End) -> Vec3 {
+        match end {
+            End::Posed(at, hook) => {
+                let body = self.body(at);
+                body.map_or(Vec3::ZERO, |body| body.driven(hook))
+            }
+            _ => self.speed(end),
         }
     }
 
@@ -98,8 +176,20 @@ impl Field<'_, '_> {
         }
     }
 
+    /// Tells each of two if the other is `firm` and holds it off.
+    pub fn halt(&mut self, ends: [End; 2], [one, other]: [bool; 2]) {
+        for (end, firm) in ends.into_iter().zip([other, one]) {
+            if let End::Soft(at, hook) = end
+                && let Some(body) = self.bodies.get_mut(at).and_then(Option::as_mut)
+                && firm
+            {
+                body.halt(hook);
+            }
+        }
+    }
+
     pub fn apart(&self, [a, b]: [End; 2]) -> Vec3 {
-        self.place(b) - self.place(a)
+        self.place(a).to(self.place(b))
     }
 
     pub fn parting(&self, [a, b]: [End; 2]) -> Vec3 {

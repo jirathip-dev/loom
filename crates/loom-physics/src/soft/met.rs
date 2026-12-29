@@ -1,3 +1,4 @@
+use super::drape;
 use super::sheet::{Broad, Corner};
 use super::view::{Ball, Going, NEAR, View};
 use super::{Grip, Soft};
@@ -20,6 +21,19 @@ pub struct Met {
     pub beside: u32,
     pub spot: Spot,
     pub by: Vec3,
+}
+
+impl Met {
+    /// The same, seen from the other of the two.
+    pub fn turned(self) -> Self {
+        Self {
+            bead: self.beside,
+            over: self.bead * SPOTS + self.over % SPOTS,
+            beside: self.bead,
+            spot: self.spot.turned(),
+            by: -self.by,
+        }
+    }
 }
 
 fn merged(each: Vec<Vec<Spot>>, by: &dyn Fn(usize, &Spot) -> Vec3) -> Vec<(Spot, Vec3)> {
@@ -53,7 +67,7 @@ fn merged(each: Vec<Vec<Spot>>, by: &dyn Fn(usize, &Spot) -> Vec3) -> Vec<(Spot,
     merged
 }
 
-fn each_met([bead, beside]: [u32; 2], spots: Vec<(Spot, Vec3)>) -> impl Iterator<Item = Met> {
+pub fn each_met([bead, beside]: [u32; 2], spots: Vec<(Spot, Vec3)>) -> impl Iterator<Item = Met> {
     let each = (beside * SPOTS..).zip(spots);
     each.map(move |(over, (spot, by))| Met {
         bead,
@@ -85,7 +99,8 @@ fn against(ball: &Ball, going: &Going, moves: Moves, at: Vec3) -> Vec3 {
     }
 }
 
-fn ball_on(
+/// Where a ball or a line of a soft piece meets a hard one, `stir` being how much faster than it any of the whole may go.
+pub fn ball_on(
     (ball, stir): (&Ball, f32),
     (solid, moves): (&Placed, Moves),
     side: Option<Vec3>,
@@ -144,6 +159,14 @@ fn on_broad(view: &View, broad: &Broad, (solid, moves): (&Placed, Moves), side: 
 }
 
 pub fn on_solid(view: &View, solid: &Placed, moves: Moves, side: Side) -> Vec<Met> {
+    if let Some(sheet) = &view.sheet {
+        let mut met = drape::on_solid((view, sheet), (solid, moves), side);
+        for met in &mut met {
+            let round = solid.round(met.spot.ends()[0], met.spot.normal);
+            met.spot.rolls = [round, Vec3::ZERO];
+        }
+        return met;
+    }
     let rolls = |mut met: Met| {
         let round = solid.round(met.spot.ends()[0], met.spot.normal);
         met.spot.rolls = [round, Vec3::ZERO];
@@ -342,6 +365,16 @@ impl Pair {
     }
 }
 
+/// Where a ball or a line of one soft piece meets one of another.
+pub fn faced([from, to]: [&Ball; 2], side: Option<Vec3>) -> Vec<(Spot, Vec3)> {
+    let pair = Pair {
+        beads: [0; 2],
+        balls: [*from, *to],
+        looked: [true; 2],
+    };
+    pair.spots(side)
+}
+
 fn laid([one, other]: [&View; 2], pair: &Pair) -> Vec<Pair> {
     let [bead, beside] = pair.beads;
     let [from, to] = pair.balls;
@@ -411,10 +444,11 @@ pub fn on_soft(one: &View, other: &View, side: Sides) -> Vec<Met> {
     met
 }
 
-/// What of a soft piece is pushed at a place of its bead, `out` being the way out there: nothing beside where it is held if what meets it is `firm` and does not give way, as it may stand in that very thing, nor if it is cut so roughly that a post would stand there.
+/// What of a soft piece is pushed at a place of its bead, `out` being the way out there: nothing beside where it is held if what meets it is `firm` and does not give way, as it may stand in that very thing, nor if it is a bendy one cut so roughly that a post would stand there.
 pub fn grip(soft: &Soft, bead: u32, (at, out): (Vec3, Vec3), firm: bool) -> Option<Grip> {
     let (on, held) = soft.grasp(bead, at, out)?;
-    (!held || !(firm || soft.rough)).then_some(on)
+    let post = soft.rough && soft.row().is_some();
+    (!held || !(firm || post)).then_some(on)
 }
 
 pub fn on_firm(soft: &Soft, met: &Met, firm: bool) -> Option<[Grip; 2]> {

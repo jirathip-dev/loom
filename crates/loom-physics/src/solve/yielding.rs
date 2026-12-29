@@ -1,6 +1,8 @@
-use super::{Bent, Body, End, FASTEST, Field, Motions, Step, Stuffed, over, springy};
+use super::{
+    Bent, Body, End, FASTEST, Field, Motions, Soft as Springy, Step, Stuffed, Woven, over, springy,
+};
 use crate::Soft;
-use crate::soft::{Against, Dabs, Grip, Seam, Softs};
+use crate::soft::{Against, Dab, Dabs, Grip, Seam, Softs};
 use crate::world::index;
 
 const SWEEPS: u8 = 32;
@@ -12,6 +14,7 @@ pub struct Yielding<'a> {
     bodies: Vec<Option<Box<dyn Body + 'a>>>,
     touching: Vec<&'a mut Dabs>,
     seams: Vec<&'a mut Seam>,
+    led: bool,
 }
 
 type Bodies<'a> = [Option<Box<dyn Body + 'a>>];
@@ -25,26 +28,57 @@ fn posed(bodies: &Bodies, end: End) -> Option<(End, f32)> {
     let End::Soft(slot, hook) = end else {
         return None;
     };
-    let gives = bodies.get(slot)?.as_ref()?.allowed()?;
+    let gives = bodies.get(slot)?.as_ref()?.allowed(hook)?;
     Some((End::Posed(slot, hook), gives))
 }
 
-fn hits(softs: &Softs, motions: &Motions) -> Vec<f32> {
-    let light = |slot: u32| {
-        let soft = softs.each.get(index(slot)).and_then(Option::as_ref);
-        soft.filter(|soft| soft.free())
-            .map_or(0.0, |soft| 1.0 / soft.mass())
+fn counts(bodies: &Bodies) -> Vec<usize> {
+    let each = bodies.iter();
+    each.map(|body| body.as_ref().map_or(0, |body| body.hooks()))
+        .collect()
+}
+
+fn strides(bodies: &Bodies, end: End) -> bool {
+    let End::Soft(slot, _) = end else {
+        return false;
     };
+    let body = bodies.get(slot).and_then(Option::as_ref);
+    body.is_some_and(|body| body.strides(1.0) > 0)
+}
+
+fn gives(bodies: &Bodies, slot: usize, on: &Grip) -> bool {
+    let body = bodies.get(slot).and_then(Option::as_ref);
+    body.is_some_and(|body| body.strides(1.0) > 0 && !body.pinned(&on.on))
+}
+
+fn led(bodies: &Bodies, slot: usize) -> bool {
+    let body = bodies.get(slot).and_then(Option::as_ref);
+    body.is_some_and(|body| body.led())
+}
+
+fn free(dab: &Dab) -> bool {
+    dab.strides && !dab.led
+}
+
+fn stiff(bodies: &Bodies, end: End) -> End {
+    match end {
+        End::Soft(slot, hook) if strides(bodies, end) => End::Posed(slot, hook),
+        _ => end,
+    }
+}
+
+fn hits(softs: &Softs, motions: &Motions) -> Vec<f32> {
     let mut hits = vec![0.0_f32; softs.each.len()];
     for dabs in softs.touching.iter().filter(|dabs| !dabs.idle) {
-        let (own, other) = (
-            light(dabs.soft),
-            match dabs.other {
-                Against::Ground => 0.0,
-                Against::Piece(slot, _) => motions.get(index(slot)).lightness,
-                Against::Soft(slot) => light(slot),
-            },
-        );
+        let each = dabs.each.iter().map(|dab| softs.yields(dabs, dab));
+        let least = each.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1])]);
+        let [beside, own] = least.unwrap_or_default();
+        let lights = softs.lights(dabs);
+        let (beside, own) = (beside * lights[0], own * lights[1]);
+        let other = match dabs.other {
+            Against::Ground | Against::Soft(_) => beside,
+            Against::Piece(slot, _) => motions.get(index(slot)).lightness,
+        };
         let speed = dabs.coming.min(FASTEST) * over(own + other);
         let mut hit = |slot: u32, light: f32| {
             if let Some(most) = hits.get_mut(index(slot)) {
@@ -73,6 +107,8 @@ impl<'a> Yielding<'a> {
             let soft = soft.as_mut().filter(|soft| !soft.asleep())?;
             let body: Box<dyn Body + 'a> = if soft.row().is_some() {
                 Box::new(Bent::new(soft, step)?)
+            } else if soft.web().is_some() {
+                Box::new(Woven::new(soft, step)?)
             } else {
                 Box::new(Stuffed::new(soft, step.h, (keeps, hit)))
             };
@@ -83,12 +119,15 @@ impl<'a> Yielding<'a> {
             bodies: softs.each.iter_mut().zip(hits).map(awake).collect(),
             touching: touching.collect(),
             seams: softs.seams.iter_mut().flatten().collect(),
+            led: false,
         };
+        yielding.hold_seams();
+        yielding.sort();
         yielding.take_hold(motions);
         yielding
     }
 
-    fn take_hold(&mut self, motions: &mut Motions) {
+    fn hold_seams(&mut self) {
         let bodies = &mut self.bodies;
         for seam in &mut self.seams {
             let awake = seam.ends(|slot, on| hold(bodies, slot, on.into()));
@@ -98,30 +137,74 @@ impl<'a> Yielding<'a> {
                 }
             }
             seam.posed = seam.live.map(|end| posed(bodies, end));
+            seam.strides = seam.live.map(|end| strides(bodies, end));
         }
+    }
+
+    fn sort(&mut self) {
+        let bodies = &self.bodies;
+        for dabs in &mut self.touching {
+            let other = match dabs.other {
+                Against::Soft(slot) => Some(index(slot)),
+                Against::Ground | Against::Piece(..) => None,
+            };
+            let slots = [Some(index(dabs.soft)), other];
+            let led = slots.into_iter().flatten().any(|slot| led(bodies, slot));
+            for dab in &mut dabs.each {
+                let own = gives(bodies, index(dabs.soft), &dab.on[1]);
+                dab.strides = own || other.is_some_and(|slot| gives(bodies, slot, &dab.on[0]));
+                dab.led = led && dab.strides;
+                dabs.care |= dab.led;
+            }
+            self.led |= led;
+        }
+    }
+
+    fn take_hold(&mut self, motions: &mut Motions) {
+        let bodies = &mut self.bodies;
         let mut ends = Vec::new();
-        for dabs in &self.touching {
-            for dab in &dabs.each {
-                let other = match dabs.other {
-                    Against::Ground => End::Still,
-                    Against::Soft(slot) => hold(bodies, index(slot), dab.on[0]),
-                    Against::Piece(slot, _) => {
-                        let motion = motions.get(index(slot));
-                        let on = dab.ends[0] - dab.roll - motion.at;
-                        End::Piece(index(slot), motion.turn.inverse() * on, dab.roll)
-                    }
-                };
-                ends.push([other, hold(bodies, index(dabs.soft), dab.on[1])]);
+        let mut tight = Vec::new();
+        for loose in [false, true] {
+            if loose {
+                tight = counts(bodies);
+            }
+            for dabs in &self.touching {
+                for dab in dabs.each.iter().filter(|dab| free(dab) == loose) {
+                    let other = match dabs.other {
+                        Against::Ground => End::Still,
+                        Against::Soft(slot) => hold(bodies, index(slot), dab.on[0]),
+                        Against::Piece(slot, _) => {
+                            let motion = motions.get(index(slot));
+                            let on = dab.ends[0] - dab.roll - motion.at;
+                            End::Piece(index(slot), motion.turn.inverse() * on, dab.roll)
+                        }
+                    };
+                    let own = [other, hold(bodies, index(dabs.soft), dab.on[1])];
+                    ends.push(if dab.strides {
+                        own
+                    } else {
+                        own.map(|end| stiff(bodies, end))
+                    });
+                }
             }
         }
-        for body in bodies.iter_mut().flatten() {
-            body.link();
+        for (body, tight) in bodies.iter_mut().zip(tight) {
+            if let Some(body) = body {
+                body.link(tight);
+            }
         }
-        let field = Field { motions, bodies };
-        let dabs = self.touching.iter_mut().flat_map(|dabs| &mut dabs.each);
-        for (dab, ends) in dabs.zip(ends) {
-            let posed = ends.map(|end| posed(field.bodies, end));
-            dab.ready(&field, ends, posed);
+        let mut field = Field { motions, bodies };
+        let mut ends = ends.into_iter();
+        for loose in [false, true] {
+            let dabs = self.touching.iter_mut().flat_map(|dabs| &mut dabs.each);
+            let dabs = dabs.filter(|dab| free(dab) == loose);
+            for (dab, ends) in dabs.zip(ends.by_ref()) {
+                let posed = ends.map(|end| posed(field.bodies, end));
+                dab.ready(&field, ends, posed);
+                if dab.led {
+                    field.halt(ends, dab.firm);
+                }
+            }
         }
     }
 
@@ -139,30 +222,95 @@ impl<'a> Yielding<'a> {
         for seam in &self.seams {
             seam.warm(&mut field);
         }
-        for dabs in &self.touching {
+        for dabs in &mut self.touching {
             dabs.warm(&mut field);
         }
     }
 
-    pub fn solve(&mut self, motions: &mut Motions, step: &Step, biased: bool) {
+    fn stride(&mut self, motions: &mut Motions, h: f32) {
+        let bodies = self.bodies.iter().flatten();
+        let count = bodies.map(|body| body.strides(h)).max().unwrap_or(0);
+        if count == 0 {
+            return;
+        }
+        let loosen = |bodies: &mut Bodies, on: bool| {
+            let own = bodies.iter_mut().flatten();
+            own.for_each(|body| body.loosen(on));
+        };
+        loosen(&mut self.bodies, true);
+        for stride in 0..count {
+            let share = 1.0 / f32::from(count);
+            let gone = f32::from(stride) * share;
+            let long = |count: u8, own: u8| {
+                let goes = own > 0 && stride % (count / own.max(1)) == 0;
+                goes.then(|| h / f32::from(own))
+            };
+            for body in self.bodies.iter_mut().flatten() {
+                if let Some(own) = long(count, body.strides(h)) {
+                    body.pull(gone + own / h, own);
+                }
+            }
+            let mut field = Field {
+                motions,
+                bodies: &mut self.bodies,
+            };
+            let longest = |field: &Field, ends: [End; 2]| {
+                let each = ends.map(|end| long(count, field.strides(end, h)));
+                each.into_iter().flatten().reduce(f32::max)
+            };
+            for seam in self.seams.iter().filter(|seam| seam.thin()) {
+                if let Some(own) = longest(&field, seam.live) {
+                    seam.stride(&mut field, (gone * h, own, h));
+                }
+            }
+            for dabs in self.touching.iter_mut().rev() {
+                let ends = dabs.strides();
+                if let Some(own) = ends.and_then(|ends| longest(&field, ends)) {
+                    dabs.stride(&mut field, (gone * h, own, h));
+                }
+            }
+            for body in self.bodies.iter_mut().flatten() {
+                if let Some(own) = long(count, body.strides(h)) {
+                    body.stride(own);
+                }
+            }
+        }
+        loosen(&mut self.bodies, false);
+    }
+
+    fn sweep(&mut self, motions: &mut Motions, h: f32, soft: Option<Springy>) {
         let mut field = Field {
             motions,
             bodies: &mut self.bodies,
         };
-        let soft = biased.then(|| springy(step.h));
-        for seam in &mut self.seams {
-            seam.solve(&mut field, step, biased);
-        }
         for _ in 0..SWEEPS {
-            let each = self.touching.iter_mut();
-            let settled = each.map(|dabs| {
-                let least = if dabs.bends { LEVEL } else { SETTLED };
-                dabs.solve(&mut field, step.h, soft) < least
+            let settled = self.touching.iter_mut().map(|dabs| {
+                let least = if dabs.care { LEVEL } else { SETTLED };
+                dabs.solve(&mut field, h, soft) < least
             });
             if settled.fold(true, |all, own| all & own) {
                 break;
             }
         }
+    }
+
+    /// What a pose holds off a cloth is held off first: else it would push the cloth further in the strides than the pose lets it go.
+    pub fn solve(&mut self, motions: &mut Motions, step: &Step, biased: bool) {
+        let soft = biased.then(|| springy(step.h));
+        if biased {
+            if self.led {
+                self.sweep(motions, step.h, soft);
+            }
+            self.stride(motions, step.h);
+        }
+        let mut field = Field {
+            motions,
+            bodies: &mut self.bodies,
+        };
+        for seam in &mut self.seams {
+            seam.solve(&mut field, step, biased);
+        }
+        self.sweep(motions, step.h, soft);
     }
 
     pub fn go(&mut self, h: f32) {

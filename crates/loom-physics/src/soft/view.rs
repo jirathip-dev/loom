@@ -1,4 +1,6 @@
+use super::ahead::{Ahead, goes};
 use super::sheet::{Broad, LAID};
+use super::tile::{self, Sheet};
 use super::{Bead, Bound, Row, Soft};
 use crate::meet::{STEPS, Spot, nearest_on, rods_apart};
 use crate::ray::cast;
@@ -95,6 +97,13 @@ impl Ball {
         })
     }
 
+    /// The round ends of it with how thick they are, or all of it if it is no line.
+    pub fn knobs(&self) -> impl Iterator<Item = (Vec3, f32)> {
+        let ends = [(-1.0, self.radius), (1.0, self.radius + self.more)];
+        let ends = ends.into_iter().take(if self.is_line() { 2 } else { 1 });
+        ends.map(|(end, thick)| (self.at + self.half * end, thick))
+    }
+
     pub fn ways(&self) -> impl Iterator<Item = Going> {
         let [own, posed] = self.goes;
         [own, posed]
@@ -130,6 +139,20 @@ impl Ball {
         let along = (at - self.at).dot(self.half);
         let along = along / self.half.length_squared().max(f32::MIN_POSITIVE);
         along.clamp(-1.0, 1.0)
+    }
+
+    /// What of an even line is between two places along it.
+    pub fn part(&self, [from, to]: [f32; 2]) -> Self {
+        let (middle, half) = (f32::midpoint(from, to), (to - from) * 0.5);
+        Self {
+            at: self.at + self.half * middle,
+            half: self.half * half,
+            goes: self.goes.map(|going| Going {
+                by: going.at(middle),
+                swing: going.swing * half,
+            }),
+            ..*self
+        }
     }
 
     fn thick(&self, at: Vec3) -> f32 {
@@ -240,12 +263,15 @@ pub struct View<'a> {
     dt: f32,
     broads: OnceCell<Vec<Broad>>,
     pub balls: Vec<Ball>,
+    /// What it is met by besides, if it is a cloth.
+    pub sheet: Option<Sheet<'a>>,
     pub stir: f32,
     pub bounds: [Vec3; 2],
 }
 
 impl<'a> View<'a> {
-    pub fn of(soft: &'a Soft, dt: f32) -> Self {
+    pub fn of(soft: &'a Soft, ahead: &Ahead) -> Self {
+        let dt = ahead.dt;
         let ball = |bead: &Bead| {
             let out = soft.out(bead);
             Ball {
@@ -264,7 +290,12 @@ impl<'a> View<'a> {
             }
         };
         let rails = soft.row().into_iter().flat_map(|row| lines(soft, row, dt));
-        let balls: Vec<Ball> = soft.beads.iter().map(ball).chain(rails).collect();
+        let mut balls: Vec<Ball> = soft.beads.iter().map(ball).chain(rails).collect();
+        let sheet = soft.web().map(|web| {
+            let goes = goes(soft, web, ahead);
+            balls = tile::balls(soft, web, &goes);
+            Sheet::new(web, (&soft.rest, &soft.at), &goes)
+        });
         let whole = soft.velocity() * dt;
         let stir = balls.iter().flat_map(Ball::ways);
         let stir = stir.map(|going| going.by.distance(whole) + going.swing.length());
@@ -282,9 +313,15 @@ impl<'a> View<'a> {
             dt,
             broads: OnceCell::new(),
             balls,
+            sheet,
             stir,
             bounds,
         }
+    }
+
+    /// Its middle by weight.
+    pub fn middle(&self) -> Vec3 {
+        self.soft.centre()
     }
 
     /// The sheets it is made of if it is broad, found once something is near.
@@ -337,6 +374,12 @@ impl<'a> View<'a> {
         fixed.chain(laid.map(|(.., ball)| ball))
     }
 
+    /// Whether one of `points`, each as thick as it is told, is no more than a hair from a triangle of it, if it is a cloth.
+    pub fn covers(&self, mut points: impl Iterator<Item = (Vec3, f32)>) -> bool {
+        let sheet = self.sheet.as_ref();
+        sheet.is_some_and(|sheet| points.any(|(at, thick)| sheet.lies_by(at, thick + NEAR)))
+    }
+
     /// Whether the two are no more than a hair apart.
     pub fn touches(&self, other: &Self) -> bool {
         let on = |one: &Self, other: &Self| {
@@ -345,7 +388,10 @@ impl<'a> View<'a> {
                 one.near(&ball.placed()).any(|own| apart(own) <= NEAR)
             })
         };
-        on(self, other) || (!other.broads().is_empty() && on(other, self))
+        on(self, other)
+            || (!other.broads().is_empty() && on(other, self))
+            || self.covers(other.balls.iter().flat_map(Ball::knobs))
+            || other.covers(self.balls.iter().flat_map(Ball::knobs))
     }
 }
 
@@ -410,5 +456,5 @@ fn broads(soft: &Soft, row: &Row, dt: f32) -> impl Iterator<Item = Broad> {
 
 /// The box in which a soft piece that lies still is met.
 pub fn bounds(soft: &Soft) -> [Vec3; 2] {
-    View::of(soft, 0.0).bounds
+    View::of(soft, &Ahead::default()).bounds
 }

@@ -8,6 +8,7 @@ mod pace;
 mod six;
 mod stitch;
 mod touch;
+mod woven;
 mod yielding;
 
 pub use bent::Path;
@@ -21,6 +22,7 @@ use body::{Body, Stuffed};
 use dab::springy;
 use ends::Field;
 use touch::Spent;
+use woven::Woven;
 use yielding::Yielding;
 
 use crate::shape::{at_most, held_in};

@@ -58,6 +58,9 @@ impl Soft {
             let turns = vec![Quat::IDENTITY; row.turns.len()];
             return row.bound(at, (&self.rest, &turns));
         }
+        if let Some(web) = &self.web {
+            return web.bound(at, &self.rest);
+        }
         let near = |cell: &&Cell| {
             let from = cell
                 .nodes
@@ -88,6 +91,9 @@ impl Soft {
     pub(crate) fn under(&self, at: Vec3) -> Bound {
         if let Some(row) = &self.row {
             return row.bound(at, (&self.at, &row.turns));
+        }
+        if let Some(web) = &self.web {
+            return web.bound(at, &self.at);
         }
         let within = |cell: &Cell| {
             let own = cell.nodes.map(|node| pick(&self.at, node));

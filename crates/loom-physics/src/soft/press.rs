@@ -1,4 +1,5 @@
-use super::{Against, Dab, Dabs, Grip, Soft, SoftId, Softs, Thing};
+use super::poise::Poise;
+use super::{Against, Bound, Dab, Dabs, Grip, Soft, SoftId, Softs, Thing};
 use crate::World;
 use crate::solve::over;
 use crate::world::index;
@@ -31,6 +32,8 @@ pub struct Press {
 /// A soft piece and what it met, for the next step to know what is new.
 pub type Pair = (u32, Option<Thing>);
 
+type Poises = BTreeMap<u32, Option<Poise>>;
+
 #[derive(Default)]
 struct Sum {
     at: Vec3,
@@ -39,13 +42,18 @@ struct Sum {
     speed: f32,
     slide: Vec3,
     spent: f32,
+    yields: [f32; 2],
+    lights: [f32; 2],
 }
 
 impl Softs {
-    fn depth(&self, dabs: &Dabs, dab: &Dab) -> f32 {
-        let dent = |slot: u32, own: &Grip, way: Vec3| {
+    fn depth(&self, dabs: &Dabs, dab: &Dab, poises: &mut Poises) -> f32 {
+        let mut dent = |slot: u32, own: &Grip, way: Vec3| {
             let soft = self.each.get(index(slot)).and_then(Option::as_ref);
-            soft.map_or(0.0, |soft| soft.dent(&own.on).dot(way).max(0.0))
+            soft.map_or(0.0, |soft| {
+                let poise = poises.entry(slot).or_insert_with(|| Poise::of(soft));
+                soft.dent(&own.on, poise.as_ref()).dot(way).max(0.0)
+            })
         };
         let [beside, on] = &dab.on;
         let own = dent(dabs.soft, on, dab.normal);
@@ -56,28 +64,87 @@ impl Softs {
     }
 }
 
+impl Softs {
+    /// How light what is soft on either side is, for as much of it as gives way.
+    pub fn lights(&self, dabs: &Dabs) -> [f32; 2] {
+        let light = |slot: u32| {
+            let soft = self.each.get(index(slot)).and_then(Option::as_ref);
+            soft.map_or(0.0, Soft::lightness)
+        };
+        let beside = match dabs.other {
+            Against::Soft(slot) => light(slot),
+            Against::Ground | Against::Piece(..) => 0.0,
+        };
+        [beside, light(dabs.soft)]
+    }
+
+    /// How much of what is soft on either side gives way to the push between them: 0 to 1.
+    pub fn yields(&self, dabs: &Dabs, dab: &Dab) -> [f32; 2] {
+        let share = |slot: u32, own: &Grip, way: Vec3| {
+            let soft = self.each.get(index(slot)).and_then(Option::as_ref);
+            soft.map_or(0.0, |soft| soft.yields(&own.on, way))
+        };
+        let [beside, on] = &dab.on;
+        let beside = match dabs.other {
+            Against::Soft(slot) => share(slot, beside, -dab.normal),
+            Against::Ground | Against::Piece(..) => 0.0,
+        };
+        [beside, share(dabs.soft, on, dab.normal)]
+    }
+}
+
+impl Soft {
+    fn lightness(&self) -> f32 {
+        let Some(web) = self.web() else {
+            return if self.free() { 1.0 / self.mass() } else { 0.0 };
+        };
+        let loose = self.masses().iter().zip(&web.held);
+        let loose = loose.filter(|(_, held)| !**held);
+        over(loose.map(|(mass, _)| mass).sum())
+    }
+
+    fn yields(&self, on: &Bound, way: Vec3) -> f32 {
+        let Some(web) = self.web() else {
+            return 1.0;
+        };
+        let (mut all, mut moves) = (0.0, 0.0);
+        for (node, share) in on.nodes.iter().zip(on.shares) {
+            all += share * share;
+            if !web.holds(*node) && !self.at_limit(*node, way) {
+                moves += share * share;
+            }
+        }
+        moves * over(all)
+    }
+}
+
 impl World {
     pub(crate) fn feel(&mut self, dt: f32) {
         let mut sums: BTreeMap<Pair, Sum> = BTreeMap::new();
-        let mut kept = Vec::new();
-        for dabs in &self.softs.touching {
+        let mut poises = Poises::new();
+        let others = |dabs: &&Dabs| dabs.other != Against::Soft(dabs.soft);
+        for dabs in self.softs.touching.iter().filter(others) {
             let other = match dabs.other {
                 Against::Ground => None,
                 Against::Piece(slot, _) => self.name(slot).map(Thing::Piece),
                 Against::Soft(slot) => self.softs.name(index(slot)).map(Thing::Soft),
             };
             let pair = (dabs.soft, other);
-            kept.extend(Some(pair).filter(|pair| self.touched(pair)));
             let pushes = |dab: &&Dab| !dabs.idle && dab.live.spent > 0.0;
+            let lights = self.softs.lights(dabs);
             for dab in dabs.each.iter().filter(pushes) {
                 let sum = sums.entry(pair).or_default();
+                sum.lights = lights;
                 let spent = dab.live.spent;
                 sum.spent += spent;
                 sum.at += dab.live.met;
                 sum.normal += dab.normal * spent;
                 sum.slide += dab.live.slides * spent;
                 sum.speed = sum.speed.max(dab.live.coming);
-                sum.depth = sum.depth.max(self.softs.depth(dabs, dab));
+                sum.depth = sum.depth.max(self.softs.depth(dabs, dab, &mut poises));
+                for (sum, share) in sum.yields.iter_mut().zip(self.softs.yields(dabs, dab)) {
+                    *sum += share * spent;
+                }
             }
         }
         let press = |((slot, other), sum): (&Pair, &Sum)| {
@@ -88,28 +155,28 @@ impl World {
                 normal: sum.normal.normalize_or_zero(),
                 depth: sum.depth,
                 speed: sum.speed,
-                impulse: sum.speed * self.together(*slot, *other),
+                impulse: sum.speed * self.together(sum, *other),
                 slide: (sum.slide / sum.spent).length(),
                 force: sum.normal.length() / dt,
                 new: !self.touched(&(*slot, *other)),
             })
         };
         self.softs.presses = sums.iter().filter_map(press).collect();
-        let mut touched: Vec<Pair> = sums.into_keys().chain(kept).collect();
+        let before = std::mem::take(&mut self.softs.pressed);
+        let mut touched: Vec<Pair> = sums.into_keys().chain(before).collect();
         touched.sort_unstable();
         touched.dedup();
         self.softs.pressed = touched;
     }
 
-    fn together(&self, slot: u32, other: Option<Thing>) -> f32 {
-        let light = |soft: &Soft| if soft.free() { 1.0 / soft.mass() } else { 0.0 };
-        let own = self.softs.each.get(index(slot)).and_then(Option::as_ref);
-        let other = match other {
-            None => 0.0,
+    fn together(&self, sum: &Sum, other: Option<Thing>) -> f32 {
+        let [beside, own] = sum.yields.map(|share| share / sum.spent);
+        let (beside, own) = (beside * sum.lights[0], own * sum.lights[1]);
+        let beside = match other {
             Some(Thing::Piece(id)) => self.piece(id).map_or(0.0, crate::Piece::lightness),
-            Some(Thing::Soft(id)) => self.soft(id).map_or(0.0, light),
+            Some(Thing::Soft(_)) | None => beside,
         };
-        over(own.map_or(0.0, light) + other)
+        over(own + beside)
     }
 
     fn touched(&self, pair: &Pair) -> bool {

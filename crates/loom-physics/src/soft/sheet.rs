@@ -359,15 +359,17 @@ impl Broad {
         solid.level(way) + solid.level(-way) < across.length()
     }
 
+    /// The box that holds it.
+    pub fn bounds(&self) -> [Vec3; 2] {
+        let [one, other] = self.edges.each_ref().map(|ball| (ball.at, ball.room()));
+        let low = (one.0 - one.1).min(other.0 - other.1);
+        [low, (one.0 + one.1).max(other.0 + other.1)]
+    }
+
     /// Whether it is no further than `off` from the box between two corners.
     pub fn near(&self, [low, high]: [Vec3; 2], off: f32) -> bool {
-        let each = self.edges.iter().flat_map(|ball| {
-            let round = ball.room() + off;
-            [ball.at - round, ball.at + round]
-        });
-        let start = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-        let (from, to) = each.fold(start, |(from, to), at| (from.min(at), to.max(at)));
-        from.cmple(high).all() && to.cmpge(low).all()
+        let [from, to] = self.bounds();
+        (from - off).cmple(high).all() && (to + off).cmpge(low).all()
     }
 
     /// The numbers of all lines laid across it.

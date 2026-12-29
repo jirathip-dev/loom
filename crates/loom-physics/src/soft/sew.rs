@@ -1,9 +1,10 @@
-use super::{Bound, Load, SoftId};
+use super::ahead::goes;
+use super::{Ahead, Bound, Load, Soft, SoftId};
 use crate::shape::held_in;
 use crate::solve::End;
 use crate::world::{index, number};
-use crate::{PieceId, World};
-use glam::Vec3;
+use crate::{Kind, Piece, PieceId, World};
+use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// Something of a world that can be sewn on or touched, hard or soft.
@@ -49,6 +50,9 @@ pub struct Seam {
     pub live: [End; 2],
     #[serde(skip)]
     pub posed: [Option<(End, f32)>; 2],
+    /// Which of the two is a cloth, which goes in strides.
+    #[serde(skip)]
+    pub strides: [bool; 2],
 }
 
 impl Seam {
@@ -59,6 +63,48 @@ impl Seam {
         })
     }
 
+    /// The corners of the soft piece in `slot` that it holds.
+    pub fn nodes(&self, slot: usize) -> Vec<u32> {
+        let each = self.held.iter().filter_map(|held| match held {
+            Held::Soft(id, on) if index(id.slot) == slot => Some(on),
+            _ => None,
+        });
+        let each = each.flat_map(|on| on.nodes.iter().zip(on.shares));
+        let each = each.filter(|(_, share)| *share > 0.0);
+        each.map(|(node, _)| *node).collect()
+    }
+
+    /// Which place of the soft piece in `slot` it holds, and where what that is sewn to takes it in the next step.
+    pub fn takes(
+        &self,
+        slot: usize,
+        (pieces, softs): (&[Option<Piece>], &[Option<Soft>]),
+        ahead: &Ahead,
+    ) -> Option<(Bound, Vec3)> {
+        let own = |held: &Held| matches!(held, Held::Soft(id, _) if index(id.slot) == slot);
+        let [one, other] = self.held;
+        let (one, other) = if own(&one) {
+            (one, other)
+        } else {
+            (other, one)
+        };
+        let Held::Soft(_, on) = Some(one).filter(own)? else {
+            return None;
+        };
+        let to = match other {
+            Held::Piece(id, at) => pieces.get(index(id.slot))?.as_ref()?.taken(at, ahead),
+            Held::Soft(id, on) => {
+                let soft = softs.get(index(id.slot))?.as_ref()?;
+                let by = match soft.web() {
+                    Some(web) => on.blend(&goes(soft, web, ahead)),
+                    None => soft.ways((&on, false), ahead.dt)[0],
+                };
+                soft.at(&on) + by
+            }
+        };
+        Some((on, to))
+    }
+
     pub fn ends(&self, mut hook: impl FnMut(usize, Bound) -> End) -> [End; 2] {
         self.held.map(|held| match held {
             Held::Piece(id, on) => End::Piece(index(id.slot), on, Vec3::ZERO),
@@ -67,8 +113,23 @@ impl Seam {
     }
 }
 
+impl Piece {
+    fn taken(&self, on: Vec3, ahead: &Ahead) -> Vec3 {
+        if self.asleep() {
+            return self.at + self.turn * on;
+        }
+        let falls = if self.kind == Kind::Free {
+            ahead.gravity * ahead.dt
+        } else {
+            Vec3::ZERO
+        };
+        let turned = Quat::from_scaled_axis(self.spin * ahead.dt) * self.turn;
+        self.at + (self.velocity + falls) * ahead.dt + turned * on
+    }
+}
+
 impl World {
-    /// Sews two things together at a point of the world, at least one of them soft. They turn about it freely; two seams make a hinge and three hold fast. What is sewn does not push each other away, so hard pieces with joints may be the bones inside a soft one. None if a thing is gone, both are one, both are hard, or the point is further out than anything of a world can be.
+    /// Sews two things together at a point of the world, at least one of them soft. They turn about it freely; two seams make a hinge and three hold fast. What is sewn does not push each other away, so hard pieces with joints may be the bones inside a soft one. Of a cloth that holds only for the triangles that a seam holds a corner of: the rest of it lies on what it is sewn to, as a cape does on the back that wears it. None if a thing is gone, both are one, both are hard, or the point is further out than anything of a world can be.
     pub fn sew(
         &mut self,
         one: impl Into<Thing>,
@@ -91,6 +152,7 @@ impl World {
             taut: [Load::default(); 2],
             live: [End::Still; 2],
             posed: [None; 2],
+            strides: [false; 2],
         };
         let softs = &mut self.softs;
         let empty = softs.seams.iter().position(Option::is_none);

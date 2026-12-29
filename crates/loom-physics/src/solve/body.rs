@@ -1,4 +1,5 @@
-use super::{FASTEST, FASTEST_TURN, Step};
+use super::ends::Stood;
+use super::{FASTEST, FASTEST_TURN, Step, over};
 use crate::Soft;
 use crate::shape::at_most;
 use crate::soft::{Bound, Grip};
@@ -16,20 +17,51 @@ struct Hook {
     pushed: Vec3,
 }
 
-/// A soft piece as the solver moves it. What is to be pushed is taken hold of first, and known by the number that gives.
+/// A soft piece as the solver moves it. What is to be pushed is taken hold of first, and known by the number that gives. One that is led goes no further than `allowed` from where its pose has it, and comes as fast as it is `driven`, but for a hook that is told to `halt` by what does not give way.
 pub trait Body {
     fn hook(&mut self, on: Grip) -> usize;
-    fn link(&mut self);
+    fn hooks(&self) -> usize;
+    fn link(&mut self, tight: usize);
     fn fall(&mut self, step: &Step, part: f32);
     fn go(&mut self, h: f32);
     fn flush(&mut self);
     fn end(self: Box<Self>);
-    fn place(&self, hook: usize) -> Vec3;
-    fn posed(&self, hook: usize) -> (Vec3, Vec3);
-    fn allowed(&self) -> Option<f32>;
+    fn place(&self, hook: usize) -> Stood;
+    fn posed(&self, hook: usize) -> (Stood, Vec3);
+    fn allowed(&self, hook: usize) -> Option<f32>;
     fn speed(&self, hook: usize) -> Vec3;
     fn moves(&self, hook: usize, push: Vec3) -> Vec3;
     fn push(&mut self, hook: usize, push: Vec3);
+
+    fn driven(&self, hook: usize) -> Vec3 {
+        self.posed(hook).1
+    }
+
+    fn led(&self) -> bool {
+        false
+    }
+
+    fn halt(&mut self, _hook: usize) {}
+
+    fn strides(&self, _h: f32) -> u8 {
+        0
+    }
+
+    fn pull(&mut self, _gone: f32, _h: f32) {}
+
+    fn loosen(&mut self, _on: bool) {}
+
+    fn pinned(&self, _on: &Bound) -> bool {
+        false
+    }
+
+    fn ahead(&self, hook: usize, gone: f32) -> Stood {
+        self.place(hook).on(self.speed(hook) * gone)
+    }
+
+    fn stride(&mut self, _h: f32) {}
+
+    fn shift(&mut self, _hook: usize, _by: Vec3) {}
 }
 
 /// A stuffed thing as the solver moves it. A push on one place of it turns and moves the whole as one hard thing, and bends it as much as a part of a step lets it.
@@ -43,6 +75,7 @@ pub struct Stuffed<'a> {
     curl: Mat3,
     hooks: Vec<Hook>,
     turned: [Vec3; 2],
+    loose: Option<Vec<Vec3>>,
     passed: f32,
     ahead: f32,
 }
@@ -53,6 +86,12 @@ fn spread(all: impl Iterator<Item = (f32, Vec3, Vec3)>) -> Mat3 {
         let cross = Mat3::from_cols(other * arm.x, other * arm.y, other * arm.z);
         sum + (own - cross) * mass
     })
+}
+
+fn gets(row: &[f32], on: &Bound) -> f32 {
+    let each = on.nodes.iter().zip(on.shares);
+    each.map(|(node, share)| row.get(index(*node)).copied().unwrap_or(0.0) * share)
+        .sum()
 }
 
 fn inverse(of: Mat3) -> Mat3 {
@@ -76,6 +115,7 @@ impl<'a> Stuffed<'a> {
             curl: Mat3::ZERO,
             hooks: Vec::new(),
             turned: [Vec3::ZERO; 2],
+            loose: None,
             passed: 0.0,
             ahead: 0.0,
         };
@@ -211,6 +251,18 @@ impl<'a> Stuffed<'a> {
         on.unzip()
     }
 
+    fn lights(&self, hook: &Hook) -> [f32; 8] {
+        let mut lights = [0.0; 8];
+        for (own, (node, share)) in lights
+            .iter_mut()
+            .zip(hook.on.nodes.iter().zip(hook.on.shares))
+        {
+            let mass = self.soft.masses().get(index(*node)).copied();
+            *own = mass.map_or(0.0, |mass| share * over(mass));
+        }
+        lights
+    }
+
     fn hand_on(&mut self) {
         let [spun, dulled] = std::mem::take(&mut self.turned);
         for hook in &mut self.hooks {
@@ -231,6 +283,16 @@ impl<'a> Stuffed<'a> {
         }
     }
 
+    fn turn_by(&mut self, hook: usize, push: Vec3) {
+        let Some(own) = self.hooks.get(hook) else {
+            return;
+        };
+        let by = self.turns(own, push);
+        for (own, by) in self.turned.iter_mut().zip(by) {
+            *own += by;
+        }
+    }
+
     fn turns(&self, hook: &Hook, push: Vec3) -> [Vec3; 2] {
         if !self.free {
             return [Vec3::ZERO; 2];
@@ -241,6 +303,10 @@ impl<'a> Stuffed<'a> {
 }
 
 impl Body for Stuffed<'_> {
+    fn hooks(&self) -> usize {
+        self.hooks.len()
+    }
+
     fn hook(&mut self, Grip { on, .. }: Grip) -> usize {
         let give = self.soft.gives();
         let mut row = vec![0.0; self.before.len()];
@@ -262,16 +328,15 @@ impl Body for Stuffed<'_> {
         self.hooks.len() - 1
     }
 
-    fn link(&mut self) {
-        let places: Vec<Bound> = self.hooks.iter().map(|hook| hook.on).collect();
+    fn link(&mut self, tight: usize) {
+        let places = self.hooks.iter().take(tight).map(|hook| hook.on);
+        let places: Vec<Bound> = places.collect();
         for (at, hook) in self.hooks.iter_mut().enumerate() {
-            let gets = |on: &Bound| {
-                let each = on.nodes.iter().zip(on.shares);
-                each.map(|(node, share)| hook.row.get(index(*node)).copied().unwrap_or(0.0) * share)
-                    .sum()
-            };
-            hook.beside = places.iter().map(gets).collect();
-            hook.own = hook.beside.get(at).copied().unwrap_or(0.0);
+            hook.own = gets(&hook.row, &hook.on);
+            if at < tight {
+                let beside = places.iter().map(|on| gets(&hook.row, on));
+                hook.beside = beside.collect();
+            }
         }
         self.reach();
         self.listen();
@@ -343,42 +408,67 @@ impl Body for Stuffed<'_> {
         self.soft.settle(std::mem::take(&mut self.before));
     }
 
-    fn place(&self, hook: usize) -> Vec3 {
+    fn place(&self, hook: usize) -> Stood {
         let hook = self.hooks.get(hook);
         hook.map_or(Vec3::ZERO, |hook| hook.on.blend(&self.soft.at))
+            .into()
     }
 
-    fn posed(&self, hook: usize) -> (Vec3, Vec3) {
+    fn posed(&self, hook: usize) -> (Stood, Vec3) {
         let hook = self.hooks.get(hook).zip(self.soft.led.as_ref());
-        hook.map_or((Vec3::ZERO, Vec3::ZERO), |(hook, led)| {
+        hook.map_or((Stood::default(), Vec3::ZERO), |(hook, led)| {
             let [from, to] = [&led.from, &led.to].map(|all| hook.on.blend(all));
-            (from.lerp(to, self.passed), hook.on.blend(&led.speeds))
+            (
+                from.lerp(to, self.passed).into(),
+                hook.on.blend(&led.speeds),
+            )
         })
     }
 
-    fn allowed(&self) -> Option<f32> {
+    fn allowed(&self, _: usize) -> Option<f32> {
         self.soft.led.as_ref().map(|led| led.gives)
     }
 
     fn speed(&self, hook: usize) -> Vec3 {
         let [spun, dulled] = self.turned;
         self.hooks.get(hook).map_or(Vec3::ZERO, |hook| {
+            if self.loose.is_some() {
+                return hook.on.blend(&self.soft.speeds);
+            }
             hook.speed + spun.cross(hook.arm - hook.dull) - dulled.cross(hook.arm)
         })
     }
 
     fn moves(&self, hook: usize, push: Vec3) -> Vec3 {
         self.hooks.get(hook).map_or(Vec3::ZERO, |hook| {
+            if self.loose.is_some() {
+                let each = self.lights(hook).into_iter().zip(hook.on.shares);
+                return push * each.map(|(light, share)| light * share).sum::<f32>();
+            }
             let [spun, dulled] = self.turns(hook, push);
             push * hook.own + spun.cross(hook.arm - hook.dull) - dulled.cross(hook.arm)
         })
     }
 
     fn push(&mut self, hook: usize, push: Vec3) {
+        if self.loose.is_some()
+            && let Some(own) = self.hooks.get(hook)
+        {
+            let (nodes, lights) = (own.on.nodes, self.lights(own));
+            for (node, light) in nodes.iter().zip(lights) {
+                if let Some(speed) = self.soft.speeds.get_mut(index(*node)) {
+                    *speed += push * light;
+                }
+            }
+        }
         let Some(own) = self.hooks.get_mut(hook) else {
             return;
         };
         own.pushed += push;
+        if self.loose.is_some() {
+            self.turn_by(hook, push);
+            return;
+        }
         let beside = std::mem::take(&mut own.beside);
         for (other, share) in self.hooks.iter_mut().zip(&beside) {
             other.speed += push * *share;
@@ -387,12 +477,23 @@ impl Body for Stuffed<'_> {
             return;
         };
         own.beside = beside;
-        let Some(own) = self.hooks.get(hook) else {
-            return;
+        self.turn_by(hook, push);
+    }
+
+    fn ahead(&self, hook: usize, gone: f32) -> Stood {
+        let speed = match (&self.loose, self.hooks.get(hook)) {
+            (Some(before), Some(hook)) => hook.on.blend(before),
+            _ => self.speed(hook),
         };
-        let by = self.turns(own, push);
-        for (own, by) in self.turned.iter_mut().zip(by) {
-            *own += by;
+        self.place(hook).on(speed * gone)
+    }
+
+    fn loosen(&mut self, on: bool) {
+        if let Some(before) = self.loose.take() {
+            self.soft.speeds = before;
         }
+        self.hand_on();
+        self.listen();
+        self.loose = on.then(|| self.soft.speeds.clone());
     }
 }

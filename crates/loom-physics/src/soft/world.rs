@@ -96,7 +96,9 @@ impl World {
         softs
             .touching
             .retain(|dabs| dabs.soft != id.slot && dabs.other != own);
-        softs.pressed.retain(|(soft, _)| *soft != id.slot);
+        softs
+            .pressed
+            .retain(|(soft, other)| *soft != id.slot && *other != Some(id.into()));
         if let Some(born) = softs.born.get_mut(index(id.slot)) {
             *born = born.wrapping_add(1);
         }
@@ -123,7 +125,7 @@ impl World {
         each.filter_map(|(slot, soft)| Some((self.softs.name(slot)?, soft.as_ref()?)))
     }
 
-    /// Leads a soft piece through the next step to where `pose` puts each place of its own space, and lets no place of it give more than `gives` metres from there. Call it each tick; one that is led no more goes free as it is. Nothing pushes a pose aside, and gravity does not pull on what is led.
+    /// Leads a soft piece through the next step to where `pose` puts each place of its own space, and lets no place of it give more than `gives` metres from there. Call it each tick; one that is led no more goes free as it is. Nothing pushes a pose aside, and gravity does not pull on what is led, but for a cloth: what of it is not held falls, hangs and rests on things as if it were free, though no further than `gives` from its pose.
     pub fn lead(&mut self, id: SoftId, pose: &dyn Fn(Vec3) -> Vec3, gives: f32) {
         if let Some(soft) = self.soft_mut(id) {
             soft.lead(pose, gives);

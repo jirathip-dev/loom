@@ -1,8 +1,11 @@
+use super::cross;
+use super::drape;
+use super::layer;
 use super::met::{Met, SPOTS, arrives, beside, grip, on_firm, on_height, on_soft, on_solid};
 use super::near::{Reach, Who, near};
 use super::press::Pair;
 use super::view::{NEAR, View};
-use super::{Grip, Soft, Softs, Thing};
+use super::{Ahead, Grip, Seam, Soft, Softs, Thing};
 use crate::ground::{Height, Over, on_ground};
 use crate::meet::{STEPS, Spot, meet};
 use crate::solve::Live;
@@ -44,6 +47,15 @@ pub struct Dab {
     /// From the core of a round hard piece to its outside there, which does not turn as it rolls.
     #[serde(skip)]
     pub roll: Vec3,
+    /// Whether it is on a cloth that gives there, which goes in strides.
+    #[serde(skip)]
+    pub strides: bool,
+    /// Which of the two never gives way there, be it awake or asleep: a pose does not take a cloth through that.
+    #[serde(skip)]
+    pub firm: [bool; 2],
+    /// Whether that cloth has a pose, which holds off what meets it for all of a part of a step.
+    #[serde(skip)]
+    pub led: bool,
     #[serde(skip)]
     pub live: Live,
 }
@@ -57,9 +69,9 @@ pub struct Dabs {
     /// How fast the two come together where they meet in this step.
     #[serde(skip)]
     pub coming: f32,
-    /// Whether it is between two bendy things: long as they are, they need more care to stay level.
+    /// Whether it needs more care: two bendy things, long as they are, to stay level, and what meets a cloth that is led, to be stopped where the pose has it.
     #[serde(skip)]
-    pub bends: bool,
+    pub care: bool,
     /// Whether all it is between sleeps, so that nothing is asked of it.
     #[serde(skip)]
     pub idle: bool,
@@ -78,7 +90,8 @@ pub struct Search<'a> {
     views: Vec<OnceCell<View<'a>>>,
     sides: BTreeMap<(u32, Against, [u32; 2]), Vec3>,
     sewn: BTreeSet<[Thing; 2]>,
-    dt: f32,
+    seams: &'a [Option<Seam>],
+    ahead: Ahead,
 }
 
 impl<'a> Search<'a> {
@@ -92,11 +105,20 @@ impl<'a> Search<'a> {
 
     fn view(&self, slot: usize) -> Option<&View<'a>> {
         let soft = self.soft(slot)?;
-        Some(
-            self.views
-                .get(slot)?
-                .get_or_init(|| View::of(soft, self.dt)),
-        )
+        let view = self.views.get(slot)?;
+        Some(view.get_or_init(|| View::of(soft, &self.ahead(slot))))
+    }
+
+    fn ahead(&self, slot: usize) -> Ahead {
+        let drapes = self.drapes(Who::Soft(slot));
+        let seams = self.seams.iter().flatten().filter(|_| drapes);
+        let all = (self.pieces, self.softs);
+        Ahead {
+            sewn: seams
+                .filter_map(|seam| seam.takes(slot, all, &self.ahead))
+                .collect(),
+            ..self.ahead.clone()
+        }
     }
 
     pub fn bounds(&self, who: Who) -> Option<[Vec3; 2]> {
@@ -104,7 +126,7 @@ impl<'a> Search<'a> {
             Who::Piece(slot) => {
                 let piece = self.piece(slot)?;
                 let reach = Vec3::splat(piece.reach + NEAR);
-                let reach = reach + piece.velocity.abs() * (self.dt * STEPS);
+                let reach = reach + piece.velocity.abs() * (self.ahead.dt * STEPS);
                 Some([piece.at - reach, piece.at + reach])
             }
             Who::Soft(slot) => {
@@ -123,6 +145,13 @@ impl<'a> Search<'a> {
             .count()
     }
 
+    fn drapes(&self, who: Who) -> bool {
+        let Who::Soft(slot) = who else {
+            return false;
+        };
+        self.soft(slot).is_some_and(|soft| soft.web().is_some())
+    }
+
     fn state(&self, who: Who) -> (bool, Option<u32>) {
         let state = match who {
             Who::Piece(slot) => self.piece(slot).map(|own| (own.stirs(), own.asleep)),
@@ -139,7 +168,7 @@ impl<'a> Search<'a> {
             if piece.asleep() {
                 Vec3::ZERO
             } else {
-                piece.velocity_at(at) * self.dt
+                piece.velocity_at(at) * self.ahead.dt
             }
         };
         let solids = (0_u32..).zip(piece.solids());
@@ -152,12 +181,27 @@ impl<'a> Search<'a> {
     }
 
     fn between(&self, one: usize, other: usize) -> Vec<Met> {
-        let views = self.view(one).zip(self.view(other));
+        let Some((first, second)) = self.view(one).zip(self.view(other)) else {
+            return Vec::new();
+        };
         let key = (number(other), Against::Soft(number(one)));
         let known = |bead, over| self.sides.get(&(key.0, key.1, [bead, over])).copied();
-        views.map_or(Vec::new(), |(one, other)| {
-            on_soft(one, other, &|bead, over| beside(bead, over, &known))
-        })
+        match (&first.sheet, &second.sheet) {
+            (Some(_), Some(own)) if one == other => layer::on_itself((second, own)),
+            (Some(beside), Some(own)) => cross::on_cloth((first, beside), (second, own), &known),
+            (None, Some(own)) => {
+                let side = |[bead, _]: [u32; 2], [over, _]: [u32; 2]| known(bead, over);
+                drape::on_soft((second, own), first, &side)
+            }
+            (Some(own), None) => {
+                let side = |[bead, _]: [u32; 2], [over, _]: [u32; 2]| {
+                    known(over, bead).map(|side: Vec3| -side)
+                };
+                let met = drape::on_soft((first, own), second, &side).into_iter();
+                met.map(Met::turned).collect()
+            }
+            (None, None) => on_soft(first, second, &|bead, over| beside(bead, over, &known)),
+        }
     }
 
     fn close(&self, (soft, other): &Pair, height: Height) -> bool {
@@ -180,6 +224,7 @@ impl<'a> Search<'a> {
                     let near = view.near(&solid);
                     near.map(|ball| meet(&solid, &ball.placed(), NEAR, Vec3::ZERO))
                         .any(hair)
+                        || view.covers(solid.points().into_iter())
                 })
             }
             Some(Thing::Soft(id)) => self
@@ -225,6 +270,14 @@ fn rub(one: Surface, other: Surface) -> f32 {
     (one.friction * other.friction).sqrt()
 }
 
+fn clear(on: &[Grip; 2], sewn: &[Vec<u32>; 2]) -> bool {
+    on.iter().zip(sewn).all(|(grip, sewn)| {
+        let borne = grip.on.nodes.iter().zip(grip.on.shares);
+        let mut borne = borne.filter(|(_, share)| *share > 0.0);
+        sewn.is_empty() || !borne.any(|(node, _)| sewn.contains(node))
+    })
+}
+
 type Grasp<'a> = &'a dyn Fn(&Met) -> Option<[Grip; 2]>;
 
 struct Found {
@@ -262,6 +315,9 @@ impl Found {
                 loads: before.map_or([Load::default(); 3], |dab| dab.loads),
                 on,
                 roll: spot.rolls[0],
+                strides: false,
+                firm: [false; 2],
+                led: false,
                 live: Live::default(),
             }
         };
@@ -271,7 +327,7 @@ impl Found {
             friction,
             each: met.into_iter().map(dab).collect(),
             coming,
-            bends: false,
+            care: false,
             idle: false,
         });
     }
@@ -285,7 +341,13 @@ impl World {
             views: self.softs.each.iter().map(|_| OnceCell::new()).collect(),
             sides: sides(&self.softs, old),
             sewn: sewn(&self.softs),
-            dt,
+            seams: &self.softs.seams,
+            ahead: Ahead {
+                dt,
+                parts: self.substeps.max(1),
+                gravity: self.gravity,
+                sewn: Vec::new(),
+            },
         }
     }
 
@@ -312,7 +374,8 @@ impl World {
         };
         pairs.retain(|(other, soft)| {
             let pair = name(*other).zip(name(Who::Soft(*soft)));
-            pair.is_some_and(|(other, soft)| !search.sewn.contains(&[other, soft]))
+            let drapes = search.drapes(Who::Soft(*soft)) || search.drapes(*other);
+            pair.is_some_and(|(other, soft)| drapes || !search.sewn.contains(&[other, soft]))
         });
         pairs
     }
@@ -363,6 +426,7 @@ impl World {
             dt,
         };
         self.find_awake(&search, height, &mut found);
+        Self::find_own(&search, &mut found);
         let Found { old, mut new, .. } = found;
         let idle = old.into_values().filter(|dabs| {
             let beside = match dabs.other {
@@ -375,6 +439,30 @@ impl World {
         new.sort_by_key(Dabs::key);
         self.softs.touching = new;
         self.softs.pressed = pressed;
+    }
+
+    fn stitches(&self, slot: usize, other: Who) -> [Vec<u32>; 2] {
+        let name = |who: Who| match who {
+            Who::Piece(slot) => self.name(number(slot)).map(Thing::Piece),
+            Who::Soft(slot) => self.softs.name(slot).map(Thing::Soft),
+        };
+        let pair = [other, Who::Soft(slot)];
+        let things = pair.map(name);
+        let seams = self.softs.seams.iter().flatten();
+        let seams = seams.filter(|seam| {
+            let own = seam.things().map(Some);
+            own == things || own == [things[1], things[0]]
+        });
+        let seams: Vec<&Seam> = seams.collect();
+        pair.map(|who| {
+            let Who::Soft(slot) = who else {
+                return Vec::new();
+            };
+            let cloth = self.softs.each.get(slot).and_then(Option::as_ref);
+            let cloth = cloth.is_some_and(|soft| soft.web().is_some());
+            let own = seams.iter().filter(|_| cloth);
+            own.flat_map(|seam| seam.nodes(slot)).collect()
+        })
     }
 
     fn find_awake(&self, search: &Search, height: Height, found: &mut Found) {
@@ -398,12 +486,14 @@ impl World {
                     let Some(piece) = search.piece(other) else {
                         continue;
                     };
-                    if !soft.free() && piece.kind != Kind::Free {
+                    let drapes = soft.web().is_some();
+                    if !soft.free() && piece.kind != Kind::Free && !drapes {
                         continue;
                     }
                     let friction = rub(soft.surface, piece.surface);
                     let firm = piece.kind != Kind::Free;
-                    let grasp = |met: &Met| on_firm(soft, met, firm);
+                    let sewn = self.stitches(slot, Who::Piece(other));
+                    let grasp = |met: &Met| on_firm(soft, met, firm).filter(|on| clear(on, &sewn));
                     for (part, met) in search.on_piece(slot, other) {
                         let other = Against::Piece(number(other), part);
                         found.add((slot, other), friction, met, &grasp);
@@ -415,23 +505,58 @@ impl World {
                     };
                     let friction = rub(first.surface, soft.surface);
                     let met = search.between(one, slot);
+                    let sewn = self.stitches(slot, Who::Soft(one));
                     let grasp = |met: &Met| {
                         let [at, own] = met.spot.ends();
                         let out = met.spot.normal;
                         let at = grip(first, met.beside, (at, out), false)?;
                         let own = grip(soft, met.bead, (own, -out), false)?;
-                        Some([at, own])
+                        Some([at, own]).filter(|on| clear(on, &sewn))
                     };
                     found.add((slot, Against::Soft(number(one))), friction, met, &grasp);
                 }
+            }
+        }
+    }
+
+    fn find_own(search: &Search, found: &mut Found) {
+        for slot in 0..search.softs.len() {
+            let own = search
+                .soft(slot)
+                .filter(|soft| !soft.asleep() && soft.web().is_some() && !soft.rough);
+            if let Some(soft) = own {
+                let friction = soft.surface.friction;
+                let grasp = |met: &Met| {
+                    let [at, own] = met.spot.ends();
+                    let at = soft.cloth_grasp(met.beside, at)?.0;
+                    Some([at.into(), soft.cloth_grasp(met.bead, own)?.0.into()])
+                };
+                let met = search.between(slot, slot);
+                found.add((slot, Against::Soft(number(slot))), friction, met, &grasp);
             }
         }
         let bends = |slot: u32| {
             let soft = search.soft(index(slot));
             soft.is_some_and(|soft| soft.row().is_some())
         };
+        let stays = |slot: u32| {
+            let piece = search.piece(index(slot));
+            piece.is_some_and(|piece| piece.kind != Kind::Free)
+        };
+        let pinned = |slot: u32, own: &Grip| {
+            let web = search.soft(index(slot)).and_then(Soft::web);
+            web.is_some_and(|web| web.bears(&own.on))
+        };
         for dabs in &mut found.new {
-            dabs.bends = matches!(dabs.other, Against::Soft(one) if bends(one) && bends(dabs.soft));
+            dabs.care = matches!(dabs.other, Against::Soft(one) if bends(one) && bends(dabs.soft));
+            for dab in &mut dabs.each {
+                let other = match dabs.other {
+                    Against::Ground => true,
+                    Against::Piece(slot, _) => stays(slot),
+                    Against::Soft(slot) => pinned(slot, &dab.on[0]),
+                };
+                dab.firm = [other, pinned(dabs.soft, &dab.on[1])];
+            }
         }
     }
 }
