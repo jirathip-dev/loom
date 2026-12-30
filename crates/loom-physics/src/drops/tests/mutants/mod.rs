@@ -5,4 +5,5 @@ mod one;
 mod push;
 mod shell;
 mod swept;
+mod trail;
 mod tree;

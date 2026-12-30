@@ -115,6 +115,11 @@ impl Under {
 }
 
 impl Liquid {
+    pub(crate) fn films(self, gravity: f32, deep: f32) -> f32 {
+        let own = self.sound();
+        own.density * gravity * deep * deep / (3.0 * own.viscosity)
+    }
+
     pub(super) fn sound(self) -> Self {
         let water = Self::default();
         Self {

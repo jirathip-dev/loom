@@ -7,6 +7,7 @@ use super::now::Span;
 use super::one::{Bed, One};
 use super::path::{Flight, Path};
 use super::shell::{Place, Shell};
+use super::trail::{Deed, Trail};
 use crate::Thing;
 use crate::ground::STEEP;
 use glam::{DVec3, Quat, Vec3};
@@ -68,7 +69,13 @@ fn went(off: Vec3, gone: Vec3) -> f32 {
 
 impl Air<'_> {
     /// Lets a drop that has landed run, pushed aside by `aside`, and dry. If what it lies on ends or does not hold it, it lets go. This gives the seconds left when it does or has dried, and whether it has.
-    pub fn run(&self, one: &mut One, aside: Vec3, span: Span) -> Option<(f32, bool)> {
+    pub fn run(
+        &self,
+        one: &mut One,
+        aside: Vec3,
+        span: Span,
+        trail: &mut Trail,
+    ) -> Option<(f32, bool)> {
         let wide = self.liquid.lies(one.radius)[0];
         let pushed = aside.length() > wide * RESTS * span.h;
         let aside = if pushed { aside } else { Vec3::ZERO };
@@ -88,10 +95,20 @@ impl Air<'_> {
             } else {
                 (ends - gone).clamp(0.0, 1.0)
             };
+            let was = bed.on;
             let bounds = [left(gone), left(gone + part)];
             let (share, rode) = self.slide(one, &bed, (aside, bounds), [h, part]);
-            stays &= one.at() == rode;
+            let slid = one.at() != rode;
+            stays &= !slid;
             gone += share;
+            match one.bed.map(|bed| (bed, slid || bed.on != was)) {
+                Some((bed, true)) => {
+                    let rest = self.rests(one, &bed, left(gone));
+                    trail.tell(one.name, left(gone), Deed::Runs(rest));
+                }
+                Some(_) => {}
+                None => trail.tell(one.name, left(gone), Deed::Leaves),
+            }
             let now = one.bed.is_none() && (whole || share <= 0.0);
             lets = now.then(|| left(gone));
             if !whole {

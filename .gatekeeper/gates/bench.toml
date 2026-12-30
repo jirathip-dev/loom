@@ -1,4 +1,4 @@
-about = "the repo's benchmarks in release on macOS with a real Metal GPU: the crowd step's times printed (crowd_timing), loom-physics's step against its budget (heap_timing), its drops in rain against theirs (drop_timing), thousands of touches against theirs (touch_timing), then loom-render's frame times against their limits (tests/gpu/perf.rs)"
+about = "the repo's benchmarks in release on macOS with a real Metal GPU: the crowd step's times printed (crowd_timing), loom-physics's step against its budget (heap_timing), its drops in rain and what they wet against theirs (drop_timing), thousands of touches against theirs (touch_timing), then loom-render's frame times against their limits (tests/gpu/perf.rs)"
 fix = "make the step, the touches or the frame the log names cheaper: tests/gpu/perf.rs prints what each effect adds and holds the limits"
 budget_secs = 900
 when = "nightly"

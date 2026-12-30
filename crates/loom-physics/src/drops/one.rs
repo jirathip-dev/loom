@@ -1,4 +1,6 @@
+use super::DRY;
 use super::around::View;
+use super::liquid::{root, volume};
 use crate::Thing;
 use glam::{DVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -78,6 +80,25 @@ impl One {
 
     pub fn put(&mut self, at: DVec3) {
         (self.at, self.rest) = parts(at);
+    }
+
+    pub fn volume(&self) -> f32 {
+        volume(self.radius)
+    }
+
+    /// How much of its water goes if so much is asked for: all of it if hardly any would be left.
+    pub fn gives(&self, cubic: f32) -> f32 {
+        let whole = self.volume();
+        if whole - cubic > volume(DRY) {
+            cubic
+        } else {
+            whole
+        }
+    }
+
+    pub fn loses(&mut self, cubic: f32) {
+        let share = 1.0 - cubic / self.volume();
+        self.radius *= root(share.max(0.0), 3.0);
     }
 
     pub fn lies(&self) -> bool {

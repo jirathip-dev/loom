@@ -73,6 +73,12 @@ mod stuffed_turned;
 mod stuffed_world;
 mod turning;
 mod waking;
+mod wet;
+mod wet_apart;
+mod wet_edges;
+mod wet_gaps;
+mod wet_split;
+mod wet_timed;
 
 use loom_physics::{
     Bound, Hold, Kind, Part, Piece, PieceId, Quat, Shape, Slice, Soft, SoftId, Vec2, Vec3, World,

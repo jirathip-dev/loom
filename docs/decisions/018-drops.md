@@ -44,4 +44,4 @@ Status: made with #295, 2026-12-29. It adds no crate, no dependency and no arrow
 
 ## Room for what follows
 
-What gives, what is thin and what moves came with #323 (019). A `Landing` names what was hit as a `Thing`, which may be a soft one, and is marked so that more can be told of it without breaking a caller. How it wets things is #300, and a body of water #301.
+What gives, what is thin and what moves came with #323 (019). A `Landing` names what was hit as a `Thing`, which may be a soft one, and is marked so that more can be told of it without breaking a caller. How it wets things came with #300 (020). A body of water is #301.

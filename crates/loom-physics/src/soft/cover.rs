@@ -175,6 +175,12 @@ fn stem(row: &Row, count: u8) -> Cover {
     cover
 }
 
+impl Mould {
+    pub(crate) fn parts(&self) -> &[Part] {
+        &self.parts
+    }
+}
+
 impl Soft {
     fn stuffing(&self, part: &Part) -> Cover {
         let (mut corners, mut faces) = (Vec::new(), Vec::new());
@@ -229,6 +235,10 @@ impl Soft {
             }];
         }
         self.parts.iter().map(|part| self.stuffing(part)).collect()
+    }
+
+    pub(crate) const fn origin(&self) -> Vec3 {
+        self.origin
     }
 
     pub(crate) fn rest(&self) -> &[Vec3] {

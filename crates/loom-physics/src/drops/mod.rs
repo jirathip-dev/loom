@@ -20,11 +20,21 @@ mod shell;
 mod swept;
 #[cfg(test)]
 mod tests;
+mod trail;
 mod tree;
 mod view;
 
+pub(crate) use before::Before;
+pub(crate) use clock::{SURE, bits, exact, short};
+pub(crate) use facet::{front, near};
+pub(crate) use floor::upright;
+pub(crate) use form::off;
 pub use liquid::Liquid;
+pub(crate) use liquid::Under;
+pub(crate) use one::{Bed, One};
 pub use rain::Rain;
+pub(crate) use trail::{Deed, Rest, Told};
+pub(crate) use tree::Tree;
 pub use view::{Bead, Frame, Landing};
 
 use crate::World;
@@ -32,16 +42,14 @@ use crate::shape::{at_most, finite_or, held_in};
 use crate::solve::FASTEST;
 use crate::world::LONGEST;
 use around::Around;
-use before::Before;
-use clock::{SURE, Time, exact, short};
+use clock::Time;
 use fall::Air;
 use glam::{Vec2, Vec3};
-use liquid::Under;
 use now::Now;
-use one::One;
 use rain::SIZES;
 use room::Room;
 use serde::{Deserialize, Serialize};
+use trail::Trail;
 
 const FINE: f64 = 240.0;
 const ROUGH: f64 = 60.0;
@@ -82,6 +90,8 @@ pub struct Drops {
     before: Before,
     #[serde(skip)]
     landings: Vec<Landing>,
+    #[serde(skip)]
+    trail: Trail,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -111,8 +121,15 @@ impl Default for Drops {
             start: None,
             before: Before::default(),
             landings: Vec::new(),
+            trail: Trail::default(),
         }
     }
+}
+
+pub(crate) struct Shared<'a> {
+    pub trail: Trail,
+    pub before: &'a Before,
+    pub liquid: Under,
 }
 
 fn next(named: &mut u32) -> u32 {
@@ -157,12 +174,14 @@ impl Drops {
         self.part();
         self.each.clear();
         self.landings.clear();
+        self.trail.clear();
     }
 
     /// Moves the drops on by `dt` seconds, at most a twentieth, past, onto and along with what is in `world`, over the same ground as `World::step` was given. Call it after that, with the same `dt`: a thing is taken to have gone evenly from where it was at the last call to where it is.
     pub fn step(&mut self, dt: f32, world: &World, ground: &dyn Fn(Vec2) -> f32) {
         let dt = finite_or(dt, 0.0).clamp(0.0, LONGEST);
         self.landings.clear();
+        self.trail.clear();
         self.sane();
         if dt <= 0.0 {
             return;
@@ -206,11 +225,9 @@ impl Drops {
             } else {
                 break;
             }
-            let landings = now.advance(&air, time).into_iter();
-            for mut landing in landings.filter(|landing| landing.after < told) {
-                landing.after = (short(end) - landing.after).clamp(0.0, dt);
-                self.landings.push(landing);
-            }
+            let mut trail = Trail::default();
+            let landings = now.advance(&air, time, &mut trail);
+            self.tell((landings, trail), told, [short(end), dt]);
             if !whole {
                 break;
             }
@@ -221,6 +238,15 @@ impl Drops {
         self.keep(now);
         before.note(world);
         self.before = before;
+    }
+
+    fn tell(&mut self, (landings, trail): (Vec<Landing>, Trail), told: f32, [end, dt]: [f32; 2]) {
+        self.trail.follow(trail, told, [end, dt]);
+        let new = landings.into_iter().filter(|own| own.after < told);
+        self.landings.extend(new.map(|own| Landing {
+            after: (end - own.after).clamp(0.0, dt),
+            ..own
+        }));
     }
 
     fn keep(&mut self, now: Now) {
@@ -277,7 +303,7 @@ impl Drops {
         let same = same && fits;
         let mut now = start.now.clone();
         same && {
-            now.advance(air, self.time(pace));
+            now.advance(air, self.time(pace), &mut Trail::default());
             now.each == self.each && now.rain == self.rain
         }
     }
@@ -295,7 +321,9 @@ impl Drops {
         let seen = air.around.mark();
         if seen != self.seen {
             self.seen = seen;
-            now.settle(view, air.dt);
+            let mut trail = Trail::default();
+            now.settle(view, [air.dt; 2], &mut trail);
+            self.trail.follow(trail, f32::INFINITY, [air.dt; 2]);
         }
         for one in now.each.iter_mut().filter(|_| other) {
             one.asks = true;
@@ -326,6 +354,18 @@ impl Drops {
     /// Pushes what the drops of the last step landed on, if it is light enough to stir: a leaf, a corner of a cloth or a feather, and no crate. What is too heavy is not even woken. Call it after `step`, or not at all, and once. Every drop that lies on what was pushed goes on with it.
     pub fn push(&mut self, world: &mut World) {
         push::push(&self.landings, &mut self.each, &self.before, world);
+    }
+
+    pub(crate) fn share(&mut self, takes: &mut dyn FnMut(&mut [One], &Shared) -> bool) {
+        let shared = Shared {
+            trail: std::mem::take(&mut self.trail),
+            before: &self.before,
+            liquid: Under::new(self.liquid.sound(), self.pull),
+        };
+        if takes(&mut self.each, &shared) {
+            self.part();
+            self.each.retain(|one| one.radius > 0.0);
+        }
     }
 
     /// The drops and landings of the last step as plain values: save one beside each frame of a film, and draw the film from those.

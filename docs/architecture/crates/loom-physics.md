@@ -1,6 +1,6 @@
 # loom-physics
 
-Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, thin cloth that hangs and folds, drops that burst, run and drip on all of these, and cars. A game that wants none of it leaves the crate out: nothing in
+Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, thin cloth that hangs and folds, drops that burst, run and drip on all of these and leave them wet, and cars. A game that wants none of it leaves the crate out: nothing in
 loom depends on it. It is simulation code, so every rule in `../determinism.md` holds.
 
 May use: `glam`, `serde`. Never: another loom crate, a clock, a thread, randomness.
@@ -105,6 +105,24 @@ pub struct Bead { pub name: u32, pub at: Vec3, pub radius: f32, pub velocity: Ve
 pub struct Landing { pub drop: u32, pub on: Option<Thing>, pub at: Vec3, pub normal: Vec3, pub radius: f32, pub wide: f32,
                      pub speed: f32, pub slide: f32, pub impulse: f32, pub burst: f32, pub after: f32 }
 pub struct Frame { pub beads: Vec<Bead>, pub landings: Vec<Landing> }
+
+pub struct Wetness { pub other: Soak, pub most: u32, pub rough: bool, .. }              // Serialize, Deserialize
+impl Wetness {
+    pub fn default() -> Self;                                                         // for a film
+    pub fn live() -> Self;                                                            // for a live frame
+    pub fn make(&mut self, on: Option<Thing>, of: Soak);                              // none is the ground
+    pub fn step(&mut self, dt: f32, drops: &mut Drops, world: &World, ground: &dyn Fn(Vec2) -> f32);   // after Drops::step
+    pub fn stains(&self) -> Stains;                                                   // to save, and to draw from
+    pub fn volume(&self) -> f32;                                                      // and clear
+}
+pub struct Soak { pub grain: f32, pub holds: f32, pub soaks: f32, pub spreads: f32, pub runs: f32, pub dries: f32 }   // m, m, m/s, m²/s, m/s, m/s
+pub struct Stain { pub on: Option<Thing>, pub at: Vec3, pub normal: Option<Vec3>, pub radius: f32, pub damp: Damp }   // at rest
+pub struct Damp { pub soaked: f32, pub film: f32 }                                     // 0 to 1; shade, roughness
+impl Stains {                                                                         // Serialize, Deserialize, FromIterator<Stain>
+    pub fn each(&self) -> &[Stain];                                                   // and on, those of one thing
+    pub fn at(&self, on: Option<Thing>, at: Vec3, out: Vec3) -> Damp;                 // at a corner of a mesh
+    pub fn gathered(&self, on: Option<Thing>, most: usize) -> Vec<Stain>;             // as so many balls at most
+}
 
 pub struct Wheel { pub at: Vec3, pub radius: f32, pub steers: bool, pub drives: bool, .. }
 pub struct Drive { pub push: f32, pub steer: f32, pub brake: f32 }
@@ -253,11 +271,20 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
   Ground that changes needs no word: a drop feels its new height and slope within 1/60 s. Ground or a hole narrower than 2 cm may be missed by a drop that goes over or past it sideways. One that falls straight down beside it misses only a spike narrower than itself or a corner sharper than a right angle.
 - **Where there is nothing under them**, as past the end of the ground, set `falls` to how many seconds a drop may fall. One that runs down a cliff with nothing at its foot runs on until it dries. At 0, as it starts, each falls until it lands, and counts against `most` until then.
 - **To draw them**, take `beads`: `matrix` puts a ball of radius 1 where each is, and half of one that has landed is in what it lies on. The same drop has the same `name` in each frame.
-- **For sounds and for what gets wet**, take `landings` each tick. `loom_audio::Touch::knock` takes `at`, `speed` and `impulse`, and `after` is how many seconds into the tick it sounds. What gets wet is as far round `at` as `wide`, by `volume`;
-  where drops have run, by the `beads` that have a `normal`. Every smaller drop that burst away lands by itself, and is told then.
+- **For sounds and for what gets wet**, take `landings` each tick. `loom_audio::Touch::knock` takes `at`, `speed` and `impulse`, and `after` is how many seconds into the tick it sounds. What gets wet, and how wet it is by now, is what `Wetness` is for (below). Every smaller drop that burst away lands by itself, and is told then.
 - **For a film**, start with `Drops::default`. Step once a frame and save `frame` beside it, once: it is plain values, and the film is then drawn from those, in any order and as often as needed, with no step made again.
 - **For a live frame**, start with `Drops::live`: no more than 2000 at once (`most`), a quarter as many steps (`rough`), three smaller drops from one that bursts and not up to twelve, and dry after some seconds (`dries`). At the limit the drop that has lain longest gives way to a new one. One that runs or has let go does not.
 - `cargo run --release -p loom-physics --example drops -- <folder>` lets one drop and then a slow tap fall on a small nose, and rain on a roof, a crate and a drum, on a stuffed head with two ears that shakes itself, and on a cloth, a row of leaves and a board that swings, saves each frame in the folder, says what they do and draws them from what it saved.
+
+## Wetness
+
+- **`Wetness`** is kept by the caller beside its `Drops` and saved with them. Call `step` after `Drops::step`, with the same `dt`, world and ground. It takes its water out of the drops: on cloth a small one soaks away, on glass it loses a thin film.
+- **What a thing is made of** is a `Soak`, told by `make`; what it was not told of is `other`, a plain woven cloth to begin with. `Soak::hard` is glass, glaze or paint, which takes nothing in and shines until it dries. More `holds` is a thicker material, less `soaks` a tighter one, as leather is. `grain` is how fine it is wet: less than the thing is wide, and about as wide as a drop lies if one drop is to be seen.
+- **To draw it**, take `stains`. All is in the thing's own space at rest, in which its mesh and its fibres are made, so it needs no moving:
+  for a mesh, ask `Stains::at` for each corner and multiply its colour by `Damp::shade`, and take `Damp::roughness` for how rough it is; for fibres, make each stain of `gathered(on, 256)` a `loom_render::Worn` with the same `at` and `radius`, and `soaked` as `wet`.
+- **For a film**, start with `Wetness::default`, step once a frame and save `stains` beside it, once. The film is then drawn from those, in any order.
+- **For a live frame**, start with `Wetness::live`: no more than 4000 places (`most`, which may be changed at any time), 1 cm apart, a quarter as many steps (`rough`), and dry after half a minute.
+- `cargo run --release -p loom-physics --example wet -- <folder>` rains on a head with fibres and a glazed nose, and on a cloth, a stone and the ground, until they dry. It saves each frame in the folder and draws them from what it saved.
 
 ## What it promises
 
@@ -344,6 +371,8 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - Nothing is lost: what falls, lies and burst away is as much as came, but for what dries, gives way at the limit, falls for longer than `falls` or gets a thousand kilometres out. With `dries` at 0 the smallest drop stays. A burst gains no energy, and starts on the near side of what is beside it, a cliff too. Drops join and push each other only where water gets from one to the other: not through a wall or a ridge.
 - Each landing is told once, in the tick it happens in. Until then its drop falls, and nothing has burst from it. Rain is not seen before it has come. A drop that runs over a seam, round an edge or from a wall onto the floor does not land again.
 - After the rain all comes to lie, in a groove and in a bowl too. A drop that lies costs one look at what is under it each step.
+- `Wetness` makes and loses no water but by drying: what is in and on things and in the drops is as much as came, to a thousandth, also where a place is full, at the limit and when a `grain` changes. Nothing is wet that no water reached. It goes in steps of 1/60 s, or 1/15 if `rough`, the same calls give the same bits, and one that was saved goes on as if it had not stopped.
+- What is wet stays where it is on a thing that moves, turns, bends or folds, and is gone with the thing. A stain on a level face comes to a halt; on a slope it reaches further down than up. Water goes round an edge, over a fold and into a crease, and not through a board or over a gap of a millimetre or more, however the grid lies. A drop wets where it struck and all its way from there, also if it is gone by the end of the step, also if there were no places left when it came, and nothing soaks in before the drop came, however the time is cut into frames.
 - How hard a piece is to turn is found in `f64` and kept about its own three axes, so a drum of 5 mm by a kilometre is
   right to a thousandth however it lies in its piece.
 
@@ -352,7 +381,9 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - A long beam of pieces welded end to end and held at one end sways for seconds, and may not stop while steps are of random
   length.
 - No body of water: drops on a flat floor lie beside each other and make no pool, and where many run into a hollow they lie on top of each other. A cloth does not tear, and does not stay creased.
-- Drops that lie weigh nothing on a leaf, and those that slide do not drag it: only a landing pushes. A stuffed thing that was saved before drops could land on it has no outside for them until it is made anew. Drops do not meet each other in the air. A drop that runs leaves none of itself behind.
+- Drops that lie weigh nothing on a leaf, and those that slide do not drag it: only a landing pushes. A stuffed thing that was saved before drops could land on it has no outside for them until it is made anew. Drops do not meet each other in the air. A drop that runs leaves none of itself behind but for what `Wetness` takes.
+- What is soaked does not drip, weighs nothing and does not wet what it touches. The face of a cliff in the ground gets no place, so what lies there stays as it is. What is wet of the ground follows it once a second, so for that long water may run by the shape the ground had.
+- Each frame of `Stains` takes about 150 bytes a place as JSON, so a long film of a large wet thing is better saved in a tighter form, or with a coarser `grain`.
 - On the ground a drop goes by how that slopes over 10 cm, so a ripple narrower than that does not steer it, and one that runs over the brink of a step may hop there and be told to land again.
 - What is lower than half of a drop does not stop one that runs fast: it goes over it. A slow one stops there. Ground that rises by a millimetre or less at once counts as a slope, not an edge.
 - A cloth keeps off itself in simple folds. Its places are kept off its triangles, not its sides off each other, so where it is crumpled in folds as narrow as its `grain`, some of it may
@@ -415,12 +446,15 @@ to three times what 50 take (`examples/drop_timing.rs`). Every check limits how 
 Over 25 boards that swing, 8 pillows that shake, a cloth and 200 `rough` blades in the same rain, 2000 `live` drops took 4.5 to 6.5 ms a step of a very busy M6 and 50,000 of a film 130 to 200 ms, where 500 crates that stand still took 2.2 and 36 there. The same gate limits them to 8 ms and 250 ms.
 So a live frame has room for that many drops over a few things that move, and over many only with a lower `most`.
 
+4000 `live` places of `Wetness` under those 2000 drops took 0.9 to 1.4 ms a step over the 500 crates and over what moves, on a busy M6. For a film, one frame of 1/24 s with 58,000 places under 30,000 drops took 70 to 80 ms, and with 47,000 over what moves, which goes by 1/24 s a step as well, 75 to 90. The same gate limits them to 3 ms and 250 ms.
+It goes by how many places there are, dry ones left out.
+
 Making the pillow took 3 ms. When the length of a step changes, what a soft piece looks ahead with is made again, which costs about as much, so
 keep `dt` the same where soft pieces are many. A hit harder than its spring can stop makes it again too, a few times until it is over: for a
 `firmness` of 10,000 and a `density` of 60 that is from about 6 m/s.
 
 ## Mutants
 
-Every mutant of `drops/before`, `drops/clock`, `drops/facet`, `drops/form`, `drops/liquid`, `drops/motion`, `drops/one`, `drops/path`, `drops/push`, `drops/rain`, `drops/room`, `drops/shell`, `drops/swept`, `drops/tree`, `drops/view`, `joint`, `lib`, `outline`, `piece`, `ray`, `rod`, `rope`, `sleep`, `soft/bind`, `soft/blow`, `soft/cover`, `soft/give`, `soft/lead`, `soft/near`, `soft/poise`, `soft/press`,
-`soft/sew`, `soft/tap`, `solve/bent/goal`, `solve/ends`, `solve/pace` and `solve/six` fails a test, and `local/mutants-physics` keeps it so (`docs/architecture/crates/loom-core.md`, "Laws under test"). No gate judges
+Every mutant of `drops/before`, `drops/clock`, `drops/facet`, `drops/form`, `drops/liquid`, `drops/motion`, `drops/one`, `drops/path`, `drops/push`, `drops/rain`, `drops/room`, `drops/shell`, `drops/swept`, `drops/trail`, `drops/tree`, `drops/view`, `joint`, `lib`, `outline`, `piece`, `ray`, `rod`, `rope`, `sleep`, `soft/bind`, `soft/blow`, `soft/cover`, `soft/give`, `soft/lead`, `soft/near`, `soft/poise`, `soft/press`,
+`soft/sew`, `soft/tap`, `solve/bent/goal`, `solve/ends`, `solve/pace`, `solve/six` and `wet` fails a test, and `local/mutants-physics` keeps it so (`docs/architecture/crates/loom-core.md`, "Laws under test"). No gate judges
 the rest yet: `JUDGED_BY_NONE_YET` in `xtask/src/gates.rs` names each file. A file whose last survivor is gone is added to the gate and taken off that list.

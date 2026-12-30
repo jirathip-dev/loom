@@ -2,6 +2,7 @@ use super::around::View;
 use super::fall::Air;
 use super::liquid::{Under, root};
 use super::one::{One, spread};
+use super::trail::{Deed, Trail};
 use glam::{DVec3, Vec2, Vec3};
 use std::cmp::Ordering;
 use std::f32::consts::TAU;
@@ -103,7 +104,12 @@ fn join(large: &mut One, small: &mut One, apart: Vec3) -> Vec3 {
 }
 
 /// Brings together the drops that touch, and gives how far each is pushed aside by those that can take in no more.
-pub fn gather(each: &mut [One], view: &View, air: &Air, looks: bool) -> Vec<Vec3> {
+pub fn gather(
+    each: &mut [One],
+    (view, left): (&View, f32),
+    (air, trail): (&Air, &mut Trail),
+    looks: bool,
+) -> Vec<Vec3> {
     let mut aside = vec![Vec3::ZERO; each.len()];
     let goes = |one: &One| !one.lies() || one.ride != Vec3::ZERO;
     let seeks = |one: &One| one.bed.is_some() && (goes(one) || (looks && one.asks));
@@ -119,39 +125,47 @@ pub fn gather(each: &mut [One], view: &View, air: &Air, looks: bool) -> Vec<Vec3
         let near = each.get(at).map(|one| cells.near(one.at()));
         for other in near.into_iter().flatten() {
             if other > at || seek.get(other) == Some(&false) {
-                touch(each, [at, other], (view, air), &mut aside);
+                let joined = touch(each, [at, other], (view, air), &mut aside);
+                if let Some([small, large]) = joined {
+                    trail.tell(small, left, Deed::Joins(large));
+                }
             }
         }
     }
     aside
 }
 
-fn touch(each: &mut [One], pair: [usize; 2], (view, air): (&View, &Air), aside: &mut [Vec3]) {
+fn touch(
+    each: &mut [One],
+    pair: [usize; 2],
+    (view, air): (&View, &Air),
+    aside: &mut [Vec3],
+) -> Option<[u32; 2]> {
     let [at, other] = pair;
     let liquid = &air.liquid;
     let Ok([one, two]) = each.get_disjoint_mut([at, other]) else {
-        return;
+        return None;
     };
     let gone = one.radius <= 0.0 || two.radius <= 0.0;
     if gone {
-        return;
+        return None;
     }
     let (Some(met), Ok([push, back])) = (meet(one, two, air), aside.get_disjoint_mut(pair)) else {
-        return;
+        return None;
     };
     if !reach(one, two, view, air) {
         (one.asks, two.asks) = (true, true);
-        return;
+        return None;
     }
     let part = (two.radius / one.radius).min(one.radius / two.radius);
     let both = one.radius.max(two.radius) * root(1.0 + part * part * part, 3.0);
     if !liquid.is_full(both) {
         if two.radius > one.radius {
             *back += join(two, one, -met.apart);
-        } else {
-            *push += join(one, two, met.apart);
+            return Some([one.name, two.name]);
         }
-        return;
+        *push += join(one, two, met.apart);
+        return Some([two.name, one.name]);
     }
     if !liquid.is_full(both * PARTS) {
         (one.asks, two.asks) = (true, true);
@@ -159,7 +173,7 @@ fn touch(each: &mut [One], pair: [usize; 2], (view, air): (&View, &Air), aside: 
     let near = met.laps + met.apart.length();
     let over = met.laps - near * LAPS;
     if over <= near * EVEN {
-        return;
+        return None;
     }
     let out = one.bed.map_or(Vec3::Y, |bed| bed.out);
     let way = (met.apart - out * met.apart.dot(out)).normalize_or_zero();
@@ -175,4 +189,5 @@ fn touch(each: &mut [One], pair: [usize; 2], (view, air): (&View, &Air), aside: 
     *push += way * (over * EASE * share);
     *back -= way * (over * EASE * (1.0 - share));
     two.since = 0.0;
+    None
 }

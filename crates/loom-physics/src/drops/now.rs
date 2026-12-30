@@ -5,6 +5,7 @@ use super::gather::gather;
 use super::one::One;
 use super::rain::Rain;
 use super::room::Room;
+use super::trail::{Deed, Trail};
 use super::view::Landing;
 use super::{DRY, LOOKS, next};
 use glam::Vec3;
@@ -70,19 +71,19 @@ impl Coming {
 }
 
 impl Now {
-    /// Moves all on, and gives the landings in the order they happen, each with the seconds left then.
-    pub fn advance(&mut self, air: &Air, time: Time) -> Vec<Landing> {
+    /// Moves all on, and gives the landings in the order they happen, each with the seconds left then. All that drops did where they lie goes into `trail`.
+    pub fn advance(&mut self, air: &Air, time: Time, trail: &mut Trail) -> Vec<Landing> {
         let [h, stop] = [time.h, time.stop].map(short);
         let span = Span { h, stop };
         let looks = self.looked <= 0.0;
         if looks {
-            self.settle(&air.view(h), air.rest(h));
+            self.settle(&air.view(h), [air.rest(h), h], trail);
         }
         self.looked += (time.h - time.stop) * LOOKS;
         if self.looked > 1.0 - SURE {
             self.looked = 0.0;
         }
-        let aside = gather(&mut self.each, &air.view(h), air, looks);
+        let aside = gather(&mut self.each, (&air.view(h), h), (air, trail), looks);
         let mut room = Room::new(&self.each, air.most);
         let from: Vec<(One, Vec3)> = self.each.iter().copied().zip(aside).collect();
         let lies = |at: usize, stop: f32| {
@@ -92,7 +93,7 @@ impl Now {
         let mut coming = Coming::default();
         for (at, (one, (_, aside))) in self.each.iter_mut().zip(&from).enumerate() {
             if one.radius > 0.0 {
-                coming.next(at, air.moves(one, *aside, span));
+                coming.next(at, air.moves(one, *aside, span, trail));
             }
         }
         for rain in &mut self.rain {
@@ -109,7 +110,8 @@ impl Now {
                     let count = one.map_or(0, |one| air.sheds(one, &met));
                     let count = room.make(&mut self.each, count.into(), &|at| lies(at, left));
                     let count = u8::try_from(count).unwrap_or(u8::MAX);
-                    landings.extend(self.land(air, (at, &met), (count, span), &mut coming));
+                    let on = (&mut coming, &mut *trail);
+                    landings.extend(self.land(air, (at, &met), (count, span), on));
                 }
                 Event::Goes(at) => {
                     let one = self.each.get_mut(at).filter(|one| one.radius > 0.0);
@@ -121,16 +123,20 @@ impl Now {
                 Event::Comes(mut one) => {
                     one.name = next(&mut self.named);
                     if room.make(&mut self.each, 1, &|at| lies(at, left)) > 0 {
-                        coming.next(self.each.len(), air.moves(&mut one, Vec3::ZERO, span));
+                        let next = air.moves(&mut one, Vec3::ZERO, span, trail);
+                        coming.next(self.each.len(), next);
                         self.each.push(one);
                     }
                 }
             }
         }
-        let least = if air.dries > 0.0 { DRY } else { 0.0 };
+        self.leave(if air.dries > 0.0 { DRY } else { 0.0 });
+        landings
+    }
+
+    fn leave(&mut self, least: f32) {
         self.each
             .retain(|one| one.radius > if one.bed.is_some() { least } else { 0.0 });
-        landings
     }
 
     fn land(
@@ -138,18 +144,20 @@ impl Now {
         air: &Air,
         (at, met): (usize, &Met),
         (count, span): (u8, Span),
-        coming: &mut Coming,
+        (coming, trail): (&mut Coming, &mut Trail),
     ) -> Option<Landing> {
         let mut one = self.each.get(at).copied().filter(|one| one.radius > 0.0)?;
-        let landed = air.land(&mut one, met, (count, span.h), &mut || {
-            next(&mut self.named)
-        });
+        let mut named = || next(&mut self.named);
+        let landed = air.land(&mut one, met, (count, span.h), (&mut named, trail));
         for mut new in landed.burst {
-            coming.next(self.each.len(), air.moves(&mut new, Vec3::ZERO, span));
+            coming.next(
+                self.each.len(),
+                air.moves(&mut new, Vec3::ZERO, span, trail),
+            );
             self.each.push(new);
         }
         if span.h > BRIEF {
-            let again = air.moves(&mut one, Vec3::ZERO, span);
+            let again = air.moves(&mut one, Vec3::ZERO, span, trail);
             coming.next(
                 at,
                 again.filter(|(left, next)| next.goes() || left + BRIEF < span.h),
@@ -175,8 +183,8 @@ impl Now {
         }
     }
 
-    /// Holds each drop that lies against what is there, `left` seconds before the end of the tick.
-    pub fn settle(&mut self, view: &View, left: f32) {
+    /// Holds each drop that lies against what is there, so many seconds before the end of the tick and of the step.
+    pub fn settle(&mut self, view: &View, [left, h]: [f32; 2], trail: &mut Trail) {
         for one in &mut self.each {
             let Some(bed) = one.bed else {
                 continue;
@@ -193,6 +201,7 @@ impl Now {
                 one.boards(side.bed(), view);
             } else {
                 one.fall(view.free(one.at(), bed.out * one.radius), left);
+                trail.tell(one.name, h, Deed::Leaves);
             }
         }
     }

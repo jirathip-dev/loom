@@ -88,6 +88,11 @@ impl Before {
         self.kept.values().flat_map(|kept| &kept.shells)
     }
 
+    /// Those of one soft piece.
+    pub fn shells_of(&self, id: SoftId) -> impl Iterator<Item = &Shell> {
+        self.kept.get(&id).into_iter().flat_map(|kept| &kept.shells)
+    }
+
     /// How fast the place that a drop lies on goes by now. Where a soft piece has its outside is known from the last step.
     pub fn goes(&self, one: &One, world: &World) -> Vec3 {
         let goes = one.bed.and_then(|bed| match bed.on? {

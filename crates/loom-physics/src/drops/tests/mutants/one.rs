@@ -1,6 +1,7 @@
+use crate::drops::DRY;
 use crate::drops::around::Around;
 use crate::drops::before::Before;
-use crate::drops::liquid::Under;
+use crate::drops::liquid::{Under, volume};
 use crate::drops::one::{Bed, One};
 use crate::drops::view::Bead;
 use crate::{Kind, Liquid, Piece, Quat, Shape, Thing, World};
@@ -86,4 +87,32 @@ fn one_that_goes_over_onto_something_else_is_as_fast_as_it_was() {
     rests.velocity = Vec3::ZERO;
     rests.boards(bed, &view);
     assert_eq!(rests.velocity, Vec3::new(0.0, 1.0, -0.5));
+}
+
+#[test]
+fn a_drop_that_loses_water_is_as_large_as_what_is_left() {
+    let mut one = lying(Vec3::ZERO, Vec3::ZERO);
+    let whole = 4.0 / 3.0 * std::f32::consts::PI * 1e-9;
+    assert!((one.volume() / whole - 1.0).abs() < 1e-5);
+    one.loses(whole * 0.875);
+    assert!((one.radius - 0.0005).abs() < 1e-8, "{}", one.radius);
+    let [left, dregs] = [one.volume(), volume(DRY)];
+    assert_eq!(one.gives(left * 0.5), left * 0.5);
+    assert_eq!(one.gives(left - dregs * 1.5), left - dregs * 1.5);
+    assert_eq!(one.gives(left - dregs * 0.5), left);
+    one.radius = DRY;
+    assert_eq!(one.gives(0.0), one.volume(), "hardly any is all");
+    one.loses(one.volume() * 2.0);
+    assert_eq!(one.radius, 0.0);
+}
+
+#[test]
+fn a_film_runs_by_the_square_of_its_depth_and_slower_if_it_is_thick() {
+    let water = Liquid {
+        density: 1000.0,
+        viscosity: 0.001,
+        ..Liquid::default()
+    };
+    let films = water.films(9.81, 2e-5);
+    assert!((films / 1.308e-3 - 1.0).abs() < 1e-4, "{films}");
 }

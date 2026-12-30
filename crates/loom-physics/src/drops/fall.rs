@@ -3,13 +3,14 @@ use super::clock::short;
 use super::floor::halve;
 use super::liquid::{Under, root};
 use super::now::Span;
-use super::one::{One, spread};
+use super::one::{Bed, One, spread};
 use super::path::{Flight, Path};
 use super::run::Rider;
+use super::trail::{Deed, Rest, Trail};
 use super::view::Landing;
 use crate::shape::{FURTHEST, at_most};
 use crate::solve::FASTEST;
-use glam::{Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
 
 const FINEST: f32 = 1e-4;
@@ -66,6 +67,22 @@ impl Air<'_> {
         self.dt * (1.0 - self.when(left))
     }
 
+    /// A drop on `bed` `left` seconds before the end of the step, as `Trail` tells of it.
+    pub fn rests(&self, one: &One, bed: &Bed, left: f32) -> Rest {
+        let ride = self.view(left).under(bed, one.at());
+        let held = ride.map(|ride| ride.carries(one.at(), [self.when(left), 1.0]));
+        let (at, turn) = held.unwrap_or((one.at(), Quat::IDENTITY));
+        Rest {
+            bed: Bed {
+                out: turn * bed.out,
+                ..*bed
+            },
+            at,
+            wide: self.liquid.lies(one.radius)[0],
+            radius: one.radius,
+        }
+    }
+
     fn sped(&self, one: &One, h: f32) -> Vec3 {
         let past = one.velocity + self.gravity * h - self.wind;
         let slows = self.liquid.air(one.radius) * past.length() * h;
@@ -73,10 +90,16 @@ impl Air<'_> {
     }
 
     /// Moves a drop on, pushed aside by `aside` if it has landed, up to the next thing that comes. Gives what that is and the seconds left then.
-    pub fn moves(&self, one: &mut One, aside: Vec3, span: Span) -> Option<(f32, Next)> {
+    pub fn moves(
+        &self,
+        one: &mut One,
+        aside: Vec3,
+        span: Span,
+        trail: &mut Trail,
+    ) -> Option<(f32, Next)> {
         let mut span = span;
         if one.bed.is_some() {
-            let (left, dried) = self.run(one, aside, span)?;
+            let (left, dried) = self.run(one, aside, span, trail)?;
             if dried {
                 return Some((left, Next::Goes));
             }
@@ -87,7 +110,7 @@ impl Air<'_> {
 
     /// Whether a drop that lay at the start of a step lies still where `span` is broken off, and has neither run nor let go.
     pub fn lies(&self, mut one: One, aside: Vec3, span: Span) -> bool {
-        self.moves(&mut one, aside, span);
+        self.moves(&mut one, aside, span, &mut Trail::default());
         one.lies()
     }
 
@@ -151,7 +174,7 @@ impl Air<'_> {
         one: &mut One,
         met: &Met,
         (count, left): (u8, f32),
-        named: &mut dyn FnMut() -> u32,
+        (named, trail): (&mut dyn FnMut() -> u32, &mut Trail),
     ) -> Landed {
         one.velocity -= met.speed;
         let speed = (-one.velocity.dot(met.out)).max(0.0);
@@ -194,6 +217,8 @@ impl Air<'_> {
         (one.ride, one.pull) = (met.speed, Vec3::ZERO);
         one.bed = Some(met.bed());
         one.since = 0.0;
+        let rest = self.rests(one, &met.bed(), left);
+        trail.tell(one.name, left, Deed::Lands(rest, landing.wide));
         Landed { landing, burst }
     }
 }
