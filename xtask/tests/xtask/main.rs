@@ -6,6 +6,9 @@ mod declared;
 mod gates;
 #[cfg(target_os = "linux")]
 mod lavapipe;
+mod law_lists;
+#[path = "../../src/laws.rs"]
+mod laws;
 #[path = "../../src/modules.rs"]
 mod modules;
 mod mutant_gates;

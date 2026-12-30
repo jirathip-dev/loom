@@ -856,7 +856,8 @@ Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a
 Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`, a mesh's triangles, `Cutaway`,
 `Visibility`, `LampShadows` and an `Emitter`'s numbers (a `proofs.rs` under each module), and the laws in
 `src/invariant_proofs.rs` and `src/kani_proofs.rs`. Their model of `posed` takes any share of a lean along z, so what
-they prove holds for a lean in every direction. The nightly `kani` gate runs them.
+they prove holds for a lean in every direction. The nightly `kani-render` gate runs them. Properties hold a `Streamer` to its bands,
+what is seen through to its order, and a shadow that is not drawn again to a near and recent one.
 
 `tests/gpu/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/gpu/stylised.rs`
 draws each term alone and all off against a copy of the plain lit shader (`tests/gpu/today/lit.wgsl`).

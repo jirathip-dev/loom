@@ -19,6 +19,7 @@ the reverse.
   `./.gatekeeper/run pin <version>`.
 - `.drover/arch.toml` holds the frozen and generated files, the one-file-an-entry folders, the bans and the
   file size limits.
+- A source that ships a function has a proof or a property beside it, or a line in `ci/laws/<crate>.toml` (`cargo xtask laws`).
 - A new crate is a folder under `crates/`; the workspace finds it by glob. Its root starts with
   `#![forbid(unsafe_code)]` (R5, `docs/architecture/crate-rules.md`).
 - `xtask` links no workspace crate; it starts processes.

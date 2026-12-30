@@ -80,4 +80,18 @@ mod tests {
         assert!((0.45..0.51).contains(&most(|at| at[2])));
         assert!((0.1..0.2).contains(&most(|at| at[1])));
     }
+
+    proptest::proptest! {
+        #[test]
+        fn prop_the_inside_of_the_hull_lies_within_its_outside(
+            t in 0.0..=1.0_f32,
+            u in -1.0..=1.0_f32,
+        ) {
+            let [outer, inner] = [false, true].map(|inside| side(t, u, inside));
+            proptest::prop_assert!(outer.is_finite() && inner.is_finite());
+            proptest::prop_assert!(inner.x.abs() <= outer.x.abs());
+            proptest::prop_assert!(inner.y >= outer.y, "{} under {}", inner, outer);
+            proptest::prop_assert!(inner.z.abs() <= outer.z.abs());
+        }
+    }
 }

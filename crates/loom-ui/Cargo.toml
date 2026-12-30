@@ -21,5 +21,8 @@ taffy = { version = "0.17.0", default-features = false, features = ["std", "taff
 egui = { version = "0.38.1", default-features = false, optional = true }
 egui-wgpu = { version = "0.38.1", default-features = false, optional = true }
 
+[dev-dependencies]
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
 [lints]
 workspace = true

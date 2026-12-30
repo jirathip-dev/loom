@@ -2,6 +2,8 @@ use super::*;
 use Turn::{X, Y, Z};
 use std::f32::consts::FRAC_PI_2;
 
+mod props;
+
 const SIZE: [f32; 3] = [0.1; 3];
 
 fn laid(rows: &[Part]) -> Vec<[Vec3; 2]> {

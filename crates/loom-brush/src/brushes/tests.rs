@@ -1,6 +1,7 @@
 use super::*;
 
 mod mutants;
+mod props;
 
 const WINDS: [[f32; 2]; 4] = [[0., 1.], [3., 1.], [40., 1.6], [90., 2.5]];
 

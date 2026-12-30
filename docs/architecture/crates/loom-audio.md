@@ -174,7 +174,8 @@ hold a film to the samples of the live mixer.
 
 `tests/props/` plays histories of calls that `proptest` makes up, broken numbers among them. Every sample is from -1 to
 1, the voices in use stay within the limit, an ended voice never plays again, and the same calls give the same samples
-however many `fill` calls they are pulled in.
+however many `fill` calls they are pulled in. `tests/calls/` does so for what sits around the mixer: a `Drone` asked for each
+frame is one voice and sounds as one asked for once, and with no device a sound still goes on and ends.
 
 Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-audio` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test").

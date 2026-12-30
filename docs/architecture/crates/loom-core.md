@@ -194,9 +194,17 @@ broken `Stream` cannot hide itself.
 Tests named `prop_`, and all of `props.rs`, hold a law over cases `proptest` makes up, and print the shortest one that
 breaks it: grid and layered routes against relaxation over every step, `DispatchQueue` and `TransportNetwork::route`
 against the models above, a binned crowd against a full scan, `step_crowd` to finite, capped results under any
-`SteerParams`, a log of any text, and `canonical` to different bytes for different values. `rust/proptest` runs every test with `prop` in its name on a fixed seed when
+`SteerParams`, a log of any text, `canonical` to different bytes for different values, a world saved at any tick to the one that
+went on, `cheapest_route` to every way there is, and a `Body` under any orders to its ground. `rust/proptest` runs every test with `prop` in its name on a fixed seed when
 loom-core changes, and `rust/proptest-nightly` runs 10,000 cases. A failure is saved in
 `crates/loom-core/tests/proptest-regressions/`: commit it with the fix, and every run replays it.
+
+Each source of every crate that ships a function is held by a proof or a property: in the file, in a `*proofs.rs` directly below it, or
+in its own `tests.rs` or `tests/`. For any other file `ci/laws/<crate>.toml` names under `[held]` the laws that hold it, or gives
+under `[open]` what checks it instead. `local/laws` (`cargo xtask laws`) fails on a source that is in neither place, on a line there
+that is no longer true, and on a crate whose Kani proofs no nightly gate runs whole. It reads names, not meaning: whether a law
+says enough is for a review. `OWED` in `xtask/src/laws.rs` names the crates that owe theirs, `loom-physics` alone; that list only gets
+shorter.
 
 The files under `[rust.mutants]` in `.gatekeeper/config.toml` have no surviving mutant, and
 `.gatekeeper/baseline/rust-mutants.txt` is empty to keep it so: `rust/mutants` fails on the first one. No pull request

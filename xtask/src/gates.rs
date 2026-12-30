@@ -73,7 +73,7 @@ pub const JUDGED_BY_NONE_YET: &[&str] = &[
     "crates/loom-trace/src/shapes.rs",
 ];
 
-const GATES: &str = ".gatekeeper/gates";
+pub(crate) const GATES: &str = ".gatekeeper/gates";
 const AS_JSON: &str =
     "import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], 'rb'))))";
 
@@ -96,7 +96,7 @@ pub(crate) fn strings<'a>(toml: &'a Value, at: &str) -> Result<BTreeSet<&'a str>
     all.ok_or_else(|| format!("no list of strings at {at}"))
 }
 
-fn entries(dir: &Path) -> Result<Names, String> {
+pub(crate) fn entries(dir: &Path) -> Result<Names, String> {
     let told = |why| format!("{}: {why}", dir.display());
     let mut found = Names::new();
     for entry in std::fs::read_dir(dir).map_err(told)? {
@@ -107,7 +107,7 @@ fn entries(dir: &Path) -> Result<Names, String> {
     Ok(found)
 }
 
-fn sources(root: &Path, dir: &str, found: &mut Names) -> Result<(), String> {
+pub(crate) fn sources(root: &Path, dir: &str, found: &mut Names) -> Result<(), String> {
     for name in entries(&root.join(dir))? {
         let path = format!("{dir}/{name}");
         if root.join(&path).is_dir() {
@@ -119,7 +119,7 @@ fn sources(root: &Path, dir: &str, found: &mut Names) -> Result<(), String> {
     Ok(())
 }
 
-fn crates(root: &Path) -> Result<Names, String> {
+pub(crate) fn crates(root: &Path) -> Result<Names, String> {
     let mut dirs = entries(&root.join("crates"))?;
     dirs.retain(|name| root.join("crates").join(name).join("Cargo.toml").is_file());
     Ok(dirs)

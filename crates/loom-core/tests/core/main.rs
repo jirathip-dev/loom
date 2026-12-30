@@ -23,6 +23,7 @@ mod shared;
 mod steer;
 mod steer_laws;
 mod transport_laws;
+mod world_props;
 
 const fn cell(x: i32, z: i32) -> loom_core::CellPos {
     loom_core::CellPos::new(x, z)

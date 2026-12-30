@@ -1,0 +1,19 @@
+[held]
+"drone.rs" = ["prop_a_drone_asked_for_each_frame_is_one_voice_and_sounds_as_one_asked_for_once"]
+"mixer.rs" = [
+  "prop_any_calls_keep_the_mixer_in_range_and_no_ended_voice_returns",
+  "prop_the_same_calls_give_the_same_samples_however_they_are_pulled",
+]
+"output.rs" = ["prop_with_no_device_a_sound_goes_on_and_ends_as_if_it_were_heard"]
+"recipe.rs" = ["prop_any_calls_keep_the_mixer_in_range_and_no_ended_voice_returns"]
+"touch.rs" = [
+  "prop_any_touches_give_sounds_in_range_and_the_same_ones_again",
+  "prop_what_is_played_is_finite_and_no_louder_than_asked",
+]
+
+[open]
+"output/device.rs" = "it opens a sound card, which no test has; `output/queue/proofs.rs` holds what it plays"
+"output/silent.rs" = "it has no device to open and says so"
+"rows.rs" = "no law yet; the example in the file holds a table of each kind of row"
+"touch/cells.rs" = "the properties of `touch.rs` run through it, and `touch/cells/tests.rs` holds its cells"
+"touch/crowd.rs" = "the properties of `touch.rs` run through it, and `touch/crowd/tests.rs` holds which touches are heard"

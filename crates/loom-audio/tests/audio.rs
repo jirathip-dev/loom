@@ -1,3 +1,4 @@
+mod calls;
 #[path = "../../loom-core/tests/core/cases.rs"]
 mod cases;
 mod laws;

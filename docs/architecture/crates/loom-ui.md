@@ -121,6 +121,9 @@ there: one that is gone stays as its `Row::gone`, and new ones come last, so a s
 Kani proves for lists of up to four rows, and any step, turn of the wheel, click or new rows, that the chosen row stays in sight
 (`src/list/proofs.rs`, `law-ui-list`). `settle` is held by tests alone.
 
+Two properties hold what a pointer meets, over trees and drawings that `proptest` makes up: a hit is the last box painted at that
+place, and a `Paper` clicks only what was pressed and released on, whatever is drawn in the frames between.
+
 ## Drawing
 
 `Hud` records one render pass, `hud`, into the device's output after `Tone`, so it is in `recorded()` with one

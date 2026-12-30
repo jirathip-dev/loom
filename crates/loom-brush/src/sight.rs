@@ -309,4 +309,36 @@ mod tests {
         assert!(low(LEVEL), "as good as level: its shadow never ends");
         assert!(!low(LEVEL.next_up()), "it ends half-way");
     }
+
+    proptest::proptest! {
+        #[test]
+        fn prop_whatever_shows_or_shades_a_place_in_view_is_kept(
+            (seen, away) in ([-0.95..0.95_f32, -0.95..0.95_f32], 1.0..90.0_f32),
+            (turn, up) in (0.0..6.3_f32, 0.0..30.0_f32),
+            (bearing, height) in (0.0..6.3_f32, -0.2..1.5_f32),
+            (along, below) in (proptest::prop_oneof![proptest::strategy::Just(0.0), 0.0..60.0_f32], 0.0..5.0_f32),
+            (reach, tall, share) in (0.3..3.0_f32, 0.0..12.0_f32, 0.0..=1.0_f32),
+            (aside, off) in (0.0..6.3_f32, 0.0..=1.0_f32),
+        ) {
+            let from = Vec3::new(turn.cos() * 12., up, turn.sin() * 12.);
+            let eye = Eye {
+                view: look_at_mat4(from, Vec3::ZERO, Vec3::Y),
+                ..eye()
+            };
+            let near = eye.proj.inverse().project_point3(Vec3::new(seen[0], seen[1], 0.5));
+            let place = eye.view.inverse().transform_point3(near * (away / -near.z));
+            let sun = Vec3::new(bearing.cos(), height, bearing.sin()).normalize();
+            let caster = place + sun * along;
+            let sideways = Vec3::new(aside.cos(), 0., aside.sin()) * (reach * off);
+            let foot = caster - Vec3::Y * (tall * share) + sideways;
+            let ground = place.y - below;
+            let far = foot.distance(from);
+            proptest::prop_assume!(far < 280. && reach.max(tall * 0.5) > SPECK * 1.01 * far);
+            let sight = Sight::new(eye, sun, ground);
+            proptest::prop_assert!(sight.covers(foot, reach, tall), "{foot} shades {place}");
+            if along <= 0. {
+                proptest::prop_assert!(eye.sees(foot, reach + tall));
+            }
+        }
+    }
 }

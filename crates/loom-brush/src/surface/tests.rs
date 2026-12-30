@@ -51,3 +51,32 @@ fn every_surface_has_a_material_of_its_own() -> Result<(), String> {
     assert_eq!(crate::Brushes::dry().material(Surface::Soil), None);
     Ok(())
 }
+
+type Height = fn(f32, f32) -> f32;
+
+proptest::proptest! {
+    #[test]
+    fn prop_a_texture_goes_on_without_a_seam_and_stays_in_range(
+        (u, v) in (0.0..=1.0_f32, 0.0..=1.0_f32),
+    ) {
+        let all: [(&str, Height); 9] = [
+            ("stone", stone),
+            ("planks", planks),
+            ("furrows", furrows),
+            ("soil", soil),
+            ("weave", weave),
+            ("ribs", ribs),
+            ("squares", squares),
+            ("hammered", hammered),
+            ("leaf", leaf),
+        ];
+        for (name, height) in all {
+            let own = height(u, v);
+            proptest::prop_assert!((-0.1..=1.1).contains(&own), "{name}: {own}");
+            for [one, other] in [[(0., v), (1., v)], [(u, 0.), (u, 1.)]] {
+                let [one, other] = [one, other].map(|(u, v)| height(u, v));
+                proptest::prop_assert!((one - other).abs() < 0.01, "{name}: {one} by {other}");
+            }
+        }
+    }
+}

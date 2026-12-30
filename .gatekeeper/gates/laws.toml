@@ -1,0 +1,6 @@
+about = "each crate has a nightly gate that runs every Kani proof of it, and each source that ships a function is held by a proof or a property, or `ci/laws/<crate>.toml` says what holds it or why nothing does (cargo xtask laws)"
+fix = "prove it beside the code (`#[cfg(kani)] mod proofs;`) or hold it with a property (`fn prop_..` in its tests); a law that stands elsewhere is named under [held] in ci/laws/<crate>.toml, and a source with none gets its reason under [open]"
+budget_secs = 60
+setup = ["rust"]
+paths = ["crates/**", "ci/laws/**", ".gatekeeper/gates/*.toml", "xtask/src/**", "xtask/Cargo.toml", "Cargo.toml", "Cargo.lock"]
+run = "cargo xtask laws"

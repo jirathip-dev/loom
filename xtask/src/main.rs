@@ -2,6 +2,7 @@
 
 mod declared;
 mod gates;
+mod laws;
 mod modules;
 mod room;
 mod token;
@@ -17,10 +18,11 @@ fn main() -> Result<ExitCode, String> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
         Some("check") => check(root, args),
+        Some("laws") => told(&laws::faults(root, laws::OWED)?),
         Some("mutant-gates") => told(&gates::faults(root, gates::JUDGED_BY_NONE_YET)?),
         Some("mutant-room") => mutant_room(root),
         other => Err(format!(
-            "unknown verb {other:?}; verbs: check, mutant-gates, mutant-room"
+            "unknown verb {other:?}; verbs: check, laws, mutant-gates, mutant-room"
         )),
     }
 }

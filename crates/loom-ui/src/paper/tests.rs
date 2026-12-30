@@ -1,6 +1,8 @@
 use super::*;
 use crate::{Placed, Pointer, WidgetId};
 
+mod props;
+
 const TINTS: Tints = Tints {
     paper: 0x00fa_f0e0,
     shade: 0x00e0_d0c0,

@@ -194,7 +194,8 @@ impl Blocks {
   only at an edge or a point, the slide fades out and that spot stays sharp. The normals there are read from the
   faces as they lie, not from the blend, so each looks out of its own sheet.
 - Kani proves which of those 256 ways are one piece, and that a point deep in a block is as solid as that block
-  (`src/blocks/point/proofs.rs`).
+  (`src/blocks/point/proofs.rs`). Properties hold that any heap of blocks has a closed skin, also when it is cut in two, and
+  that a ray meets the first block on its way (`tests/procgen/props.rs`, with the same for models, steps and chunks).
 - A corner's place is worked out in `f64` from its grid point and rounded once, so a flat face lies on its wall as nearly
   as an `f32` can, and a block's `centre` never lies outside what is drawn of it.
 - Places are `f32` metres in the world, so far out there is less room between two of them. A strip is at least 32

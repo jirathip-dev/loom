@@ -1,0 +1,11 @@
+[held]
+"follow.rs" = ["prop_the_eye_of_a_follow_camera_never_goes_past_what_is_clear"]
+"pacer.rs" = [
+  "pacer_never_panics_and_caps_its_ticks",
+  "prop_a_pacer_gives_each_tick_once_however_the_time_is_cut",
+]
+
+[open]
+"lib.rs" = "the defaults of a trait: each returns one constant or does nothing"
+"no_pads.rs" = "it has no pads and does nothing"
+"web.rs" = "it speaks to a page, which only a browser has; `ci/web` builds it"

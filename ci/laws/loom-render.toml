@@ -1,0 +1,93 @@
+[held]
+"material.rs" = [
+  "material_uniform_clamped_and_nan_free",
+  "stylised_lighting_terms_bounded_and_nan_free",
+]
+"pick.rs" = [
+  "entry_time_is_non_negative_and_inside_the_slab",
+  "entry_refuses_a_place_with_no_inverse",
+  "pick_takes_the_nearest_within_reach_and_the_lower_id_on_a_tie",
+  "pick_passes_through_a_thing_that_is_not_pickable",
+  "ground_hit_lies_within_the_limit",
+  "ground_refuses_an_unbounded_limit",
+]
+"scene.rs" = ["instance_sway_and_blink_clamped_and_nan_free"]
+"sdf.rs" = ["sdf_dispatch_covers_every_lattice_point"]
+"stream.rs" = [
+  "streamer_near_is_empty_for_an_invalid_tile_or_reach",
+  "streamer_cells_stay_on_the_grid",
+  "prop_a_streamer_draws_what_is_near_and_gives_back_all_it_made",
+]
+
+[open]
+"develop.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/clock.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/cut.rs" = "no law yet; the tests in the file hold which instances are cut"
+"device/effects.rs" = "no law yet; the examples in its own `tests.rs` hold it"
+"device/face.rs" = "no law yet; the tests in its own `tests.rs` hold it over seeded cases"
+"device/figures.rs" = "no law yet; the tests in its own `tests.rs` hold it over seeded cases"
+"device/frame.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/frame/hold.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/frame/submit.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/handout.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/handout/around.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/handout/falling.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/mod.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/moves.rs" = "no law yet; the examples in its own `tests.rs` hold it"
+"device/open.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/pass.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/skinning.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/target.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/uniform.rs" = "no law yet; the tests in its own `tests.rs` hold it over seeded cases"
+"fibres/clear.rs" = "no law yet; the tests of `fibres/tests.rs` and `device/figures/tests` hold it to the shader and to hard parts"
+"fibres/comb.rs" = "no law yet; the tests of `fibres/tests.rs` and `device/figures/tests` hold it to the shader and to hard parts"
+"fibres/curves.rs" = "no law yet; the tests of `fibres/tests.rs` and `device/figures/tests` hold it to the shader and to hard parts"
+"fibres/tuft.rs" = "no law yet; the tests of `fibres/tests.rs` and `device/figures/tests` hold it to the shader and to hard parts"
+"gpu.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"half.rs" = "its test runs every half there is, which is all a proof could"
+"lib.rs" = "it words errors and turns a time into milliseconds"
+"look.rs" = "no law yet; the examples in its own `tests.rs` hold it"
+"modules/ao.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/bloom.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/bounce.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/contact.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/cover.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/decals.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/exposure.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/falling.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/focus.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/grade.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/lamps.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/lit.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/motion.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/prepass.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/reflections.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/settle.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/shadow.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/shafts.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/sky.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/tone.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"modules/transparent.rs" = "it only records passes; `tests/gpu` holds what they draw"
+"recipe.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"recipe/figures.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"recipe/moved.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"recipe/passes.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"recipe/readback.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"recipe/step.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"recipe/surface.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"touch.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/carry.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/cover.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/deep.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/ground.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/near.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/pose.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/round.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/shell.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/thing.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/tips.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/tree.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/triangle.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"touch/way.rs" = "no law yet; the tests of `touch/tests` hold it to other geometry over seeded cases"
+"weather.rs" = "no law yet; `tests/gpu/weather.rs` holds what falls and what stays dry"
+"wind.rs" = "no law yet; the tests in its own `tests.rs` hold it over seeded cases"

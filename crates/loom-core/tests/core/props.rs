@@ -3,14 +3,14 @@ use std::collections::BTreeMap;
 use glam::Vec2;
 use loom_core::{
     CellPos, FORMAT, InputLog, LayerCell, LayerId, LayeredNav, LinkId, LogHeader, NavGrid, NavLink,
-    Obstacle, Stamped, SteerAgent, SteerParams, Tick, TileCost, step_crowd,
+    Obstacle, Stamped, SteerAgent, SteerParams, Tick, TileCost, canonical, step_crowd,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
 use serde::Serialize;
 
 use crate::log_laws::written;
-use crate::shared::{bytes, cheapest, step_price};
+use crate::shared::{cheapest, step_price};
 use crate::{layers, steer};
 
 const SIDE: i32 = 5;
@@ -183,7 +183,9 @@ proptest! {
     ) {
         let mut seen = BTreeMap::new();
         for value in &values {
-            let first = *seen.entry(bytes(value)).or_insert(value);
+            let mut own = Vec::new();
+            canonical(value, &mut own).unwrap();
+            let first = *seen.entry(own).or_insert(value);
             prop_assert_eq!(first, value);
         }
     }

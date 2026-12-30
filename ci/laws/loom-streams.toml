@@ -1,0 +1,8 @@
+[held]
+"streams.rs" = [
+  "stream_unit_in_half_open_unit_interval",
+  "stream_below_zero_returns_zero",
+  "chance_respects_its_probability_bounds",
+  "prop_a_stream_saved_after_any_draws_resumes_with_the_same_numbers_in_range",
+  "prop_a_stream_draws_the_same_however_the_others_are_used",
+]

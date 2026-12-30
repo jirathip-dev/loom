@@ -199,3 +199,61 @@ pub(crate) fn times_in_function(source: &str, name: &str, code: &str) -> Option<
     });
     times.next().map(|first| first + times.sum::<usize>())
 }
+
+/// A function with a body.
+#[derive(Debug)]
+pub struct Function<'a> {
+    pub name: &'a str,
+    pub ships: bool,
+    pub is_proof: bool,
+    pub is_property: bool,
+}
+
+fn without_qualifiers<'a, 'b>(mut before: &'a [&'b str]) -> &'a [&'b str] {
+    while let [rest @ .., "const" | "async" | "unsafe" | "extern"] | [rest @ .., "extern", _] =
+        before
+    {
+        before = rest;
+    }
+    before
+}
+
+/// Every function of the source that has a body: whether a build that ships has it, whether Kani proves it, and whether it stands in a `proptest!`.
+pub fn functions(source: &str) -> Vec<Function<'_>> {
+    let tokens = tokens(source);
+    let (mut found, mut scopes) = (Vec::new(), Vec::new());
+    for at in 0..tokens.len() {
+        let (before, rest) = tokens.split_at(at);
+        match rest {
+            ["fn", name, ..] if *name != "(" && !body(rest).is_empty() => {
+                let attributes = attributes(without_qualifiers(before));
+                let all = attributes.iter().map(|it| it.concat()).collect::<Vec<_>>();
+                let is_proof = all.iter().any(|it| it == "kani::proof");
+                let is_test = all.iter().any(|it| it == "test");
+                let in_module =
+                    |scope: &(Scope, bool)| matches!(&scope.0, Scope::Module(one) if !one.ships);
+                found.push(Function {
+                    name,
+                    ships: !is_proof
+                        && !is_test
+                        && !is_unshipped(&attributes)
+                        && !scopes.iter().any(in_module),
+                    is_proof,
+                    is_property: is_test && scopes.iter().any(|(_, is_property)| *is_property),
+                });
+            }
+            ["{" | "(" | "[", ..] => scopes.push(match before {
+                [outer @ .., "mod", name] => {
+                    (Scope::Module(declared(outer, name, "{", &[])), false)
+                }
+                [.., "proptest", "!"] => (Scope::Macro, true),
+                _ => (scope(before), false),
+            }),
+            ["}" | ")" | "]", ..] => {
+                scopes.pop();
+            }
+            _ => {}
+        }
+    }
+    found
+}

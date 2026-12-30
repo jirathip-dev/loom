@@ -4,6 +4,7 @@
 exclude_globs = [
   "crates/loom-app/src/curves.rs",
   "crates/loom-app/src/invariant_proofs.rs",
+  "crates/loom-app/src/screen/proofs.rs",
   "crates/loom-app/src/touch/proofs.rs",
   "crates/loom-audio/src/level/proofs.rs",
   "crates/loom-audio/src/output/queue/proofs.rs",
@@ -25,6 +26,7 @@ exclude_globs = [
   "crates/loom-core/src/nav/area/proofs.rs",
   "crates/loom-core/src/nav/explored/proofs.rs",
   "crates/loom-core/src/nav/proofs.rs",
+  "crates/loom-core/src/number_proofs.rs",
   "crates/loom-core/src/small_map.rs",
   "crates/loom-core/src/steer/length.rs",
   "crates/loom-core/src/steer/neighbors/proofs.rs",

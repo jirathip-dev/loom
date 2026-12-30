@@ -540,3 +540,6 @@ fn an_end_before_the_app_came_up_is_told_to_nobody() {
     close(None::<&mut Saves>, &mut closed);
     assert!(!closed);
 }
+
+#[cfg(not(target_family = "wasm"))]
+mod props;

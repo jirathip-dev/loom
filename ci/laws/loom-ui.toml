@@ -1,0 +1,14 @@
+[held]
+"look.rs" = [
+  "rgba_linear_alpha_exact_and_channels_finite_non_negative",
+  "rgba_linear_is_premultiplied_on_exact_branches",
+  "rgba_linear_transparent_is_all_zero",
+  "srgb_byte_endpoints_and_out_of_range_saturate",
+  "srgb_byte_monotonic_on_linear_segment",
+]
+"ui.rs" = ["prop_a_hit_is_the_last_box_painted_there_and_a_child_is_never_under_its_parent"]
+
+[open]
+"dev.rs" = "no law yet; the examples in its own `tests.rs` hold it"
+"hud.rs" = "it lays quads and text on a GPU; `tests/hud.rs` holds what it draws"
+"lib.rs" = "it words errors and turns a count of pixels into a float"

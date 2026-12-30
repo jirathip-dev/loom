@@ -253,7 +253,9 @@ under it, the eye stands off by its distance at its tilt and yaw, a framed spher
 crosses it, and a transition is one smooth step in every part. `tests/app/camera/follow.rs` holds the follow camera to a
 plain account of its lift, its distance and its wrapped yaw. `src/pads.rs` and `src/run/tests.rs` check the tables
 from a key, a pad's button, a wheel and a drag to an input, and that an unplugged pad lets go; `src/touch.rs` checks the
-table of fingers. What only a window system or a real pad can call is left out of the mutants.
+table of fingers. Over histories that `proptest` makes up, the eye of a `FollowCamera` never goes past what is clear, a `Pacer`
+gives each tick once however the time is cut, a drag is all the moves the app left to it, and a part of a pad is where the pad
+that turned it furthest has it. What only a window system or a real pad can call is left out of the mutants.
 
 Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-app` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test"). That gate runs on Linux, where `src/pads.rs`

@@ -47,6 +47,9 @@ fn around(whole: (u32, u32), from: (i32, i32), open: (u32, u32)) -> Edges {
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::around;

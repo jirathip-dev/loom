@@ -1,0 +1,23 @@
+[held]
+"keep/walk.rs" = [
+  "a_list_read_from_bytes_is_never_longer_than_they_are",
+  "the_words_of_a_file_are_read_as_they_were_written",
+]
+
+[open]
+"clean.rs" = "no law yet; its own `tests.rs` holds it to pictures with known grain"
+"gpu.rs" = "it makes and runs GPU work, on a GPU that traces rays alone; the tests of the crate hold what it draws there"
+"keep/painted.rs" = "no law yet; `keep/tests.rs` reads back what it wrote"
+"lib.rs" = "it makes and runs GPU work, on a GPU that traces rays alone; the tests of the crate hold what it draws there"
+"paint.rs" = "it makes and runs GPU work, on a GPU that traces rays alone; the tests of the crate hold what it draws there"
+"paint/pixel.rs" = "no law yet; its own `tests.rs` holds it"
+"reel.rs" = "it makes and runs GPU work, on a GPU that traces rays alone; the tests of the crate hold what it draws there"
+"reel/bend.rs" = "no law yet; it only turns what a frame hands out into what the tracer reads; `tests/rays/shots.rs` draws with it"
+"reel/coats.rs" = "no law yet; the examples in the file hold it"
+"reel/lens.rs" = "no law yet; its own `tests.rs` holds it"
+"reel/light.rs" = "no law yet; it only turns what a frame hands out into what the tracer reads; `tests/rays/shots.rs` draws with it"
+"reel/missing.rs" = "no law yet; it only turns what a frame hands out into what the tracer reads; `tests/rays/shots.rs` draws with it"
+"reel/paint.rs" = "no law yet; it only turns what a frame hands out into what the tracer reads; `tests/rays/shots.rs` draws with it"
+"scene.rs" = "it builds what a GPU that traces rays reads; its own `tests.rs` holds the limits it keeps to"
+"shapes.rs" = "it builds what a GPU that traces rays reads; its own `tests.rs` holds the limits it keeps to"
+"take.rs" = "its functions are the defaults, all constants"

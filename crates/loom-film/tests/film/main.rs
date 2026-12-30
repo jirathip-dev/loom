@@ -3,6 +3,7 @@ mod camera;
 mod film;
 mod list;
 mod picture;
+mod props;
 mod raw;
 mod record;
 mod shutter;

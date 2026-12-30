@@ -164,6 +164,9 @@ after the checkout has moved on, and the new one once it is built again; what ei
 Kani proves the numbers a film rests on (a `proofs.rs` under each module, the nightly `kani-film` gate): which sides, rates and
 lengths are a film, that an open shutter never sees out of its shot, that a camera is still before and after its move,
 that the end of the sound only gets softer, when a title shows, and which bytes are a raw frame or the window of an EXR.
+`tests/film/props.rs` holds what is written and read over cases that `proptest` makes up: a record comes back as it was, a
+damaged one is refused or is another that is whole, the parts of a film join to the same frames in any order, a frame drawn
+again is the same only with every bit, and no word of a shot becomes a tag of the page.
 
 Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-film` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test").

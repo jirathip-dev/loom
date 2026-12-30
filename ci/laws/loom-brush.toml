@@ -1,0 +1,7 @@
+[held]
+"shape/basic.rs" = [
+  "prop_a_round_shape_of_any_fineness_has_no_gap",
+  "prop_a_sheet_is_two_triangles_a_cell_over_its_own_corners",
+]
+"shape/carve.rs" = ["prop_a_stone_of_any_form_has_no_gap"]
+"shape/wild.rs" = ["prop_a_pine_of_any_size_has_no_gap"]

@@ -1,0 +1,33 @@
+[held]
+"blocks.rs" = [
+  "prop_any_heap_of_blocks_has_a_closed_skin_also_when_it_is_cut_in_two",
+  "prop_a_ray_meets_the_first_block_on_its_way_through_the_face_it_names",
+]
+"blocks/ray.rs" = ["prop_a_ray_meets_the_first_block_on_its_way_through_the_face_it_names"]
+"fibre.rs" = ["height_normal_map_shade_never_drops_below_its_floor"]
+"mesh.rs" = ["prop_every_part_of_a_model_is_one_closed_skin_round_its_middle"]
+"model.rs" = ["prop_every_part_of_a_model_is_one_closed_skin_round_its_middle"]
+"noise.rs" = [
+  "noise_lattice_in_half_open_unit_interval",
+  "noise_lattice_coordinate_bits_canonicalize_signed_zero",
+  "fade_bounded_with_exact_ends",
+  "lerp_of_unit_values_stays_in_unit_interval",
+  "smoothstep_clamps_outside_its_edges",
+  "field_sample_invalid_wavelength_returns_neutral_grey",
+  "field_sample_non_finite_point_returns_neutral_grey",
+]
+"recipe.rs" = [
+  "map_check_ok_only_for_valid_ranges",
+  "map_check_refuses_empty_or_unknown_biomes",
+]
+"sky.rs" = [
+  "sky_colours_without_keys_are_dark",
+  "sky_colours_blend_stays_between_its_keys",
+  "sky_light_is_a_unit_direction_above_the_horizon",
+]
+"steps.rs" = ["prop_a_ground_of_steps_lies_between_the_tiles_around_it"]
+"terrain.rs" = ["prop_chunks_side_by_side_meet_at_the_heights_of_one_terrain"]
+
+[open]
+"blocks/patch.rs" = "private to `blocks.rs`, whose property of a closed skin runs through all of it"
+"blocks/surface.rs" = "private to `blocks.rs`, whose property of a closed skin runs through all of it"

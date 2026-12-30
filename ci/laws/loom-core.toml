@@ -1,0 +1,27 @@
+[held]
+"body.rs" = ["prop_a_body_under_any_orders_stays_on_or_above_its_ground"]
+"canonical.rs" = ["canonical_bytes_are_equal_only_for_equal_values"]
+"economy.rs" = [
+  "inventory_add_accepts_only_what_fits",
+  "inventory_take_gives_at_most_the_stock",
+  "ledger_grants_never_promise_more_than_there_is",
+  "ledger_commits_a_reservation_exactly_once",
+  "ledger_release_holder_drops_only_that_holder",
+  "workstation_starts_only_with_every_input_and_room",
+  "workstation_finishes_once_and_makes_the_outputs",
+]
+"ids.rs" = ["tick_and_next_id_are_strictly_monotonic"]
+"lib.rs" = ["a_number_that_must_be_positive_is_and_a_good_one_is_kept"]
+"nav/layers.rs" = ["prop_layered_routes_stay_cheapest_after_any_history_of_calls"]
+"registry.rs" = ["prop_a_world_saved_at_any_tick_goes_on_as_the_one_that_was_not"]
+"schedule.rs" = ["prop_a_world_saved_at_any_tick_goes_on_as_the_one_that_was_not"]
+"search.rs" = ["prop_a_search_finds_the_cheapest_way_or_says_that_its_limit_is_reached"]
+"transport.rs" = [
+  "dispatch_claims_the_highest_priority_oldest_first",
+  "dispatch_terminal_states_are_irreversible",
+  "dispatch_release_opens_only_that_carriers_orders",
+  "edge_cost_is_positive_and_bounded",
+  "connect_both_adds_one_link_each_way_at_one_valid_speed",
+  "prop_a_dispatch_queue_agrees_with_its_model_after_every_call",
+  "prop_a_route_is_a_cheapest_one_and_ties_go_to_the_nearest_then_lowest_node",
+]

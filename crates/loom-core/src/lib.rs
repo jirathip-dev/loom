@@ -14,6 +14,8 @@ mod invariant_proofs;
 mod kani_proofs;
 mod log;
 pub mod nav;
+#[cfg(kani)]
+mod number_proofs;
 mod registry;
 mod schedule;
 pub mod search;

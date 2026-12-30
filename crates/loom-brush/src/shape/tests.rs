@@ -8,6 +8,7 @@ use loom_render::{Vec3, Vertex};
 use std::collections::BTreeMap;
 
 mod mutants;
+mod props;
 
 fn corners((vertices, index): &Mesh) -> Vec<[&Vertex; 3]> {
     let vertex = |n: u32| usize::try_from(n).ok().and_then(|n| vertices.get(n));

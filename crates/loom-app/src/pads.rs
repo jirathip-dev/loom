@@ -118,6 +118,8 @@ mod tests {
     use super::{Held, Part, pad_axis, pad_button};
     use crate::{Actions, Bind, Binds, Input, PadAxis, PadButton, Source};
     use gilrs::{Axis, Button, EventType};
+    use proptest::collection::vec;
+    use proptest::prelude::*;
 
     const SOUTH: Part = Part::Button(PadButton::South);
     const STICK: Part = Part::Stick(PadAxis::LeftX);
@@ -167,6 +169,61 @@ mod tests {
             held.hear(0, &EventType::Disconnected),
             [south(0.0), stick(0.0)]
         );
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Told {
+        Turned(Part, f32),
+        Unplugged,
+    }
+
+    fn told() -> impl Strategy<Value = Told> {
+        let part = prop::sample::select(vec![SOUTH, STICK, Part::Stick(PadAxis::LeftY)]);
+        let value = (-4..=4_i8).prop_map(|fourths| f32::from(fourths) / 4.0);
+        prop_oneof![
+            5 => (part, value).prop_map(|(part, value)| Told::Turned(part, value)),
+            1 => Just(Told::Unplugged),
+        ]
+    }
+
+    proptest! {
+        #[test]
+        fn prop_a_part_is_where_the_pad_that_turned_it_furthest_has_it(
+            history in vec((0..3_usize, told()), 1..60),
+        ) {
+            let mut held = Held::default();
+            let mut pads = [[(SOUTH, 0.0_f32), (STICK, 0.0), (Part::Stick(PadAxis::LeftY), 0.0)]; 3];
+            let mut shown = pads[0];
+            for (pad, told) in history {
+                let inputs = match told {
+                    Told::Turned(part, value) => {
+                        for own in pads[pad].iter_mut().filter(|own| own.0 == part) {
+                            own.1 = value;
+                        }
+                        vec![held.turn(pad, part, value)]
+                    }
+                    Told::Unplugged => {
+                        pads[pad] = pads[pad].map(|(part, _)| (part, 0.0));
+                        held.hear(pad, &EventType::Disconnected)
+                    }
+                };
+                for input in inputs {
+                    let (part, value) = match input {
+                        Input::Pad(button, value) => (Part::Button(button), value),
+                        Input::Stick(axis, value) => (Part::Stick(axis), value),
+                        _ => unreachable!("a pad has buttons and sticks"),
+                    };
+                    for own in shown.iter_mut().filter(|own| own.0 == part) {
+                        own.1 = value;
+                    }
+                }
+                for (nth, (part, value)) in shown.into_iter().enumerate() {
+                    let all = pads.map(|pad| pad[nth].1);
+                    let furthest = all.into_iter().rev().max_by(|a, b| a.abs().total_cmp(&b.abs()));
+                    prop_assert_eq!(Some(value), furthest, "{:?} of {:?}", part, all);
+                }
+            }
+        }
     }
 
     #[test]

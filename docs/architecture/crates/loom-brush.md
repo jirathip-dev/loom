@@ -74,6 +74,9 @@ and compared with what the crate makes.
 
 Kani proves the parts below them (a `proofs.rs` under each module, the nightly `kani-brush` gate): colours, scattered numbers and
 noise stay in range, a cut-out has no colour where it cannot be seen, and no mesh read from bytes names a vertex it has not.
+Properties hold the rest over shapes, looks and winds that `proptest` makes up: a shape of any size or form has no gap, a
+vertex stays within the reach told for its shape, a texture goes on without a seam, a stencil lays what drawing it again would,
+and whatever shows or shades a place in view is kept.
 
 Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-brush` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test"). That gate names each part

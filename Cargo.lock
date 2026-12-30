@@ -1452,6 +1452,7 @@ dependencies = [
  "gilrs",
  "glam",
  "loom-render",
+ "proptest",
  "web-time",
  "winit",
 ]
@@ -1473,6 +1474,7 @@ dependencies = [
  "loom-core",
  "loom-procgen",
  "loom-render",
+ "proptest",
 ]
 
 [[package]]
@@ -1497,6 +1499,7 @@ dependencies = [
  "loom-procgen",
  "loom-render",
  "loom-streams",
+ "proptest",
 ]
 
 [[package]]
@@ -1516,6 +1519,7 @@ dependencies = [
  "libm",
  "loom-core",
  "loom-streams",
+ "proptest",
  "serde",
 ]
 
@@ -1563,6 +1567,7 @@ dependencies = [
  "egui-wgpu",
  "glyphon",
  "loom-render",
+ "proptest",
  "taffy",
 ]
 

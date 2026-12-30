@@ -9,7 +9,7 @@ pub const BLOCKS: Blocks = Blocks {
     strips: 2,
 };
 
-fn white(_: &Spot) -> [u8; 4] {
+pub fn white(_: &Spot) -> [u8; 4] {
     [255; 4]
 }
 
@@ -87,7 +87,7 @@ fn no_lines(mesh: &MeshData, what: &str) {
     }
 }
 
-fn closed(meshes: &[MeshData]) {
+pub fn closed(meshes: &[MeshData]) {
     let open = edges(meshes).values().filter(|&&sum| sum != 0).count();
     assert_eq!(open, 0, "{open} open edges");
 }
@@ -96,7 +96,7 @@ fn step_of(at: f32) -> f64 {
     f64::from(at.abs().next_up()) - f64::from(at.abs())
 }
 
-fn sound(mesh: &MeshData) {
+pub fn sound(mesh: &MeshData) {
     let count = u32::try_from(mesh.at.len()).unwrap();
     assert!(mesh.index.iter().all(|&i| i < count));
     assert!(mesh.at.iter().all(|at| at.is_finite()));
