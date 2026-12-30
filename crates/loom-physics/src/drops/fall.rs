@@ -3,15 +3,17 @@ use super::clock::short;
 use super::floor::halve;
 use super::liquid::{Under, root};
 use super::now::Span;
-use super::one::{Bed, One, spread};
+use super::one::{Bed, One, Wet, spread};
 use super::path::{Flight, Path};
 use super::run::Rider;
 use super::trail::{Deed, Rest, Trail};
 use super::view::Landing;
 use crate::shape::{FURTHEST, at_most};
 use crate::solve::FASTEST;
-use glam::{Quat, Vec2, Vec3};
+use crate::water::Pool;
+use glam::{DVec3, Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
+use std::sync::Arc;
 
 const FINEST: f32 = 1e-4;
 const FEWEST: f32 = 3.0;
@@ -20,6 +22,8 @@ const KEPT: f32 = 0.5;
 /// What all drops feel alike, and what they are held to.
 pub struct Air<'a> {
     pub around: &'a Around<'a>,
+    /// The water that drops become part of.
+    pub pools: Vec<Arc<Pool>>,
     pub liquid: Under,
     pub gravity: Vec3,
     pub wind: Vec3,
@@ -98,6 +102,9 @@ impl Air<'_> {
         trail: &mut Trail,
     ) -> Option<(f32, Next)> {
         let mut span = span;
+        if matches!(one.wet, Wet::Comes(..)) {
+            return None;
+        }
         if one.bed.is_some() {
             let (left, dried) = self.run(one, aside, span, trail)?;
             if dried {
@@ -150,10 +157,52 @@ impl Air<'_> {
         let ends = ends.map(|left| (left, 1.0 - left / h, Next::Goes));
         let next = ends.or(met).filter(|(left, ..)| *left >= span.stop);
         let share = next.as_ref().map_or(until, |(_, share, _)| *share);
+        let wets = self.wets(one, &path, h, share);
+        let (share, next) = wets.map_or((share, next), |(share, into)| {
+            one.wet = Wet::Comes((self.end - h * (1.0 - share)).max(0.0), into);
+            (share, None)
+        });
         one.put(path.at(share));
         one.velocity += by * share;
         one.since += f64::from(h * share);
         next.map(|(left, _, next)| (left, next))
+    }
+
+    fn is_open(&self, left: f32, [from, to]: [DVec3; 2]) -> bool {
+        self.view(left).is_open(from, to)
+    }
+
+    fn wets(&self, one: &One, path: &Path, h: f32, until: f32) -> Option<(f32, u32)> {
+        let open = |share: f32, ends: [DVec3; 2]| self.is_open(h * (1.0 - share), ends);
+        let size = (one.radius, one.volume());
+        let pools = self.pools.iter().filter(|_| one.wet == Wet::Dry);
+        let each = pools.filter_map(|own| {
+            let share = own.meets(path, size, until, &open)?;
+            Some((share, own.name))
+        });
+        each.min_by(|one, other| one.0.total_cmp(&other.0))
+    }
+
+    /// Finds out whether each drop is in water at the end of the step, but for those that came there and wait.
+    pub fn soak(&self, each: &mut [One], left: f32) {
+        let view = self.view(left);
+        for one in each {
+            if self.pools.is_empty() {
+                one.wet = Wet::Dry;
+                continue;
+            }
+            if matches!(one.wet, Wet::Comes(..)) {
+                continue;
+            }
+            let at = one.bed.map_or(one.at(), |bed| {
+                one.at() + view.free(one.at(), bed.out * one.radius).as_dvec3()
+            });
+            let open = |_: f32, ends: [DVec3; 2]| self.is_open(left, ends);
+            let each = self.pools.iter();
+            let within = each.filter(|own| own.holds(at, one.radius, 1.0, &open));
+            let best = within.min_by_key(|own| !own.fits(one.volume()));
+            one.wet = best.map_or(Wet::Dry, |own| Wet::Within(own.name));
+        }
     }
 
     /// How many smaller drops burst from one that has met something, if there is room for all.

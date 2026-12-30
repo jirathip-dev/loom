@@ -120,7 +120,7 @@ impl Liquid {
         own.density * gravity * deep * deep / (3.0 * own.viscosity)
     }
 
-    pub(super) fn sound(self) -> Self {
+    pub(crate) fn sound(self) -> Self {
         let water = Self::default();
         Self {
             density: finite_or(self.density, water.density).clamp(1.0, 1e5),

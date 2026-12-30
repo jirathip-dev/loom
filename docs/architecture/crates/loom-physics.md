@@ -1,6 +1,6 @@
 # loom-physics
 
-Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, thin cloth that hangs and folds, drops that burst, run and drip on all of these and leave them wet, and cars. A game that wants none of it leaves the crate out: nothing in
+Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, thin cloth that hangs and folds, drops that burst, run and drip on all of these and leave them wet, a small body of water that splashes, pours and fills, and cars. A game that wants none of it leaves the crate out: nothing in
 loom depends on it. It is simulation code, so every rule in `../determinism.md` holds.
 
 May use: `glam`, `serde`. Never: another loom crate, a clock, a thread, randomness.
@@ -98,6 +98,26 @@ impl Drops {
     pub fn frame(&self) -> Frame;                                                     // both, to save
     pub fn clear(&mut self);
 }
+pub struct Water { pub liquid: Liquid, pub taps: Vec<Tap>, pub most: f32, pub falls: f32, pub rough: bool, .. }   // Serialize, Deserialize
+impl Water {
+    pub fn default() -> Self;                                                         // for a film
+    pub fn live() -> Self;                                                            // for a live frame
+    pub fn new(grain: f32) -> Self;                                                   // as fine as that
+    pub fn fill(&mut self, form: impl Into<Part>, velocity: Vec3, world: &World, ground: &dyn Fn(Vec2) -> f32) -> f32;
+    pub fn step(&mut self, dt: f32, world: &mut World, ground: &dyn Fn(Vec2) -> f32);  // after World::step
+    pub fn mix(&mut self, drops: &mut Drops);                                         // after Water::step, Drops::step and Wetness::step
+    pub fn volume(&self) -> f32;                                                      // cubic metres
+    pub fn touches(&self) -> &[Touch];
+    pub fn splashes(&self) -> &[Splash];
+    pub fn skin(&self) -> Skin;
+    pub fn frame(&self) -> Flow;                                                      // skin and splashes, to save
+    pub fn clear(&mut self);
+}
+pub struct Tap { pub at: Vec3, pub radius: f32, pub velocity: Vec3, .. }              // Tap::new(at, radius, velocity)
+pub struct Skin { pub places: Vec<Vec3>, pub outs: Vec<Vec3>, pub faces: Vec<[u32; 3]> }
+pub struct Touch { pub on: Option<Thing>, pub at: Vec3, pub area: f32 }
+pub struct Splash { pub on: Option<Thing>, pub water: bool, pub at: Vec3, pub normal: Vec3, pub radius: f32,
+                    pub speed: f32, pub slide: f32, pub impulse: f32, pub after: f32 }
 pub struct Liquid { pub density: f32, pub tension: f32, pub viscosity: f32, pub cling: f32 }
 pub struct Rain { pub at: Vec3, pub half: Vec2, pub rate: f32, pub radius: [f32; 2], pub velocity: Vec3, .. }                      // Rain::new
 pub struct Bead { pub name: u32, pub at: Vec3, pub radius: f32, pub velocity: Vec3, pub normal: Option<Vec3>,
@@ -112,6 +132,7 @@ impl Wetness {
     pub fn live() -> Self;                                                            // for a live frame
     pub fn make(&mut self, on: Option<Thing>, of: Soak);                              // none is the ground
     pub fn step(&mut self, dt: f32, drops: &mut Drops, world: &World, ground: &dyn Fn(Vec2) -> f32);   // after Drops::step
+    pub fn dip(&mut self, water: &mut Water, world: &World, ground: &dyn Fn(Vec2) -> f32);   // after Water::step
     pub fn stains(&self) -> Stains;                                                   // to save, and to draw from
     pub fn volume(&self) -> f32;                                                      // and clear
 }
@@ -286,6 +307,18 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - **For a live frame**, start with `Wetness::live`: no more than 4000 places (`most`, which may be changed at any time), 1 cm apart, a quarter as many steps (`rough`), and dry after half a minute.
 - `cargo run --release -p loom-physics --example wet -- <folder>` rains on a head with fibres and a glazed nose, and on a cloth, a stone and the ground, until they dry. It saves each frame in the folder and draws them from what it saved.
 
+## Water
+
+- **`Water`** is a small body of water: a cup, a puddle or a pan. It is kept by the caller beside its `World` and saved with it. Call `step` after `World::step`, with the same `dt` and ground. It moves the world too: it carries what floats, slows what sinks, bends a leaf and weighs in a cloth, and wakes what sleeps when it comes.
+- **To have some**, `fill` a form: it is filled wherever nothing stands, up to `most`, and gives how much came. For a cup, give a form as wide as the room in it. For more, push a `Tap`: an opening of a `radius` and a `velocity`, both of which may be changed as it runs, or set to none to shut it.
+- **What it meets** is all there is in the world: hard, stuffed, bendy and cloth. Tilt a jug by `carry` and it pours; stop it short and it slops over. No form is named anywhere: a cup is a floor and four walls to it.
+- **To draw it**, take `skin`: the outside as triangles, with the way out at each corner. It is made when asked for.
+- **For sounds**, take `splashes` each tick: where, how fast straight on and along, how much, how hard and when, on a thing, on the ground or in the water itself. It is what `Landing` is for a drop.
+- **For what gets wet**, and to have drops fall in and splash off, call these in order, once a tick: `World::step`, `Water::step`, `Drops::step`, `Wetness::step`, `Water::mix(drops)`, `Wetness::dip(water)`. `touches` tells the same to anything else: which places of a thing the water is at, in the thing's own space at rest.
+- **For a film**, start with `Water::default`, 3 mm fine, step once a frame and save `frame` beside it, once. The film is then drawn from those, in any order. **For a live frame**, start with `Water::live`: a cup, 6 mm fine, half as many steps (`rough`), and gone after falling for 3 seconds. `Water::new` takes any other fineness: half of that is eight times as many parts and twice as many steps.
+- Other liquids are told by `liquid`, as for `Drops`.
+- `cargo run --release -p loom-physics --example water -- <folder>` pours a jug into a cup with a ball in it, and lets a tap run over a leaf into a hollow with a block of wood and a cloth. It saves each frame in the folder and draws them from what it saved.
+
 ## What it promises
 
 - The same calls give the same bits, and a saved world goes on as if it had not stopped.
@@ -373,6 +406,9 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - After the rain all comes to lie, in a groove and in a bowl too. A drop that lies costs one look at what is under it each step.
 - `Wetness` makes and loses no water but by drying: what is in and on things and in the drops is as much as came, to a thousandth, also where a place is full, at the limit and when a `grain` changes. Nothing is wet that no water reached. It goes in steps of 1/60 s, or 1/15 if `rough`, the same calls give the same bits, and one that was saved goes on as if it had not stopped.
 - What is wet stays where it is on a thing that moves, turns, bends or folds, and is gone with the thing. A stain on a level face comes to a halt; on a slope it reaches further down than up. Water goes round an edge, over a fold and into a crease, and not through a board or over a gap of a millimetre or more, however the grid lies. A drop wets where it struck and all its way from there, also if it is gone by the end of the step, also if there were no places left when it came, and nothing soaks in before the drop came, however the time is cut into frames.
+- `Water` loses and makes none: as much is there as came, but for what falls for longer than `falls`, gets 200 m from the rest or is given to `Wetness` and `Drops`, and those have it then. None gets through a wall, a leaf or a cloth, slow or fast, or out of a cup that is carried and turned upright.
+- Water comes to rest, and so does what floats in it. It has no more energy than it had, fell for and was given by what moved it, so nothing is flung out by it, also not what is light, soft or thin. What floats lies as deep as it is heavy, to about 6 mm in a live frame, and what stands level is right to a twentieth of its depth.
+- The same calls of `Water` give the same bits, and one that was saved goes on as if it had not stopped. Copies that are kept of it, of its `World` or its `Drops` change nothing, also when it is cleared. How the time is cut into frames changes where a splash goes, not where the water comes to lie.
 - How hard a piece is to turn is found in `f64` and kept about its own three axes, so a drum of 5 mm by a kilometre is
   right to a thousandth however it lies in its piece.
 
@@ -380,8 +416,9 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 
 - A long beam of pieces welded end to end and held at one end sways for seconds, and may not stop while steps are of random
   length.
-- No body of water: drops on a flat floor lie beside each other and make no pool, and where many run into a hollow they lie on top of each other. A cloth does not tear, and does not stay creased.
+- Drops on a flat floor lie beside each other and make no pool, and where many run into a hollow they lie on top of each other: what is to fill something is `Water`. A cloth does not tear, and does not stay creased.
 - Drops that lie weigh nothing on a leaf, and those that slide do not drag it: only a landing pushes. A stuffed thing that was saved before drops could land on it has no outside for them until it is made anew. Drops do not meet each other in the air. A drop that runs leaves none of itself behind but for what `Wetness` takes.
+- `Water` has no air in it: no bubbles and no foam. It gets under nothing that lies flat on a dry floor, and into no gap narrower than its parts. A flat thing that sinks may stay up to two parts above the floor. It is no sea and no river: over about 5 l a frame of a film takes many seconds. What is much thicker than oil goes faster than it should.
 - What is soaked does not drip, weighs nothing and does not wet what it touches. The face of a cliff in the ground gets no place, so what lies there stays as it is. What is wet of the ground follows it once a second, so for that long water may run by the shape the ground had.
 - Each frame of `Stains` takes about 150 bytes a place as JSON, so a long film of a large wet thing is better saved in a tighter form, or with a coarser `grain`.
 - On the ground a drop goes by how that slopes over 10 cm, so a ripple narrower than that does not steer it, and one that runs over the brink of a step may hop there and be told to land again.
@@ -448,6 +485,9 @@ So a live frame has room for that many drops over a few things that move, and ov
 
 4000 `live` places of `Wetness` under those 2000 drops took 0.9 to 1.4 ms a step over the 500 crates and over what moves, on a busy M6. For a film, one frame of 1/24 s with 58,000 places under 30,000 drops took 70 to 80 ms, and with 47,000 over what moves, which goes by 1/24 s a step as well, 75 to 90. The same gate limits them to 3 ms and 250 ms.
 It goes by how many places there are, dry ones left out.
+
+A `live` cup of `Water`, 190 ml in 860 parts, took 6 to 10 ms a tick with two balls in it and 18 to 25 with a cloth and a stuffed ball, on a shared 4-core cloud machine, and `skin` 7 to 12 ms more. There that is all of a live frame or more, so set `rough` or make it coarser where the rest of a frame needs its time. A pan for a film, 1.6 l in 58,000 parts, took 2.6 to 3.4 s for a frame of 1/24 s, and its `skin` 0.3 to 0.5 s: a film of ten seconds takes 12 to 16 minutes to make, once.
+It goes by how much water there is and by how fine it is, moving or not. The same gate limits them to 12 ms, 30 ms and 5 s (`examples/water_timing.rs`).
 
 Making the pillow took 3 ms. When the length of a step changes, what a soft piece looks ahead with is made again, which costs about as much, so
 keep `dt` the same where soft pieces are many. A hit harder than its spring can stop makes it again too, a few times until it is over: for a

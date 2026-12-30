@@ -1,17 +1,16 @@
 use super::before::Before;
 use super::floor::{self, lands, touched};
-use super::form::{extent, first, off};
-use super::motion::Motion;
+use super::form::off;
 use super::one::{Bed, Side};
 use super::path::{Flight, Path};
 use super::run::{Ride, Rider};
 use super::shell::{NEARBY, Shell};
-use super::swept::{Look, swept};
-use super::tree::{Room, Tree, both};
+use super::solid::{Solid, Way};
+use super::tree::{Room, Tree};
 use crate::ground::Height;
 use crate::soft::Thing;
-use crate::{Part, Piece, PieceId, Shape, World};
-use glam::{DVec3, Mat3, Quat, Vec3};
+use crate::{SoftId, World};
+use glam::{DVec3, Vec3};
 
 const TURNS: u8 = 8;
 const SUNK: f32 = 1e-5;
@@ -25,23 +24,8 @@ const SIDES: [Vec3; 6] = [
 ];
 const MARK: [u64; 2] = [0xcbf2_9ce4_8422_2325, 0x0100_0000_01b3];
 const TRIED: f32 = 1e-3;
-const NEAR: f32 = 1e-6;
-const ROUNDING: f32 = 2e-7;
-const ALIKE: f32 = 0.9998;
 /// How far a drop may be from what it lies on and still be on it.
 pub const ON: f32 = 5e-5;
-
-#[derive(Clone, Copy)]
-struct Solid {
-    id: PieceId,
-    shape: Shape,
-    at: DVec3,
-    turn: Quat,
-    room: Room,
-    goes: Option<usize>,
-}
-
-type Way = (Motion, Part);
 
 /// Where a drop that falls first touches something: after which share of its way, where, on what, and the way out.
 #[derive(Clone, Copy, Debug)]
@@ -75,8 +59,8 @@ pub struct Around<'a> {
     ways: Vec<Way>,
     shells: Vec<&'a Shell>,
     tree: Tree,
-    height: Height<'a>,
-    dt: f32,
+    pub(super) height: Height<'a>,
+    pub(super) dt: f32,
     /// Whether anything of it moves.
     pub moves: bool,
 }
@@ -84,129 +68,25 @@ pub struct Around<'a> {
 /// How all of it is after a share of the tick.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
-    around: &'a Around<'a>,
-    when: f32,
-}
-
-impl Solid {
-    fn new(id: PieceId, piece: &Piece, part: &Part, way: Option<(usize, Motion)>) -> Self {
-        let at = piece.at + piece.turn * part.at;
-        let turn = piece.turn * part.turn;
-        let axes = Mat3::from_quat(turn);
-        let far = extent(part.shape, [axes.x_axis, axes.y_axis, axes.z_axis]).as_dvec3();
-        let at = at.as_dvec3();
-        let room = way.map_or([at - far, at + far], |(_, goes)| {
-            let far = DVec3::splat(f64::from(piece.reach) * 1.01);
-            let [from, to] = [0.0, 1.0].map(|when| goes.at(when).0);
-            both([from - far, from + far], [to - far, to + far])
-        });
-        Self {
-            id,
-            shape: part.shape,
-            at,
-            turn,
-            room,
-            goes: way.map(|(at, _)| at),
-        }
-    }
-
-    fn after(&self, (goes, part): &Way, when: f32) -> Self {
-        let (at, turn) = goes.at(when);
-        Self {
-            at: at + (turn * part.at).as_dvec3(),
-            turn: turn * part.turn,
-            ..*self
-        }
-    }
-
-    fn own(&self, at: DVec3) -> Vec3 {
-        self.turn.inverse() * (at - self.at).as_vec3()
-    }
-
-    fn faces(&self, at: DVec3, out: Vec3) -> Option<Vec3> {
-        let (_, now) = off(self.shape, self.own(at + (out * TRIED).as_dvec3()));
-        let now = (self.turn * now).normalize();
-        (now.dot(out) > ALIKE).then_some(now)
-    }
-
-    fn side(&self, at: DVec3) -> Side {
-        let (off, out) = off(self.shape, self.own(at));
-        let out = (self.turn * out).normalize();
-        Side {
-            on: Some(Thing::Piece(self.id)),
-            at: at - (out * off).as_dvec3(),
-            off,
-            out,
-        }
-    }
-
-    fn meets(&self, path: &Path, radius: f32) -> Option<Met> {
-        let inverse = self.turn.inverse();
-        let own = Path {
-            from: self.own(path.from).as_dvec3(),
-            first: inverse * path.first,
-            bend: inverse * path.bend,
-        };
-        let (share, off, out) = first(self.shape, &own, radius)?;
-        let out = (self.turn * out).normalize();
-        Some(Met {
-            share,
-            at: path.at(share) - (out * off).as_dvec3(),
-            on: Some(Thing::Piece(self.id)),
-            out,
-            speed: Vec3::ZERO,
-        })
-    }
-
-    fn strikes(&self, way: &Way, flight: &Flight, dt: f32) -> Option<Met> {
-        let goes = &way.0;
-        let [from, to] = flight.whens;
-        let path = flight.path.part(0.0, flight.until);
-        let when = |share: f32| from + (to - from) * share;
-        let side = |share: f32| self.after(way, when(share)).side(path.at(share));
-        let look = |share: f32| {
-            let (side, at) = (side(share), path.at(share));
-            let speed = goes.speed(at, when(share)) * (to - from);
-            let past = path.speed(share) - speed;
-            let bends = goes.bends((at, when(share)), past, to - from);
-            Look {
-                gap: side.off - flight.radius,
-                out: side.out,
-                speed,
-                comes: [speed.dot(side.out), bends * 0.5],
-            }
-        };
-        let far = (path.from - self.at).as_vec3().length();
-        let near = NEAR + ROUNDING * far;
-        let share = swept(&path, [near, flight.radius], look)?;
-        let side = side(share);
-        Some(Met {
-            share: share * flight.until,
-            at: side.at,
-            on: side.on,
-            out: side.out,
-            speed: goes.speed(side.at, when(share)) / dt,
-        })
-    }
-
-    fn end(&self, at: DVec3, way: Vec3) -> Option<Side> {
-        let long = way * (self.room[1] - self.room[0]).as_vec3().length();
-        let back = Path::straight(at + long.as_dvec3(), -long);
-        let met = self.meets(&back, 0.0)?;
-        Some(Side {
-            on: met.on,
-            at: met.at,
-            off: 0.0,
-            out: met.out,
-        })
-    }
+    pub(super) around: &'a Around<'a>,
+    pub(super) when: f32,
 }
 
 impl<'a> Around<'a> {
     /// The world as it is, and how it came there in the last `dt` seconds from how it was `before`.
     pub fn new(world: &World, height: Height<'a>, before: &'a Before, dt: f32) -> Self {
+        Self::of(world, height, (before, dt), &|_| true)
+    }
+
+    /// The same of those things alone that `counts` names.
+    pub fn of(
+        world: &World,
+        height: Height<'a>,
+        (before, dt): (&'a Before, f32),
+        counts: &dyn Fn(Thing) -> bool,
+    ) -> Self {
         let (mut solids, mut ways) = (Vec::new(), Vec::new());
-        for (id, piece) in world.pieces() {
+        for (id, piece) in world.pieces().filter(|own| counts(own.0.into())) {
             let goes = before.motion(id, piece, dt);
             for part in &piece.parts {
                 let way = goes.map(|goes| (ways.len(), goes));
@@ -214,7 +94,8 @@ impl<'a> Around<'a> {
                 ways.extend(goes.map(|goes| (goes, *part)));
             }
         }
-        let shells: Vec<&Shell> = before.shells().collect();
+        let shells = before.shells();
+        let shells: Vec<&Shell> = shells.filter(|own| counts(own.on.into())).collect();
         let rooms = solids.iter().map(|own| own.room);
         let rooms: Vec<Room> = rooms.chain(shells.iter().map(|own| own.room())).collect();
         Self {
@@ -260,6 +141,20 @@ impl<'a> Around<'a> {
         self.tree.within(low, high).any(|at| self.minds(at, rider))
     }
 
+    /// Where a point that goes along `path` through the tick first gets into something soft or meets a sheet.
+    pub fn pierces(&self, path: Path) -> Option<Met> {
+        let flight = Flight {
+            path,
+            radius: 0.0,
+            whens: [0.0, 1.0],
+            until: 1.0,
+        };
+        let [low, high] = flight.path.bounds();
+        let near = self.tree.within(low, high);
+        let each = near.filter_map(|at| self.shell(at)?.strikes(&flight, self.dt));
+        each.min_by(|a, b| a.share.total_cmp(&b.share))
+    }
+
     /// What a ball touches first on its way. One whose middle is in something touches that at once.
     pub fn meets(&self, flight: &Flight, rider: Rider) -> Option<Met> {
         let Flight { path, radius, .. } = flight;
@@ -298,6 +193,11 @@ impl<'a> Around<'a> {
         })
     }
 
+    /// The outsides of one soft piece.
+    pub fn shells_of(&self, id: SoftId) -> impl Iterator<Item = &'a Shell> {
+        self.shells.iter().copied().filter(move |own| own.on == id)
+    }
+
     fn way(&self, solid: &Solid) -> Option<&Way> {
         self.ways.get(solid.goes?)
     }
@@ -334,7 +234,7 @@ impl Shell {
 }
 
 impl<'a> View<'a> {
-    fn solids(&self, low: DVec3, high: DVec3) -> impl Iterator<Item = Solid> {
+    pub(super) fn solids(&self, low: DVec3, high: DVec3) -> impl Iterator<Item = Solid> {
         let near = self.around.tree.within(low, high);
         let near = near.filter_map(|at| self.around.solids.get(at));
         near.map(|solid| {
@@ -343,7 +243,7 @@ impl<'a> View<'a> {
         })
     }
 
-    fn shells(&self, low: DVec3, high: DVec3) -> impl Iterator<Item = &'a Shell> {
+    pub(super) fn shells(&self, low: DVec3, high: DVec3) -> impl Iterator<Item = &'a Shell> {
         let any = !self.around.shells.is_empty();
         let near = any.then(|| self.around.tree.within(low, high));
         near.into_iter()
@@ -367,7 +267,7 @@ impl<'a> View<'a> {
         near.min_by(|a, b| a.off.total_cmp(&b.off))
     }
 
-    fn ground(&self, at: DVec3, reach: f32, bed: Option<&Bed>) -> Option<Side> {
+    pub(super) fn ground(&self, at: DVec3, reach: f32, bed: Option<&Bed>) -> Option<Side> {
         let on = None;
         let lean = bed.filter(|bed| bed.on.is_none());
         let lean = lean.map_or(Vec3::Y, |bed| bed.out);

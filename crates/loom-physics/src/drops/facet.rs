@@ -38,6 +38,23 @@ pub fn seen(corners: [Vec3; 3], (shares, to): ([f32; 3], Vec3)) -> Seen {
     }
 }
 
+/// How often a line from the origin goes out through a triangle, less how often in: over all of a closed outside it is none if the origin is not in that. Through an edge that two share it goes once.
+pub fn leaves([a, b, c]: [Vec3; 3]) -> i32 {
+    let over = |one: Vec3, other: Vec3| one.x * other.y - one.y * other.x;
+    let left = |one: Vec3, other: Vec3| {
+        let ways = [over(one, other), one.y - other.y, other.x - one.x];
+        let way = ways.into_iter().find(|way| *way != 0.0);
+        way.is_some_and(f32::is_sign_positive)
+    };
+    let front = left(b, c);
+    if left(c, a) != front || left(a, b) != front {
+        return 0;
+    }
+    let high = a.z * over(b, c) + b.z * over(c, a) + c.z * over(a, b);
+    let (high, out) = if front { (high, 1) } else { (-high, -1) };
+    if high > 0.0 { out } else { 0 }
+}
+
 /// After which share of its way `by` a point at the origin goes in through the front of a triangle.
 pub fn entered(corners: [Vec3; 3], by: Vec3) -> Option<f32> {
     let front = front(corners);

@@ -242,3 +242,21 @@ fn a_stem_is_as_round_as_its_widest_way_needs_whichever_that_is() {
     assert_eq!(sides(0.5, 0.01), 56);
     assert_eq!(sides(0.01, 0.5), sides(0.5, 0.01));
 }
+
+#[test]
+fn a_bendy_thing_is_flat_only_where_its_thin_way_is() {
+    for (wide, thick, flat) in [
+        (0.04, 0.0025, true),
+        (0.0025, 0.04, true),
+        (0.04, 0.0035, false),
+        (0.02, 0.02, false),
+    ] {
+        let slices = [0.0, 1.0].map(|at| Slice {
+            at: Vec3::X * at,
+            wide,
+            thick,
+        });
+        let covers = Soft::bendy(slices, Vec3::Z, 500.0, 2).covers();
+        assert_eq!(covers[0].flat, flat, "{wide} {thick}");
+    }
+}

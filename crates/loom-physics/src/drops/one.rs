@@ -30,6 +30,15 @@ impl Side {
     }
 }
 
+/// Whether a drop is in water, and in which of its world.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Wet {
+    #[default]
+    Dry,
+    Comes(f32, u32),
+    Within(u32),
+}
+
 /// One drop as it is kept. What of its place does not fit into `at` is in `rest`, so it creeps far out in the world too.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct One {
@@ -50,6 +59,8 @@ pub struct One {
     pub since: f64,
     /// Whether those beside it are to be looked at again, though it lies.
     pub asks: bool,
+    #[serde(default)]
+    pub wet: Wet,
 }
 
 fn parts(at: DVec3) -> (Vec3, Vec3) {
@@ -71,6 +82,7 @@ impl One {
             bed: None,
             since: 0.0,
             asks: false,
+            wet: Wet::Dry,
         }
     }
 

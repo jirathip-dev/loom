@@ -5,18 +5,26 @@ use glam::{DVec3, Vec3};
 
 const REACH: f32 = 9.0;
 
-fn covered(nodes: &[Vec3], faces: &[[u32; 3]], thick: Option<f32>) -> Shell {
+fn cover(nodes: &[Vec3], faces: &[[u32; 3]], thick: Option<f32>) -> Cover {
     let corner = |at: u32| {
         let mut on = Bound::default();
         (on.nodes[0], on.shares[0]) = (at, 1.0);
         on
     };
-    let cover = Cover {
+    Cover {
         corners: (0..).take(nodes.len()).map(corner).collect(),
         faces: faces.to_vec(),
         thick,
-    };
+        flat: false,
+    }
+}
+
+fn shell(cover: Cover, nodes: &[Vec3]) -> Shell {
     Shell::new(SoftId { slot: 1, born: 2 }, cover, nodes)
+}
+
+fn covered(nodes: &[Vec3], faces: &[[u32; 3]], thick: Option<f32>) -> Shell {
+    shell(cover(nodes, faces, thick), nodes)
 }
 
 fn plate(high: f32) -> [Vec3; 3] {
@@ -275,4 +283,123 @@ fn what_lies_on_it_goes_as_its_corners_do_and_stays_on_its_side() {
         assert_eq!(goes, Some(Vec3::new(0.5, 0.5, 1.0)));
     }
     assert!(sheet.lies(at(1.0, 3.6, 1.0), Vec3::Y, 1.0).is_none());
+}
+
+#[test]
+fn what_is_beside_it_is_told_from_what_is_in_it_however_far_off() {
+    let shell = cube();
+    let told = |from: DVec3, reach: f32| shell.beside(from, 0.0, reach);
+    for (from, off, way) in [
+        (at(0.5, 5.0, 0.25), 3.0, Vec3::Y),
+        (at(0.5, 0.25, -6.0), 4.0, Vec3::NEG_Z),
+        (at(0.5, 1.0, 0.25), -1.0, Vec3::Y),
+        (at(-1.5, 0.25, 0.5), -0.5, Vec3::NEG_X),
+    ] {
+        let place = told(from, 4.0).unwrap();
+        assert_eq!((place.off, place.way), (off, way), "{from}");
+        assert!(place.out.dot(way) > 0.5, "{from}");
+    }
+    assert!(told(at(0.5, 5.0, 0.25), 2.9).is_none());
+    assert_eq!(told(at(0.0, 0.5, 0.0), 0.0).unwrap().off, -1.5);
+    assert_eq!(told(at(0.0, 0.5, 0.0), 1.0).unwrap().off, -1.5);
+
+    let sheet = one(0.0, Some(0.5));
+    for up in [1.0_f32, -1.0] {
+        let from = at(1.0, f64::from(up), 1.0);
+        let place = sheet.beside(from, 0.0, 0.5).unwrap();
+        assert_eq!((place.off, place.way), (0.5, Vec3::Y * up));
+        assert!(sheet.beside(from, 0.0, 0.4).is_none());
+    }
+}
+
+#[test]
+fn what_is_behind_a_sharp_edge_is_not_taken_to_be_in_it() {
+    let nodes = [
+        Vec3::ZERO,
+        Vec3::new(4.0, 0.25, 2.0),
+        Vec3::new(4.0, 0.25, -2.0),
+        Vec3::new(4.0, -0.25, 0.0),
+    ];
+    let faces = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
+    let wedge = covered(&nodes, &faces, None);
+    for y in [-0.5, -0.05, 0.0, 0.05, 0.5] {
+        for z in [-0.5, 0.0, 0.5] {
+            let place = wedge.beside(at(-0.5, y, z), 0.0, 2.0).unwrap();
+            assert!(place.off >= 0.5, "{y} {z} {place:?}");
+            assert!(place.way.x < 0.0 && place.out.x < 0.0, "{place:?}");
+        }
+    }
+    assert!(wedge.beside(at(3.0, 0.0, 0.0), 0.0, 2.0).unwrap().off < 0.0);
+}
+
+#[test]
+fn a_place_hangs_on_the_corners_round_it_by_how_near_they_are() {
+    let shell = one(0.0, None);
+    let place = seen(&shell, at(1.0, 0.0, 2.0), 1.0).unwrap();
+    let mut told = Vec::new();
+    shell.hangs(&place, |on, share| told.push((on.nodes[0], share)));
+    assert_eq!(told, [(0, 0.25), (1, 0.5), (2, 0.25)]);
+    let mut same = Vec::new();
+    let from = at(1.0, 0.0, 2.0);
+    shell.bears(from, 1.0, |on, share| {
+        same.push((on.nodes[0], share));
+    });
+    assert_eq!(told, same);
+}
+
+#[test]
+fn the_nearest_of_many_is_found_whichever_is_guessed_first() {
+    let mut nodes = Vec::new();
+    let mut faces = Vec::new();
+    for own in 0..12_u8 {
+        let turn = f32::from(own) * 2.4;
+        let from = Vec3::new(turn.sin() * 3.0, f32::from(own) * 0.25, turn.cos() * 3.0);
+        let first = u32::from(own) * 3;
+        nodes.extend(plate(0.0).map(|at| at + from));
+        faces.push([first, first + 1, first + 2]);
+    }
+    let all = covered(&nodes, &faces, Some(0.0));
+    let single = faces.iter().map(|face| {
+        let own = face.map(|at| nodes[usize::try_from(at).unwrap()]);
+        covered(&own, &[[0, 1, 2]], Some(0.0))
+    });
+    let single: Vec<Shell> = single.collect();
+    for own in 0..60_u8 {
+        let turn = f64::from(own) * 1.7;
+        let from = at(turn.sin() * 6.0, turn.cos() * 4.0, (turn * 0.3).sin() * 6.0);
+        let each = single.iter().filter_map(|one| seen(one, from, 30.0));
+        let least = each.map(|place| place.off).fold(f32::INFINITY, f32::min);
+        let found = seen(&all, from, 30.0).unwrap().off;
+        assert!((found - least).abs() < 3e-6, "{from}: {found} {least}");
+    }
+}
+
+#[test]
+fn the_very_middle_is_in_it_and_what_is_on_it_has_its_way_out() {
+    let shell = cube();
+    let middle = shell.beside(DVec3::ZERO, 0.0, 0.5).unwrap();
+    assert_eq!(middle.off, -2.0);
+    let on = shell.beside(at(0.5, 0.25, 2.0), 0.0, 0.5).unwrap();
+    assert_eq!((on.off, on.way), (0.0, Vec3::Z));
+}
+
+#[test]
+fn nothing_is_in_what_is_flat() {
+    let nodes = [
+        Vec3::new(-4.0, -4.0, -4.0),
+        Vec3::new(4.0, -4.0, 4.0),
+        Vec3::new(0.0, 4.0, 0.0),
+    ];
+    for face in [[0, 1, 2], [0, 2, 1]] {
+        let leaf = Cover {
+            flat: true,
+            ..cover(&nodes, &[face], None)
+        };
+        let shell = shell(leaf, &nodes);
+        for from in [at(1.0, -1.0, -1.0), at(-1.0, -1.0, 1.0)] {
+            assert!(shell.beside(from, 0.0, 1.0).is_none(), "{face:?} {from}");
+            let place = shell.beside(from, 0.0, 2.0).unwrap();
+            assert!((place.off.abs() - 2.0_f32.sqrt()).abs() < 1e-5);
+        }
+    }
 }

@@ -5,10 +5,12 @@ use crate::shape::{at_most, finite_or, unit};
 use crate::sleep;
 use crate::soft::{Softs, Thing};
 use crate::solve::{Step, Touching, run};
+use crate::water::Pool;
 use crate::{Kind, Piece, PieceId, Soft, Surface};
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub const LONGEST: f32 = 0.05;
 pub const SHORTEST: f32 = 1e-6;
@@ -51,6 +53,8 @@ pub struct World {
     pub(crate) softs: Softs,
     #[serde(skip)]
     pub(crate) knocks: Vec<Knock>,
+    #[serde(skip)]
+    pools: Vec<Arc<Pool>>,
 }
 
 impl Default for World {
@@ -68,6 +72,7 @@ impl Default for World {
             felt: (Vec3::ZERO, Surface::default()),
             softs: Softs::default(),
             knocks: Vec::new(),
+            pools: Vec::new(),
         }
     }
 }
@@ -81,6 +86,23 @@ pub fn number(slot: usize) -> u32 {
 }
 
 impl World {
+    pub(crate) fn floods(&mut self, mut pool: Pool) -> Arc<Pool> {
+        let gap = (0..).zip(&self.pools).position(|(at, own)| own.name != at);
+        let at = gap.unwrap_or(self.pools.len());
+        pool.name = number(at);
+        let pool = Arc::new(pool);
+        self.pools.insert(at, Arc::clone(&pool));
+        pool
+    }
+
+    pub(crate) fn drains(&mut self, pool: &Arc<Pool>) {
+        self.pools.retain(|own| !Arc::ptr_eq(own, pool));
+    }
+
+    pub(crate) fn pools(&self) -> Vec<Arc<Pool>> {
+        self.pools.clone()
+    }
+
     /// Adds a piece, awake, and gives its name.
     pub fn add(&mut self, mut piece: Piece) -> PieceId {
         piece.sane();
@@ -162,6 +184,11 @@ impl World {
         if let Some(piece) = self.piece_mut(id) {
             piece.still = 0.0;
         }
+    }
+
+    pub(crate) fn own(&mut self, id: PieceId) -> Option<&mut Piece> {
+        self.piece(id)?;
+        self.pieces.get_mut(index(id.slot))?.as_mut()
     }
 
     pub(crate) fn lean(&mut self, id: PieceId, force: Vec3, at: Vec3) {
@@ -259,7 +286,11 @@ impl World {
         self.unburden();
         if dt < SHORTEST {
             self.let_go();
-        } else if let Some(sweep) = self.sweep(dt) {
+            return;
+        }
+        self.pools.clear();
+        self.bear_softs(dt);
+        if let Some(sweep) = self.sweep(dt) {
             self.go_along(&sweep, dt, ground);
         } else {
             self.advance((dt, Some(dt)), ground);

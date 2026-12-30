@@ -1,3 +1,4 @@
+mod dip;
 mod form;
 mod patch;
 mod pour;
@@ -107,15 +108,7 @@ impl Wetness {
         if dt <= 0.0 {
             return;
         }
-        self.soaks.retain(|own| match own.0 {
-            None => true,
-            Some(Thing::Piece(id)) => world.piece(id).is_some(),
-            Some(Thing::Soft(id)) => world.soft(id).is_some(),
-        });
-        let (soaks, other) = (&self.soaks, self.other);
-        self.patches
-            .retain_mut(|own| own.fit(soak_of(soaks, other, own.on).grain, world, ground));
-        self.bound(ground);
+        self.ready(world, ground);
         let pace = if self.rough { ROUGH } else { FINE };
         let going = Going {
             h: short(1.0 / pace),
@@ -142,6 +135,18 @@ impl Wetness {
             }
             pour.took
         });
+    }
+
+    fn ready(&mut self, world: &World, ground: Height) {
+        self.soaks.retain(|own| match own.0 {
+            None => true,
+            Some(Thing::Piece(id)) => world.piece(id).is_some(),
+            Some(Thing::Soft(id)) => world.soft(id).is_some(),
+        });
+        let (soaks, other) = (&self.soaks, self.other);
+        self.patches
+            .retain_mut(|own| own.fit(soak_of(soaks, other, own.on).grain, world, ground));
+        self.bound(ground);
     }
 
     fn room(&self) -> usize {

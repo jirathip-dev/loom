@@ -81,7 +81,7 @@ impl Six {
         }
     }
 
-    fn inverse(&self) -> Self {
+    pub fn inverse(&self) -> Self {
         let ([a, b], [c, d]) = (self.goes, self.turns);
         let first = a.inverse();
         let by = first * b;

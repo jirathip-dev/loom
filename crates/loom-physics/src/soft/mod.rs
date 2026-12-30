@@ -1,6 +1,7 @@
 mod ahead;
 mod bind;
 mod blow;
+mod bond;
 mod brace;
 mod cover;
 mod cross;
@@ -31,6 +32,7 @@ mod world;
 
 pub use ahead::{Ahead, Gust};
 pub use bind::{Bound, Grip};
+pub use bond::Bond;
 pub use cover::{Cover, Mould};
 pub use find::{Against, Dab, Dabs, Load};
 pub use give::Made;
@@ -113,6 +115,8 @@ pub struct Soft {
     #[serde(default)]
     pub(crate) puts: u32,
     pub(crate) felt: Feel,
+    #[serde(default)]
+    pub(crate) borne: Vec3,
     #[serde(skip)]
     give: Give,
     #[serde(skip)]
@@ -168,6 +172,7 @@ impl Soft {
             put: true,
             puts: 0,
             felt: Feel::default(),
+            borne: Vec3::ZERO,
             give: Give::default(),
             lies: None,
         };

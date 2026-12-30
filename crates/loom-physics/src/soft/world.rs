@@ -119,6 +119,11 @@ impl World {
         self.softs.each.get_mut(index(id.slot))?.as_mut()
     }
 
+    pub(crate) fn own_soft(&mut self, id: SoftId) -> Option<&mut Soft> {
+        self.soft(id)?;
+        self.softs.each.get_mut(index(id.slot))?.as_mut()
+    }
+
     /// Every soft piece, in the order of their names.
     pub fn softs(&self) -> impl Iterator<Item = (SoftId, &Soft)> {
         let each = self.softs.each.iter().enumerate();
@@ -229,6 +234,15 @@ impl World {
             }
             if self.stirs(other) {
                 self.rouse_thing(one);
+            }
+        }
+    }
+
+    pub(crate) fn bear_softs(&mut self, dt: f32) {
+        for soft in self.softs.each.iter_mut().flatten() {
+            let by = std::mem::take(&mut soft.borne) * dt;
+            if by != Vec3::ZERO {
+                soft.speeds.iter_mut().for_each(|speed| *speed += by);
             }
         }
     }

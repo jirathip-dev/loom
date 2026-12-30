@@ -1,11 +1,11 @@
 use super::motion::Motion;
-use super::one::One;
+use super::one::{Bed, One};
 use super::shell::Shell;
 use crate::soft::Mould;
 use crate::{Kind, Piece, PieceId, Soft, SoftId, Thing, World};
-use glam::{Quat, Vec3};
+use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug)]
 struct Kept {
@@ -32,6 +32,18 @@ fn places(soft: &Soft, was: Option<&Vec<Vec3>>, dt: f32) -> Vec<Vec3> {
     })
 }
 
+fn put<T>(all: &mut Vec<T>, at: Result<usize, usize>, own: Option<T>) {
+    match (at, own) {
+        (Ok(at), Some(own)) => {
+            if let Some(was) = all.get_mut(at) {
+                *was = own;
+            }
+        }
+        (Err(at), Some(own)) => all.insert(at, own),
+        (_, None) => {}
+    }
+}
+
 impl Before {
     /// How a piece went in the last `dt` seconds, if it did. One that was not seen before, or was put where it is, is taken to have gone as fast as it goes now.
     pub fn motion(&self, id: PieceId, piece: &Piece, dt: f32) -> Option<Motion> {
@@ -48,14 +60,24 @@ impl Before {
         Motion::new(was, (piece.at, piece.turn))
     }
 
+    /// Where the places of a soft piece were `dt` seconds ago.
+    pub fn was(&self, id: SoftId, soft: &Soft, dt: f32) -> Vec<Vec3> {
+        let known = self.softs.binary_search_by_key(&id, |own| own.0).ok();
+        let known = known.and_then(|at| self.softs.get(at));
+        let known = known.filter(|(_, puts, _)| *puts == soft.puts);
+        places(soft, known.map(|(.., was)| was), dt)
+    }
+
     /// Finds the outside of each soft piece and how it went in the last `dt` seconds.
     pub fn follow(&mut self, world: &World, dt: f32) {
+        self.follow_those(world, dt, &|_| true);
+    }
+
+    /// Does so only for those that `counts` names.
+    pub fn follow_those(&mut self, world: &World, dt: f32, counts: &dyn Fn(SoftId) -> bool) {
         self.kept.retain(|id, _| world.soft(*id).is_some());
-        for (id, soft) in world.softs() {
-            let known = self.softs.binary_search_by_key(&id, |own| own.0).ok();
-            let known = known.and_then(|at| self.softs.get(at));
-            let known = known.filter(|(_, puts, _)| *puts == soft.puts);
-            let was = places(soft, known.map(|(.., was)| was), dt);
+        for (id, soft) in world.softs().filter(|own| counts(own.0)) {
+            let was = self.was(id, soft, dt);
             let goes = [was, soft.at.clone()];
             let mould = soft.mould();
             let kept = self.kept.get_mut(&id);
@@ -107,9 +129,46 @@ impl Before {
         goes.unwrap_or(Vec3::ZERO)
     }
 
+    /// Where a place that `bed` lies at is in the thing's own space, as it is at rest: none if there is no such thing.
+    pub fn own(&self, bed: &Bed, at: DVec3, world: &World) -> Option<Vec3> {
+        match bed.on {
+            None => Some(at.as_vec3()),
+            Some(Thing::Piece(id)) => {
+                let (from, turn) = world.piece(id)?.place();
+                Some(turn.inverse() * (at - from.as_dvec3()).as_vec3())
+            }
+            Some(Thing::Soft(id)) => {
+                let soft = world.soft(id)?;
+                let mut shells = self.shells_of(id);
+                let rest = shells.find_map(|shell| shell.goes(at, bed.out, soft.rest()))?;
+                Some(rest + soft.origin())
+            }
+        }
+    }
+
     /// Whether any soft piece went anywhere in the last step.
     pub fn stirred(&self) -> bool {
         self.kept.values().any(|kept| kept.goes[0] != kept.goes[1])
+    }
+
+    /// Keeps where those are now that `each` names, and all others where they were.
+    pub fn note_those(&mut self, world: &World, each: &BTreeSet<Thing>) {
+        for thing in each {
+            match thing {
+                Thing::Piece(id) => {
+                    let own = world.piece(*id).filter(|own| own.kind != Kind::Fixed);
+                    let own = own.map(|own| (*id, own.puts, own.at, own.turn));
+                    let at = self.pieces.binary_search_by_key(id, |own| own.0);
+                    put(&mut self.pieces, at, own);
+                }
+                Thing::Soft(id) => {
+                    let own = world.soft(*id);
+                    let own = own.map(|own| (*id, own.puts, own.at.clone()));
+                    let at = self.softs.binary_search_by_key(id, |own| own.0);
+                    put(&mut self.softs, at, own);
+                }
+            }
+        }
     }
 
     /// Keeps where all is now for the next step.

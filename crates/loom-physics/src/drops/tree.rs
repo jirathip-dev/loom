@@ -98,6 +98,27 @@ impl Tree {
         })
     }
 
+    /// One whose box is near `at`, though another may be nearer: a guess to begin with.
+    pub fn guess(&self, at: DVec3) -> Option<usize> {
+        let far = |branch: &Branch| {
+            let [low, high] = branch.room;
+            at.distance_squared(at.clamp(low, high))
+        };
+        let mut own = 0;
+        loop {
+            let branch = self.0.get(own)?;
+            if branch.own.is_some() {
+                return branch.own;
+            }
+            let one = self.0.get(own + 1)?;
+            let other = self.0.get(one.next);
+            own = match other {
+                Some(other) if far(other) < far(one) => one.next,
+                _ => own + 1,
+            };
+        }
+    }
+
     /// Those that share a place with the box from `low` to `high`.
     pub fn within(&self, low: DVec3, high: DVec3) -> impl Iterator<Item = usize> {
         self.seek(move |[from, to]| from.cmple(high).all() && to.cmpge(low).all())

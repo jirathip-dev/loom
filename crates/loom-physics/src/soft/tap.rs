@@ -5,7 +5,7 @@ use crate::world::{index, number};
 use glam::Vec3;
 
 impl Soft {
-    fn is_fast(&self, node: usize) -> bool {
+    pub(crate) fn is_fast(&self, node: usize) -> bool {
         let pinned = self.web().is_some_and(|web| web.holds(number(node)));
         pinned || (self.row().is_some() && self.holds(node / POINTS))
     }

@@ -11,6 +11,7 @@ const OFF: f32 = 4e-4;
 const MOST: f32 = 16.0;
 const FINE: f32 = 0.5;
 const TIP: f32 = 1e-4;
+const THIN: f32 = 1.5e-3;
 
 /// What of a soft piece can get wet: triangles that go where it goes.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,6 +21,8 @@ pub struct Cover {
     pub faces: Vec<[u32; 3]>,
     /// How far from its triangles its outside is to either side, if it is a sheet and not closed.
     pub thick: Option<f32>,
+    /// Whether it is so thin that nothing worth telling is ever far in it.
+    pub flat: bool,
 }
 
 /// All of a soft piece that its covers are made from: they are the same as long as this is.
@@ -149,8 +152,11 @@ fn blended([middle, wide, thick]: &[Bound; 3], way: Vec2) -> Bound {
     on
 }
 
-fn stem(row: &Row, count: u8) -> Cover {
-    let mut cover = Cover::default();
+fn stem(row: &Row, count: u8, flat: bool) -> Cover {
+    let mut cover = Cover {
+        flat,
+        ..Cover::default()
+    };
     let ring =
         |rim: &[Bound; 3]| -> Vec<Bound> { round(count).map(|way| blended(rim, way)).collect() };
     let tip = |rim: &[Bound; 3]| rim.iter().take(1).copied().collect();
@@ -193,15 +199,17 @@ impl Soft {
             corners: corners.into_iter().map(place).collect(),
             faces,
             thick: None,
+            flat: false,
         }
     }
 
-    fn across(&self, row: &Row) -> f32 {
+    fn across(&self, row: &Row) -> Vec2 {
         let far = |[middle, wide, thick]: &[Bound; 3]| {
             let [middle, wide, thick] = [middle, wide, thick].map(|on| on.blend(&self.rest));
-            wide.distance(middle).max(thick.distance(middle))
+            let far = Vec2::new(wide.distance(middle), thick.distance(middle));
+            Vec2::new(far.max_element(), far.min_element())
         };
-        row.rims.iter().map(far).fold(0.0, f32::max)
+        row.rims.iter().map(far).fold(Vec2::ZERO, Vec2::max)
     }
 
     pub(crate) fn mould(&self) -> Mould {
@@ -219,8 +227,10 @@ impl Soft {
 
     pub(crate) fn covers(&self) -> Vec<Cover> {
         if let Some(row) = self.row() {
-            let count = corners(self.across(row) * 0.5, OFF, STEM);
-            return vec![stem(row, if self.rough { count / 2 } else { count })];
+            let across = self.across(row);
+            let count = corners(across.x * 0.5, OFF, STEM);
+            let count = if self.rough { count / 2 } else { count };
+            return vec![stem(row, count, across.y <= THIN)];
         }
         if let Some(web) = self.web() {
             let node = |at: usize| {
@@ -232,6 +242,7 @@ impl Soft {
                 corners: (0..self.rest.len()).map(node).collect(),
                 faces: web.wound().collect(),
                 thick: Some(self.thin * 0.5),
+                flat: true,
             }];
         }
         self.parts.iter().map(|part| self.stuffing(part)).collect()

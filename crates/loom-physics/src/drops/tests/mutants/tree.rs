@@ -87,3 +87,22 @@ fn a_box_that_is_of_no_use_leaves_out_all_in_it_and_no_more() {
         assert_eq!(within(at(0.0) + aside, at(3.0) + aside), []);
     }
 }
+
+#[test]
+fn the_first_guess_is_the_box_that_is_nearest_where_halves_do_not_mix() {
+    let places = [0.0, 1.0, 2.0, 3.0, 4.0].map(|x| x * 2.0);
+    for way in [DVec3::X, DVec3::Y, DVec3::Z] {
+        let tree = Tree::new(&places.map(|x| cube(way * x, 0.25)));
+        for (own, x) in places.into_iter().enumerate() {
+            for off in [-0.6, 0.0, 0.6] {
+                let at = way * (x + off) + (DVec3::ONE - way);
+                assert_eq!(tree.guess(at), Some(own), "{way} {x} {off}");
+            }
+        }
+    }
+    let one = Tree::new(&[cube(DVec3::ZERO, 1.0)]);
+    assert_eq!(one.guess(DVec3::X * 9.0), Some(0));
+    let even = Tree::new(&[cube(DVec3::ZERO, 1.0), cube(DVec3::X * 4.0, 1.0)]);
+    assert_eq!(even.guess(DVec3::X * 2.0), Some(0));
+    assert_eq!(Tree::new(&[]).guess(DVec3::ZERO), None);
+}

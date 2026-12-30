@@ -1,6 +1,8 @@
 use crate::drops::before::Before;
+use crate::drops::one::Bed;
 use crate::{Cloth, Kind, Panel, Piece, Quat, Shape, Soft, SoftId, World};
 use glam::{DVec3, Vec3};
+use std::collections::BTreeSet;
 
 const DT: f32 = 0.03125;
 
@@ -86,4 +88,75 @@ fn what_was_seen_goes_on_from_there_and_what_is_put_elsewhere_does_not() {
     world.step(DT, &|_| f32::NAN);
     before.follow(&world, DT);
     like(ends(&before), [was, own(&world)]);
+}
+
+#[test]
+fn a_place_is_told_as_it_is_with_the_thing_at_rest() {
+    let mut world = World::default();
+    let turn = Quat::from_rotation_z(0.5);
+    let ball = Piece::new(Kind::Fixed, [Shape::Ball { radius: 1.0 }]);
+    let hard = world.add(ball.placed(Vec3::X * 7.0, turn));
+    let gone = world.add(ball_of(2.0));
+    world.remove(gone);
+    let up = Vec3::Y * 4.0;
+    let lain = Quat::from_rotation_y(0.5);
+    let soft = world.add_soft(sheet().placed(up, lain));
+    let mut before = Before::default();
+    before.follow(&world, DT);
+    let own = |on, at: Vec3, out| before.own(&Bed { on, out }, at.as_dvec3(), &world);
+    let at = Vec3::new(0.25, 0.5, -0.125);
+    let near = |told: Option<Vec3>, right: Vec3| assert!(told.unwrap().distance(right) < 1e-5);
+    near(own(None, at, Vec3::Y), at);
+    near(
+        own(Some(hard.into()), Vec3::X * 7.0 + turn * at, Vec3::Y),
+        at,
+    );
+    let flat = at.with_y(0.0);
+    near(own(Some(soft.into()), up + lain * flat, Vec3::Y), flat);
+    assert_eq!(own(Some(gone.into()), at, Vec3::Y), None);
+    assert_eq!(own(Some(soft.into()), at, Vec3::Y), None);
+}
+
+fn ball_of(radius: f32) -> Piece {
+    Piece::new(Kind::Free, [Shape::Ball { radius }])
+}
+
+#[test]
+fn only_those_that_count_are_followed_and_kept() {
+    let (mut world, one) = thrown();
+    let mut other = sheet();
+    other.throw(Vec3::Y * 2.0, Vec3::ZERO);
+    let other = world.add_soft(other.placed(Vec3::X * 9.0, Quat::IDENTITY));
+    let [hard, last] = [1.0, 2.0].map(|x| {
+        let mut ball = ball_of(0.1).placed(Vec3::X * x * 30.0, Quat::IDENTITY);
+        ball.velocity = Vec3::Y * 2.0;
+        world.add(ball)
+    });
+    world.gravity = Vec3::ZERO;
+    let mut before = Before::default();
+    before.follow_those(&world, DT, &|own| own == one);
+    assert!(before.shells().all(|shell| shell.on == one));
+    assert_eq!(before.shells().count(), 1);
+    before.note_those(
+        &world,
+        &BTreeSet::from([last.into(), one.into(), hard.into()]),
+    );
+    world.step(DT, &|_| f32::NAN);
+    world.piece_mut(hard).unwrap().velocity = Vec3::ZERO;
+    world.piece_mut(last).unwrap().velocity = Vec3::ZERO;
+    let from = |before: &Before, id| {
+        let piece = world.piece(id).unwrap();
+        before.motion(id, piece, DT).map(|own| own.at(0.0).0.y)
+    };
+    for id in [hard, last] {
+        assert!(from(&before, id).unwrap().abs() < 1e-6, "it was at 0");
+    }
+    for id in [one, other] {
+        let soft = world.soft(id).unwrap();
+        let was = before.was(id, soft, DT)[0].y;
+        assert!(was.abs() < 1e-4, "{was}");
+    }
+    before.note_those(&world, &BTreeSet::from([hard.into()]));
+    assert!(from(&before, hard).is_none_or(|y| y > f64::from(DT)));
+    assert!(from(&before, last).unwrap().abs() < 1e-6);
 }

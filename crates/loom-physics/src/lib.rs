@@ -17,6 +17,7 @@ mod shape;
 mod sleep;
 mod soft;
 mod solve;
+mod water;
 mod wet;
 mod world;
 
@@ -30,5 +31,6 @@ pub use ray::Strike;
 pub use rope::Rope;
 pub use shape::{Part, Shape};
 pub use soft::{Bound, Cloth, Panel, Press, SeamId, Slice, Soft, SoftId, Thing};
+pub use water::{Flow, Skin, Splash, Tap, Touch, Water};
 pub use wet::{Damp, Soak, Stain, Stains, Wetness};
 pub use world::{Knock, World};

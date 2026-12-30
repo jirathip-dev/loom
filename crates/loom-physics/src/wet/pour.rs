@@ -123,19 +123,7 @@ impl<'a> Pour<'a> {
     }
 
     fn own(&self, bed: &Bed, at: DVec3) -> Option<Vec3> {
-        match bed.on {
-            None => Some(at.as_vec3()),
-            Some(Thing::Piece(id)) => {
-                let (from, turn) = self.world.piece(id)?.place();
-                Some(turn.inverse() * (at - from.as_dvec3()).as_vec3())
-            }
-            Some(Thing::Soft(id)) => {
-                let soft = self.world.soft(id)?;
-                let mut shells = self.shared.before.shells_of(id);
-                let rest = shells.find_map(|shell| shell.goes(at, bed.out, soft.rest()))?;
-                Some(rest + soft.origin())
-            }
-        }
+        self.shared.before.own(bed, at, self.world)
     }
 
     /// Goes through what the drops did up to so many seconds after the start of the tick.

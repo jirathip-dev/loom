@@ -15,6 +15,7 @@ pub use bent::Path;
 pub use dab::Live;
 pub use ends::End;
 pub use pace::Pace;
+pub use six::{Both, Six};
 pub use touch::{Touching, over};
 
 use bent::Bent;

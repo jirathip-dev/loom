@@ -167,6 +167,11 @@ impl Piece {
         self.wrung = at_most(self.wrung + wrung, WRUNG);
     }
 
+    pub(crate) fn bear(&mut self, [push, turn]: [Vec3; 2]) {
+        self.pressed = at_most(self.pressed + push, FIRMEST);
+        self.wrung = at_most(self.wrung + turn, WRUNG);
+    }
+
     pub(crate) fn let_go(&mut self) {
         (self.pressed, self.wrung) = (Vec3::ZERO, Vec3::ZERO);
     }

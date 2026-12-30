@@ -414,6 +414,7 @@ impl Soft {
             put: true,
             puts: 0,
             felt: Feel::default(),
+            borne: Vec3::ZERO,
             give: Give::default(),
             lies: None,
         }

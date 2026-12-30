@@ -1,10 +1,10 @@
-use super::facet::{self, Seen, blend, entered, front};
+use super::facet::{self, Seen, blend, entered, front, leaves};
 use super::one::Side;
 use super::path::Path;
 use super::swept::{Look, swept};
 use super::tree::{Room, Tree, both};
 use crate::Thing;
-use crate::soft::{Cover, SoftId};
+use crate::soft::{Bound, Cover, SoftId};
 use glam::{DVec3, Quat, Vec3};
 use std::cell::Cell;
 
@@ -181,6 +181,23 @@ impl Shell {
         self.nearest(at, at + out.as_dvec3(), when, NEARBY)
     }
 
+    /// Hands over the places of the soft piece that hold up its outside near `at` at the end of the tick, and how much each does.
+    pub fn bears(&self, at: DVec3, reach: f32, mut takes: impl FnMut(&Bound, f32)) {
+        if let Some(place) = self.nearest(at, at, 1.0, reach) {
+            self.hangs(&place, &mut takes);
+        }
+    }
+
+    /// The same for a place that is known.
+    pub fn hangs(&self, place: &Place, mut takes: impl FnMut(&Bound, f32)) {
+        for (corner, share) in place.face.into_iter().zip(place.shares) {
+            let corner = usize::try_from(corner).ok();
+            if let Some(on) = corner.and_then(|own| self.cover.corners.get(own)) {
+                takes(on, share);
+            }
+        }
+    }
+
     fn place(&self, face: [u32; 3], seen: &Seen, when: f32) -> Place {
         let mut place = Place {
             face,
@@ -205,7 +222,10 @@ impl Shell {
     }
 
     fn found(&self, at: DVec3, when: f32, most: f32) -> Option<([u32; 3], Seen)> {
-        let most = Cell::new(most);
+        let guess = self.tree.guess(at);
+        let guess = guess.and_then(|own| self.cover.faces.get(own)).copied();
+        let guess = guess.map(|face| facet::near(self.face(face, at, when)).1.length() + TOUCH);
+        let most = Cell::new(guess.map_or(most, |far| far.min(most)));
         let near = |[low, high]: Room| {
             let off = (at - at.clamp(low, high)).as_vec3();
             off.length_squared() <= most.get() * most.get()
@@ -258,6 +278,28 @@ impl Shell {
             }
         }
         let place = self.place(face, &seen, when);
+        (place.off <= reach).then_some(place)
+    }
+
+    fn holds(&self, at: DVec3, when: f32) -> bool {
+        let faces = self.cover.faces.iter();
+        let out: i32 = faces.map(|face| leaves(self.face(*face, at, when))).sum();
+        out != 0
+    }
+
+    /// The same as `nearest` for what may be far from it, where the triangle that is nearest does not tell for sure whether `at` is in it. Of what is flat it is none if `at` is further off than `reach`, on whichever side.
+    pub fn beside(&self, at: DVec3, when: f32, reach: f32) -> Option<Place> {
+        let near = self.found(at, when, (reach + self.thick()).max(CLOSE));
+        let deep = || {
+            let inside = !self.cover.flat && self.may_hold(at) && self.holds(at, when);
+            inside.then(|| self.found(at, when, f32::INFINITY))?
+        };
+        let (face, seen) = near.or_else(deep)?;
+        let mut place = self.place(face, &seen, when);
+        if self.cover.thick.is_none() && place.off < 0.0 && !self.holds(at, when) {
+            (place.off, place.way) = (-place.off, -place.way);
+            place.out = place.way;
+        }
         (place.off <= reach).then_some(place)
     }
 
