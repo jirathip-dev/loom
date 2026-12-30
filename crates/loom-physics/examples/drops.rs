@@ -1,19 +1,38 @@
 #![forbid(unsafe_code)]
 
+use std::f32::consts::TAU;
 use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::Path;
 
 use loom_physics::{
-    Bead, Drops, Frame, Kind, Mat4, Part, Piece, Quat, Rain, Shape, Vec2, Vec3, World,
+    Bead, Bound, Cloth, Drops, Frame, Kind, Mat4, Panel, Part, Piece, PieceId, Quat, Rain, Shape,
+    Slice, Soft, SoftId, Vec2, Vec3, World,
 };
 
 const RATE: u16 = 24;
 const SIDE: f32 = 360.0;
 
+struct Drawn {
+    id: SoftId,
+    faces: Vec<[Bound; 3]>,
+    round: f32,
+    fill: &'static str,
+}
+
+#[derive(Default)]
+struct Going {
+    softs: Vec<Drawn>,
+    boards: Vec<PieceId>,
+}
+
+type Moves = fn(&mut World, &Going, f32);
+
 struct Scene {
     name: &'static str,
     world: World,
+    going: Going,
+    moves: Moves,
     drops: Drops,
     middle: Vec3,
     tall: f32,
@@ -47,6 +66,8 @@ fn nose() -> Scene {
     Scene {
         name: "nose",
         world,
+        going: Going::default(),
+        moves: |_, _, _| {},
         drops,
         middle: Vec3::new(0.02, 0.1, 0.0),
         tall: 0.24,
@@ -80,6 +101,172 @@ fn roof() -> Scene {
     Scene {
         name: "roof",
         world,
+        going: Going::default(),
+        moves: |_, _, _| {},
+        drops,
+        middle: Vec3::new(0.0, 0.42, 0.0),
+        tall: 1.1,
+        shown: [2, 6, 12, 48, 120, 239],
+    }
+}
+
+fn stuffed(world: &mut World, part: Part, fill: &'static str) -> Drawn {
+    let soft = Soft::stuffed([part], 0.03);
+    let hard = Piece::new(Kind::Fixed, [part]);
+    let mut faces = Vec::new();
+    let mut round = 0.0;
+    for outline in hard.outlines() {
+        let points: Vec<Bound> = outline.points.iter().map(|at| soft.bind(*at)).collect();
+        let corner = |at: u32| usize::try_from(at).ok().and_then(|at| points.get(at));
+        let each = outline.triangles.iter().filter_map(|face| {
+            let [a, b, c] = face.map(corner);
+            Some([*a?, *b?, *c?])
+        });
+        faces.extend(each);
+        round = outline.round;
+    }
+    Drawn {
+        id: world.add_soft(soft),
+        faces,
+        round,
+        fill,
+    }
+}
+
+fn blade(world: &mut World, slices: [Slice; 3], firmness: f32, fill: &'static str) -> Drawn {
+    let [first, ..] = slices;
+    let mut soft = Soft::bendy(slices, Vec3::Z, 300.0, 6).held(first.at);
+    soft.firmness = firmness;
+    let row =
+        |slice: Slice| [-0.5, 0.5].map(|side| soft.bind(slice.at + Vec3::Z * side * slice.wide));
+    let rows = slices.map(row);
+    let pairs = rows.iter().zip(rows.iter().skip(1));
+    let faces = pairs.flat_map(|([a, b], [c, d])| [[*a, *b, *c], [*b, *c, *d]]);
+    let faces = faces.collect();
+    Drawn {
+        id: world.add_soft(soft),
+        faces,
+        round: first.thick * 0.5,
+        fill,
+    }
+}
+
+fn shakes(world: &mut World, going: &Going, secs: f32) {
+    let lean = if (2.5..3.5).contains(&secs) {
+        ((secs - 2.5) * 2.0 * TAU).sin() * 0.5
+    } else {
+        0.0
+    };
+    let turn = Quat::from_rotation_z(lean);
+    let pose = |own: Vec3| Vec3::Y * 0.14 + turn * own;
+    for (at, drawn) in going.softs.iter().enumerate() {
+        let gives = if at == 0 { 0.0 } else { 0.05 };
+        world.lead(drawn.id, &pose, gives);
+    }
+}
+
+fn head() -> Scene {
+    let mut world = World::default();
+    let ball = Part {
+        density: 60.0,
+        ..part(Shape::Ball { radius: 0.06 }, Vec3::ZERO, 0.0)
+    };
+    let mut softs = vec![stuffed(&mut world, ball, "#b98a5e")];
+    for side in [-1.0, 1.0] {
+        let at = |along: f32, wide: f32| Slice {
+            at: Vec3::new(side * (0.045 + along), 0.04 + along * 0.6, 0.0),
+            wide,
+            thick: 0.004,
+        };
+        let ear = [at(0.0, 0.03), at(0.03, 0.04), at(0.06, 0.02)];
+        softs.push(blade(&mut world, ear, 3e6, "#8a6242"));
+    }
+    let mut drops = Drops::default();
+    let mut rain = Rain::new(
+        Vec3::Y * 0.8,
+        Vec2::new(0.15, 0.06),
+        150.0,
+        [0.0006, 0.0016],
+    );
+    rain.velocity = Vec3::NEG_Y * 5.0;
+    drops.rain.push(rain);
+    Scene {
+        name: "head",
+        world,
+        going: Going {
+            softs,
+            boards: Vec::new(),
+        },
+        moves: shakes,
+        drops,
+        middle: Vec3::new(0.0, 0.14, 0.0),
+        tall: 0.36,
+        shown: [6, 40, 59, 63, 69, 119],
+    }
+}
+
+fn swings(world: &mut World, going: &Going, secs: f32) {
+    let turn = Quat::from_rotation_z((secs * 2.0).sin() * 0.35);
+    for board in &going.boards {
+        world.carry(
+            *board,
+            Vec3::new(0.38, 0.4, 0.0),
+            turn,
+            1.0 / f32::from(RATE),
+        );
+    }
+}
+
+fn awning() -> Scene {
+    let mut world = World::default();
+    let corners = [(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)];
+    let corners = corners.map(|(x, z)| Vec3::new(x * 0.2, z * -0.12, z * 0.3 - 0.15));
+    let of = Cloth {
+        grain: 0.04,
+        ..Cloth::default()
+    };
+    let cloth = corners
+        .into_iter()
+        .fold(Soft::cloth([Panel::Four(corners)], of), Soft::held);
+    let places = cloth.places().to_vec();
+    let corner = |at: u32| usize::try_from(at).ok().and_then(|at| places.get(at));
+    let faces = cloth.faces().iter().filter_map(|face| {
+        let [a, b, c] = face.map(corner);
+        Some([*a?, *b?, *c?].map(|at| cloth.bind(at)))
+    });
+    let faces = faces.collect();
+    let id = world.add_soft(cloth.placed(Vec3::new(-0.2, 0.6, 0.0), Quat::IDENTITY));
+    let mut softs = vec![Drawn {
+        id,
+        faces,
+        round: 0.001,
+        fill: "#c25b4a",
+    }];
+    for number in 0..5_u8 {
+        let x = f32::from(number) * 0.1 - 0.44;
+        let at = |along: f32, wide: f32| Slice {
+            at: Vec3::new(x + along * along * 4.0, along * 1.6, 0.0),
+            wide,
+            thick: 0.001,
+        };
+        let leaf = [at(0.0, 0.01), at(0.06, 0.03), at(0.12, 0.004)];
+        softs.push(blade(&mut world, leaf, 3e8, "#5d8a4a"));
+    }
+    let half = Vec3::new(0.14, 0.01, 0.12);
+    let board = Piece::new(Kind::Moved, [Shape::Block { half }]);
+    let board = world.add(board.placed(Vec3::new(0.38, 0.4, 0.0), Quat::IDENTITY));
+    let mut drops = Drops::live();
+    let mut rain = Rain::new(Vec3::Y * 1.4, Vec2::new(0.6, 0.2), 500.0, [0.0008, 0.002]);
+    rain.velocity = Vec3::NEG_Y * 7.0;
+    drops.rain.push(rain);
+    Scene {
+        name: "awning",
+        world,
+        going: Going {
+            softs,
+            boards: vec![board],
+        },
+        moves: swings,
         drops,
         middle: Vec3::new(0.0, 0.42, 0.0),
         tall: 1.1,
@@ -94,6 +281,17 @@ fn dot(svg: &mut String, at: (f32, f32), look: [f32; 3], fill: &str) {
         svg,
         "<ellipse rx='{wide:.2}' ry='{high:.2}' fill='{fill}' transform='translate({x:.2} {y:.2}) rotate({turn:.1})'/>"
     );
+}
+
+fn facet(svg: &mut String, corners: impl Iterator<Item = (f32, f32)>, thick: f32, fill: &str) {
+    let _ = write!(
+        svg,
+        "<path fill='{fill}' stroke='{fill}' stroke-linejoin='round' stroke-linecap='round' stroke-width='{thick:.1}' d='M"
+    );
+    for (x, y) in corners {
+        let _ = write!(svg, "{x:.1} {y:.1} ");
+    }
+    svg.push_str("Z'/>");
 }
 
 impl Scene {
@@ -117,15 +315,19 @@ impl Scene {
                 let thick = outline.round * 2.0 * scale + 0.5;
                 for face in &outline.triangles {
                     let corner = |at: &u32| usize::try_from(*at).ok().and_then(|at| points.get(at));
-                    let _ = write!(
-                        svg,
-                        "<path fill='#a5654b' stroke='#a5654b' stroke-linejoin='round' stroke-linecap='round' stroke-width='{thick:.1}' d='M"
-                    );
-                    for (x, y) in face.iter().filter_map(corner) {
-                        let _ = write!(svg, "{x:.1} {y:.1} ");
-                    }
-                    svg.push_str("Z'/>");
+                    let corners = face.iter().filter_map(corner).copied();
+                    facet(svg, corners, thick, "#a5654b");
                 }
+            }
+        }
+        for drawn in &self.going.softs {
+            let Some(soft) = self.world.soft(drawn.id) else {
+                continue;
+            };
+            let thick = drawn.round * 2.0 * scale + 0.5;
+            for face in &drawn.faces {
+                let corners = face.iter().map(|on| self.page(soft.at(on), left));
+                facet(svg, corners, thick, drawn.fill);
             }
         }
     }
@@ -159,8 +361,10 @@ impl Scene {
         let (mut landed, mut burst) = (0_usize, 0_usize);
         for number in 0..=self.shown.into_iter().fold(0, u16::max) {
             let dt = 1.0 / f32::from(RATE);
+            (self.moves)(&mut self.world, &self.going, f32::from(number) * dt);
             self.world.step(dt, &|_| 0.0);
             self.drops.step(dt, &self.world, &|_| 0.0);
+            self.drops.push(&mut self.world);
             let mut frame = self.drops.frame();
             if let Some(folder) = folder {
                 let file = folder.join(format!("{}-{number:04}.json", self.name));
@@ -198,7 +402,7 @@ impl Scene {
 fn main() -> io::Result<()> {
     let folder = std::env::args().nth(1);
     let folder = folder.as_deref().map(Path::new);
-    for mut scene in [nose(), roof()] {
+    for mut scene in [nose(), roof(), head(), awning()] {
         scene.film(&mut io::stdout().lock(), folder)?;
     }
     Ok(())

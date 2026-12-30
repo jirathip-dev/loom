@@ -66,48 +66,24 @@ fn whatever_rains_on_a_pile_of_all_shapes_lies_on_them_and_in_none() {
 }
 
 #[test]
-fn what_moves_is_not_met_and_what_sets_off_or_goes_lets_its_drops_go() {
+fn what_is_put_elsewhere_lets_its_drops_go_and_one_just_beside_takes_them_out() {
     let plate = block(Vec3::new(0.1, 0.01, 0.1));
-    let mut world = World::default();
-    let id = world.add(Piece::new(Kind::Moved, [plate]).placed(Vec3::Y, Quat::IDENTITY));
-    world.piece_mut(id).unwrap().velocity = Vec3::X * 0.5;
-    let mut drops = dropped(Vec3::Y * 1.05, DROP, Vec3::ZERO);
-    assert!(hover(&mut drops, &world, 20).is_empty(), "it falls through");
-    assert!(only(&drops).at.y < 0.9);
-
-    for (speed, spin, stands) in [
-        (0.049, 0.0, true),
-        (0.05, 0.0, false),
-        (0.0, 0.2, true),
-        (0.03, 0.2, false),
-    ] {
-        let piece = world.piece_mut(id).unwrap();
-        (piece.velocity, piece.spin) = (Vec3::X * speed, Vec3::Y * spin);
+    for kind in [Kind::Fixed, Kind::Moved] {
+        let mut world = World::default();
+        let id = world.add(Piece::new(kind, [plate]).placed(Vec3::Y, Quat::IDENTITY));
         let mut drops = dropped(Vec3::Y * 1.05, DROP, Vec3::ZERO);
-        assert_eq!(
-            hover(&mut drops, &world, 20).len(),
-            usize::from(stands),
-            "{speed} {spin}"
+        hover(&mut drops, &world, 20);
+        world.put(id, Vec3::Y * 1.005, Quat::IDENTITY);
+        hover(&mut drops, &world, 1);
+        let bead = only(&drops);
+        assert!(
+            (bead.at.y - 1.015).abs() < 1e-5,
+            "{kind:?}: it comes out: {bead:?}"
         );
+        world.put(id, Vec3::X * 5.0, Quat::IDENTITY);
+        hover(&mut drops, &world, 1);
+        assert!(only(&drops).normal.is_none(), "{kind:?}");
     }
-    let piece = world.piece_mut(id).unwrap();
-    (piece.velocity, piece.spin) = (Vec3::ZERO, Vec3::ZERO);
-    let mut drops = dropped(Vec3::Y * 1.05, DROP, Vec3::ZERO);
-    assert_eq!(hover(&mut drops, &world, 20).len(), 1, "it stands still");
-    world.piece_mut(id).unwrap().spin = Vec3::Y * 3.0;
-    hover(&mut drops, &world, 1);
-    assert!(only(&drops).normal.is_none());
-
-    world.piece_mut(id).unwrap().spin = Vec3::ZERO;
-    let mut drops = dropped(Vec3::Y * 1.05, DROP, Vec3::ZERO);
-    hover(&mut drops, &world, 20);
-    world.put(id, Vec3::Y * 1.005, Quat::IDENTITY);
-    hover(&mut drops, &world, 1);
-    let bead = only(&drops);
-    assert!((bead.at.y - 1.015).abs() < 1e-5, "it comes out: {bead:?}");
-    world.put(id, Vec3::X * 5.0, Quat::IDENTITY);
-    hover(&mut drops, &world, 1);
-    assert!(only(&drops).normal.is_none());
 }
 
 #[test]

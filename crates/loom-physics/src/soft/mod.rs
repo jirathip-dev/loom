@@ -2,6 +2,7 @@ mod ahead;
 mod bind;
 mod blow;
 mod brace;
+mod cover;
 mod cross;
 mod drape;
 mod find;
@@ -20,6 +21,9 @@ mod sew;
 mod sheet;
 mod stretch;
 mod sweep;
+mod tap;
+#[cfg(test)]
+mod tests;
 mod tile;
 mod view;
 mod web;
@@ -27,6 +31,7 @@ mod world;
 
 pub use ahead::{Ahead, Gust};
 pub use bind::{Bound, Grip};
+pub use cover::{Cover, Mould};
 pub use find::{Against, Dab, Dabs, Load};
 pub use give::Made;
 pub use lead::{Led, paced};
@@ -34,7 +39,7 @@ pub use panel::Panel;
 pub use press::Press;
 pub use row::{POINTS, Row, Sail, Slice};
 pub use sew::{Seam, SeamId, Thing};
-pub use web::{Cloth, Fold, Tie, Web};
+pub use web::{Cloth, Fold, Tie, Web, nearest, shares};
 pub use world::Softs;
 
 use crate::shape::{at_most, finite_or, held_in, sound_part, unit};
@@ -91,6 +96,8 @@ pub struct Soft {
     rest: Vec<Vec3>,
     masses: Vec<f32>,
     cells: Vec<Cell>,
+    #[serde(default)]
+    parts: Vec<Part>,
     beads: Vec<Bead>,
     row: Option<Row>,
     #[serde(default)]
@@ -103,6 +110,8 @@ pub struct Soft {
     pub(crate) still: f32,
     pub(crate) asleep: Option<u32>,
     pub(crate) put: bool,
+    #[serde(default)]
+    pub(crate) puts: u32,
     pub(crate) felt: Feel,
     #[serde(skip)]
     give: Give,
@@ -148,6 +157,7 @@ impl Soft {
             masses: form.masses,
             cells: form.cells,
             beads: Vec::new(),
+            parts: Vec::new(),
             row: None,
             web: None,
             air: None,
@@ -156,12 +166,14 @@ impl Soft {
             still: 0.0,
             asleep: None,
             put: true,
+            puts: 0,
             felt: Feel::default(),
             give: Give::default(),
             lies: None,
         };
         let places = form::beads(&parts, soft.grain).into_iter();
         soft.beads = places.map(|place| soft.bead_at(place)).collect();
+        soft.parts = parts;
         soft
     }
 
@@ -190,6 +202,7 @@ impl Soft {
         self.forget_gone();
         self.led = None;
         self.put = true;
+        self.puts = self.puts.wrapping_add(1);
     }
 
     /// Gives all of it this speed, and this spin about its middle.

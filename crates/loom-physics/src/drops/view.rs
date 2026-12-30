@@ -30,7 +30,7 @@ impl Bead {
             name: one.name,
             at: one.at().as_vec3(),
             radius: one.radius,
-            velocity: one.velocity,
+            velocity: one.velocity + one.ride,
             normal: one.bed.map(|bed| bed.out),
             on: one.bed.and_then(|bed| bed.on),
             wide,
@@ -77,6 +77,8 @@ pub struct Landing {
     pub burst: f32,
     /// How many seconds into the step it landed.
     pub after: f32,
+    #[serde(default)]
+    pub(super) held: Option<[Vec3; 2]>,
 }
 
 impl Landing {

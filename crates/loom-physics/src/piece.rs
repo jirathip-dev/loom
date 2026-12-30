@@ -78,6 +78,8 @@ pub struct Piece {
     pub(crate) still: f32,
     pub(crate) asleep: Option<u32>,
     pub(crate) put: bool,
+    #[serde(default)]
+    pub(crate) puts: u32,
     pub(crate) felt: Surface,
 }
 
@@ -132,6 +134,7 @@ impl Piece {
             still: 0.0,
             asleep: None,
             put: true,
+            puts: 0,
             felt: Surface::default(),
         }
     }
@@ -154,6 +157,7 @@ impl Piece {
             self.turn = turn;
             self.at = held_in(at + self.turn * self.middle);
             self.put = true;
+            self.puts = self.puts.wrapping_add(1);
         }
     }
 

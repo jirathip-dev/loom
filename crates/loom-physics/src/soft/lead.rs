@@ -57,6 +57,7 @@ impl Soft {
             self.forget_gone();
             self.speeds.fill(Vec3::ZERO);
             self.put = true;
+            self.puts = self.puts.wrapping_add(1);
         }
         for cell in &mut self.cells {
             cell.turn = Quat::IDENTITY;

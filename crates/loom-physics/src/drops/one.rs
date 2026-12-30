@@ -1,3 +1,4 @@
+use super::around::View;
 use crate::Thing;
 use glam::{DVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,24 @@ pub struct Bed {
     pub out: Vec3,
 }
 
+/// The outside of something: what it is, none for the ground, where, how far off that is and the way straight out.
+#[derive(Clone, Copy, Debug)]
+pub struct Side {
+    pub on: Option<Thing>,
+    pub at: DVec3,
+    pub off: f32,
+    pub out: Vec3,
+}
+
+impl Side {
+    pub const fn bed(&self) -> Bed {
+        Bed {
+            on: self.on,
+            out: self.out,
+        }
+    }
+}
+
 /// One drop as it is kept. What of its place does not fit into `at` is in `rest`, so it creeps far out in the world too.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct One {
@@ -16,7 +35,13 @@ pub struct One {
     at: Vec3,
     rest: Vec3,
     pub radius: f32,
+    /// In metres a second: over what it lies on, once it has landed.
     pub velocity: Vec3,
+    /// How fast what it lies on goes there by now, and how much faster than in the last tick that got, spread over this one. A drop saved before anything moved lay on what stands still.
+    #[serde(default)]
+    pub ride: Vec3,
+    #[serde(default)]
+    pub pull: Vec3,
     pub bed: Option<Bed>,
     /// How many seconds it has been falling, or has lain still.
     #[serde(with = "super::clock::bits")]
@@ -39,6 +64,8 @@ impl One {
             rest,
             radius,
             velocity,
+            ride: Vec3::ZERO,
+            pull: Vec3::ZERO,
             bed: None,
             since: 0.0,
             asks: false,
@@ -57,9 +84,30 @@ impl One {
         self.bed.is_some() && self.since > 0.0
     }
 
-    /// Lets go of what it lay on, its middle `off` from there.
-    pub fn fall(&mut self, off: Vec3) {
+    /// Whether what it lies on goes on just as it did, if it goes at all: only then is nothing left of this tick that counts in the next.
+    pub fn is_even(&self) -> bool {
+        self.pull == Vec3::ZERO && self.ride == Vec3::ZERO
+    }
+
+    /// Goes over onto `bed` where it is now, which may go at another speed there. It is as fast as it was, but one that has come to stand stands there too.
+    pub fn boards(&mut self, bed: Bed, view: &View) {
+        let ride = view.speed(&bed, self.at());
+        let other = self.bed.is_none_or(|own| own.on != bed.on);
+        if other {
+            self.ride -= self.pull * view.left();
+            self.pull = Vec3::ZERO;
+        }
+        if other || self.velocity != Vec3::ZERO {
+            self.velocity += self.ride - ride;
+        }
+        (self.ride, self.bed) = (ride, Some(bed));
+    }
+
+    /// Lets go of what it lay on, its middle `off` from there and `left` seconds before the end of the tick.
+    pub fn fall(&mut self, off: Vec3, left: f32) {
         self.put(self.at() + off.as_dvec3());
+        self.velocity += self.ride - self.pull * left;
+        (self.ride, self.pull) = (Vec3::ZERO, Vec3::ZERO);
         self.bed = None;
         self.since = 0.0;
     }

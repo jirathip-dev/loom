@@ -1,10 +1,11 @@
-use super::around::{Around, Met};
+use super::around::{Around, Met, View};
 use super::clock::short;
 use super::floor::halve;
 use super::liquid::{Under, root};
 use super::now::Span;
 use super::one::{One, spread};
-use super::path::Path;
+use super::path::{Flight, Path};
+use super::run::Rider;
 use super::view::Landing;
 use crate::shape::{FURTHEST, at_most};
 use crate::solve::FASTEST;
@@ -26,6 +27,9 @@ pub struct Air<'a> {
     pub most: u32,
     /// The most smaller drops that burst from one.
     pub crown: u8,
+    /// How long the tick is, and how many seconds after its start this step ends.
+    pub dt: f32,
+    pub end: f32,
 }
 
 /// What comes next for a drop: it meets something, or is gone, since it has fallen for too long, is too far out or has dried.
@@ -47,6 +51,21 @@ pub struct Landed {
 }
 
 impl Air<'_> {
+    /// Which share of the tick is over `left` seconds before the end of the step.
+    pub fn when(&self, left: f32) -> f32 {
+        ((self.end - left) / self.dt).clamp(0.0, 1.0)
+    }
+
+    /// The world as it is then.
+    pub fn view(&self, left: f32) -> View<'_> {
+        self.around.view(self.when(left))
+    }
+
+    /// How many seconds of the tick are left then.
+    pub fn rest(&self, left: f32) -> f32 {
+        self.dt * (1.0 - self.when(left))
+    }
+
     fn sped(&self, one: &One, h: f32) -> Vec3 {
         let past = one.velocity + self.gravity * h - self.wind;
         let slows = self.liquid.air(one.radius) * past.length() * h;
@@ -90,17 +109,23 @@ impl Air<'_> {
             first: one.velocity * h,
             bend: by * (h * 0.5),
         };
-        let met = self.around.meets(&path, one.radius);
-        let met = met.map(|met| (h * (1.0 - met.share), met.share, Next::Meets(met)));
-        let first = met.as_ref().map_or(0.0, |(left, ..)| *left);
-        let ends = self.ends(one, &path, h).filter(|left| *left > first);
-        let ends = ends.map(|left| (left, 1.0 - left / h, Next::Goes));
-        let next = ends.or(met).filter(|(left, ..)| *left >= span.stop);
         let until = if span.stop > 0.0 {
             (h - span.stop) / h
         } else {
             1.0
         };
+        let flight = Flight {
+            path,
+            radius: one.radius,
+            whens: [h, span.stop].map(|left| self.when(left)),
+            until,
+        };
+        let met = self.around.meets(&flight, Rider::FALLS);
+        let met = met.map(|met| (h * (1.0 - met.share), met.share, Next::Meets(met)));
+        let first = met.as_ref().map_or(0.0, |(left, ..)| *left);
+        let ends = self.ends(one, &path, h).filter(|left| *left > first);
+        let ends = ends.map(|left| (left, 1.0 - left / h, Next::Goes));
+        let next = ends.or(met).filter(|(left, ..)| *left >= span.stop);
         let share = next.as_ref().map_or(until, |(_, share, _)| *share);
         one.put(path.at(share));
         one.velocity += by * share;
@@ -110,7 +135,7 @@ impl Air<'_> {
 
     /// How many smaller drops burst from one that has met something, if there is room for all.
     pub fn sheds(&self, one: &One, met: &Met) -> u8 {
-        let speed = -one.velocity.dot(met.out);
+        let speed = -(one.velocity - met.speed).dot(met.out);
         let Some([hard, share]) = self.liquid.bursts(one.radius, speed) else {
             return 0;
         };
@@ -128,9 +153,14 @@ impl Air<'_> {
         (count, left): (u8, f32),
         named: &mut dyn FnMut() -> u32,
     ) -> Landed {
+        one.velocity -= met.speed;
         let speed = (-one.velocity.dot(met.out)).max(0.0);
         let along = one.velocity + met.out * speed;
         let along = along - met.out * along.dot(met.out);
+        let whens = [self.when(left), 1.0];
+        let view = self.view(left);
+        let ride = view.under(&met.bed(), met.at);
+        let held = ride.map(|ride| ride.carries(met.at, whens));
         let mut landing = Landing {
             drop: one.name,
             on: met.on,
@@ -143,15 +173,16 @@ impl Air<'_> {
             impulse: self.liquid.mass(one.radius) * speed,
             burst: 0.0,
             after: left,
+            held: held.map(|(at, turn)| [at.as_vec3(), turn * met.out]),
         };
         let mut burst = Vec::new();
         if let Some([_, share]) = self.liquid.bursts(one.radius, speed) {
             burst = shed(one, met, (share, count), named);
-            let middle = met.at + self.around.free(met.at, met.out * one.radius).as_dvec3();
+            let middle = met.at + view.free(met.at, met.out * one.radius).as_dvec3();
             for new in &mut burst {
                 let off = (new.at() - met.at).as_vec3() - met.out * one.radius;
-                new.put(middle + self.around.free(middle, off).as_dvec3());
-                new.velocity = new.velocity * speed + along * KEPT;
+                new.put(middle + view.free(middle, off).as_dvec3());
+                new.velocity = new.velocity * speed + along * KEPT + met.speed;
             }
             if !burst.is_empty() {
                 landing.burst = share;
@@ -160,6 +191,7 @@ impl Air<'_> {
         }
         one.put(met.at);
         one.velocity = along * KEPT;
+        (one.ride, one.pull) = (met.speed, Vec3::ZERO);
         one.bed = Some(met.bed());
         one.since = 0.0;
         Landed { landing, burst }

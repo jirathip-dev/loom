@@ -1,4 +1,4 @@
-use super::around::{Around, Met};
+use super::around::{Met, View};
 use super::clock::{SURE, Time, short};
 use super::fall::{Air, Next};
 use super::gather::gather;
@@ -76,13 +76,13 @@ impl Now {
         let span = Span { h, stop };
         let looks = self.looked <= 0.0;
         if looks {
-            self.settle(air.around);
+            self.settle(&air.view(h), air.rest(h));
         }
         self.looked += (time.h - time.stop) * LOOKS;
         if self.looked > 1.0 - SURE {
             self.looked = 0.0;
         }
-        let aside = gather(&mut self.each, air, looks);
+        let aside = gather(&mut self.each, &air.view(h), air, looks);
         let mut room = Room::new(&self.each, air.most);
         let from: Vec<(One, Vec3)> = self.each.iter().copied().zip(aside).collect();
         let lies = |at: usize, stop: f32| {
@@ -164,21 +164,35 @@ impl Now {
         Some(landed.landing)
     }
 
-    /// Holds each drop that lies against what is there now.
-    pub fn settle(&mut self, around: &Around) {
+    /// Tells each drop that lies how fast what it lies on goes in a tick of `dt` seconds, which has just begun.
+    pub fn ride(&mut self, view: &View, dt: f32) {
+        for one in &mut self.each {
+            if let Some(bed) = one.bed {
+                let ride = view.speed(&bed, one.at());
+                one.pull = (ride - one.ride) / dt;
+                one.ride = ride;
+            }
+        }
+    }
+
+    /// Holds each drop that lies against what is there, `left` seconds before the end of the tick.
+    pub fn settle(&mut self, view: &View, left: f32) {
         for one in &mut self.each {
             let Some(bed) = one.bed else {
                 continue;
             };
-            let holds = around.holds(one.at(), &bed);
+            let holds = view.holds(one.at(), &bed);
             one.asks |= holds != one.bed;
             if holds.is_some() {
                 one.bed = holds;
-            } else if let Some(side) = around.lay(one.at(), NEAR, &bed) {
+                continue;
+            }
+            let eye = one.at() + (bed.out * NEAR).as_dvec3();
+            if let Some(side) = view.lay(one.at(), eye, NEAR, &bed) {
                 one.put(side.at);
-                one.bed = Some(side.bed());
+                one.boards(side.bed(), view);
             } else {
-                one.fall(around.free(one.at(), bed.out * one.radius));
+                one.fall(view.free(one.at(), bed.out * one.radius), left);
             }
         }
     }

@@ -3,13 +3,17 @@
 use std::io::{self, Write};
 use std::time::Instant;
 
-use loom_physics::{Drops, Kind, Piece, Quat, Rain, Shape, Vec2, Vec3, World};
+use loom_physics::{
+    Cloth, Drops, Kind, Panel, Part, Piece, PieceId, Quat, Rain, Shape, Slice, Soft, SoftId, Vec2,
+    Vec3, World,
+};
 
 const TICK: f32 = 1.0 / 60.0;
 const LIVE_MS: f32 = 3.0;
 const FILM_MS: f32 = 60.0;
+const LIVE_SOFT_MS: f32 = 8.0;
+const FILM_SOFT_MS: f32 = 250.0;
 const GROWS: f32 = 3.0;
-const CRATES: [u16; 2] = [50, 500];
 
 fn yard(count: u16) -> World {
     let mut world = World::default();
@@ -23,43 +27,129 @@ fn yard(count: u16) -> World {
     world
 }
 
-fn storm(mut drops: Drops, crates: u16) -> (f32, usize) {
-    let world = yard(crates);
+type Placed<T> = Vec<(T, Vec3)>;
+
+#[derive(Default)]
+struct Scene {
+    world: World,
+    boards: Placed<PieceId>,
+    pillows: Placed<SoftId>,
+}
+
+fn blade(at: Vec3) -> Soft {
+    let slice = |high: f32, wide: f32| Slice {
+        at: Vec3::new(high * 0.4, high, 0.0),
+        wide,
+        thick: 0.0005,
+    };
+    let mut blade = Soft::bendy(
+        [slice(0.0, 0.006), slice(0.15, 0.02), slice(0.3, 0.002)],
+        Vec3::Z,
+        700.0,
+        3,
+    );
+    blade.firmness = 2e9;
+    blade.rough = true;
+    blade.held(Vec3::ZERO).placed(at, Quat::IDENTITY)
+}
+
+fn garden() -> Scene {
+    let mut garden = Scene::default();
+    let world = &mut garden.world;
+    for i in 0..25_u16 {
+        let [x, z] = [i % 5, i / 5].map(f32::from);
+        let half = Vec3::new(0.08, 0.01, 0.08);
+        let at = Vec3::new(x * 0.24 - 1.1, 0.5, z * 0.4 - 0.8);
+        let board = Piece::new(Kind::Moved, [Shape::Block { half }]);
+        let id = world.add(board.placed(at, Quat::IDENTITY));
+        garden.boards.push((id, at));
+    }
+    for i in 0..8_u16 {
+        let [x, z] = [i % 2, i / 2].map(f32::from);
+        let half = Vec3::new(0.12, 0.04, 0.1);
+        let stuffing = Part {
+            density: 60.0,
+            ..Part::from(Shape::Block { half })
+        };
+        let mut pillow = Soft::stuffed([stuffing], 0.08);
+        pillow.rough = true;
+        let at = Vec3::new(x * 0.3 + 0.2, 0.5, z * 0.4 - 0.7);
+        garden.pillows.push((world.add_soft(pillow), at));
+    }
+    let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+    let corners = corners.map(|(x, z)| Vec3::new(x * 0.4, 0.0, z * 0.4));
+    let of = Cloth {
+        grain: 0.08,
+        ..Cloth::default()
+    };
+    let cloth = Soft::cloth([Panel::Four(corners)], of);
+    let mut cloth = corners.into_iter().fold(cloth, Soft::held);
+    cloth.rough = true;
+    world.add_soft(cloth.placed(Vec3::new(0.0, 1.0, 0.0), Quat::IDENTITY));
+    for i in 0..200_u16 {
+        let [x, z] = [i % 20, i / 20].map(f32::from);
+        world.add_soft(blade(Vec3::new(x * 0.11 - 1.1, 0.0, z * 0.2 - 1.0)));
+    }
+    garden
+}
+
+impl Scene {
+    fn step(&mut self, drops: &mut Drops, time: f32) {
+        let turn = Quat::from_rotation_z((time * 3.0).sin() * 0.4);
+        for (id, at) in &self.boards {
+            self.world.carry(*id, *at, turn, TICK);
+        }
+        for (id, at) in &self.pillows {
+            self.world.lead(*id, &|own| *at + turn * own, 0.02);
+        }
+        drops.push(&mut self.world);
+        self.world.step(TICK, &|_| 0.0);
+    }
+}
+
+fn storm(mut drops: Drops, mut scene: Scene) -> (f32, usize) {
     let mut rain = Rain::new(Vec3::Y * 2.0, Vec2::splat(1.2), 1500.0, [0.0008, 0.002]);
     rain.velocity = Vec3::NEG_Y * 7.0;
     drops.rain.push(rain);
-    let mut step = || {
+    let mut times = Vec::new();
+    for tick in 0..361_u16 {
+        scene.step(&mut drops, f32::from(tick) * TICK);
         let start = Instant::now();
-        drops.step(TICK, &world, &|_| 0.0);
-        start.elapsed().as_secs_f32() * 1e3
-    };
-    for _ in 0..300 {
-        step();
+        drops.step(TICK, &scene.world, &|_| 0.0);
+        if tick >= 300 {
+            times.push(start.elapsed().as_secs_f32() * 1e3);
+        }
     }
-    let mut times: Vec<f32> = (0..61).map(|_| step()).collect();
     times.sort_by(f32::total_cmp);
     let middle = times.get(30).copied().unwrap_or(f32::INFINITY);
     (middle, drops.beads().count())
 }
 
-fn main() -> io::Result<()> {
-    let mut out = io::stdout().lock();
-    let [few, many] = CRATES.map(|crates| storm(Drops::live(), crates));
-    let film = storm(Drops::default(), CRATES[1]);
-    for ((took, count), what, limit) in [
-        (few, "live, over 50 crates", LIVE_MS),
-        (many, "live, over 500 crates", LIVE_MS),
-        (film, "for a film, over 500 crates", FILM_MS),
-    ] {
-        writeln!(
-            out,
-            "{count} drops in rain, {what}: {took:.2} ms a step, limit {limit} ms"
-        )?;
-        if took > limit {
-            return Err(io::Error::other("the step is over its budget"));
-        }
+fn within(drops: Drops, scene: Scene, over: &str, limit: f32) -> io::Result<f32> {
+    let kind = if drops.rough { "live" } else { "for a film" };
+    let (took, count) = storm(drops, scene);
+    writeln!(
+        io::stdout(),
+        "{count} drops in rain, {kind}, over {over}: {took:.2} ms a step, limit {limit} ms"
+    )?;
+    if took > limit {
+        return Err(io::Error::other("the step is over its budget"));
     }
-    if many.0 > few.0 * GROWS {
+    Ok(took)
+}
+
+fn main() -> io::Result<()> {
+    let still = |crates: u16| Scene {
+        world: yard(crates),
+        ..Scene::default()
+    };
+    let few = within(Drops::live(), still(50), "50 crates", LIVE_MS)?;
+    let many = within(Drops::live(), still(500), "500 crates", LIVE_MS)?;
+    within(Drops::default(), still(500), "500 crates", FILM_MS)?;
+    let moving = "25 boards, 8 pillows, a cloth and 200 blades that move";
+    within(Drops::live(), garden(), moving, LIVE_SOFT_MS)?;
+    within(Drops::default(), garden(), moving, FILM_SOFT_MS)?;
+    if many > few * GROWS {
         return Err(io::Error::other("ten times the crates cost too much more"));
     }
     Ok(())

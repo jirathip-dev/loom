@@ -1,3 +1,4 @@
+use super::around::Met;
 use super::clock::short;
 use super::path::Path;
 use super::rim::{Rim, Round};
@@ -454,4 +455,27 @@ pub fn touched(height: Height, path: Path, radius: f32, own: Option<f32>) -> Opt
         radius,
     }
     .touch(own)
+}
+
+/// Where a ball first touches the ground on its path. A ball whose middle is in it touches it at once.
+pub fn lands(height: Height, path: &Path, radius: f32) -> Option<Met> {
+    let (on, speed) = (None, Vec3::ZERO);
+    let own = over(height, path.from);
+    if radius > 0.0 && own.is_some_and(|own| own < 0.0) {
+        return Some(Met {
+            share: 0.0,
+            at: onto(height, path.from),
+            on,
+            out: upright(height, path.from)?,
+            speed,
+        });
+    }
+    let touch = touched(height, *path, radius, own)?;
+    Some(Met {
+        share: touch.share,
+        at: touch.at,
+        on,
+        out: touch.out,
+        speed,
+    })
 }

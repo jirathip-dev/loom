@@ -357,6 +357,13 @@ impl Web {
         each.fold(0.0, f32::max)
     }
 
+    /// Its triangles, each wound as those beside it are.
+    pub fn wound(&self) -> impl Iterator<Item = [u32; 3]> {
+        let turned = self.turned.iter().chain(std::iter::repeat(&false));
+        let each = self.faces.iter().zip(turned);
+        each.map(|([a, b, c], turned)| if *turned { [*a, *c, *b] } else { [*a, *b, *c] })
+    }
+
     fn sides<'a>(&'a self, all: &'a [Vec3]) -> impl Iterator<Item = (usize, Vec3)> + 'a {
         let turned = self.turned.iter().chain(std::iter::repeat(&false));
         self.faces.iter().zip(turned).flat_map(|(face, turned)| {
@@ -449,6 +456,7 @@ impl Soft {
             rest: mesh.nodes,
             masses,
             cells: Vec::new(),
+            parts: Vec::new(),
             beads: Vec::new(),
             row: None,
             web: Some(web),
@@ -458,6 +466,7 @@ impl Soft {
             still: 0.0,
             asleep: None,
             put: true,
+            puts: 0,
             felt: Feel::default(),
             give: Give::default(),
             lies: None,
