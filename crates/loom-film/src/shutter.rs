@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::Raw;
 use crate::film::{Film, Moment, Shot, Take};
 use crate::number::nearest;

@@ -1,0 +1,9 @@
+about = "from every state of up to two fingers on a touch screen, whatever a finger does next, the left button they stand for goes down and up in turn, and letting go with nothing still to tell releases it just when it was down"
+fix = "fix how a press and its release follow each other in crates/loom-app/src/touch.rs"
+budget_secs = 600
+setup = ["rust"]
+paths = ["crates/loom-app/src/touch.rs", "crates/loom-app/src/touch/proofs.rs", "crates/loom-app/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-app -j 4 --output-format terse --exact --harness touch::proofs::the_first_finger_to_land_keeps_a_press_and_its_release_in_turn --harness touch::proofs::a_second_finger_to_land_keeps_a_press_and_its_release_in_turn --harness touch::proofs::a_finger_that_lands_again_keeps_a_press_and_its_release_in_turn --harness touch::proofs::a_third_finger_to_land_keeps_a_press_and_its_release_in_turn --harness touch::proofs::a_finger_that_moves_keeps_a_press_and_its_release_in_turn --harness touch::proofs::the_only_finger_to_lift_or_be_lost_keeps_a_press_and_its_release_in_turn --harness touch::proofs::a_finger_that_is_not_there_keeps_a_press_and_its_release_in_turn --harness touch::proofs::the_first_of_two_fingers_to_lift_keeps_a_press_and_its_release_in_turn --harness touch::proofs::the_second_of_two_fingers_to_lift_keeps_a_press_and_its_release_in_turn --harness touch::proofs::a_finger_that_waits_is_a_press_in_time --harness touch::proofs::letting_go_releases_just_what_was_down"
+
+[law]
+holds = ["crates/loom-app/src/touch/proofs.rs"]

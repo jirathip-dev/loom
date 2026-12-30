@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 const START: [u8; 8] = [0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0];
 const WINDOWS: [&[u8]; 2] = [b"dataWindow", b"displayWindow"];
 

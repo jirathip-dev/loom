@@ -118,6 +118,8 @@ text at the screen's scale, where it is drawn: at another scale the last bit of 
 wheel and a click, and each keeps the chosen row in sight. Parts of a line add up in `f64`, and 1/1024 short of a line is one:
 0.9 and 0.1 of an `f32` are a little less than 1. After a change of the rows, `replace` takes the new ones, while `settle` moves no row that is
 there: one that is gone stays as its `Row::gone`, and new ones come last, so a second click never meets another row.
+Kani proves for lists of up to four rows, and any step, turn of the wheel, click or new rows, that the chosen row stays in sight
+(`src/list/proofs.rs`, `law-ui-list`). `settle` is held by tests alone.
 
 ## Drawing
 

@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::PaintError;
 
 pub(crate) fn ints(numbers: &[u32]) -> Vec<u8> {

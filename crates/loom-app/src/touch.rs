@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::Input;
 use glam::Vec2;
 use std::collections::VecDeque;

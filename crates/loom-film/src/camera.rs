@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::number::nearest;
 use glam::camera::rh::{proj::directx, view::look_to_mat4};
 use loom_render::{Eye, Vec3};

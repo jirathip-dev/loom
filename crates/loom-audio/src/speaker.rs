@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::io;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::thread;

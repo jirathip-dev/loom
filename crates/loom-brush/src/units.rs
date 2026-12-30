@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 #[expect(
     clippy::as_conversions,
     clippy::cast_possible_truncation,

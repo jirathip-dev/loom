@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 /// Left and right samples at `rate` frames a second as the bytes of a wave file, or of an RF64 file where they pass the 4 GiB a wave file can state; half a frame at the end is left out, and a `rate` is held to 1 to 536,870,911, all the format can state.
 #[must_use]
 pub fn wav(heard: &[f32], rate: u32) -> Vec<u8> {

@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::units;
 
 /// Scattered bits that always follow from the same two numbers.

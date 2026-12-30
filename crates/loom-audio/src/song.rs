@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::mixer::PITCHES;
 use crate::{BusId, Layer, Mixer, Place, Play, Recipe, SoundId};
 

@@ -502,6 +502,8 @@ impl Frame {
 }
 
 mod painted;
+#[cfg(kani)]
+mod proofs;
 #[cfg(test)]
 mod tests;
 mod walk;

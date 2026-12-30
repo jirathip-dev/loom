@@ -121,6 +121,8 @@ pub fn height_normal_map(size: u32, relief: f32, shade_floor: f32, height: impl 
   `sun_glow`, how far it is night, for `Scene::with_night`, and whether the light is the moon, for `Scene::with_moon`: dusk
   begins while the sun is still up. Where the fog starts and how it thins with height are
   the game's. `Day::storybook()` is a day ready to use.
+  Kani proves for every eighth of an hour that no light comes through as sun and moon change places, and that the
+  moon lights just the hours from sunset to sunrise (`src/day/proofs.rs`).
 - `Sky::at` gives the one light's direction and colour, the sky and the ambient light for a time of day,
   blended between the keys. Time is in hours, 0 to 24, and wraps; a key's `at` is its hour. The light is
   highest at noon and never below the horizon: at night it is the moon. `Sky::default()` is a plain day of
@@ -191,6 +193,8 @@ impl Blocks {
   meet, near the origin and far out, in one piece and in eight with different strips. Where blocks, or gaps, touch
   only at an edge or a point, the slide fades out and that spot stays sharp. The normals there are read from the
   faces as they lie, not from the blend, so each looks out of its own sheet.
+- Kani proves which of those 256 ways are one piece, and that a point deep in a block is as solid as that block
+  (`src/blocks/point/proofs.rs`).
 - A corner's place is worked out in `f64` from its grid point and rounded once, so a flat face lies on its wall as nearly
   as an `f32` can, and a block's `centre` never lies outside what is drawn of it.
 - Places are `f32` metres in the world, so far out there is less room between two of them. A strip is at least 32

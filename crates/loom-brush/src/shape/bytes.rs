@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::shape::Mesh;
 use crate::units;
 use loom_procgen::MeshData;

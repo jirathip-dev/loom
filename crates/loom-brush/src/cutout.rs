@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::units;
 
 /// The RGBA8 picture of something with a clear ground, from one picture of it on black and one on a bright grey or white ground. The brightest colour of the second is taken for its ground; the alpha of neither is read.

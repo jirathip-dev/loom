@@ -1,0 +1,7 @@
+about = "every Kani proof of loom-brush (colours, scattered numbers and noise, cut-outs, and a mesh read from bytes)"
+fix = "fix the violated invariant or proof harness reported by Kani; rerun with -Z concrete-playback --concrete-playback=print for counterexamples"
+budget_secs = 600
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/loom-brush/**", "crates/loom-core/**", "crates/loom-procgen/**", "crates/loom-streams/**", "crates/loom-render/**", "Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-brush -j 4 --output-format terse"

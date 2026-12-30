@@ -72,6 +72,9 @@ the lowest ground. It keeps a thin post, and leaves out a shadow that passes a c
 Every shape, texture and bend is also worked out a second, plainer way in the `mutants` folders of the unit tests, point by point,
 and compared with what the crate makes.
 
+Kani proves the parts below them (a `proofs.rs` under each module, the nightly `kani-brush` gate): colours, scattered numbers and
+noise stay in range, a cut-out has no colour where it cannot be seen, and no mesh read from bytes names a vertex it has not.
+
 Every mutant of this crate that `.cargo/mutants.toml` does not leave out fails a test, and `local/mutants-brush` keeps it so
 (`docs/architecture/crates/loom-core.md`, "Laws under test"). That gate names each part
 of the crate, so a new source file is added to it: `cargo xtask mutant-gates` tells which one it misses.

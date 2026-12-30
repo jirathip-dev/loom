@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::collections::{BTreeMap, VecDeque};
 
 const SLACK: f64 = 1.0 / 1024.0;

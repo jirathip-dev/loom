@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::number::{float, nearest, whole};
 use crate::{Cue, Title};
 use loom_render::{Gpu, Scene, TIME_WRAP_SECS};

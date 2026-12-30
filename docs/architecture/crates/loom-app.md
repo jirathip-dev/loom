@@ -163,6 +163,9 @@ the window loses the focus or the app is suspended lets it go, and `window_event
 A game that wants the fingers themselves takes `WindowEvent::Touch` and returns `Handled::Yes`: that finger then drives
 nothing else. `Handled::Yes` keeps a press from the actions, never a release: one that they hold always ends.
 
+Kani proves from every state of up to two fingers that a press and its release take turns, whatever a finger does next,
+and that letting go releases just what was down (`src/touch/proofs.rs`). What two fingers mean is held by tests alone.
+
 ## iOS
 
 `run` works as on a desktop. The surface covers the whole screen; `Turn::covered` says how much of each edge a notch or

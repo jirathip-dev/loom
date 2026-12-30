@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use glam::Vec2;
 
 use super::{Around, Body, Footing, Gait, Solid};

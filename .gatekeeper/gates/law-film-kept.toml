@@ -1,0 +1,9 @@
+about = "each number, kind of surface and way to lay a picture in a saved film frame comes back bit for bit, and a list read from a file is never longer than the file"
+fix = "fix how the value is written or read in crates/loom-trace/src/keep.rs, keep/walk.rs or keep/painted.rs"
+budget_secs = 600
+setup = ["rust"]
+paths = ["crates/loom-trace/src/keep.rs", "crates/loom-trace/src/keep/**", "crates/loom-trace/src/take.rs", "crates/loom-trace/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-trace -j 4 --output-format terse --exact --harness keep::proofs::a_saved_solid_surface_comes_back_bit_for_bit --harness keep::proofs::a_saved_sheer_surface_comes_back_bit_for_bit --harness keep::proofs::a_saved_puff_surface_comes_back_bit_for_bit --harness keep::proofs::a_saved_water_surface_comes_back_bit_for_bit --harness keep::proofs::a_saved_flake_or_drop_comes_back_as_it_was --harness keep::proofs::a_saved_way_to_lay_a_picture_comes_back_bit_for_bit --harness keep::proofs::a_saved_number_comes_back_bit_for_bit --harness keep::proofs::a_list_read_from_bytes_is_never_longer_than_they_are --harness keep::proofs::the_words_of_a_file_are_read_as_they_were_written --harness keep::proofs::bytes_of_another_length_or_mark_are_refused"
+
+[law]
+holds = ["crates/loom-trace/src/keep/proofs.rs"]

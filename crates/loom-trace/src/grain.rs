@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::PaintError;
 use crate::take::Frame;
 use std::ops::Range;

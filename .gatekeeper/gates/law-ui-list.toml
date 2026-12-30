@@ -1,0 +1,9 @@
+about = "a list of up to four rows always has its chosen row in sight, whatever step, turn of the wheel or click it is given, and whatever rows of that number replace its own"
+fix = "fix how row and first are held to each other in crates/loom-ui/src/list.rs"
+budget_secs = 300
+setup = ["rust"]
+paths = ["crates/loom-ui/src/list.rs", "crates/loom-ui/src/list/proofs.rs", "crates/loom-ui/Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-ui -j 4 --output-format terse --exact --harness list::proofs::a_new_list_shows_its_choice --harness list::proofs::a_step_keeps_the_choice_in_sight --harness list::proofs::a_wheel_keeps_the_choice_in_sight --harness list::proofs::a_click_chooses_its_row_and_shows_it --harness list::proofs::new_rows_keep_the_choice_in_sight --harness list::proofs::the_rows_in_sight_are_as_many_as_fit_and_hold_the_choice"
+
+[law]
+holds = ["crates/loom-ui/src/list/proofs.rs"]

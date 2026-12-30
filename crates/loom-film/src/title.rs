@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::colour::{encoded, light};
 use crate::number::{byte, float, index, nearest, signed, whole};
 use crate::soft;

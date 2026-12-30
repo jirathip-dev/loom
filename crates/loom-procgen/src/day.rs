@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::sky::between;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};

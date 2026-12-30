@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use std::ops::RangeInclusive;
 use wgpu::{AdapterInfo, Backend, DeviceType, Features};
 

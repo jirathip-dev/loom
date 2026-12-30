@@ -303,6 +303,10 @@ stays, a stray fibre as faint as the grain stays, a strand that few samples met 
 it, that fibres of a broken number of steps are, that posed copies, fibres and all points together are held to each limit of a GPU, that a lens far from the middle of the world keeps its ends, and which coats are kept for the whole
 film. The frames example tests that a range with a gap, a second film in one folder, a frame of another name, a file that holds another frame, light of a frame past the film's end, frames of two drivers or of none, light replaced after it was looked at, a second master in one folder, a shot or a drawing into the folder of a master, a damaged image with a good one after it, an image of another shape with as many pixels, and a finished record that leaves something out are refused.
 
+Kani proves that numbers, kinds of surface and ways to lay a picture come back from a saved frame bit for bit, that a list is never longer than its
+bytes, that the rounds of a frame take each sample once, and that no GPU without ray queries is chosen
+(a `proofs.rs` under `keep`, `grain`, `words` and `pick`, the nightly `kani-film` gate).
+
 The wool example tests itself: a hundred scenes of shapes just made smaller each draw what a scene that waited draws; the window's light is
 right with its edges in order; a ray along a fibre still gets three square axes; each search of the tree is counted once; a path that chance may cut short keeps its light
 on average, the window's gleam too; a camera that draws nothing is refused; so are a picture and a number of fibres one past each limit of a GPU; so is one sample past the most, and that many still add up; memory in use is told apart from memory reserved; and grain is told

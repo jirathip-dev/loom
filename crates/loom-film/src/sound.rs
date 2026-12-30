@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::film::Film;
 use crate::number::{float, index, sample};
 use loom_audio::{BusId, Mixer, Place, Play, Song, VoiceId};

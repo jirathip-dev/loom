@@ -1,3 +1,6 @@
+#[cfg(kani)]
+mod proofs;
+
 use crate::colour::encoded;
 use crate::number::{byte, index};
 
