@@ -40,7 +40,7 @@ pub use winit::event::{MouseButton, WindowEvent};
 pub use winit::keyboard::KeyCode;
 pub use winit::window::Window;
 
-/// A game's side of the loop: one call a displayed frame.
+/// A game's side of the loop: one call a displayed frame, and `closing` once, the last before the program ends, however it was asked to: by the app, its window or the desktop.
 pub trait App {
     type Action: Copy + Ord;
     fn frame(&mut self, turn: &Turn<Self::Action>, gpu: &mut Gpu) -> Next;
@@ -50,6 +50,8 @@ pub trait App {
     }
 
     fn pause(&mut self) {}
+
+    fn closing(&mut self) {}
 
     fn pointer(&self) -> Pointer {
         Pointer::Free

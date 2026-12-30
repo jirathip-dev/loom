@@ -1,7 +1,10 @@
-use super::{Away, Mouse, feel, fold, grab, held, key, left, looked, moved, seen};
+use super::{Away, Mouse, close, feel, fold, grab, held, key, left, looked, moved, seen};
 use crate::actions::By;
 use crate::touch::Touches;
-use crate::{Actions, Axis, Bind, Binds, Handled, Input, KeyCode, MouseButton, Pointer, Source};
+use crate::{
+    Actions, App, Axis, Bind, Binds, Gpu, Handled, Input, KeyCode, MouseButton, Next, Pointer,
+    Source, Turn,
+};
 use glam::Vec2;
 use std::time::Duration;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -506,4 +509,34 @@ fn a_window_out_of_focus_lets_the_mouse_go() {
     let ask = |focused| [Pointer::Free, Pointer::Held].map(|asked| held(focused, asked));
     assert_eq!(ask(true), [Pointer::Free, Pointer::Held]);
     assert_eq!(ask(false), [Pointer::Free; 2]);
+}
+
+struct Saves(u32);
+
+impl App for Saves {
+    type Action = u8;
+    fn frame(&mut self, _: &Turn<u8>, _: &mut Gpu) -> Next {
+        Next::Quit
+    }
+    fn closing(&mut self) {
+        self.0 += 1;
+    }
+}
+
+#[test]
+fn an_app_hears_once_that_the_program_ends_however_often_the_loop_says_so() {
+    for said in 1..4 {
+        let (mut app, mut closed) = (Saves(0), false);
+        for _ in 0..said {
+            close(Some(&mut app), &mut closed);
+        }
+        assert_eq!(app.0, 1, "said {said} times");
+    }
+}
+
+#[test]
+fn an_end_before_the_app_came_up_is_told_to_nobody() {
+    let mut closed = false;
+    close(None::<&mut Saves>, &mut closed);
+    assert!(!closed);
 }

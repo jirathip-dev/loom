@@ -65,7 +65,7 @@ exclude_re = [
   # Inline proofs.
   '^crates/loom-app/src/actions\.rs:.* (replace|in) proofs::',
   '^crates/loom-app/src/camera\.rs:.* (replace|in) proofs::',
-  # winit's loop, which only a display runs; what it decides is in `fold`, `key` and `seen`.
+  # winit's loop, which only a display runs; what it decides is in `close`, `fold`, `key` and `seen`.
   '^crates/loom-app/src/run\.rs:.* (replace|in) run( |$)',
   '^crates/loom-app/src/run\.rs:.* (replace|in) Runner<G, B>::fail( |$)',
   '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::shown( |$)',
@@ -79,6 +79,7 @@ exclude_re = [
   '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::suspended( |$)',
   '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::window_event( |$)',
   '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::device_event( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::exiting( |$)',
   '^crates/loom-app/src/run\.rs:.* (replace|in) <impl ApplicationHandler for Runner<G, B>>::about_to_wait( |$)',
   # Only a page can refuse the mouse.
   '^crates/loom-app/src/run\.rs:.* (replace|in) locked( |$)',

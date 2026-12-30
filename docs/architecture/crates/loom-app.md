@@ -16,6 +16,7 @@ pub trait App {
     fn frame(&mut self, turn: &Turn<Self::Action>, gpu: &mut Gpu) -> Next;
     fn window_event(&mut self, window: &Window, event: &WindowEvent) -> Handled { Handled::No }
     fn pause(&mut self) {}                               // the player left: save now
+    fn closing(&mut self) {}                             // the program ends: the last call, once
     fn pointer(&self) -> Pointer { Pointer::Free }
 }
 pub struct Turn<'a, A> { pub actions: &'a Actions<A>, pub dt: f32, pub size: (u32, u32), pub scale: f32, pub covered: Edges }
@@ -136,8 +137,13 @@ stateDiagram-v2
     Hidden --> Live: shown [time owed is dropped, no burst of ticks]
     Live --> Away: the player leaves the app [keys let go, app.pause(), no frame until resumed]
     Away --> Live: resumed, not only visible again [time owed is dropped]
-    Live --> [*]: close asked, or frame returned Quit
+    Live --> [*]: close asked, frame returned Quit, or the desktop ends the program [app.closing()]
 ```
+
+`App::closing` is the one place to save at the end: Cmd-Q on a Mac ends the program with no `CloseRequested`. An app that
+never came up does not hear it. Nor does one that is killed, by a signal, by the loss of its X server, by a phone while it
+is suspended or by Windows when the user signs out, since `winit` reports none of these: what must outlive them is saved in
+`pause` or as it changes.
 
 ## Touch
 

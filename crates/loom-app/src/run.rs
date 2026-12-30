@@ -68,6 +68,7 @@ pub struct Runner<G: App, B> {
     boot: Option<B>,
     live: Option<Live<G>>,
     pads: Pads,
+    closed: bool,
     failed: bool,
 }
 
@@ -96,6 +97,7 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> Run
             boot: Some(boot),
             live: None,
             pads: Pads::new(),
+            closed: false,
             failed: false,
         }
     }
@@ -107,6 +109,14 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> Run
     fn fail(&mut self, why: &dyn std::fmt::Display) {
         eprintln!("loom-app: {why}");
         self.failed = true;
+    }
+}
+
+fn close(app: Option<&mut impl App>, closed: &mut bool) {
+    if let Some(app) = app
+        && !std::mem::replace(closed, true)
+    {
+        app.closing();
     }
 }
 
@@ -434,6 +444,13 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> App
         {
             live.actions.feed(input);
         }
+    }
+
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        close(
+            self.live.as_mut().map(|live| &mut live.app),
+            &mut self.closed,
+        );
     }
 
     fn about_to_wait(&mut self, _: &ActiveEventLoop) {
