@@ -44,7 +44,8 @@ and what is `Around` it: the ground's height and the water's surface as function
 - A move is made in parts no longer than half its radius, so it passes through no solid, however thin. There are at
   most 64 parts in a step; a wish too fast for them falls short.
 - The sloping edge of a wall is no floor for a body that only gets away from that wall: it neither lifts it nor keeps
-  it there. So whoever lands beside a cliff walks off, and nobody gets up one that way. A solid's top still holds it.
+  it there. So whoever lands beside a cliff, or stands at the foot of a wall, walks away the way they wish, and nobody
+  gets up one that way. A solid's top still holds it.
 - A place whose ground is not finite is a wall. When the ground under the body itself is not finite, it keeps its
   height. A wish or a tick that is not finite counts as none, and a broken solid is left out, so a body never holds a
   number that is not finite.

@@ -139,3 +139,56 @@ fn bug_341_wherever_a_body_comes_to_rest_it_can_leave_but_from_a_hole() {
     }
     assert!(rests > 6_000 && holes > 150, "{rests} {holes}");
 }
+
+fn foot(shape: [f32; 3], soft: f32, turn: Vec2) -> impl Fn(Vec2) -> f32 {
+    let [left, right, side] = shape;
+    let levels = [[left, right], [side, 0.0]];
+    let level = move |[x, z]: [i32; 2]| levels[usize::from(z >= 43)][usize::from(x >= 2)];
+    let back = Vec2::new(turn.x, -turn.y);
+    let steps = Steps { soft, ..BANKS };
+    move |at| steps.height(level, CORNER + back.rotate(at - CORNER))
+}
+
+#[test]
+fn bug_345_from_the_foot_of_a_wall_a_body_walks_away_the_way_it_wishes() {
+    let shapes = [
+        ([1.0, 1.0, 0.0], Vec2::Y, 0.01),
+        ([1.0, 2.0, 0.0], Vec2::Y, 0.25),
+        ([2.0, 1.0, 1.0], Vec2::ONE, 0.01),
+    ];
+    let paces = [(60, 3.0), (30, 0.5), (120, 8.0)];
+    let sizes = [0.5, 1.0, 2.0, 3.0].map(|high| [(high, 0.1), (high, 0.2)]);
+    for ((high, soft), turn) in sizes
+        .into_iter()
+        .flatten()
+        .flat_map(|size| TURNS.map(|turn| (size, turn)))
+    {
+        for (shape, away, into_the_right) in shapes {
+            let ground = foot(shape.map(|level| level * high), soft, turn);
+            for (off, lands) in (2..13_u8).flat_map(|i| [(i, true), (i, false)]) {
+                let at = CORNER + turn.rotate(away * f32::from(off) * 0.02);
+                let mut body = Body::new(Vec3::new(at.x, 0.0, at.y));
+                if lands {
+                    body = dropped(&ground, at, 0.4);
+                }
+                let still = walked(&ground, 1.0 / 60.0, body, Vec2::ZERO, 60);
+                let most = still.at.y + GAIT.step + 1e-3;
+                for ((ticks, speed), angle) in paces
+                    .into_iter()
+                    .flat_map(|pace| [0.0, 0.4, -0.4, 0.75, -0.75].map(|angle| (pace, angle)))
+                {
+                    let way = turn.rotate(Vec2::from_angle(angle).rotate(away.normalize()));
+                    let dt = f32::from(ticks).recip();
+                    let after = walked(&ground, dt, still, way * speed, ticks);
+                    let gone = over(&after) - over(&still);
+                    let slides = if angle < 0.0 { into_the_right } else { 0.01 };
+                    let straight = gone.perp_dot(way).abs() < slides;
+                    assert!(
+                        straight && gone.dot(way) > speed * 0.6 && after.at.y < most,
+                        "{high} {soft} {shape:?} {turn} {speed} {angle} {still:?} {after:?}"
+                    );
+                }
+            }
+        }
+    }
+}
