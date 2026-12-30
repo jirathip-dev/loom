@@ -55,13 +55,6 @@ impl Frame<'_> {
             device.times = clock.times(&device.wgpu, &self.timed)?;
         }
         device.skinning.submitted(self.smooth);
-        let mut last = Last {
-            recorded: self.log,
-            past: Some(self.steady),
-            smooth: self.smooth,
-            kept: self.kept,
-            stood: Stood::default(),
-        };
         device.targets.submitted(&self.wrote);
         device.turns.submitted(self.sun);
         let Content { stood, .. } = self.content;
@@ -80,10 +73,13 @@ impl Frame<'_> {
                 .chain(coats.iter().map(Coated::triangles))
                 .fold(0, u32::saturating_add),
         };
-        if last.smooth {
-            last.stood = stood;
-        }
-        device.last = last;
+        device.last = Last {
+            recorded: self.log,
+            past: Some(self.steady),
+            smooth: self.smooth,
+            kept: self.kept,
+            stood,
+        };
         Ok(stats)
     }
 }

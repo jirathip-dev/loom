@@ -24,7 +24,7 @@ fn found(was: &[f32], radius: f32, nth: usize, now: f32) -> Option<usize> {
     };
     let mut kin = SameKind {
         was: (0..was.len()).collect(),
-        places: None,
+        ..SameKind::default()
     };
     kin.find(&last, nth, &at(now), &ball(now, radius))
 }

@@ -1,3 +1,6 @@
+mod placed;
+mod sun;
+
 use std::ops::Range;
 
 use glam::{DMat4, DVec3, DVec4, Mat4, Quat, Vec3};
@@ -60,9 +63,12 @@ fn covered(met: &[u32], all: Range<u32>) -> Vec<u32> {
 }
 
 fn runs(face: Face, placed: &[Instance], all: Range<u32>, still: f32) -> Vec<Range<u32>> {
-    let ball = |one| Bound::about_origin(still).placed(one);
-    let balls: Vec<_> = placed.iter().map(ball).collect();
-    Sight::Face(face).seen(&balls, all)
+    let mut balls = vec![Ball::default(); placed.len()];
+    let mut unmoved = vec![false; placed.len()];
+    Bound::about_origin(still).place(placed, (&mut balls, &mut unmoved), (&[], &[]));
+    let mut runs = Vec::new();
+    Sight::Face(face).sees(&balls).runs(all, &mut runs);
+    runs
 }
 
 #[test]
@@ -129,6 +135,8 @@ fn nothing_is_seen_of_instances_that_are_not_there() {
             centre: edge,
             ..Ball::default()
         };
-        assert!(!face.misses(point), "{edge} is on the very edge");
+        let mut runs = Vec::new();
+        Sight::Face(face).sees(&[point]).runs(0..1, &mut runs);
+        assert_eq!(runs, vec![0..1; 1], "{edge} is on the very edge");
     }
 }

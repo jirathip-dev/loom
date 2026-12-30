@@ -1,7 +1,7 @@
 use crate::material::{finite_non_neg, finite_or_zero, finite_unit, settings};
 use crate::{Instance, Scene};
 use glam::{Vec2, Vec3, Vec4};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 const FASTEST: f32 = 40.0;
 const BREEZE: f32 = 1.5;
@@ -127,28 +127,31 @@ impl Air {
         [1.0 + self.wind.gusts * wave, middle * short]
     }
 
-    pub fn bends(&self, one: Instance) -> Instance {
+    pub fn bends(&self, mut one: Instance) -> Instance {
+        self.bend(&mut one);
+        one
+    }
+
+    pub fn bend(&self, one: &mut Instance) {
         if one.sway == 0.0 {
-            return one;
+            return;
         }
-        let mut lean = Vec2::new(one.wobble.sin() * one.sway, 0.0);
-        if self.wind.speed > 0.0 {
-            let place = one.place;
-            let push = self.blows(Vec2::new(place.w_axis.x, place.w_axis.z));
-            let push = push * one.sway.abs() * leans(self.wind.speed);
-            let push = Vec3::new(push.x, 0.0, push.y);
-            let tall = place.y_axis.truncate().length();
-            let own = |axis: Vec4| {
-                let axis = axis.truncate();
-                finite_or_zero(axis.dot(push) / axis.length_squared() * tall)
-            };
-            lean += Vec2::new(own(place.x_axis), own(place.z_axis));
+        let swing = one.wobble.sin() * one.sway;
+        if self.wind.speed <= 0.0 {
+            (one.wobble, one.sway) = (FRAC_PI_2.copysign(swing), swing.abs());
+            return;
         }
-        Instance {
-            wobble: lean.x.atan2(lean.y),
-            sway: lean.length(),
-            ..one
-        }
+        let place = one.place;
+        let push = self.blows(Vec2::new(place.w_axis.x, place.w_axis.z));
+        let push = push * one.sway.abs() * leans(self.wind.speed);
+        let push = Vec3::new(push.x, 0.0, push.y);
+        let tall = place.y_axis.truncate().length();
+        let own = |axis: Vec4| {
+            let axis = axis.truncate();
+            finite_or_zero(axis.dot(push) / axis.length_squared() * tall)
+        };
+        let lean = Vec2::new(swing + own(place.x_axis), own(place.z_axis));
+        (one.wobble, one.sway) = (lean.x.atan2(lean.y), lean.length());
     }
 }
 

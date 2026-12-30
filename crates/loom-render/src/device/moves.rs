@@ -2,11 +2,12 @@ use super::Device;
 use super::face::{Ball, longest_stretch, whole};
 use super::figures::{Bent, Coated};
 use super::frame::Span;
+use super::runs::Runs;
 use crate::coat::float;
 use crate::recipe::{STRAND_BYTES, Shift, filled};
 use crate::scene::BLINK_REACH;
 use crate::{Eye, Instance, MaterialId, MeshId};
-use glam::{Mat4, Vec2, Vec4Swizzles};
+use glam::{Mat4, Vec2, Vec3, Vec4Swizzles};
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -18,6 +19,7 @@ const AROUND: usize = 8;
 pub struct Stood {
     pub placed: Vec<Instance>,
     pub balls: Vec<Ball>,
+    pub still: Vec<bool>,
     pub draws: Vec<Span>,
     pub coats: Vec<Coated>,
     pub bones: Vec<Mat4>,
@@ -57,11 +59,17 @@ type Key = (MeshId, MaterialId);
 #[derive(Default)]
 struct SameKind {
     was: Vec<usize>,
+    drawn: usize,
     places: Option<HashMap<[u32; 16], usize>>,
 }
 
 fn bits(place: Mat4) -> [u32; 16] {
     place.to_cols_array().map(f32::to_bits)
+}
+
+fn stays(now: &Instance, was: &Instance) -> bool {
+    let life = |one: &Instance| Vec3::new(one.wobble, one.sway, one.blink);
+    now.place == was.place && life(now) == life(was)
 }
 
 fn drift(now: &Mat4, was: &Mat4, reach: f32) -> f32 {
@@ -172,31 +180,34 @@ fn combed(now: &Coated, was: &Coated) -> Combed {
 
 impl Moves {
     /// Finds each instance of `now` that is `seen` in the `last` frame, by its mesh, its material and its place among them.
-    pub fn new(
-        device: &Device,
-        last: &Stood,
-        now: &Stood,
-        seen: &[Vec<Range<u32>>],
-        reach: Reach,
-    ) -> Self {
+    pub fn new(device: &Device, last: &Stood, now: &Stood, seen: &Runs, reach: Reach) -> Self {
+        let still = |at: usize| now.still.get(at) == Some(&true);
+        let mut shown = seen.iter().flatten().flat_map(whole);
+        if shown.all(still) {
+            return Self::default();
+        }
         let mut kinds = last.kinds();
-        let mut drawn: HashMap<Key, usize> = HashMap::new();
         let (mut made, mut rows) = (Self::default(), Vec::new());
-        for (span, runs) in now.draws.iter().zip(seen) {
-            let key = (span.mesh, span.material);
+        for (span, runs) in now.draws.iter().zip(seen.iter()) {
             let own = whole(&span.instances);
-            let before = drawn.entry(key).or_default();
-            let first = *before;
-            *before += own.len();
-            let kin = kinds.get_mut(&key).zip(device.uploaded(span.mesh));
-            let Some((kin, mesh)) = kin else { continue };
+            let kin = kinds.get_mut(&(span.mesh, span.material));
+            let Some((kin, mesh)) = kin.zip(device.uploaded(span.mesh)) else {
+                continue;
+            };
+            let first = kin.drawn;
+            kin.drawn += own.len();
             let start = rows.len();
             let mut bent = None;
-            for at in runs.iter().flat_map(whole) {
+            for at in runs.iter().flat_map(whole).filter(|at| !still(*at)) {
                 let Some((one, ball)) = now.placed.get(at).zip(now.balls.get(at)) else {
                     continue;
                 };
-                let Some(from) = kin.find(last, first + at - own.start, one, ball) else {
+                let nth = first + at - own.start;
+                let was = kin.was.get(nth).and_then(|at| last.placed.get(*at));
+                if span.bent.is_none() && was.is_some_and(|was| stays(one, was)) {
+                    continue;
+                }
+                let Some(from) = kin.find(last, nth, one, ball) else {
                     continue;
                 };
                 let Some(was) = last.placed.get(from) else {

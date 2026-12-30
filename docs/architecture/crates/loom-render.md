@@ -696,6 +696,49 @@ module's own matrix, and `Pass::draw_casters` for a shadow map of its own.
 grass or a far wood, whose shadows cost more than they show. It still takes shadows, and contact shadows and
 occlusion, which read the depth, still see it.
 
+Asking costs the processor something for every instance, so it is asked once a frame: one sweep over the balls, four at a
+time, for the eye and one for the sun's three cascades, and every pass reads its runs from the answers. A ball is made
+again only where one of its 16 neighbours in the list has changed since the last submitted frame. `ci/steady` counts the
+instructions of one more frame on the noop backend, by callgrind, so that a busy machine does not decide it. The
+nightly `steady` gate fails past the limits in that file.
+
+Two costs came in, one after the other. The one of #342 lies between 0008204, a trial merge that already drew only what
+is seen, and 21e3f87. Medians of 30 frames in millions of instructions, as Apple silicon counts them, for
+the scenes of `examples/steady.rs`; c4d6cba is the commit before 2f7222d (#245), and 118d8e8 is #226:
+
+| Scene | 0008204 | c4d6cba | 2f7222d | 118d8e8 | 21e3f87 | 21e3f87 without `Moves` | now |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `home`: 60 draws of 20 | 2.49 | 2.49 | 2.52 | 2.52 | 2.52 | 2.53 | 1.82 |
+| `smooth-home`: the same with smooth edges | 2.54 | 2.54 | 2.57 | 3.44 | 3.44 | 2.58 | 1.88 |
+| `room`: 100 draws of 6, three lamps with shadows | 6.69 | 6.75 | 6.74 | 6.80 | 6.78 | 6.81 | 5.59 |
+| `farm`: 40 draws of 250, in rows | 7.42 | 7.50 | 7.84 | 7.76 | 7.78 | 7.77 | 4.11 |
+| `smooth-farm`: the same with smooth edges | 7.54 | 7.55 | 7.76 | 11.90 | 11.93 | 7.81 | 4.21 |
+| `scattered`: the farm's 10,000 in no order | 7.83 | 7.82 | 8.06 | 8.03 | 8.11 | 8.04 | 4.70 |
+| `swaying-farm`: the farm with every instance in motion | 7.50 | 7.44 | 8.73 | 8.74 | 8.66 | 8.65 | 4.66 |
+
+With smooth edges it is #226: `Moves::new` looks for every instance that is seen in the last frame, and took 34 % more of
+`smooth-home` and 53 % more of `smooth-farm`. The wind of #245 passes over every instance in `Air::bends` and took 17 % more
+where all of them sway, about 4 % where none do. 21e3f87 costs no more than #226 did.
+
+The older cost is that of asking at all, which came with fcac215 (#206) and which 0008204 already had; c6e96f2 is the last
+commit that drew every instance in every pass. In millions by callgrind on x86-64, counted before every instance of
+`home` and `scattered` had a place of its own, which moves a count by less than 1 %:
+
+| Scene | c6e96f2 | fcac215 | now |
+| --- | --- | --- | --- |
+| `home` | 1.44 | 2.89 | 1.55 |
+| `smooth-home` | 1.54 | 2.94 | 1.61 |
+| `room` | 6.90 | 6.80 | 5.43 |
+| `farm` | 1.72 | 10.90 | 2.85 |
+| `smooth-farm` | 1.82 | 10.94 | 2.96 |
+| `scattered` | 1.72 | 11.24 | 3.39 |
+| `swaying-farm` | 1.72 | 10.90 | 3.96 |
+
+An instance cost about 170 instructions a frame before anything was asked of it, about 1,090 at fcac215 and costs about
+280 now. The rest is what drawing only what is seen costs, and it is most of the frame only where 10,000 instances share
+40 draws and no driver runs below. The time does not follow the count: on one x86-64 machine a whole `farm` frame took
+1.04 ms at c6e96f2 and takes 0.86 ms now, and a whole `home` frame 0.134 and 0.142 ms.
+
 `shadows_in_turn` leaves one of the two far cascades as the last frame drew it, matrix and map, each by turns. A frame in
 which the sun or any nearer cascade moved by more than a fiftieth of its size draws all three, since a caster a nearer
 cascade held whole is not in the farther map. It is off until a game asks for it: a shadow more than 8 metres off then

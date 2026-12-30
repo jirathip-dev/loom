@@ -1,0 +1,56 @@
+#!/bin/sh
+# Counts what the processor does for one more frame of each scene of loom-render's `steady` example, in instructions, which a
+# busy machine does not change, and fails for a scene past its limit. A scene named alone is counted alone: `ci/steady farm`.
+set -eu
+cd "$(dirname "$0")/.."
+limits() {
+    cat <<END
+home 1670000
+farm 3070000
+scattered 3640000
+room 5860000
+smooth-home 1740000
+smooth-farm 3190000
+swaying-farm 4250000
+END
+}
+refuse() {
+    echo "ci/steady: $*" >&2
+    exit 1
+}
+[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] || refuse "its limits are for Linux on x86-64"
+command -v valgrind >/dev/null || {
+    [ "${GITHUB_ACTIONS:-}" = true ] || refuse "no valgrind; install the valgrind package"
+    sudo apt-get update -qq
+    sudo apt-get install -y -qq --no-install-recommends valgrind
+}
+cargo build --quiet --release --locked -p loom-render --example steady
+example=${CARGO_TARGET_DIR:-target}/release/examples/steady
+# Callgrind counts each byte of a `rep movsb` as an instruction, so memory is copied without it.
+most=0x7fffffff
+GLIBC_TUNABLES=glibc.cpu.x86_rep_movsb_threshold=$most:glibc.cpu.x86_rep_stosb_threshold=$most
+export GLIBC_TUNABLES
+told=$(mktemp -d)
+trap 'rm -rf "$told"' EXIT
+counted() {
+    valgrind --tool=callgrind --callgrind-out-file=/dev/null --toggle-collect='*steady_frame*' \
+        "$example" "$1" "$2" 2>&1 | sed -n 's/^==[0-9]*== Collected : //p'
+}
+wanted=$(limits | grep "^${1:-.*} ") || refuse "no scene is named $1"
+for scene in $(echo "$wanted" | cut -d' ' -f1); do
+    for frames in 4 9; do
+        counted "$scene" "$frames" >"$told/$scene.$frames" &
+    done
+    wait
+done
+failed=0
+while read -r scene limit; do
+    few=$(cat "$told/$scene.4") many=$(cat "$told/$scene.9")
+    [ -n "$few" ] && [ -n "$many" ] && [ "$many" -gt "$few" ] || refuse "$scene: valgrind counted nothing"
+    frame=$(((many - few) / 5))
+    echo "$scene: $frame instructions a frame, at most $limit"
+    [ "$frame" -le "$limit" ] || failed=1
+done <<END
+$wanted
+END
+[ "$failed" = 0 ] || refuse "a frame costs the processor more than its limit; make it cheaper, or say in the pull request with numbers why not"

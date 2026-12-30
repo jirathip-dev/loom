@@ -1,0 +1,7 @@
+about = "the instructions the processor spends on one more frame of each scene of loom-render's `steady` example stay within their limits, counted by callgrind on wgpu's noop backend, which a busy machine does not change (ci/steady)"
+fix = "ci/steady prints each scene's count: make the frame cheaper, or raise its limit there and say in the pull request with numbers why"
+budget_secs = 300
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/loom-render/**", "Cargo.toml", "Cargo.lock", "mise.toml", "ci/steady"]
+run = "ci/steady"

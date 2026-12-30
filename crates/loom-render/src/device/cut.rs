@@ -1,5 +1,6 @@
 use super::effects::EffectsUniform;
 use super::face::Ball;
+use super::runs::Runs;
 use super::uniform::SceneUniform;
 use glam::{Vec3, Vec4, Vec4Swizzles};
 use std::ops::Range;
@@ -68,8 +69,9 @@ impl Opening {
         })
     }
 
-    pub(super) fn part(&self, balls: &[Ball], seen: &[Vec<Range<u32>>]) -> Vec<Parted> {
-        seen.iter().map(|runs| self.parted(balls, runs)).collect()
+    pub(super) fn part(&self, balls: &[Ball], seen: &Runs) -> Option<Vec<Parted>> {
+        let parts = seen.iter().map(|runs| self.parted(balls, runs));
+        (!self.lines.is_empty()).then(|| parts.collect())
     }
 
     fn parted(&self, balls: &[Ball], seen: &[Range<u32>]) -> Parted {

@@ -88,6 +88,82 @@ fn a_frame_lists_its_draws_its_figures_and_its_instances_in_one_row() {
     assert!(stats.cpu_ms >= 0.0 && stats.gpu_ms >= 0.0);
 }
 
+fn smoothed(mesh: MeshId, stage: &Stage, places: &[f32]) -> Scene {
+    let mut scene = scene();
+    scene.eye.proj = Mat4::from_scale(Vec3::splat(0.01));
+    let all: Vec<_> = places.iter().map(|x| at(*x)).collect();
+    scene.draw(stage.meshes[0], stage.cloth, &[at(1.0)]);
+    scene.draw(mesh, stage.cloth, &all);
+    scene.look(Look {
+        edges: Some(SmoothEdges::default()),
+        ..Look::default()
+    });
+    scene
+}
+
+#[test]
+fn of_many_copies_only_the_one_that_went_is_told_as_moved() {
+    let mut stage = stage();
+    let [_, large] = stage.meshes;
+    let row: Vec<f32> = (0..40_u8).map(f32::from).collect();
+    let mut gone = row.clone();
+    gone[21] += 0.4;
+    let mut fewer = gone.clone();
+    fewer.remove(3);
+    let steps = [
+        (&row, 0, "the first"),
+        (&row, 0, "as it was"),
+        (&gone, 1, "one went"),
+        (&gone, 0, "and stays"),
+        (&fewer, 0, "one is taken away before it"),
+    ];
+    for (places, moved, what) in steps {
+        let scene = smoothed(large, &stage, places);
+        let frame = stage.device.frame(&scene).unwrap().unwrap();
+        let bodies = frame.content.moves.bodies.iter();
+        let rows = bodies.map(|body| body.rows.len()).sum::<usize>();
+        assert_eq!(rows, moved, "{what}");
+        assert_eq!(frame.moved(), (moved > 0, false), "{what}");
+        frame.submit().unwrap();
+    }
+}
+
+#[test]
+fn a_ball_is_of_the_mesh_drawn_now_and_of_the_last_frame_that_was_submitted() {
+    let mut stage = stage();
+    let corner = |x| Vertex {
+        at: [x, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        uv: [0.0; 2],
+        colour: [255; 4],
+    };
+    let long = stage.device.mesh(&[0.0, 1.0, 9.0].map(corner), &[0, 1, 2]);
+    let [_, short] = stage.meshes;
+    let mut middle = |mesh, x: f32, submits: bool| {
+        let scene = smoothed(mesh, &stage, &[x]);
+        let frame = stage.device.frame(&scene).unwrap().unwrap();
+        let stood = &frame.content.stood;
+        let told = (stood.balls[1].centre.x, stood.still[1]);
+        if submits {
+            frame.submit().unwrap();
+        }
+        told
+    };
+    assert_eq!(middle(short, 2.0, true), (2.5, false));
+    assert_eq!(middle(long, 2.0, false), (6.5, false), "another mesh");
+    assert_eq!(middle(short, 2.0, false), (2.5, true), "that was dropped");
+    assert_eq!(middle(short, 3.0, false), (3.5, false), "it went");
+    assert_eq!(
+        middle(short, 2.0, true),
+        (2.5, true),
+        "that was dropped too"
+    );
+    stage.device.cut();
+    let scene = smoothed(short, &stage, &[2.0]);
+    let frame = stage.device.frame(&scene).unwrap().unwrap();
+    assert_eq!(frame.content.stood.still, [false; 2], "after a cut");
+}
+
 #[test]
 fn a_draw_of_what_is_not_on_the_device_is_an_error() {
     let mut stage = stage();

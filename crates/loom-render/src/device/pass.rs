@@ -2,6 +2,7 @@ use super::Device;
 use super::cut::Parted;
 use super::face::{Face, Sight};
 use super::frame::{Content, Recorded, Span};
+use super::runs::Bits;
 use super::sheer;
 use crate::MaterialId;
 use glam::Mat4;
@@ -95,18 +96,28 @@ impl Pass<'_> {
 
     /// Draws the scene's shadow casters whose shadow the eye may see in the sun's cascade `at`.
     pub fn draw_sunlit(&mut self, at: usize) {
-        if let Some(sight) = Sight::sun(&self.content.scene, at) {
-            self.draw_sight(&sight, |span| span.casts);
+        let Content {
+            scene, eyed, stood, ..
+        } = self.content;
+        let casts = || eyed.casts(scene, &stood.balls);
+        if let Some(bits) = self.content.sunlit.get_or_init(casts).get(at) {
+            self.draw_bits(bits, |span| span.casts);
         }
     }
 
     fn draw_sight(&mut self, sight: &Sight, wanted: impl Fn(&Span) -> bool) {
+        self.draw_bits(&sight.sees(&self.content.stood.balls), wanted);
+    }
+
+    fn draw_bits(&mut self, bits: &Bits, wanted: impl Fn(&Span) -> bool) {
         if !self.bind_instances() {
             return;
         }
         let content = self.content;
+        let mut runs = Vec::new();
         for span in content.stood.draws.iter().filter(|span| wanted(span)) {
-            let runs = sight.seen(&content.stood.balls, span.instances.clone());
+            runs.clear();
+            bits.runs(span.instances.clone(), &mut runs);
             self.put(span, &runs, None);
         }
     }
@@ -154,7 +165,7 @@ impl Pass<'_> {
             return;
         }
         let content = self.content;
-        let seen = content.stood.draws.iter().zip(&content.seen);
+        let seen = content.stood.draws.iter().zip(content.seen.iter());
         for (span, runs) in seen.filter(|(span, _)| wanted(span)) {
             self.put(span, runs, material_slot);
         }
@@ -162,6 +173,9 @@ impl Pass<'_> {
 
     /// The part of `draw_scene` that the scene's cutaway cannot open: all of it without one.
     pub fn draw_uncut(&mut self) {
+        if self.content.parted.is_none() {
+            return self.draw_scene(None);
+        }
         self.draw_parted(|parted| &parted.whole);
     }
 
@@ -171,11 +185,11 @@ impl Pass<'_> {
     }
 
     fn draw_parted(&mut self, part: fn(&Parted) -> &[Range<u32>]) {
-        if !self.bind_instances() {
-            return;
-        }
         let content = self.content;
-        for (span, parted) in content.stood.draws.iter().zip(&content.parted) {
+        let Some(all) = content.parted.as_ref().filter(|_| self.bind_instances()) else {
+            return;
+        };
+        for (span, parted) in content.stood.draws.iter().zip(all) {
             self.put(span, part(parted), None);
         }
     }

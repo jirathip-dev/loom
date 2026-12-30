@@ -5,10 +5,11 @@ pub use submit::FRAMES_IN_FLIGHT;
 
 use super::cut::{Opening, Parted};
 use super::effects::{EffectsUniform, Features, JITTERS, jitter};
-use super::face::{Ball, Bound, Sight, whole};
+use super::face::{Ball, Bound, Eyed, whole};
 use super::figures::Bent;
 use super::moves::{Moves, Reach, Stood};
 use super::pass::Pass;
+use super::runs::{Bits, Runs};
 use super::sheer::Sheer;
 use super::uniform::{CASCADES, SceneUniform};
 use super::{Device, Mesh, Target, acquire};
@@ -19,6 +20,7 @@ use crate::wind::Air;
 use crate::{Decal, GpuError, Instance, MaterialId, MeshId, Particle, Scene, TextureId};
 use glam::{Mat4, Vec2, Vec4};
 use std::ops::{Deref, Range};
+use std::sync::OnceLock;
 
 /// A pass of the frame: made once on a device, it records into each frame it is handed.
 pub trait Module {
@@ -91,11 +93,20 @@ pub struct Span {
     pub casts: bool,
 }
 
+impl Span {
+    fn places_as(&self, now: &Self) -> bool {
+        let rigid = self.bent.is_none() && now.bent.is_none();
+        rigid && self.mesh == now.mesh
+    }
+}
+
 pub(super) struct Content {
     pub(super) scene: SceneUniform,
     pub(super) stood: Stood,
-    pub(super) seen: Vec<Vec<Range<u32>>>,
-    pub(super) parted: Vec<Parted>,
+    pub(super) eyed: Eyed,
+    pub(super) seen: Runs,
+    pub(super) sunlit: OnceLock<[Bits; CASCADES]>,
+    pub(super) parted: Option<Vec<Parted>>,
     pub(super) moves: Moves,
     pub(super) instances: wgpu::Buffer,
     features: Features,
@@ -150,10 +161,8 @@ fn load_op<V>(load: Load, clear: V) -> wgpu::Operations<V> {
     }
 }
 
-fn seen(draws: &[Span], balls: &[Ball], view: Mat4) -> Vec<Vec<Range<u32>>> {
-    let sight = Sight::through(view);
-    let runs = |span: &Span| sight.seen(balls, span.instances.clone());
-    draws.iter().map(runs).collect()
+fn shares(draws: &[Span]) -> impl Iterator<Item = Range<u32>> {
+    draws.iter().map(|span| span.instances.clone())
 }
 
 impl Device {
@@ -178,7 +187,8 @@ impl Device {
         let effects = EffectsUniform::new(scene, &uniform).settled(self.phase, past, smooth);
         let mask = scene.effects.visibility.as_ref();
         self.effects.write(&self.wgpu, &self.queue, &effects, mask);
-        let seen = seen(&stood.draws, &stood.balls, uniform.view_proj);
+        let eyed = Eyed::new(&uniform, &stood.balls);
+        let seen = Runs::of(&eyed.seen, shares(&stood.draws));
         let parted = Opening::new(&uniform, &effects).part(&stood.balls, &seen);
         let rows = bytemuck::cast_slice(&stood.placed);
         let instances = filled(&self.wgpu, "instances", rows, wgpu::BufferUsages::VERTEX);
@@ -187,7 +197,9 @@ impl Device {
         let moves = last.map(|last| Moves::new(self, last, &stood, &seen, reach));
         let content = Content {
             scene: uniform,
+            eyed,
             seen,
+            sunlit: OnceLock::new(),
             parted,
             stood,
             moves: moves.unwrap_or_default(),
@@ -223,13 +235,17 @@ impl Device {
         scene: &Scene,
         encoder: &mut wgpu::CommandEncoder,
     ) -> Result<(Stood, Vec<Span>, Option<Recorded>), GpuError> {
-        let mut placed: Vec<Instance> = Vec::new();
+        let all = scene.draws.iter().chain(&scene.effects.translucent);
+        let count = all.map(|draw| draw.instances.len()).sum::<usize>();
+        let mut placed: Vec<Instance> = Vec::with_capacity(count + scene.figures.len());
         let mut draws = self.spans(&scene.draws, scene, &mut placed)?;
         let clear = self.spans(&scene.effects.translucent, scene, &mut placed)?;
         let cast = self.figures(scene, &mut placed, encoder)?;
         draws.extend(cast.draws);
+        let (balls, still) = self.balls(&draws, &placed);
         let stood = Stood {
-            balls: self.balls(&draws, &placed),
+            balls,
+            still,
             placed,
             draws,
             coats: cast.coats,
@@ -255,7 +271,9 @@ impl Device {
             let &Draw { mesh, material, .. } = draw;
             self.known(mesh, material)?;
             let first = end(placed);
-            placed.extend(draw.instances.iter().map(|one| air.bends(*one)));
+            placed.extend_from_slice(&draw.instances);
+            let own = placed.iter_mut().skip(whole(&(0..first)).end);
+            own.for_each(|one| air.bend(one));
             Ok(Span {
                 mesh,
                 material,
@@ -267,20 +285,24 @@ impl Device {
         draws.iter().map(span).collect()
     }
 
-    fn balls(&self, draws: &[Span], placed: &[Instance]) -> Vec<Ball> {
+    fn balls(&self, draws: &[Span], placed: &[Instance]) -> (Vec<Ball>, Vec<bool>) {
         let mut balls = vec![Ball::default(); placed.len()];
-        for span in draws {
+        let mut still = vec![false; placed.len()];
+        let last = &self.last.stood;
+        for (nth, span) in draws.iter().enumerate() {
             let bent = span.bent.map(|bent| Bound::about_origin(bent.reach));
             let own = self.uploaded(span.mesh).map(|mesh| mesh.bound);
             let bound = bent.or(own).unwrap_or_default();
             let range = whole(&span.instances);
             let rows = placed.get(range.clone()).unwrap_or_default();
-            let into = balls.get_mut(range).unwrap_or_default();
-            for (ball, one) in into.iter_mut().zip(rows) {
-                *ball = bound.placed(one);
-            }
+            let into = balls.get_mut(range.clone()).unwrap_or_default();
+            let still = still.get_mut(range).unwrap_or_default();
+            let was = last.draws.get(nth).filter(|was| was.places_as(span));
+            let was = was.map_or(0..0, |was| whole(&was.instances));
+            let kept = (last.placed.get(was.clone())).zip(last.balls.get(was));
+            bound.place(rows, (into, still), kept.unwrap_or_default());
         }
-        balls
+        (balls, still)
     }
 
     pub(super) fn uploaded(&self, mesh: MeshId) -> Option<&Mesh> {
