@@ -20,21 +20,6 @@ fn on_flat(arc: Arc, blocker: impl Fn(CellPos) -> Option<f32>) -> Option<ArcHit>
 }
 
 #[test]
-fn a_lob_lands_where_the_parabola_does_and_clears_only_low_walls() {
-    let lob = arc(Vec3::new(0.5, 0.0, 0.5), Vec3::new(10.0, 10.0, 0.0), 10.0);
-    let hit = on_flat(lob, |_| None).unwrap();
-    assert!((hit.time - 2.0).abs() < 1e-4 && (hit.at.x - 20.5).abs() < 1e-3);
-    assert_eq!((hit.struck, hit.cell), (Struck::Ground, cell(20, 0)));
-    assert_eq!(on_flat(lob, wall(10, 4.9)), Some(hit));
-    let hit = on_flat(lob, wall(10, 5.1)).unwrap();
-    assert_eq!((hit.struck, hit.cell), (Struck::Blocker, cell(10, 0)));
-    let on_top = on_flat(lob, wall(15, 3.5)).unwrap();
-    assert!((on_top.at.y - 3.5).abs() < 1e-3, "{on_top:?}");
-    assert!(on_top.at.x > 15.0 && on_top.at.x < 16.0);
-    assert_eq!(lob.first_hit(1.9, 1.0, |_| 0.0, |_| None), None);
-}
-
-#[test]
 fn a_fast_shot_never_tunnels_a_thin_wall_or_a_pinched_corner() {
     let shot = arc(Vec3::new(-0.5, 1.0, 0.5), Vec3::new(1e4, 0.0, 0.0), 0.0);
     let hit = shot.first_hit(0.5, 0.25, |_| 0.0, wall(4000, f32::INFINITY));

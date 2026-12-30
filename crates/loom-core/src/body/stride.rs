@@ -20,6 +20,8 @@ pub(super) const SKIN: f32 = 1e-3;
 const PASSES: usize = 4;
 const HALVINGS: usize = 12;
 const LEANS: [f32; 3] = [0.0, 0.1, 0.4];
+const BANK: f32 = 0.1;
+const CREEP: f32 = 0.1;
 
 fn ring(at: Vec2, radius: f32) -> impl Iterator<Item = Vec2> {
     RING.iter().map(move |way| at + *way * radius)
@@ -36,11 +38,15 @@ impl Around<'_> {
     }
 
     pub(super) fn floor(&self, at: Vec2, feet: f32, most: f32, gait: &Gait) -> f32 {
-        let under = ring(at, gait.radius * FOOT)
+        self.top(at, most.min(feet + gait.step), gait)
+            .max(self.under(at, feet, most, gait))
+    }
+
+    fn under(&self, at: Vec2, feet: f32, most: f32, gait: &Gait) -> f32 {
+        ring(at, gait.radius * FOOT)
             .map(self.ground)
             .filter(|height| height.is_finite() && *height <= most)
-            .fold(self.level(at, feet), f32::max);
-        self.top(at, most.min(feet + gait.step), gait).max(under)
+            .fold(self.level(at, feet), f32::max)
     }
 
     fn top(&self, at: Vec2, most: f32, gait: &Gait) -> f32 {
@@ -91,6 +97,7 @@ pub(super) struct Stride<'a> {
     crest: f32,
     stood: f32,
     stuck: bool,
+    wedged: bool,
 }
 
 impl<'a> Stride<'a> {
@@ -110,10 +117,12 @@ impl<'a> Stride<'a> {
             crest: reach,
             stood: feet,
             stuck: false,
+            wedged: false,
         };
         stride.stuck = stride.walled(from);
         if body.footing == Footing::Ground {
             stride.stood = body.stood;
+            stride.wedged = stride.stuck && (around.ground)(from) <= feet + SKIN;
             stride.hold();
         }
         stride
@@ -137,6 +146,18 @@ impl<'a> Stride<'a> {
 
     pub(super) const fn stood(&self) -> f32 {
         self.stood
+    }
+
+    pub(super) fn floor(&self, to: Vec2, most: f32) -> f32 {
+        let (feet, gait) = (self.feet, self.gait);
+        if self.stuck && self.walled(to) {
+            let under = self.around.under(to, feet, most.min(feet + SKIN), gait);
+            self.around
+                .top(to, most.min(feet + gait.step), gait)
+                .max(under)
+        } else {
+            self.around.floor(to, feet, most, gait)
+        }
     }
 
     pub(super) fn most(&self) -> f32 {
@@ -197,14 +218,60 @@ impl<'a> Stride<'a> {
         let eases = |way: &Vec2| {
             let out = *way * self.gait.radius;
             let (here, there) = (ground(self.from + out), ground(to + out));
-            !here.is_finite() || !self.steep(to + out) || there <= here + SKIN
+            let lower = there.is_finite() && there <= here + SKIN;
+            !here.is_finite() || !self.steep(to + out) || lower
         };
-        let floor = self.around.floor(to, self.feet, self.most(), self.gait);
+        let floor = self.floor(to, self.most());
         self.stuck && self.lower(to) && floor <= self.feet + SKIN && RING.iter().all(eases)
     }
 
+    fn walls(&self, at: Vec2) -> [f32; 8] {
+        RING.map(|way| {
+            let height = (self.around.ground)(at + way * self.gait.radius);
+            if height.is_finite() {
+                (height - self.crest).max(0.0)
+            } else {
+                f32::INFINITY
+            }
+        })
+    }
+
+    fn drains(&self, to: Vec2) -> bool {
+        let ground = self.around.ground;
+        let (here, there) = (self.walls(self.from), self.walls(to));
+        let meets = here.iter().zip(&there).any(|(a, b)| {
+            (*a <= 0.0 && *b > self.gait.radius * 0.5) || (a.is_finite() && b.is_infinite())
+        });
+        let mean = |walls: [f32; 8]| {
+            let known = walls.into_iter().filter(|wall| wall.is_finite());
+            known.sum::<f32>() / 8.0
+        };
+        let deeper = (mean(there) - mean(here)).max(0.0);
+        let falls = ground(self.from) - ground(to) - deeper;
+        !meets && falls.is_finite() && falls > self.from.distance(to) * BANK
+    }
+
+    fn slip(&self, by: Vec2) -> Option<Vec2> {
+        let end = |way: &Vec2| self.from + *way * by.length();
+        let level = |to: Vec2| self.floor(to, self.most()) <= self.feet + SKIN;
+        let open = |to: Vec2| self.drains(to) && level(to) && self.apart(to);
+        let ways = || {
+            let ahead = |way: &&Vec2| self.wedged && way.dot(by) > 0.0;
+            RING.iter().filter(ahead).filter(|way| open(end(way)))
+        };
+        let height = |way: &Vec2| {
+            let walls = self.walls(end(way)).map(|wall| wall.min(self.gait.radius));
+            (self.around.ground)(end(way)) + walls.iter().sum::<f32>()
+        };
+        let least = ways().map(height).fold(f32::INFINITY, f32::min);
+        ways()
+            .filter(|way| height(way) <= least + SKIN)
+            .max_by(|a, b| a.dot(by).total_cmp(&b.dot(by)))
+            .map(end)
+    }
+
     fn roomy(&self, to: Vec2) -> bool {
-        let floor = self.around.floor(to, self.feet, self.most(), self.gait);
+        let floor = self.floor(to, self.most());
         let low = self.around.ceiling(to, self.feet, self.gait);
         floor <= self.feet || floor + self.gait.height <= low + SKIN || self.recedes(to)
     }
@@ -292,10 +359,14 @@ impl<'a> Stride<'a> {
             .into_iter()
             .filter_map(|part| self.free(self.from + part));
         let start = (0.0, self.from);
-        let (_, to) = slides.chain(straight).fold(start, |best, to| {
+        let (gain, to) = slides.chain(straight).fold(start, |best, to| {
             let gain = (to - self.from).dot(by);
             if gain > best.0 { (gain, to) } else { best }
         });
-        to
+        if gain < by.length_squared() * CREEP {
+            self.slip(by).unwrap_or(to)
+        } else {
+            to
+        }
     }
 }

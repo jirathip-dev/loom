@@ -5,6 +5,7 @@ use loom_procgen::Steps;
 use crate::cases::Cases;
 use crate::plain::eased;
 
+mod banks;
 mod edges;
 
 const GROUND: Steps = Steps {
@@ -22,25 +23,25 @@ fn hill([x, z]: [i32; 2]) -> f32 {
 }
 
 fn go(body: &mut Body, ground: &dyn Fn(Vec2) -> f32, velocity: Vec2, ticks: u8) {
-    walk(
-        body,
-        ground,
-        Wish {
-            velocity,
-            jump: false,
-        },
-        ticks,
-    );
+    let jump = false;
+    let pace = (&Gait::default(), 1.0 / 60.0);
+    walk(body, ground, Wish { velocity, jump }, pace, ticks);
 }
 
-fn walk(body: &mut Body, ground: &dyn Fn(Vec2) -> f32, wish: Wish, ticks: u8) {
+fn walk(
+    body: &mut Body,
+    ground: &dyn Fn(Vec2) -> f32,
+    wish: Wish,
+    (gait, dt): (&Gait, f32),
+    ticks: u8,
+) {
     let around = Around {
         ground,
         water: &|_| None,
         solids: &[],
     };
     for _ in 0..ticks {
-        body.step(wish, &Gait::default(), &around, 1.0 / 60.0);
+        body.step(wish, gait, &around, dt);
     }
 }
 
@@ -184,7 +185,8 @@ fn a_body_climbs_one_step_with_a_jump_and_never_by_walking() {
     let go = |jump: bool| {
         let mut body = Body::new(Vec3::new(1.5, 0.0, 4.5));
         for (jump, ticks) in [(false, 10), (jump, 1), (false, 79)] {
-            walk(&mut body, &ground, Wish { velocity, jump }, ticks);
+            let pace = (&Gait::default(), 1.0 / 60.0);
+            walk(&mut body, &ground, Wish { velocity, jump }, pace, ticks);
         }
         body
     };

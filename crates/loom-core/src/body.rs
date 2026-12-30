@@ -209,17 +209,24 @@ impl Body {
             self.velocity.y = gait.jump * if from_water { 0.8 } else { 1.0 };
             self.footing = Footing::Air;
         }
-        let (feet, rise) = self.risen(to, stride.most(), gait, around, dt);
+        let (feet, rise) = self.risen(to, &stride, gait, around, dt);
         self.at = Vec3::new(to.x, feet, to.y);
         let slower = |a: &Vec2, b: &Vec2| a.length().total_cmp(&b.length());
         let kept = [flat, moved].into_iter().min_by(slower).unwrap_or(flat);
         self.velocity = Vec3::new(kept.x, rise, kept.y);
     }
 
-    fn risen(&mut self, to: Vec2, most: f32, gait: &Gait, around: &Around, dt: f32) -> (f32, f32) {
+    fn risen(
+        &mut self,
+        to: Vec2,
+        stride: &Stride,
+        gait: &Gait,
+        around: &Around,
+        dt: f32,
+    ) -> (f32, f32) {
         let (mut feet, mut rise) = (self.at.y, self.velocity.y);
         let top = around.ceiling(to, feet, gait) - gait.height;
-        let floor = around.floor(to, feet, most.min(feet.max(top + SKIN)), gait);
+        let floor = stride.floor(to, stride.most().min(feet.max(top + SKIN)));
         let afloat = (around.water)(to)
             .filter(|top| top.is_finite() && *top - floor > gait.wade)
             .map(|top| top - gait.wade);

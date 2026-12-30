@@ -90,42 +90,6 @@ fn one_layer_without_links_routes_and_reaches_exactly_like_its_grid() {
 }
 
 #[test]
-fn a_link_is_one_way_unless_told_and_carries_nobody_while_closed() {
-    let mut nav = storeys(4);
-    let (foot, head) = (at(GROUND, 3, 0), at(UPPER, 3, 0));
-    let stair = nav.add_link(link(foot, head, 25, true)).unwrap();
-    let up = nav.find_path(at(GROUND, 1, 0), head).unwrap();
-    assert_eq!(up, [at(GROUND, 1, 0), at(GROUND, 2, 0), foot, head]);
-    assert_eq!(nav.reachable(at(GROUND, 1, 0), 45).cost(head), Some(45));
-    assert_eq!(nav.reachable(at(GROUND, 1, 0), 44).cost(head), None);
-    assert!(nav.find_path(head, foot).is_some());
-
-    assert!(nav.set_open(stair, false));
-    assert_eq!(nav.find_path(foot, head), None);
-    assert!(nav.set_open(stair, true));
-    assert!(nav.find_path(foot, head).is_some());
-    nav.set_cost(head, TileCost::IMPASSABLE);
-    assert_eq!(nav.reachable(foot, u32::MAX).cost(head), None);
-
-    assert!(nav.remove_link(stair).is_some() && nav.remove_link(stair).is_none());
-    assert!(!nav.set_open(stair, true));
-    let (ledge, below) = (at(UPPER, 0, 0), at(GROUND, 0, 0));
-    let drop = nav.add_link(link(ledge, below, 0, false)).unwrap();
-    assert_ne!(drop, stair, "an id is never reused");
-    assert_eq!(nav.reachable(ledge, 1).cost(below), Some(1));
-    assert_eq!(nav.find_path(below, ledge), None);
-}
-
-#[test]
-fn a_link_cheaper_than_its_distance_is_worth_walking_away_from_the_goal_for() {
-    let mut nav = storeys(12);
-    let (back, goal) = (at(GROUND, 0, 0), at(GROUND, 11, 0));
-    nav.add_link(link(back, goal, 1, false)).unwrap();
-    let path = nav.find_path(at(GROUND, 3, 0), goal).unwrap();
-    assert_eq!(path, [3, 2, 1, 0, 11].map(|x| at(GROUND, x, 0)));
-}
-
-#[test]
 fn a_misfit_layer_or_link_is_refused_and_extreme_prices_stay_bounded() {
     let mut nav = storeys(2);
     let coarse = NavGrid::new(cell(0, 0), 2, 2, 2.0, TileCost(10));

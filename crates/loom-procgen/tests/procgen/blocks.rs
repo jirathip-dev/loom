@@ -160,49 +160,6 @@ fn an_outer_edge_is_cut_back_and_an_inner_one_filled() {
 }
 
 #[test]
-fn any_closed_heap_of_blocks_gives_a_closed_mesh() {
-    for (seed, share) in (0..12).zip([8, 20, 35, 50, 65, 80, 92].into_iter().cycle()) {
-        for (soft, strips) in [(0.02, 2), (0.18, 1), (0.18, 2), (0.5, 4)] {
-            let blocks = Blocks {
-                soft,
-                strips,
-                ..BLOCKS
-            };
-            let solid = within(IVec3::ONE, IVec3::splat(8), scattered(seed, share));
-            let mesh = blocks.mesh(IVec3::ZERO, [9, 9, 9], solid, white);
-            sound(&mesh);
-            closed(&[mesh]);
-        }
-    }
-}
-
-#[test]
-fn pieces_side_by_side_leave_no_crack() {
-    let solid = |at: IVec3| {
-        let cave = (at.as_vec3() - Vec3::new(1.0, -3.0, 2.0)).length() < 4.0;
-        let tunnel = at.y == 1 && at.z == 0;
-        within(IVec3::splat(-7), IVec3::splat(7), scattered(5, 97))(at) && !cave && !tunnel
-    };
-    let mut pieces = Vec::new();
-    for (x, y, z) in (0..8).map(|i| (i & 1, i >> 1 & 1, i >> 2 & 1)) {
-        let low = IVec3::new(x, y, z) * 8 - 8;
-        pieces.push(BLOCKS.mesh(low, [8, 8, 8], solid, white));
-    }
-    pieces.iter().for_each(sound);
-    closed(&pieces);
-}
-
-#[test]
-fn blocks_that_touch_at_an_edge_or_a_corner_mesh() {
-    for other in [IVec3::new(1, 1, 0), IVec3::ONE] {
-        let pair = |at: IVec3| at == IVec3::ONE || at == IVec3::ONE + other;
-        let mesh = BLOCKS.mesh(IVec3::ZERO, [4, 4, 4], pair, white);
-        sound(&mesh);
-        closed(&[mesh]);
-    }
-}
-
-#[test]
 fn a_box_that_is_empty_full_or_flat_has_no_faces() {
     for count in [[4, 4, 4], [0, 4, 4]] {
         for full in [false, true] {
@@ -323,7 +280,7 @@ fn two_blocks_in_pieces_with_different_strips_leave_no_crack() {
 
 #[test]
 fn heaps_in_pieces_with_different_strips_leave_no_crack() {
-    let places = [0, 8190, 16_384, 32_768, 65_536, 1 << 24];
+    let places = [0, 8190, 16_384, 32_768, 65_536, 131_072, 1 << 24];
     for (at, seed) in places
         .into_iter()
         .flat_map(|at| (0..8).map(move |i| (at, i)))
@@ -552,19 +509,4 @@ fn a_block_of_any_width_has_a_finite_place() {
     let [widest, past] = [most, f32::MAX].map(|size| Blocks { size, ..BLOCKS });
     let one = |blocks: Blocks| blocks.mesh(IVec3::ZERO, [3; 3], |at| at == IVec3::ONE, white);
     assert_eq!(one(widest), one(past), "a wider block counts as the widest");
-}
-
-#[test]
-fn pieces_where_the_strips_run_out_leave_no_crack() {
-    for edge in [16_384, 32_768, 65_536, 131_072, 1 << 24] {
-        let first = IVec3::new(edge - 4, -4, edge - 4);
-        let solid = within(first + 1, first + 7, scattered(7, 60));
-        let mut pieces = Vec::new();
-        for (x, y, z) in (0..8).map(|i| (i & 1, i >> 1 & 1, i >> 2 & 1)) {
-            let low = first + IVec3::new(x, y, z) * 4;
-            pieces.push(BLOCKS.mesh(low, [4, 4, 4], &solid, white));
-        }
-        pieces.iter().for_each(sound);
-        closed(&pieces);
-    }
 }

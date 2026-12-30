@@ -1,3 +1,4 @@
+use crate::cases::Cases;
 use glam::{Vec2, Vec3};
 use loom_core::{Around, Body, Footing, Gait, Solid, Wish};
 
@@ -90,12 +91,7 @@ fn it_walks_up_a_small_step_and_stops_at_a_tall_one() {
 
 #[test]
 fn it_does_not_creep_up_a_tall_step_with_a_soft_edge() {
-    let soft = |at: Vec2| {
-        let share = ((at.x - 0.8) / 0.4).clamp(0.0, 1.0);
-        0.5 * share * share * (3.0 - 2.0 * share)
-    };
-    let mut world = World::of(soft);
-    (world.gait.radius, world.gait.step) = (0.24, 0.3);
+    let world = small(|at| 0.5 * soft((at.x - 1.0) / 2.0));
     for way in [Vec2::X, Vec2::new(0.8, 0.6), Vec2::new(0.4, -0.9)] {
         let body = world.walked(Vec3::ZERO, way * 3.7, 240);
         assert!(body.at.x < 1.0 && body.at.y < 0.2, "{body:?}");
@@ -259,6 +255,126 @@ fn ground_raised_over_its_feet_lifts_it_out_or_lets_it_leave() {
     let world = World::of(|at| if at.x.abs() < 0.5 { 1.0 } else { 0.0 });
     let body = world.walked(Vec3::new(0.3, 0.0, 0.0), Vec2::X * 3.0, 60);
     assert!(body.at.x > 0.7, "{body:?}");
+}
+
+fn soft(over: f32) -> f32 {
+    let share = (over / 0.2 + 0.5).clamp(0.0, 1.0);
+    share * share * (3.0 - 2.0 * share)
+}
+
+fn bank([left, right, low]: [f32; 3], turn: Vec2) -> impl Fn(Vec2) -> f32 {
+    move |at| {
+        let own = Vec2::new(at.dot(turn), at.dot(turn.perp()));
+        let top = left + (right - left) * soft(own.x);
+        top + (low - top) * soft(own.y)
+    }
+}
+
+#[test]
+fn whoever_stands_on_a_steep_bank_beside_a_cliff_gets_down() {
+    let turns = [Vec2::X, Vec2::Y, Vec2::NEG_X, Vec2::NEG_Y];
+    let banks = [
+        [1.5, 1.0, -1.0],
+        [1.0, 1.5, -1.0],
+        [1.5, 1.5, -1.0],
+        [2.5, 0.5, 0.0],
+        [1.0, 0.5, 0.0],
+        [0.5, 0.0, -0.5],
+        [3.0, 1.0, -2.0],
+    ];
+    let mut stood = 0;
+    for turn in turns {
+        for heights in banks {
+            let world = World::of(bank(heights, turn));
+            for place in 0..63_u8 {
+                let across = f32::from(place % 9) * 0.05 - 0.2;
+                let down = f32::from(place / 9) * 0.05 - 0.15;
+                let at = turn * across + turn.perp() * down;
+                let height = (world.ground)(at);
+                for lift in [0.0, 0.095] {
+                    let from = Vec3::new(at.x, height + lift, at.y);
+                    let mut body = Body::new(from);
+                    body.stood = height;
+                    let mut last = body.at.y;
+                    for _ in 0..60 {
+                        world.tick(&mut body, turn.perp() * 3.0, false);
+                        let up = body.at.y - last;
+                        assert!(
+                            up < world.gait.step + 1e-4,
+                            "{heights:?} {turn} {from}: up by {up}"
+                        );
+                        last = body.at.y;
+                    }
+                    let gone = over(&body).dot(turn.perp());
+                    assert!(gone > 1.0, "{heights:?} {turn} {from}: {body:?}");
+                    assert!(near(body.at.y, heights[2]), "{body:?}");
+                    stood += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(stood, 4 * 7 * 63 * 2);
+}
+
+#[test]
+fn nobody_gets_up_a_bank_by_leaving_it_again_and_again() {
+    let mut cases = Cases::new(341);
+    for heights in [[1.5, 1.0, 0.0], [0.8, 0.8, 0.0], [3.0, 0.7, 0.0]] {
+        let world = World::of(bank(heights, Vec2::X));
+        let mut leaves = 0;
+        for _ in 0..200 {
+            let across = f32::from(cases.below(100)) * 0.01 - 0.5;
+            let mut body = Body::new(Vec3::new(across, 0.0, 0.3));
+            for _ in 0..40 {
+                let turn = f32::from(cases.below(1_000)) * 0.006_283;
+                let ticks = usize::from(cases.below(12));
+                world.walk(&mut body, Vec2::from_angle(turn) * 3.0, ticks);
+                let toward = Vec2::new(0.0, -3.0);
+                world.walk(&mut body, toward, 6);
+                leaves += 1;
+                assert!(body.at.y < 0.36, "{heights:?}: {body:?}");
+            }
+        }
+        assert_eq!(leaves, 8_000);
+    }
+}
+
+fn small(ground: impl Fn(Vec2) -> f32 + 'static) -> World<'static> {
+    let mut world = World::of(ground);
+    (world.gait.radius, world.gait.step) = (0.24, 0.3);
+    world
+}
+
+#[test]
+fn bug_341_a_body_beside_banks_meets_no_new_wall_or_hole_and_gets_no_deeper() {
+    let mut worlds = Vec::new();
+    for slope in [0.0, 0.05, 0.15, 0.2, 0.3] {
+        for far in [0.5, 1.0, 3.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            worlds.push(small(move |at| match at.x {
+                x if x > 0.245 => far,
+                x if x > 0.14 && at.y.abs() > 0.15 => 1.0,
+                x => -x * slope,
+            }));
+        }
+        for rise in [1.0, 4.0, 12.0] {
+            worlds.push(small(move |at| {
+                let bank = if at.x > 0.16 { 0.7 + rise * at.x } else { 0.0 };
+                bank - slope * at.x
+            }));
+        }
+    }
+    for (case, mut world) in worlds.into_iter().enumerate() {
+        for (speed, dt) in [0.5, 1.0, 3.7, 8.0]
+            .into_iter()
+            .flat_map(|speed| [1.0 / 30.0, TICK, 1.0 / 120.0].map(|dt| (speed, dt)))
+        {
+            world.dt = dt;
+            for (turn, most) in [(-0.4, 0.03), (0.0, 5.1e-3), (0.4, 0.03)] {
+                let body = world.walked(Vec3::ZERO, Vec2::from_angle(turn) * speed, 120);
+                assert!(body.at.x < most, "{case} {speed} {dt} {turn}: {body:?}");
+            }
+        }
+    }
 }
 
 #[test]

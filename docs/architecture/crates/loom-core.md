@@ -43,10 +43,19 @@ and what is `Around` it: the ground's height and the water's surface as function
   has no room, nor is it lifted there when it rises beside a ledge; it can still move away from that ledge.
 - A move is made in parts no longer than half its radius, so it passes through no solid, however thin. There are at
   most 64 parts in a step; a wish too fast for them falls short.
+- The sloping edge of a wall is no floor for a body that only gets away from that wall: it neither lifts it nor keeps
+  it there. So whoever lands beside a cliff walks off, and nobody gets up one that way. A solid's top still holds it.
 - A place whose ground is not finite is a wall. When the ground under the body itself is not finite, it keeps its
   height. A wish or a tick that is not finite counts as none, and a broken solid is left out, so a body never holds a
   number that is not finite.
 - Ground raised round its feet does not hold it: it can always leave towards lower ground, and never into another wall.
+- A body on the ground whose edge is in a wall, such as one that landed where four levels meet crosswise, slips when its
+  wish gets it less than a tenth of the way: to the lowest of the eight ways round it that lie within a right angle of
+  the wish, and of equally low ones to the one nearest the wish. A slip goes only downhill, and never lifts it. The walls
+  it is in may rise, on average round it, by less than the ground under it falls; it touches a new wall by no more than
+  half its radius, and never a hole. So on level ground it gets no deeper into any wall. From wherever it comes to rest
+  some way leads on, but from a place too narrow for it to stand clear of the walls, such as a hole one tile wide: that
+  needs a jump.
 
 It uses no trigonometry, so D4 holds as it is.
 

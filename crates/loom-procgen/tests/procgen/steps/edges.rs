@@ -1,15 +1,22 @@
 use super::{GROUND, go};
 use glam::{Vec2, Vec3};
 use loom_core::{Body, Footing, Gait};
-use loom_streams::{Seed, StreamName, Streams};
+use loom_streams::{Seed, Stream, StreamName, Streams};
 
 const SIDE: i32 = 7;
 const LEVELS: [f32; 8] = [-1.2, 0.0, 0.0, 0.3, 0.6, 1.2, 1.5, 2.1];
 
-struct Field(Vec<f32>);
+#[derive(Debug)]
+pub struct Field(Vec<f32>);
 
 impl Field {
-    fn level(&self, [x, z]: [i32; 2]) -> f32 {
+    pub fn draw(stream: &mut Stream, levels: &[f32]) -> Self {
+        let count = u32::try_from(levels.len()).unwrap();
+        let mut pick = || levels[usize::try_from(stream.below(count)).unwrap()];
+        Self((0..SIDE * SIDE).map(|_| pick()).collect())
+    }
+
+    pub fn level(&self, [x, z]: [i32; 2]) -> f32 {
         let inside = (0..SIDE).contains(&x) && (0..SIDE).contains(&z);
         let at = usize::try_from(z * SIDE + x).ok().filter(|_| inside);
         at.map_or(9.0, |i| self.0[i])
@@ -50,11 +57,7 @@ impl Field {
     }
 }
 
-fn level(pick: u32) -> f32 {
-    usize::try_from(pick).map_or(0.0, |i| LEVELS[i])
-}
-
-fn over(body: &Body) -> Vec2 {
+pub fn over(body: &Body) -> Vec2 {
     Vec2::new(body.at.x, body.at.z)
 }
 
@@ -109,7 +112,7 @@ fn a_walk_over_any_steps_climbs_no_tall_one_and_leaves_no_edge_it_cannot_go_back
     let stream = streams.of(StreamName("edges"));
     let mut held = 0;
     for _ in 0..60 {
-        let field = Field((0..SIDE * SIDE).map(|_| level(stream.below(8))).collect());
+        let field = Field::draw(stream, &LEVELS);
         let start = [3, 3];
         let reached = field.walked_to(start);
         let at = GROUND.centre(start);

@@ -22,6 +22,7 @@ const GAIT: Gait = Gait {
 
 struct Land {
     base: f32,
+    tilt: Vec2,
     patches: Vec<Patch>,
 }
 
@@ -48,7 +49,7 @@ impl Land {
                 height = patch.height;
             }
         }
-        height
+        height + self.tilt.dot(at.as_vec2())
     }
 }
 
@@ -142,10 +143,16 @@ impl Plain<'_> {
     }
 
     fn floor(&self, at: DVec2, most: f64) -> f64 {
+        let leaves_a_wall = self.stuck && self.walled(at);
+        let slope = if leaves_a_wall {
+            most.min(self.feet + SKIN)
+        } else {
+            most
+        };
         let mut floor = self.ground(at).unwrap_or(self.feet);
         for way in ring() {
             if let Some(height) = self.ground(at + way * self.radius * FOOT)
-                && !self.over(height, most)
+                && !self.over(height, slope)
             {
                 floor = floor.max(height);
             }
@@ -284,13 +291,69 @@ impl Plain<'_> {
         eases(DVec2::ZERO) && !foot.contains(&false) && tops
     }
 
+    fn apart(&self, to: DVec2) -> bool {
+        let mut solids = self.place.solids.iter();
+        solids.all(|solid| !self.blocks(solid) || self.leaves(solid, to))
+    }
+
     fn open(&self, to: DVec2) -> bool {
         let floor = self.floor(to, self.most());
         let room = !self.over(floor + self.height, self.ceiling(to) + SKIN);
         let roomy = !self.over(floor, self.feet) || room || self.recedes(to);
-        let mut solids = self.place.solids.iter();
-        let apart = solids.all(|solid| !self.blocks(solid) || self.leaves(solid, to));
-        (!self.walled(to) || self.sinks(to)) && apart && roomy
+        (!self.walled(to) || self.sinks(to)) && self.apart(to) && roomy
+    }
+
+    fn walls(&self, at: DVec2) -> [Option<f64>; 8] {
+        ring().map(|way| {
+            let edge = self.ground(at + way * self.radius)?;
+            let wall = self.over(edge, self.crest);
+            Some(if wall { edge - self.crest } else { 0.0 })
+        })
+    }
+
+    fn slips(&self, to: DVec2) -> Option<f64> {
+        let (here, there) = (self.ground(self.from)?, self.ground(to)?);
+        let (mut before, mut after, mut height) = (0.0, 0.0, there);
+        for (own, met) in self.walls(self.from).into_iter().zip(self.walls(to)) {
+            if own.is_some() && met.is_none() {
+                return None;
+            }
+            if own == Some(0.0) && self.over(met?, self.radius / 2.0) {
+                return None;
+            }
+            before += own.unwrap_or(0.0);
+            after += met.unwrap_or(0.0);
+            height += met.unwrap_or(self.radius).min(self.radius);
+        }
+        let falls = here - there - ((after - before) / 8.0).max(0.0);
+        let down = self.over(falls, 0.1 * self.from.distance(to));
+        let lifts = self.over(self.floor(to, self.most()), self.feet + SKIN);
+        (down && !lifts && self.apart(to)).then_some(height)
+    }
+
+    fn slipped(&self, by: DVec2) -> Option<DVec2> {
+        let here = self.ground(self.from)?;
+        if !self.stuck || self.over(here, self.feet + SKIN) {
+            return None;
+        }
+        let ways = ring().into_iter().filter(|way| self.over(way.dot(by), 0.0));
+        let ends: Vec<_> = ways
+            .map(|way| self.from + way * by.length())
+            .filter_map(|to| Some((self.slips(to)?, to)))
+            .collect();
+        let least = ends
+            .iter()
+            .fold(f64::INFINITY, |least, (h, _)| least.min(*h));
+        let mut best: Option<(f64, DVec2)> = None;
+        for (height, to) in ends {
+            let along = (to - self.from).normalize().dot(by);
+            if !self.over(height, least + SKIN)
+                && best.is_none_or(|(most, _)| !self.over(most, along))
+            {
+                best = Some((along, to));
+            }
+        }
+        best.map(|(_, to)| to)
     }
 
     fn free(&self, to: DVec2) -> Option<DVec2> {
@@ -358,6 +421,9 @@ impl Plain<'_> {
         let (mut best, mut most) = (self.from, 0.0);
         for end in ends {
             let gain = (end - self.from).dot(by);
+            if best == self.from && end != best {
+                self.note(gain - most);
+            }
             if self.over(gain, most) {
                 (best, most) = (end, gain);
             }
@@ -398,7 +464,7 @@ impl Plain<'_> {
         if self.over(high, most) {
             (high, rise) = (most, rise.min(0.0));
         }
-        if !self.over(high, floor) {
+        if high.total_cmp(&floor).is_eq() || !self.over(high, floor) {
             high = floor;
             if footing != Footing::Air || !self.over(rise, 0.0) {
                 rise = 0.0;
@@ -412,8 +478,10 @@ impl Plain<'_> {
 struct After {
     at: DVec3,
     velocity: DVec3,
+    as_fast: Option<DVec3>,
     footing: Footing,
     stood: f64,
+    slid: bool,
     closest: f64,
 }
 
@@ -432,7 +500,14 @@ fn after(body: &Body, wish: DVec2, gait: &Gait, place: &Place, dt: f64) -> After
         closest: Cell::new(f64::INFINITY),
     };
     let stood = plain.hold(body.footing, body.stood.into());
-    let to = plain.end_of(wish * dt);
+    let by = wish * dt;
+    let mut to = plain.end_of(by);
+    let creeps = plain.free(plain.from + by).is_none()
+        && plain.over(0.1 * by.length_squared(), (to - plain.from).dot(by));
+    let slip = (creeps && body.footing == Footing::Ground)
+        .then(|| plain.slipped(by))
+        .flatten();
+    to = slip.unwrap_or(to);
     let moved = (to - plain.from) / dt;
     let top = plain.ceiling(to) - plain.height;
     let floor = plain.floor(to, plain.most().min(feet.max(top + SKIN)));
@@ -441,16 +516,19 @@ fn after(body: &Body, wish: DVec2, gait: &Gait, place: &Place, dt: f64) -> After
     let water = place.water.map(f64::from).filter(deep);
     let line = water.map(|water| water - wade);
     let (at, rise, footing) = plain.raised(body, (line, wade), (floor, top.max(feet)), dt);
-    let kept = if plain.over(wish.length(), moved.length()) {
-        moved
+    let (kept, other) = if plain.over(wish.length(), moved.length()) {
+        (moved, wish)
     } else {
-        wish
+        (wish, moved)
     };
+    let even = (wish.length() - moved.length()).abs() < ROUNDING;
     After {
         at: DVec3::new(to.x, at, to.y),
         velocity: DVec3::new(kept.x, rise, kept.y),
+        as_fast: even.then_some(DVec3::new(other.x, rise, other.y)),
         footing,
         stood,
+        slid: slip.is_some(),
         closest: plain.closest.get(),
     }
 }
@@ -484,6 +562,7 @@ fn land(cases: &mut Cases) -> Land {
     };
     Land {
         base: cases.pick(&[0.0, 0.0, 0.0, 0.0, 0.125, f32::NAN]),
+        tilt: Vec2::ZERO,
         patches: (0..many).map(|_| patch(cases)).collect(),
     }
 }
@@ -528,6 +607,48 @@ fn wished(cases: &mut Cases) -> Vec2 {
     cases.pick(&[turned, straight]) * speed
 }
 
+fn compared(
+    case: usize,
+    body: &mut Body,
+    velocity: Vec2,
+    gait: &Gait,
+    place: &Place,
+) -> Option<After> {
+    let (dt, land, solids, water) = (1.0 / 64.0, place.land, place.solids, place.water);
+    let want = after(body, velocity.as_dvec2(), gait, place, f64::from(dt));
+    if want.closest < ROUNDING {
+        return None;
+    }
+    let around = Around {
+        ground: &|at| land.at(at.as_dvec2(), |_| ()),
+        water: &|_| water,
+        solids,
+    };
+    let before = *body;
+    let wish = Wish {
+        velocity,
+        jump: false,
+    };
+    body.step(wish, gait, &around, dt);
+    let off = body.at.as_dvec3().distance(want.at);
+    let velocities = [Some(want.velocity), want.as_fast].into_iter().flatten();
+    let faster = velocities
+        .map(|velocity| body.velocity.as_dvec3().distance(velocity))
+        .fold(f64::INFINITY, f64::min);
+    let stood = (f64::from(body.stood) - want.stood).abs();
+    assert!(
+        off < 1e-5 && faster < 1e-3 && stood < 1e-6 && body.footing == want.footing,
+        "case {case}: {before:?} by {velocity}, {:?} {:?} {solids:?} {water:?}\n{body:?}\nnot {} {} {:?} {}",
+        land.tilt,
+        land.patches,
+        want.at,
+        want.velocity,
+        want.footing,
+        want.stood,
+    );
+    Some(want)
+}
+
 #[test]
 fn a_step_among_edges_and_solids_ends_where_a_second_account_says() {
     let mut cases = Cases::new(238);
@@ -549,40 +670,179 @@ fn a_step_among_edges_and_solids_ends_where_a_second_account_says() {
         let from = Vec2::new(eighths(&mut cases, -2, 2), eighths(&mut cases, -2, 2));
         let mut body = standing(&mut cases, from, land.at(from.as_dvec2(), |_| ()));
         let velocity = wished(&mut cases);
-        let dt = 1.0 / 64.0;
-        let want = after(&body, velocity.as_dvec2(), &gait, &place, f64::from(dt));
-        if want.closest < ROUNDING {
+        if compared(case, &mut body, velocity, &gait, &place).is_none() {
             close += 1;
             continue;
         }
-        let around = Around {
-            ground: &|at| land.at(at.as_dvec2(), |_| ()),
-            water: &|_| water,
-            solids: &solids,
-        };
-        let before = body;
-        let wish = Wish {
-            velocity,
-            jump: false,
-        };
-        body.step(wish, &gait, &around, dt);
-        let off = body.at.as_dvec3().distance(want.at);
-        let faster = body.velocity.as_dvec3().distance(want.velocity);
-        let stood = (f64::from(body.stood) - want.stood).abs();
-        assert!(
-            off < 1e-5 && faster < 1e-3 && stood < 1e-6 && body.footing == want.footing,
-            "case {case}: {before:?} by {velocity}, {:?} {solids:?} {water:?}\n{body:?}\nnot {} {} {:?} {}",
-            land.patches,
-            want.at,
-            want.velocity,
-            want.footing,
-            want.stood,
-        );
         told += 1;
         held += i32::from((body.stood - body.at.y).abs() > 0.0 && body.footing == Footing::Ground);
     }
     let many = told > 30_000 && held > 9_000;
     assert!(many, "{told} told, {close} too close, {held} held");
+}
+
+#[test]
+fn a_body_wedged_on_a_slope_ends_where_a_second_account_says() {
+    let mut cases = Cases::new(341);
+    let (mut told, mut slid) = (0, 0);
+    for case in 0..280_000 {
+        let steep = [
+            -4.0, -3.0, -2.0, -2.0, -1.0, -0.125, 0.0, 0.0625, 0.5, 1.0, 2.0, 3.0,
+        ];
+        let mut land = Land {
+            base: 0.0,
+            tilt: Vec2::new(cases.pick(&steep), cases.pick(&steep)),
+            patches: Vec::new(),
+        };
+        for _ in 0..2 + cases.below(3) {
+            let centre = Vec2::new(eighths(&mut cases, -3, 3), eighths(&mut cases, -3, 3));
+            land.patches.push(Patch {
+                centre: centre.as_dvec2(),
+                past: (cases.below(3) > 0).then(|| way(&mut cases).as_dvec2()),
+                radius: eighths(&mut cases, 1, 3).into(),
+                height: cases.pick(&[-0.5, 0.125, 0.28125, 0.3125, 0.34375, 0.375, 0.5, 1.0]),
+            });
+        }
+        let from = Vec2::new(eighths(&mut cases, -2, 2), eighths(&mut cases, -2, 2));
+        let own = land.at(from.as_dvec2(), |_| ());
+        let feet = own + cases.pick(&[0.0, 0.0, 0.125, 0.1875]);
+        let mut body = Body::new(Vec3::new(from.x, feet, from.y));
+        let box_top = cases.pick(&[feet, feet - 0.125, feet + 0.125, feet + 1.0]);
+        let mut block = solid(&mut cases);
+        (block.low, block.high) = (-3.0, box_top);
+        let solids = if cases.below(3) == 0 {
+            vec![block]
+        } else {
+            Vec::new()
+        };
+        let place = Place {
+            land: &land,
+            solids: &solids,
+            water: None,
+        };
+        let velocity = wished(&mut cases);
+        let want = after(&body, velocity.as_dvec2(), &GAIT, &place, 1.0 / 64.0);
+        let stays = DVec2::new(want.at.x, want.at.z) == from.as_dvec2();
+        if !stays && !want.slid {
+            continue;
+        }
+        if let Some(want) = compared(case, &mut body, velocity, &GAIT, &place) {
+            told += 1;
+            slid += i32::from(want.slid);
+        }
+    }
+    assert!(told > 12_000 && slid > 2_500, "{told} told, {slid} slid");
+}
+
+fn one_step(ground: &dyn Fn(Vec2) -> f32, velocity: Vec2) -> Vec2 {
+    let around = Around {
+        ground,
+        water: &|_| None,
+        solids: &[],
+    };
+    let mut body = Body::new(Vec3::ZERO);
+    let jump = false;
+    body.step(Wish { velocity, jump }, &GAIT, &around, 1.0 / 64.0);
+    Vec2::new(body.at.x, body.at.z)
+}
+
+#[test]
+fn a_slip_meets_a_new_wall_only_down_a_slope_and_never_a_hole() {
+    let walks = |slope: f32, wall: f32, back: f32| {
+        let ground = |at: Vec2| match at.x {
+            x if x > 0.255 => GAIT.step + wall,
+            x if x < -0.2 => 3.0 - x * back,
+            x => -x * slope,
+        };
+        one_step(&ground, Vec2::X).x
+    };
+    for (slope, wall, back) in [
+        (0.11, 0.001, 0.0),
+        (0.101, 0.001, 1.0),
+        (1.0, 0.11, 0.0),
+        (2.0, 0.124, 0.0),
+    ] {
+        let x = walks(slope, wall, back);
+        assert_eq!(x, 1.0 / 64.0, "{slope} {wall} {back}");
+    }
+    for (slope, wall, back) in [
+        (0.0, 0.001, 0.0),
+        (0.1, 0.001, 1.0),
+        (0.101, 0.001, 0.0),
+        (1.0, 0.114, 0.0),
+        (2.0, 0.126, 0.0),
+        (9.0, 3.0, 0.0),
+        (9.0, f32::NAN, 0.0),
+        (9.0, f32::NEG_INFINITY, 0.0),
+    ] {
+        let x = walks(slope, wall, back);
+        assert_eq!(x, 0.0, "{slope} {wall} {back}");
+    }
+}
+
+#[test]
+fn a_slip_goes_from_no_wall_into_a_hole_behind_it_nor_over_one() {
+    let walks = |behind: f32, under: f32| {
+        let ground = |at: Vec2| match at.x {
+            x if x > 0.255 => behind,
+            x if x > 0.2 => 0.3,
+            x if x > 0.01 && at.length() < 0.02 => under,
+            x => -x * 2.0,
+        };
+        one_step(&ground, Vec2::X).x
+    };
+    assert_eq!(walks(0.31, -0.03), 1.0 / 64.0);
+    for hole in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(walks(hole, -0.03), 0.0, "{hole}");
+        assert_eq!(walks(0.31, hole), 0.0, "{hole}");
+    }
+}
+
+#[test]
+fn a_body_that_gets_a_tenth_of_the_way_along_a_wall_does_not_slip() {
+    let ground = |at: Vec2| match at {
+        _ if at.x < -0.2 => 3.0,
+        _ if at.y > 0.255 => 0.3,
+        _ => at.y * -2.0,
+    };
+    let along = one_step(&ground, Vec2::new(1.0, 3.0));
+    assert_eq!(along, Vec2::new(1.0 / 64.0, 0.0));
+    let slipped = one_step(&ground, Vec2::new(0.99, 3.0));
+    assert!(slipped.y > 0.03, "{slipped}");
+}
+
+#[test]
+fn a_push_out_of_a_solid_that_gains_nothing_on_the_wish_is_not_taken() {
+    let block = Solid::block(Vec2::NEG_X, Vec2::ONE, Vec2::X, [-1.0, 3.0]);
+    let around = Around {
+        ground: &|at| if at.y > 0.255 { 3.0 } else { 0.0 },
+        water: &|_| None,
+        solids: &[block],
+    };
+    let mut body = Body::new(Vec3::X * 0.2);
+    let wish = Wish {
+        velocity: Vec2::Y,
+        jump: false,
+    };
+    body.step(wish, &GAIT, &around, 1.0 / 64.0);
+    assert_eq!(body.at, Vec3::X * 0.2);
+}
+
+#[test]
+fn of_slips_about_as_low_the_one_nearest_the_wish_is_taken() {
+    for tilt in [-0.01, 0.0, 0.01] {
+        let ground = |at: Vec2| match at.length() {
+            _ if at.x < -0.24 => 3.0,
+            far if far > 0.2502 => 0.3,
+            far if far > 0.01 => at.y * tilt - 0.1,
+            _ => 0.0,
+        };
+        assert_eq!(
+            one_step(&ground, Vec2::X),
+            Vec2::new(1.0 / 64.0, 0.0),
+            "{tilt}"
+        );
+    }
 }
 
 #[test]
