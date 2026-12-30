@@ -1,14 +1,13 @@
 use crate::TextureId;
 
-macro_rules! settings {
+macro_rules! defaults {
     ($(
         $(#[$about:meta])*
         pub struct $name:ident {
-            $($(#[$note:meta])* pub $field:ident: $kind:ty = $default:expr => $kept:expr,)*
+            $($(#[$note:meta])* pub $field:ident: $kind:ty = $default:expr,)*
         }
     )*) => {$(
         $(#[$about])*
-        #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct $name {
             $($(#[$note])* pub $field: $kind,)*
         }
@@ -16,6 +15,24 @@ macro_rules! settings {
         impl Default for $name {
             fn default() -> Self {
                 Self { $($field: $default,)* }
+            }
+        }
+    )*};
+}
+pub(crate) use defaults;
+
+macro_rules! settings {
+    ($(
+        $(#[$about:meta])*
+        pub struct $name:ident {
+            $($(#[$note:meta])* pub $field:ident: $kind:ty = $default:expr => $kept:expr,)*
+        }
+    )*) => {$(
+        $crate::material::defaults! {
+            $(#[$about])*
+            #[derive(Clone, Copy, Debug, PartialEq)]
+            pub struct $name {
+                $($(#[$note])* pub $field: $kind = $default,)*
             }
         }
 
@@ -50,6 +67,7 @@ const PBR_SURFACE: u32 = 32;
 
 /// The one material model: a base colour, a cloth sheen, a fibre texture and the stylised terms it turns on.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Material {
     pub colour: [f32; 3],
     pub sheen: [f32; 3],
@@ -61,6 +79,7 @@ pub struct Material {
 
 /// The four stylised lighting terms, each on when set; all unset is plain PBR.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Stylised {
     pub wrap: Option<f32>,
     pub hemisphere: Option<Hemisphere>,
@@ -70,6 +89,7 @@ pub struct Stylised {
 
 /// The ambient's tint on a face that looks up and on one that looks down.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Hemisphere {
     pub warm: [f32; 3],
     pub cool: [f32; 3],
@@ -77,6 +97,7 @@ pub struct Hemisphere {
 
 /// A soft Fresnel rim lit by the ambient: its colour and strength.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Rim {
     pub colour: [f32; 3],
     pub strength: f32,
@@ -84,36 +105,27 @@ pub struct Rim {
 
 /// The fibre read on the three planes of the mesh's own space, `tiles` times a metre.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Triplanar {
     pub tiles: f32,
 }
 
-/// Animated water surface parameters; vertex alpha × `tint[3]` encodes shallowness (`0` deep, mid `shallow`, `>= 0.79` including default `255` shoreline `foam`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Water {
-    pub shallow: [f32; 3],
-    pub deep: [f32; 3],
-    pub foam: [f32; 3],
-    pub wave_scale: f32,
-    pub wave_speed: f32,
-    pub clarity: f32,
-}
-
-impl Default for Water {
-    fn default() -> Self {
-        Self {
-            shallow: [0.16, 0.48, 0.50],
-            deep: [0.04, 0.17, 0.24],
-            foam: [0.88, 0.94, 0.95],
-            wave_scale: 0.45,
-            wave_speed: 1.15,
-            clarity: 0.65,
-        }
+settings! {
+    /// Animated water surface parameters; vertex alpha × `tint[3]` encodes shallowness (`0` deep, mid `shallow`, `>= 0.79` including default `255` shoreline `foam`).
+    #[cfg_attr(kani, derive(kani::Arbitrary))]
+    pub struct Water {
+        pub shallow: [f32; 3] = [0.16, 0.48, 0.50] => |colour: [f32; 3]| colour.map(finite_non_neg),
+        pub deep: [f32; 3] = [0.04, 0.17, 0.24] => |colour: [f32; 3]| colour.map(finite_non_neg),
+        pub foam: [f32; 3] = [0.88, 0.94, 0.95] => |colour: [f32; 3]| colour.map(finite_non_neg),
+        pub wave_scale: f32 = 0.45 => finite_non_neg,
+        pub wave_speed: f32 = 1.15 => finite_non_neg,
+        pub clarity: f32 = 0.65 => finite_unit,
     }
 }
 
 /// World-space PBR surface with optional metallic finish, HDR emissive glow and triplanar normal detail.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct PbrSurface {
     pub colour: [f32; 3],
     pub roughness: f32,
@@ -258,17 +270,6 @@ impl PbrSurface {
 }
 
 impl Water {
-    pub(crate) fn sanitized(self) -> Self {
-        Self {
-            shallow: self.shallow.map(finite_non_neg),
-            deep: self.deep.map(finite_non_neg),
-            foam: self.foam.map(finite_non_neg),
-            wave_scale: finite_non_neg(self.wave_scale),
-            wave_speed: finite_non_neg(self.wave_speed),
-            clarity: finite_unit(self.clarity),
-        }
-    }
-
     pub(crate) fn uniform(&self) -> [u32; 32] {
         let own = self.sanitized();
         bytemuck::cast(SurfaceUniform {

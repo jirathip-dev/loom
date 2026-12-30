@@ -5,8 +5,8 @@ use super::triangle::{Share, Triangle, nearest, over};
 use crate::Bounds;
 use crate::figure::corners;
 use glam::{DVec3, Vec3};
-use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
 /// The deepest place of one body inside another, the place of the other's surface nearest to it, and how far that is.
 #[derive(Clone, Copy, Debug)]
@@ -36,34 +36,6 @@ enum Part {
     Node(usize),
     Piece(usize, [Share; 3]),
 }
-
-#[derive(Clone, Copy, Debug)]
-struct Ahead {
-    most: f64,
-    turn: usize,
-    part: Part,
-}
-
-impl Ord for Ahead {
-    fn cmp(&self, other: &Self) -> Ordering {
-        let most = self.most.total_cmp(&other.most);
-        most.then(other.turn.cmp(&self.turn))
-    }
-}
-
-impl PartialOrd for Ahead {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl PartialEq for Ahead {
-    fn eq(&self, other: &Self) -> bool {
-        self.cmp(other) == Ordering::Equal
-    }
-}
-
-impl Eq for Ahead {}
 
 /// What the outside of a thing is like from one place.
 #[derive(Clone, Copy, Debug)]
@@ -186,7 +158,7 @@ struct Search<'a, H> {
     holds: Bounds,
     slack: Slack,
     crossing: bool,
-    parts: BinaryHeap<Ahead>,
+    ahead: BTreeMap<(u64, Reverse<usize>), Part>,
     turn: usize,
     deep: f64,
     best: Option<Deep>,
@@ -230,8 +202,8 @@ impl<H: Holds> Search<'_, H> {
     fn push(&mut self, most: f64, part: Part) {
         if most > self.enough(part) {
             self.turn += 1;
-            let turn = self.turn;
-            self.parts.push(Ahead { most, turn, part });
+            self.ahead
+                .insert((most.to_bits(), Reverse(self.turn)), part);
         }
     }
 
@@ -332,23 +304,30 @@ impl<H: Holds> Search<'_, H> {
             of.and_then(|of| self.try_place(triangle, &of, share));
         }
         self.node(0, f64::INFINITY);
-        while let Some(Ahead { most, part, .. }) = self.parts.pop() {
-            if most <= self.enough(part) {
-                break;
-            }
-            match part {
-                Part::Piece(triangle, shares) => self.halve(triangle, shares, most),
-                Part::Node(at) => match self.one.tree.node(at) {
-                    Some(Node::Split([near, far])) => {
-                        self.node(near, most);
-                        self.node(far, most);
-                    }
-                    Some(Node::Leaf(triangle)) => self.open_leaf(triangle, most),
-                    None => {}
-                },
-            }
-        }
+        while self.step() {}
         self.best
+    }
+
+    fn step(&mut self) -> bool {
+        let Some(((most, _), part)) = self.ahead.pop_last() else {
+            return false;
+        };
+        let most = f64::from_bits(most);
+        if most <= self.enough(part) {
+            return false;
+        }
+        match part {
+            Part::Piece(triangle, shares) => self.halve(triangle, shares, most),
+            Part::Node(at) => match self.one.tree.node(at) {
+                Some(Node::Split([near, far])) => {
+                    self.node(near, most);
+                    self.node(far, most);
+                }
+                Some(Node::Leaf(triangle)) => self.open_leaf(triangle, most),
+                None => {}
+            },
+        }
+        true
     }
 }
 
@@ -368,10 +347,13 @@ pub fn deepest(
         holds,
         slack,
         crossing,
-        parts: BinaryHeap::new(),
+        ahead: BTreeMap::new(),
         turn: 0,
         deep: floor,
         best: None,
     };
     search.run(guesses)
 }
+
+#[cfg(test)]
+mod tests;

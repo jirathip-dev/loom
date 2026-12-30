@@ -1,7 +1,7 @@
 use crate::recipe::Binding::{Compare, Depth, DepthLayers, Filtered, Texels};
 use crate::recipe::{
-    COAT, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass, WEATHER,
-    WEATHER_NONE,
+    Binding, COAT, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass,
+    WEATHER, WEATHER_NONE,
 };
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::CompareFunction;
@@ -10,26 +10,28 @@ const SHADER: &str = include_str!("../shaders/lit.wgsl");
 const FIGURES: &str = include_str!("../shaders/figures/lit_figures.wgsl");
 const ALL: &str = "const HOLDS: f32 = 1.0;";
 const DUSTED: &str = "const HOLDS: f32 = 0.45;";
+const READS: [Binding; 9] = [
+    DepthLayers,
+    Compare,
+    Texels,
+    Texels,
+    DepthLayers,
+    Texels,
+    Depth,
+    Filtered,
+    Depth,
+];
 const PLAIN: Surface = Surface {
     label: "lit",
     target: HDR,
     depth: CompareFunction::Equal,
-    reads: Some(&[DepthLayers, Compare, Texels]),
+    reads: Some(READS.split_at(3).0),
     effects: false,
     solid: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER],
     coat: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER, COAT, FIGURES],
 };
 const RELIT: Surface = Surface {
-    reads: Some(&[
-        DepthLayers,
-        Compare,
-        Texels,
-        Texels,
-        DepthLayers,
-        Texels,
-        Depth,
-        Filtered,
-    ]),
+    reads: Some(READS.split_at(8).0),
     effects: true,
     solid: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, WEATHER_NONE, SHADER],
     coat: &[
@@ -45,17 +47,7 @@ const RELIT: Surface = Surface {
     ..PLAIN
 };
 const WEATHERED: Surface = Surface {
-    reads: Some(&[
-        DepthLayers,
-        Compare,
-        Texels,
-        Texels,
-        DepthLayers,
-        Texels,
-        Depth,
-        Filtered,
-        Depth,
-    ]),
+    reads: Some(&READS),
     solid: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, ALL, WEATHER, SHADER],
     coat: &[
         PLACE,
@@ -103,29 +95,23 @@ impl Lit {
 
     /// Lets a scene's decals (`paint`), point light shadows (`lamps`), contact shadows, environment light and visibility mask reach the surfaces.
     #[must_use]
-    pub fn with_effects(self, paint: Target, lamps: Target, contact: Target) -> Self {
-        Self {
-            effects: Some([paint, lamps, contact]),
-            ..self
-        }
+    pub fn with_effects(mut self, paint: Target, lamps: Target, contact: Target) -> Self {
+        self.effects = Some([paint, lamps, contact]);
+        self
     }
 
     /// Lets water show what the last frame `seen` did, with the effects it goes with.
     #[must_use]
-    pub fn with_reflections(self, seen: Target) -> Self {
-        Self {
-            seen: Some(seen),
-            ..self
-        }
+    pub fn with_reflections(mut self, seen: Target) -> Self {
+        self.seen = Some(seen);
+        self
     }
 
     /// Lets rain and snow lie on the surfaces, except under what `cover` shows from above, with the effects it goes with.
     #[must_use]
-    pub fn with_weather(self, cover: Target) -> Self {
-        Self {
-            cover: Some(cover),
-            ..self
-        }
+    pub fn with_weather(mut self, cover: Target) -> Self {
+        self.cover = Some(cover);
+        self
     }
 }
 

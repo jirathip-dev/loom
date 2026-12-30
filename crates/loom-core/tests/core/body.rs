@@ -61,6 +61,10 @@ fn over(body: &Body) -> Vec2 {
     Vec2::new(body.at.x, body.at.z)
 }
 
+fn near(height: f32, wanted: f32) -> bool {
+    (height - wanted).abs() < 1e-4
+}
+
 fn cliff(way: Vec2, from: f32) -> impl Fn(Vec2) -> f32 {
     move |at| if at.dot(way) > from { 3.0 } else { 0.0 }
 }
@@ -73,10 +77,7 @@ fn ledge(height: f32) -> impl Fn(Vec2) -> f32 {
 fn it_walks_up_a_small_step_and_stops_at_a_tall_one() {
     let low = World::of(ledge(0.3));
     let body = low.walked(Vec3::ZERO, Vec2::X * 3.0, 60);
-    assert!(
-        body.at.x > 2.0 && (body.at.y - 0.3).abs() < 1e-4,
-        "{body:?}"
-    );
+    assert!(body.at.x > 2.0 && near(body.at.y, 0.3), "{body:?}");
     let tall = World::of(ledge(0.6));
     let body = tall.walked(Vec3::ZERO, Vec2::X * 3.0, 60);
     let edge = 1.0 - Gait::default().radius;
@@ -109,10 +110,7 @@ fn a_jump_clears_a_ledge_that_a_walk_does_not() {
     assert_eq!(body.footing, Footing::Air);
     world.walk(&mut body, Vec2::X * 3.0, 70);
     assert_eq!(body.footing, Footing::Ground);
-    assert!(
-        body.at.x > 1.3 && (body.at.y - 0.8).abs() < 1e-4,
-        "{body:?}"
-    );
+    assert!(body.at.x > 1.3 && near(body.at.y, 0.8), "{body:?}");
 }
 
 #[test]
@@ -141,7 +139,7 @@ fn it_stands_on_a_box_it_lands_on() {
     body.footing = Footing::Air;
     world.walk(&mut body, Vec2::ZERO, 90);
     assert_eq!(body.footing, Footing::Ground);
-    assert!((body.at.y - 0.7).abs() < 1e-4, "{body:?}");
+    assert!(near(body.at.y, 0.7), "{body:?}");
     world.walk(&mut body, Vec2::X * 3.0, 60);
     assert!(body.at.x > 1.0 && body.at.y.abs() < 1e-4, "{body:?}");
 }
@@ -203,7 +201,7 @@ fn it_walks_down_steps_without_leaving_the_ground_and_falls_off_a_cliff() {
     let mut body = cliff.walked(Vec3::ZERO, Vec2::X * 3.0, 40);
     assert_eq!(body.footing, Footing::Air);
     cliff.walk(&mut body, Vec2::X * 3.0, 90);
-    assert!((body.at.y + 4.0).abs() < 1e-4, "{body:?}");
+    assert!(near(body.at.y, -4.0), "{body:?}");
 }
 
 #[test]

@@ -1,14 +1,14 @@
 use super::look::focused;
 use super::{AIR, Set, expose, puff, set, under, unlit};
-use crate::modules::{SIZE, ran};
-use crate::stage;
+use crate::modules::ran;
+use crate::stage::{self, SIZE, WIDE};
 use loom_render::{Blend, Gpu, Instance, Look, Mat4, Scene, SmoothEdges, SunShafts, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 
 const GAINS: [f32; 7] = [0.02, 0.25, 1.0, 2.0, 4.0, 8.0, 32.0];
 const STEPS: [f32; 5] = [0.0, 0.37, 0.5, 1.0, 1.3];
 
-fn blends() -> [(&'static str, Look, u8); 3] {
+fn blends() -> [(&'static str, Look, u32); 3] {
     let edges = Some(SmoothEdges::default());
     let focus = focused(1.0, 1.0, 0.03).focus;
     let look = |edges, focus| stage::look(|look| (look.edges, look.focus) = (edges, focus));
@@ -29,18 +29,14 @@ fn cliff(set: &mut Set, scene: &mut Scene, glow: f32) {
     scene.draw(set.floor, surface, &[Instance::new(place, [1.0; 4])]);
 }
 
-fn green(gpu: &mut Gpu, scene: &Scene, frames: u8) -> Vec<u8> {
-    for _ in 0..frames {
-        gpu.render_ahead(scene).unwrap();
-    }
-    let image = gpu.pixels().unwrap();
+fn green(gpu: &mut Gpu, scene: &Scene, frames: u32) -> Vec<u8> {
+    let image = stage::after(gpu, scene, frames);
     image.iter().skip(1).step_by(4).copied().collect()
 }
 
 fn ends(green: &[u8]) -> [u8; 2] {
-    let width = usize::try_from(SIZE.0).unwrap();
-    let row = &green[green.len() / 2..][..width];
-    [row[2], row[width - 3]]
+    let row = &green[green.len() / 2..][..WIDE];
+    [row[2], row[WIDE - 3]]
 }
 
 fn beside(across: f32, sky: f32) -> Scene {
@@ -116,20 +112,19 @@ fn a_bright_silhouette_glows_over_the_sky_as_it_does_unblended() {
         expose(&mut set.gpu, gain);
         let dark = ends(&green(&mut set.gpu, &scene, 1))[1];
         set.gpu.modules.bloom.intensity = 0.2;
-        let width = usize::try_from(SIZE.0).unwrap();
         let mut row = |look, frames| {
             scene.look(look);
             let image = green(&mut set.gpu, &scene, frames);
-            image[image.len() / 2..][..width].to_vec()
+            image[image.len() / 2..][..WIDE].to_vec()
         };
         let plain = row(Look::default(), 1);
-        let near = width / 2 + 20;
+        let near = WIDE / 2 + 20;
         assert!(plain[near] > dark + 40, "no glow: {plain:?}");
         for (what, look, frames) in blends() {
             let got = row(look, frames);
             let apart = got[near].abs_diff(plain[near]);
             assert!(apart <= 8, "{what}: {got:?} for {plain:?}");
-            let edge = got[width / 2 - 5];
+            let edge = got[WIDE / 2 - 5];
             let rise = got.windows(4).map(|w| w[3].saturating_sub(w[0])).max();
             assert!(
                 edge <= most_edge && rise <= Some(most_rise),

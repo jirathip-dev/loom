@@ -6,7 +6,7 @@ mod wool;
 use crate::stage::{self, assert_alike, ball, gpu, pixel, plush, shot};
 use loom_render::{
     Coat, ContactShadows, Cutaway, Figure, Gpu, GpuError, Instance, LampShadows, Look, MAX_FIBRES,
-    MAX_FIGURES, Mat4, Scene, Skin, SmoothEdges, Vec3,
+    MAX_FIGURES, Mat4, Scene, Skin, Vec3,
 };
 use plush::{BEND, Plush};
 
@@ -16,15 +16,15 @@ const TO: Vec3 = Vec3::new(0.0, 0.75, 0.0);
 const LYING: Vec3 = Vec3::new(0.0, 0.42, 0.0);
 
 fn view(plush: &Plush, figures: impl IntoIterator<Item = Figure>) -> Scene {
-    let mut scene = plush.scene(FROM, TO, SIZE);
-    for figure in figures {
-        scene.figure(figure);
-    }
-    scene
+    plush.scene(FROM, TO, SIZE, figures)
 }
 
-fn differ(a: [u8; 3], b: [u8; 3]) -> bool {
-    a.iter().zip(b).any(|(a, b)| a.abs_diff(b) > 12)
+fn at(image: &[u8], world: Vec3) -> [u8; 3] {
+    pixel(image, SIZE, &stage::eye(FROM, TO, SIZE), world)
+}
+
+fn differ(a: &[u8], b: &[u8]) -> bool {
+    a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 12)
 }
 
 #[test]
@@ -32,30 +32,20 @@ fn a_bent_tube_has_no_gap_and_its_shadow_bends_with_it() {
     let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
     let empty = shot(&mut gpu, &view(&plush, []));
-    let eye = stage::eye(FROM, TO, SIZE);
-    let at = |image: &[u8], world: Vec3| pixel(image, SIZE, &eye, world);
     let along = |i: u8| f32::from(i) / 20.0;
     for (angle, up) in [(0.0, Vec3::X), (BEND, Vec3::Y)] {
         let image = shot(&mut gpu, &view(&plush, [plush.tube(LYING, angle, false)]));
+        let shows = |world| differ(&at(&image, world), &at(&empty, world));
         for i in 0..=20 {
             for arm in [Vec3::NEG_X, up] {
                 let on = LYING + arm * along(i);
-                assert!(
-                    differ(at(&image, on), at(&empty, on)),
-                    "a gap at {on}, bent {angle}"
-                );
+                assert!(shows(on), "a gap at {on}, bent {angle}");
             }
         }
         let sun = Vec3::new(-0.9, 0.8, 0.45);
-        let shade = |tip: Vec3| {
-            let ground = tip - sun * (tip.y / sun.y);
-            differ(at(&image, ground), at(&empty, ground))
-        };
-        assert_eq!(
-            shade(LYING + Vec3::Y),
-            angle > 0.0,
-            "the upright arm's shadow, {angle}"
-        );
+        let tip = LYING + Vec3::Y;
+        let shade = shows(tip - sun * (tip.y / sun.y));
+        assert_eq!(shade, angle > 0.0, "the upright arm's shadow, {angle}");
     }
 }
 
@@ -130,13 +120,7 @@ fn a_coat_roughens_the_outline_and_its_mask_keeps_an_area_bare() {
     let Some(mut gpu) = gpu(SIZE) else { return };
     let plush = plush::plush(&mut gpu);
     let from = TO + Vec3::Z * 2.4;
-    let scene = |figures: Vec<Figure>| {
-        let mut scene = plush.scene(from, TO, SIZE);
-        for figure in figures {
-            scene.figure(figure);
-        }
-        scene
-    };
+    let scene = |figures: Vec<Figure>| plush.scene(from, TO, SIZE, figures);
     let empty = shot(&mut gpu, &scene(vec![]));
     let bare = shot(&mut gpu, &scene(vec![plush.ball(TO, false)]));
     let coated = scene(vec![plush.ball(TO, true)]);
@@ -156,15 +140,11 @@ fn a_coat_roughens_the_outline_and_its_mask_keeps_an_area_bare() {
 
 fn fibres(gpu: &mut Gpu, plush: &Plush, figures: &[Figure]) -> u32 {
     let mut count = |coat: bool| {
-        let figures = figures.iter().cloned();
-        let scene = view(
-            plush,
-            figures.map(|figure| Figure {
-                coat: figure.coat.filter(|_| coat),
-                ..figure
-            }),
-        );
-        gpu.render(&scene).unwrap().triangles
+        let figures = figures.iter().cloned().map(|figure| Figure {
+            coat: figure.coat.filter(|_| coat),
+            ..figure
+        });
+        gpu.render(&view(plush, figures)).unwrap().triangles
     };
     count(true) - count(false)
 }
@@ -175,12 +155,8 @@ fn fibres_thin_with_size_on_screen_and_never_pass_the_cap() {
     let plush = plush::plush(&mut gpu);
     let mut fibres = |figures: Vec<Figure>| fibres(&mut gpu, &plush, &figures);
     let ahead = |far: f32| plush.ball(FROM + (TO - FROM).normalize() * far, true);
-    let near = fibres(vec![ahead(0.5)]);
-    assert_eq!(
-        usize::try_from(near).unwrap(),
-        plush.ball_roots * 8,
-        "whole when close"
-    );
+    let near = usize::try_from(fibres(vec![ahead(0.5)])).unwrap();
+    assert_eq!(near, plush.ball_roots * 8, "whole when close");
     let levels = [1.5, 3.0, 5.0, 10.0].map(|far| fibres(vec![ahead(far)]));
     assert!(levels.is_sorted_by(|a, b| a > b), "{levels:?}");
     assert_eq!(fibres(vec![ahead(40.0)]), 0, "none when far");
@@ -193,10 +169,8 @@ fn fibres_thin_with_size_on_screen_and_never_pass_the_cap() {
 fn figures_join_every_pass_that_draws_the_scene() {
     let mut gpu = Gpu::recording(SIZE).unwrap();
     let plush = plush::plush(&mut gpu);
-    let mut scene = view(
-        &plush,
-        [plush.tube(LYING, BEND, true), plush.ball(TO, true)],
-    );
+    let coated = [plush.tube(LYING, BEND, true), plush.ball(TO, true)];
+    let mut scene = view(&plush, coated);
     let drew = |gpu: &mut Gpu, scene: &Scene| {
         gpu.render(scene).unwrap();
         let lines = gpu.device.recorded().iter();
@@ -216,14 +190,10 @@ fn figures_join_every_pass_that_draws_the_scene() {
     scene.cutaway(stage::cut(TO));
     scene.look(Look {
         contact: Some(ContactShadows::default()),
-        edges: Some(SmoothEdges::default()),
-        ..Look::default()
+        ..stage::smooth()
     });
-    assert_eq!(
-        drew(&mut gpu, &scene),
-        wanted,
-        "through the effects' pipelines"
-    );
+    let through = drew(&mut gpu, &scene);
+    assert_eq!(through, wanted, "through the effects' pipelines");
     let bare = view(&plush, [plush.ball(TO, false)]);
     let passes = drew(&mut gpu, &bare);
     assert!(passes.iter().all(|line| line.0 != "figures"), "{passes:?}");
@@ -247,9 +217,8 @@ fn a_lamp_sees_the_bent_mesh() {
         shot(&mut gpu, &scene)
     };
     let (straight, up) = (lit(0.0), lit(BEND));
-    let eye = stage::eye(FROM, TO, SIZE);
     let behind = Vec3::new(2.5, 0.0, 0.0);
-    let bright = |image: &[u8]| stage::sum(pixel(image, SIZE, &eye, behind));
+    let bright = |image: &[u8]| stage::sum(at(image, behind));
     stage::assert_brighter(bright(&straight), bright(&up), 60, "no raised arm");
 }
 
@@ -281,13 +250,9 @@ fn a_cutaway_opens_a_wall_a_body_and_its_coat_but_nothing_drawn_whole() {
     };
     let (bare, closed) = (shot(0.0, true, 0.0), shot(0.2, true, 0.0));
     let (kept, cut) = (shot(0.2, true, 5.0), shot(0.2, false, 5.0));
-    let eye = stage::eye(FROM, TO, SIZE);
-    let apart = |a: &[u8], b: &[u8], on| differ(pixel(a, SIZE, &eye, on), pixel(b, SIZE, &eye, on));
+    let apart = |a: &[u8], b: &[u8], on| differ(&at(a, on), &at(b, on));
     assert!(apart(&closed, &bare, wall) && !apart(&kept, &bare, wall));
-    let shown = |image: &[u8]| {
-        let pairs = image.chunks(4).zip(empty.chunks(4));
-        pairs.take(480 * 110).filter(|(a, b)| a != b).count()
-    };
+    let shown = |image: &[u8]| stage::unlike(&image[..480 * 110 * 4], &empty);
     let (left, all) = (shown(&cut), shown(&closed));
     assert!(left * 50 < all, "{left} of {all} unmarked pixels stay");
     assert!(shot(0.0, true, 5.0) == bare, "a marked one lost a pixel");

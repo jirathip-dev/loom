@@ -1,8 +1,6 @@
-use crate::stage::{self, eye, felt};
-use loom_render::{Gpu, Instance, Mat4, MaterialId, MeshId, Scene, Vec2, Vec3, Wind};
+use crate::stage::{self, SIZE, WIDE, eye, felt};
+use loom_render::{Gpu, Mat4, MaterialId, MeshId, Scene, Vec2, Vec3, Wind};
 use std::f32::consts::{FRAC_PI_2, PI};
-
-const SIZE: (u32, u32) = (320, 180);
 
 struct Meadow {
     gpu: Gpu,
@@ -37,10 +35,7 @@ impl Meadow {
         let mut scene = Scene::new(eye, sun, [0.4; 3], [0.1; 3]);
         let [grey, green] = self.matte;
         scene.draw(self.ground, grey, &stage::once(Vec3::ZERO));
-        let stalk = Instance {
-            sway: 0.1,
-            ..Instance::new(Mat4::from_rotation_y(turn), [1.0; 4])
-        };
+        let stalk = stage::swaying(Mat4::from_rotation_y(turn), 0.0, 0.1);
         scene.draw(self.stalk, green, &[stalk]);
         scene.wind(wind);
         stage::shot(&mut self.gpu, &scene)
@@ -48,8 +43,7 @@ impl Meadow {
 }
 
 fn middle(image: &[u8], is: impl Fn(&[u8]) -> bool) -> f32 {
-    let wide = usize::try_from(SIZE.0).unwrap();
-    let across = |at: usize| f32::from(u16::try_from(at % wide).unwrap());
+    let across = |at: usize| f32::from(u16::try_from(at % WIDE).unwrap());
     let found = image.chunks(4).enumerate().filter(|(_, pixel)| is(pixel));
     let (sum, count) = found.fold((0.0, 0.0), |(sum, count), (at, _)| {
         (sum + across(at), count + 1.0)

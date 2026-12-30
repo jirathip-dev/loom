@@ -3,11 +3,14 @@ use bevy_ecs::system::ResMut;
 use bevy_ecs::world::World;
 use glam::Vec2;
 use loom_core::{
-    CellPos, DispatchQueue, HaulOrderId, HaulState, Inventory, NavGrid, NextId, Recipe, Registry,
-    ReservationId, ReservationLedger, ResourceId, Runner, Seed, SimId, SiteId, StateHash,
-    SteerAgent, SteerParams, Streams, Tick, TileCost, Workstation, step_crowd,
+    CellPos, DispatchQueue, HaulOrderId, HaulState, Inventory, NavGrid, Recipe, Registry,
+    ReservationId, ReservationLedger, ResourceId, Runner, SiteId, StateHash, SteerAgent,
+    SteerParams, Tick, TileCost, Workstation, step_crowd,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::shared::core_world;
+use crate::steer::agent;
 
 const RAW: ResourceId = ResourceId(1);
 const MADE: ResourceId = ResourceId(2);
@@ -57,12 +60,8 @@ impl Yard {
         let carriers = [(1, Vec2::new(1.5, 4.0)), (2, Vec2::new(2.5, 6.0))]
             .map(|(id, pos)| Carrier {
                 agent: SteerAgent {
-                    id,
-                    pos,
-                    vel: Vec2::ZERO,
-                    goal: pos,
                     radius: 0.3,
-                    max_speed: 2.0,
+                    ..agent(id, pos, pos)
                 },
                 path: Vec::new(),
                 job: None,
@@ -179,10 +178,7 @@ fn registry() -> Registry {
 }
 
 fn world() -> World {
-    let mut world = World::new();
-    world.insert_resource(Tick(0));
-    world.insert_resource(NextId(SimId(0)));
-    world.insert_resource(Streams::new(Seed(1)));
+    let mut world = core_world(0, 0, 1);
     world.insert_resource(Yard::new());
     world
 }

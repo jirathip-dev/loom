@@ -1,15 +1,6 @@
-use crate::modules::{SIZE, two_draws};
-use crate::stage;
+use crate::modules::two_draws;
+use crate::stage::{self, SIZE, encoded};
 use loom_render::{Gpu, GpuError};
-
-fn encoded(light: f32) -> f32 {
-    let share = if light <= 0.003_130_8 {
-        light * 12.92
-    } else {
-        1.055 * light.powf(1.0 / 2.4) - 0.055
-    };
-    share * 255.0
-}
 
 #[test]
 fn a_linear_image_is_the_shown_one_in_finer_steps_at_any_scale() {

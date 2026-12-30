@@ -1,9 +1,9 @@
 use super::{ABOVE, AIR, Set, expose, exposed, floor_at, puff, set, unlit};
-use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, recorded};
-use crate::stage::{self, alike, assert_alike, look};
+use crate::modules::{DEFAULT_LIST, Line, ran, recorded};
+use crate::stage::{self, SIZE, WIDE, alike, assert_alike, look, mask, smooth, sum};
 use loom_render::{
     Blend, ContactShadows, DefaultModules, DepthOfField, EnvironmentLight, Gpu, Instance,
-    LightBounce, Look, Mat4, MaterialId, Scene, SmoothEdges, SunShafts, Vec2, Vec3, Visibility,
+    LightBounce, Look, Mat4, MaterialId, Scene, SmoothEdges, SunShafts, Vec3, Visibility,
     WaterReflections,
 };
 
@@ -74,8 +74,7 @@ fn every_finish_records_its_passes_in_order_and_none_when_it_is_off() {
 fn a_module_given_its_effects_targets_twice_draws_once() {
     let (mut gpu, mut scene) = recorded();
     scene.look(whole());
-    let unseen = vec![Visibility::UNSEEN];
-    scene.visibility(Visibility::new(unseen, (1, 1), Vec2::ZERO, Vec2::ONE).unwrap());
+    scene.visibility(mask(vec![Visibility::UNSEEN], (1, 1), 0.0, 1.0));
     gpu.render(&scene).unwrap();
     let once = ran(&gpu.device);
     let (device, modules) = (&mut gpu.device, gpu.modules);
@@ -124,7 +123,7 @@ fn the_environment_lights_from_above_and_below_and_is_mirrored_by_the_smooth() {
     let (up, down) = (on(Vec3::new(0.0, 1.0, 0.3)), on(Vec3::new(0.0, -0.3, 1.0)));
     let [bare, rough] = mirror(1.0);
     let [_, smooth] = mirror(0.1);
-    assert!(stage::sum(rough(up)) > stage::sum(bare(up)) + 20);
+    assert!(sum(rough(up)) > sum(bare(up)) + 20);
     let redness = |[r, _, b]: [u8; 3]| i32::from(r) - i32::from(b);
     assert!(redness(bare(down)) <= 2);
     assert!(
@@ -175,7 +174,7 @@ fn shafts_light_the_air_the_sun_reaches_and_not_the_air_in_shadow() {
     let [roofed_bare, shade] = shots(&mut set, &mut roofed, [Look::default(), airy]);
     let ground = Vec3::ZERO;
     assert_alike(&bare(ground), &roofed_bare(ground), "the ground stays lit");
-    let [none, sun, shade] = [bare(ground), sun(ground), shade(ground)].map(stage::sum);
+    let [none, sun, shade] = [bare(ground), sun(ground), shade(ground)].map(sum);
     assert!(sun > shade + 6 && shade >= none, "{none}, {shade}, {sun}");
 }
 
@@ -187,25 +186,21 @@ fn a_contact_shadow_falls_where_the_cascades_do_not_reach() {
     let look = look(|look| look.contact = Some(ContactShadows { length: 2.0 }));
     let [plain, near] = shots(&mut set, &mut scene, [Look::default(), look]);
     let (behind, open) = (floor_at(0.9, -8.6), floor_at(-2.5, -8.0));
-    let (with, without) = (stage::sum(near(behind)), stage::sum(plain(behind)));
+    let (with, without) = (sum(near(behind)), sum(plain(behind)));
     assert!(with + 60 < without, "{with} with, {without} without");
     assert_alike(&near(open), &plain(open), "nothing stands towards the sun");
 }
 
 fn steps(image: &[u8]) -> u32 {
-    let width = usize::try_from(SIZE.0).unwrap();
     let green: Vec<i32> = image.iter().skip(1).step_by(4).map(|&c| c.into()).collect();
-    let threes = green.chunks(width).flat_map(|line| line.windows(3));
+    let threes = green.chunks(WIDE).flat_map(|line| line.windows(3));
     let bends = threes.map(|w| (w[0] - 2 * w[1] + w[2]).unsigned_abs());
     bends.sum()
 }
 
 fn after(set: &mut Set, scene: &mut Scene, look: Look, frames: u32) -> Vec<u8> {
     scene.look(look);
-    for _ in 0..frames {
-        set.gpu.render_ahead(scene).unwrap();
-    }
-    set.gpu.pixels().unwrap()
+    stage::after(&mut set.gpu, scene, frames)
 }
 
 #[test]
@@ -215,7 +210,7 @@ fn soft_occlusion_smooths_the_crease() {
     let soft = look(|look| look.soft_occlusion = true);
     let [plain, soft] = [Look::default(), soft].map(|look| after(&mut set, &mut scene, look, 1));
     assert!(steps(&soft) < steps(&plain));
-    let crease = |image: &[u8], z| stage::sum(above(image, floor_at(0.0, z)));
+    let crease = |image: &[u8], z| sum(above(image, floor_at(0.0, z)));
     assert!(crease(&soft, 0.9) + 10 < crease(&soft, 4.0), "still dark");
     assert_eq!(crease(&soft, 4.0), crease(&plain, 4.0));
 }
@@ -223,11 +218,10 @@ fn soft_occlusion_smooths_the_crease() {
 #[test]
 fn smooth_edges_step_less_than_fxaa_and_leave_no_trail() {
     let Some(mut set) = set() else { return };
-    let smooth = look(|look| look.edges = Some(SmoothEdges::default()));
     let mut ball = set.scene(3.0, &[Vec3::Y]);
     let mut empty = set.scene(3.0, &[]);
     let fxaa = after(&mut set, &mut ball, Look::default(), 1);
-    let settled = after(&mut set, &mut ball, smooth, 48);
+    let settled = after(&mut set, &mut ball, smooth(), 48);
     let (rough, fine) = (steps(&fxaa), steps(&settled));
     assert!(
         fine * 10 < rough * 9,
@@ -236,7 +230,7 @@ fn smooth_edges_step_less_than_fxaa_and_leave_no_trail() {
     let flat = floor_at(-3.0, 2.0);
     let apart = above(&settled, flat)[0].abs_diff(above(&fxaa, flat)[0]);
     assert!(apart <= 1, "a flat place moved by {apart}");
-    let gone = after(&mut set, &mut empty, smooth, 1);
+    let gone = after(&mut set, &mut empty, smooth(), 1);
     let bare = after(&mut set, &mut empty, Look::default(), 1);
     assert_alike(&above(&gone, Vec3::Y), &above(&bare, Vec3::Y), "no ghost");
 }
@@ -270,7 +264,7 @@ fn a_glow_before_the_sky_is_blurred_with_the_sky_behind_it() {
     let mut seen = |sky, look| {
         let mut scene = unlit(sky, std::slice::from_ref(&glow));
         scene.look(look);
-        stage::sum(exposed(&mut set.gpu, &scene, 1.0)(0.0))
+        sum(exposed(&mut set.gpu, &scene, 1.0)(0.0))
     };
     let (sharp, blurred) = (seen(0.0, Look::default()), seen(0.0, look));
     assert!(blurred + 60 < sharp, "{blurred} blurred, {sharp} sharp");
@@ -300,13 +294,12 @@ fn what_finishes_the_image_finishes_the_light_before_the_sky_only_when_there_is_
 #[test]
 fn a_glow_that_comes_back_never_darkens_the_sky() {
     let Some(mut set) = set() else { return };
-    let smooth = look(|look| look.edges = Some(SmoothEdges::default()));
     for gain in [0.25, 0.1] {
         expose(&mut set.gpu, gain);
         let mut frames = |glow: Option<f32>, frames| {
             let glow = glow.map(|x| puff(Vec3::X * x, [4.0, 1.2, 0.2, 1.0], Blend::Additive));
             let mut scene = unlit(0.3, glow.as_slice());
-            after(&mut set, &mut scene, smooth, frames)
+            after(&mut set, &mut scene, smooth(), frames)
         };
         let glowing = frames(Some(0.0), 20);
         let bare = frames(None, 32);
@@ -322,9 +315,8 @@ fn a_glow_that_comes_back_never_darkens_the_sky() {
 }
 
 fn lit_middle(image: &[u8]) -> [f64; 2] {
-    let width = usize::try_from(SIZE.0).unwrap();
     let mut sums = [0.0; 3];
-    for (row, line) in (0_u32..).zip(image.chunks(width * 4)) {
+    for (row, line) in (0_u32..).zip(image.chunks(WIDE * 4)) {
         for (column, pixel) in (0_u32..).zip(line.chunks(4)) {
             let light = f64::from(pixel[1]) / 255.0;
             sums[0] += light * f64::from(column);
@@ -341,7 +333,6 @@ fn smooth_edges_keep_a_thing_in_its_place_while_the_camera_moves() {
     let Some(mut set) = set() else { return };
     let lamp = plain(&mut set.gpu, 0.0, 1.0, [1.0, 0.0]);
     let small = Mat4::from_scale(Vec3::splat(0.4));
-    let smooth = look(|look| look.edges = Some(SmoothEdges::default()));
     set.gpu.modules.bloom.intensity = 0.0;
     let dark = stage::light(Vec3::Y, [0.0; 3]);
     let last = [Vec3::new(0.5, 0.3, 6.0), Vec3::new(0.5, 0.3, 0.0)];
@@ -349,7 +340,7 @@ fn smooth_edges_keep_a_thing_in_its_place_while_the_camera_moves() {
         let eye = stage::eye(at, to, SIZE);
         let mut scene = Scene::new(eye, dark, [0.0; 3], [0.0; 3]);
         scene.draw(set.ball, lamp, &[Instance::new(small, [1.0; 4])]);
-        lit_middle(&after(&mut set, &mut scene, smooth, frames))
+        lit_middle(&after(&mut set, &mut scene, smooth(), frames))
     };
     let still = seen_from(last, 32);
     for (what, step) in [

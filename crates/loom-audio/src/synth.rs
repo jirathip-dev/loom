@@ -16,10 +16,7 @@ pub(crate) struct LayerVoice {
     rate: f32,
     looped: bool,
     frame: u32,
-    delay: u32,
-    attack: u32,
-    hold: u32,
-    decay: u32,
+    times: [u32; 4],
     hz: Ramp,
     phase: f32,
     spark: f32,
@@ -73,10 +70,7 @@ impl LayerVoice {
             rate: float(rate),
             looped,
             frame: 0,
-            delay: frames(layer.envelope.delay, rate),
-            attack: frames(layer.envelope.attack, rate),
-            hold: frames(layer.envelope.hold, rate),
-            decay: frames(layer.envelope.decay, rate),
+            times: layer.envelope.secs().map(|secs| frames(secs, rate)),
             hz,
             phase: 0.0,
             spark: 0.0,
@@ -86,7 +80,7 @@ impl LayerVoice {
     }
 
     pub(crate) fn done(&self) -> bool {
-        !self.looped && self.frame >= self.delay + self.attack + self.hold + self.decay
+        !self.looped && self.frame >= self.times.iter().sum()
     }
 
     pub(crate) fn next(&mut self) -> f32 {
@@ -94,7 +88,7 @@ impl LayerVoice {
             return 0.0;
         }
         let envelope = self.envelope();
-        let started = self.frame >= self.delay;
+        let started = self.frame >= self.times[0];
         self.frame = self.frame.saturating_add(1);
         if !started {
             return 0.0;
@@ -108,8 +102,8 @@ impl LayerVoice {
     }
 
     fn envelope(&self) -> f32 {
-        let at = self.frame.saturating_sub(self.delay);
-        share(at, [self.attack, self.hold, self.decay], self.looped)
+        let [delay, parts @ ..] = self.times;
+        share(self.frame.saturating_sub(delay), parts, self.looped)
     }
 
     fn source(&mut self) -> f32 {

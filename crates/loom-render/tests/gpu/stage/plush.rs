@@ -107,11 +107,11 @@ pub fn plush(gpu: &mut Gpu) -> Plush {
     let ground = gpu.mesh(&vertices, &indices);
     let (mut vertices, skins, indices) = tube();
     for v in &mut vertices {
-        if v.at[0].abs() > 0.8 {
-            v.colour = [255, 250, 240, 255];
+        v.colour = if v.at[0].abs() > 0.8 {
+            [255, 250, 240, 255]
         } else {
-            v.colour = [120, 112, 110, 255];
-        }
+            [120, 112, 110, 255]
+        };
     }
     let tube = gpu.skinned_mesh(&vertices, &skins, &indices);
     let tube_coat = gpu.coat(&COAT, &COAT.roots(&vertices, &indices, &[]));
@@ -131,13 +131,22 @@ pub fn plush(gpu: &mut Gpu) -> Plush {
 }
 
 impl Plush {
-    pub fn scene(&self, from: Vec3, to: Vec3, size: (u32, u32)) -> Scene {
+    pub fn scene(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        size: (u32, u32),
+        figures: impl IntoIterator<Item = Figure>,
+    ) -> Scene {
         let light = super::light(Vec3::new(-0.9, 0.8, 0.45), [2.6, 2.4, 2.1]);
         let mut scene = Scene::new(eye(from, to, size), light, [0.30, 0.36, 0.44], [0.13; 3])
             .with_shadow_range(40.0);
         scene.draw(self.ground, self.floor, &super::once(Vec3::ZERO));
         let light = Some(EnvironmentLight::default());
         scene.look(super::look(|look| look.environment = light));
+        for figure in figures {
+            scene.figure(figure);
+        }
         scene
     }
 
@@ -154,10 +163,9 @@ impl Plush {
     pub fn ball(&self, at: Vec3, coat: bool) -> Figure {
         Figure {
             mesh: self.ball,
-            material: self.cloth,
-            at: Instance::new(Mat4::from_translation(at), [1.0; 4]),
             palette: Vec::new(),
             coat: coat.then_some(self.ball_coat),
+            ..self.tube(at, 0.0, false)
         }
     }
 }

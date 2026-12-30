@@ -86,12 +86,7 @@ impl Module for Transparent {
             BindingResource::Sampler(&self.sampler),
         ];
         let around = group(gpu, &self.around, &around);
-        let light = if frame.wrote(self.light) {
-            Attach::keep(self.light)
-        } else {
-            Attach::clear(self.light)
-        };
-        let to = [Attach::keep(self.hdr), light];
+        let to = [Attach::keep(self.hdr), frame.onto(self.light)];
         let mut pass = frame.pass_into("transparent", &to, Some(Attach::read(self.depth)));
         pass.bind_scene(0);
         pass.bind_effects(2);

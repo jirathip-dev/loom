@@ -9,8 +9,8 @@ use std::sync::Arc;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize};
 use winit::event::{
-    DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch,
-    TouchPhase, WindowEvent,
+    DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase,
+    WindowEvent,
 };
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::PhysicalKey;
@@ -121,22 +121,6 @@ const fn seen(away: Away, size: PhysicalSize<u32>) -> bool {
     !away.suspended && !away.occluded && size.width > 0 && size.height > 0
 }
 
-const fn lets_go(event: &WindowEvent) -> bool {
-    matches!(
-        event,
-        WindowEvent::MouseInput {
-            state: ElementState::Released,
-            ..
-        } | WindowEvent::KeyboardInput {
-            event: KeyEvent {
-                state: ElementState::Released,
-                ..
-            },
-            ..
-        }
-    )
-}
-
 fn fold<A: Copy + Ord>(
     actions: &mut Actions<A>,
     by: By,
@@ -161,7 +145,8 @@ fn fold<A: Copy + Ord>(
         }
         _ => return,
     };
-    if handled == Handled::No || lets_go(event) {
+    let lets_go = matches!(input, Input::Key(_, false) | Input::Mouse(_, false));
+    if handled == Handled::No || lets_go {
         actions.feed_by(by, input);
     }
 }

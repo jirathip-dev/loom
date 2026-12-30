@@ -3,17 +3,6 @@ use crate::{Detail, Painted};
 use std::num::NonZeroUsize;
 
 const REACH: usize = 5;
-const PATCH: [(usize, usize); 9] = [
-    (0, 0),
-    (0, 1),
-    (0, 2),
-    (1, 0),
-    (1, 1),
-    (1, 2),
-    (2, 0),
-    (2, 1),
-    (2, 2),
-];
 const ALIKE: f32 = 1.0;
 const ROUNDED: f32 = 1e-4;
 const FIBRE: f32 = 0.28;
@@ -271,15 +260,17 @@ impl<'a> Picture<'a> {
 
     fn parted(&self, [ax, ay]: [usize; 2], [bx, by]: [usize; 2]) -> [f32; 3] {
         let (mut sums, mut many) = ([0.0; 3], 0.0);
-        for (down, aside) in PATCH {
-            let one = |x: usize, y: usize| {
-                let (x, y) = ((x + aside).checked_sub(1)?, (y + down).checked_sub(1)?);
-                let at = y * self.size[0] + x;
-                self.lit.get(at).filter(|_| x < self.size[0])
-            };
-            if let (Some(a), Some(b)) = (one(ax, ay), one(bx, by)) {
-                sums = each(sums, a.apart(b), |sum, apart| sum + apart);
-                many += 1.0;
+        for down in 0..3 {
+            for aside in 0..3 {
+                let one = |x: usize, y: usize| {
+                    let (x, y) = ((x + aside).checked_sub(1)?, (y + down).checked_sub(1)?);
+                    let at = y * self.size[0] + x;
+                    self.lit.get(at).filter(|_| x < self.size[0])
+                };
+                if let (Some(a), Some(b)) = (one(ax, ay), one(bx, by)) {
+                    sums = each(sums, a.apart(b), |sum, apart| sum + apart);
+                    many += 1.0;
+                }
             }
         }
         sums.map(|sum| sum / many)
@@ -338,15 +329,10 @@ impl Painted {
         };
         let picture = Picture::new(size, &self);
         let out = banded(cells, |at| picture.cleaned(at));
-        self.light = out
+        let parts = out
             .iter()
-            .map(|&[r, g, b, cover, ..]| [r, g, b, cover])
-            .collect();
-        self.front = out
-            .iter()
-            .map(|&[_, _, _, _, r, g, b, ..]| [r, g, b])
-            .collect();
-        self.open = out.iter().map(|&[.., r, g, b]| [r, g, b]).collect();
+            .map(|&[r, g, b, cover, x, y, z, u, v, w]| ([r, g, b, cover], [x, y, z], [u, v, w]));
+        (self.light, self.front, self.open) = parts.collect();
         self.detail = Vec::new();
         self
     }

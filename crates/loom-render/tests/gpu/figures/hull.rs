@@ -1,6 +1,6 @@
 use super::{BEND, LYING, SIZE, TO, fibres, shot, view};
-use crate::stage::{self, assert_alike, ball, gpu, plush};
-use loom_render::{Figure, Gpu, Instance, LampShadows, Mat4, Scene, Vec3};
+use crate::stage::{self, assert_alike, ball, gpu, plush, unlike};
+use loom_render::{Figure, Gpu, LampShadows, Mat4, Scene, Vec3};
 use plush::Plush;
 
 fn lamplit(plush: &Plush, figure: Figure) -> Scene {
@@ -60,11 +60,7 @@ fn a_coat_sways_into_view_with_its_body() {
     let plush = plush::plush(&mut gpu);
     let aside = Mat4::from_translation(TO - Vec3::X * 5.4);
     let figure = |sway: f32, coat: bool| Figure {
-        at: Instance {
-            wobble: BEND,
-            sway,
-            ..Instance::new(aside, [1.0; 4])
-        },
+        at: stage::swaying(aside, BEND, sway),
         ..plush.ball(TO, coat)
     };
     let empty = shot(&mut gpu, &view(&plush, []));
@@ -72,10 +68,6 @@ fn a_coat_sways_into_view_with_its_body() {
     assert_eq!(still, 0, "out of view at rest");
     let bare = shot(&mut gpu, &view(&plush, [figure(12.0, false)]));
     let furry = shot(&mut gpu, &view(&plush, [figure(12.0, true)]));
-    let changed = |a: &[u8], b: &[u8]| {
-        let pairs = a.chunks(4).zip(b.chunks(4));
-        pairs.filter(|(a, b)| a != b).count()
-    };
-    assert!(changed(&bare, &empty) > 500, "the body sways into view");
-    assert!(changed(&furry, &bare) > 500, "and so does its coat");
+    assert!(unlike(&bare, &empty) > 500, "the body sways into view");
+    assert!(unlike(&furry, &bare) > 500, "and so does its coat");
 }

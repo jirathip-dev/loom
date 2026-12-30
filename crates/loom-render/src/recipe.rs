@@ -415,19 +415,14 @@ pub fn rows(
     }
 }
 
+fn corners(attributes: &[VertexAttribute]) -> VertexBufferLayout<'_> {
+    rows(size_of::<Vertex>(), VertexStepMode::Vertex, attributes)
+}
+
 fn placed() -> [VertexBufferLayout<'static>; 2] {
-    [
-        rows(
-            size_of::<Vertex>(),
-            VertexStepMode::Vertex,
-            &VERTEX_ATTRIBUTES,
-        ),
-        rows(
-            size_of::<Instance>(),
-            VertexStepMode::Instance,
-            &INSTANCE_ATTRIBUTES,
-        ),
-    ]
+    let size = size_of::<Instance>();
+    let instances = rows(size, VertexStepMode::Instance, &INSTANCE_ATTRIBUTES);
+    [corners(&VERTEX_ATTRIBUTES), instances]
 }
 
 /// A compute pipeline from `entry` of a shader, its layout read from the shader.

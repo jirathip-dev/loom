@@ -1,8 +1,9 @@
 use glam::{Mat4, Vec3};
 
-use super::combed::{SHAPE, fibres, opened, root};
+use super::combed::{SHAPE, fibres, opened};
+use super::locks::spread;
 use super::vertex;
-use crate::{Coat, Instance, Level, Root, Skin, Touchable, Vertex, touch};
+use crate::{Coat, Instance, Level, Skin, Touchable, Vertex, touch};
 
 const CORNERS: [[f32; 3]; 3] = [[0.0; 3], [2.0, 0.0, 0.0], [2.0, 0.0, -2.0]];
 const HIGH: f32 = 5.0;
@@ -28,28 +29,22 @@ fn touch_tells_the_tips_as_high_as_the_fibres_are_drawn() {
     });
     let skins = [0, 1, 1].map(Skin::rigid);
     let mesh = device.skinned_mesh(&vertices, &skins, &[0, 1, 2]);
-    let spread = (0..40_u8).flat_map(|i| (0..40_u8 - i).map(move |j| [i, j]));
-    let roots: Vec<Root> = spread
-        .map(|share| Root {
-            share: share.map(|part| (f32::from(part) + 0.25) / 40.0),
-            ..root([0, 1, 2])
-        })
-        .collect();
+    let roots = spread();
     let apart = Mat4::from_translation(Vec3::X * 6.0);
-    let large = |by: Vec3| Mat4::from_scale(by);
     let still = Mat4::IDENTITY;
+    let twice = Mat4::from_scale(Vec3::splat(2.0));
     let poses = [
         ("still", still, [still; 2], 1.0),
         ("pulled one way", still, [still, apart], 1.2),
-        ("large", large(Vec3::splat(2.0)), [still; 2], 2.0),
+        ("large", twice, [still; 2], 2.0),
+        ("large and pulled", twice, [still, apart], 2.4),
+        ("a large bone", still, [twice; 2], 2.0),
         (
-            "large and pulled",
-            large(Vec3::splat(2.0)),
-            [still, apart],
+            "long",
+            Mat4::from_scale(Vec3::new(8.0, 1.0, 1.0)),
+            [still; 2],
             2.4,
         ),
-        ("a large bone", still, [large(Vec3::splat(2.0)); 2], 2.0),
-        ("long", large(Vec3::new(8.0, 1.0, 1.0)), [still; 2], 2.4),
     ];
     for (lean, wool) in [(0.6, 0.0), (0.0, 0.0), (0.6, 0.04), (0.6, 0.4), (1.0, 1.2)] {
         let coat = Coat {

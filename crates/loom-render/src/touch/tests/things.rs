@@ -1,4 +1,5 @@
 use crate::cases::Cases;
+pub(crate) use crate::effects::tests::some;
 use crate::touch::{Level, Posed, Touchable};
 use crate::{Coat, Skin, Vertex};
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -10,6 +11,8 @@ pub const LEVELS: [Level; 4] = [
     Level::LIVE,
     Level::Within(0.05),
 ];
+
+pub const THREE_LEVELS: [Level; 3] = [Level::Exact, Level::LIVE, Level::Within(0.05)];
 
 pub fn vertex(at: Vec3, normal: Vec3) -> Vertex {
     Vertex {
@@ -34,11 +37,6 @@ pub fn square() -> (Vec<Vertex>, Vec<u32>) {
     (vertices.to_vec(), (0..6).collect())
 }
 
-pub fn some(cases: &mut Cases, reach: f32) -> Vec3 {
-    let mut any = || (f32::from(cases.below(2_001)) / 1_000.0 - 1.0) * reach;
-    Vec3::new(any(), any(), any())
-}
-
 pub fn turned(cases: &mut Cases) -> Quat {
     let axis = some(cases, 1.0).normalize_or(Vec3::X);
     Quat::from_axis_angle(axis, f32::from(cases.below(628)) / 100.0)
@@ -58,6 +56,30 @@ pub fn sides(half: Vec3) -> (Vec<Vec3>, Vec<[u32; 3]>) {
     ];
     let split = |[a, b, c, d]: [u32; 4]| [[a, b, c], [a, c, d]];
     (points, quads.into_iter().flat_map(split).collect())
+}
+
+/// The corners of a box's twelve sides, three a side: none is shared and all face up.
+pub fn torn(half: Vec3) -> Vec<Vertex> {
+    let (points, triangles) = sides(half);
+    let corners = triangles.as_flattened().iter();
+    let corners = corners.map(|i| vertex(points[usize::try_from(*i).unwrap()], Vec3::Y));
+    corners.collect()
+}
+
+pub fn shifted(vertices: &[Vertex], by: impl Fn(usize) -> Vec3) -> Vec<Vertex> {
+    let own = vertices.iter().enumerate().map(|(i, one)| Vertex {
+        at: (Vec3::from(one.at) + by(i)).to_array(),
+        ..*one
+    });
+    own.collect()
+}
+
+/// A mask for a box that is bare but for its top.
+pub fn only_top(half: Vec3) -> Vec<f32> {
+    let sides = torn(half);
+    let (sides, _) = sides.as_chunks::<3>();
+    let grows = |side: &[Vertex; 3]| f32::from(u8::from(side.iter().all(|one| one.at[1] > 0.0)));
+    sides.iter().flat_map(|side| [grows(side); 3]).collect()
 }
 
 pub fn block(half: Vec3) -> Touchable {
@@ -164,6 +186,11 @@ pub fn hill(at: Vec2) -> f32 {
 pub fn hills() -> Touchable {
     let edge = Vec2::splat(3.0);
     Touchable::heights(|at| Some(hill(at)), -edge, edge, 0.1)
+}
+
+/// Level ground from `-wide` to `wide` both ways.
+pub fn plain(wide: f32, step: f32) -> Touchable {
+    Touchable::heights(|_| Some(0.0), Vec2::splat(-wide), Vec2::splat(wide), step)
 }
 
 pub fn still(thing: &Touchable) -> Posed {

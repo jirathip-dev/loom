@@ -2,6 +2,7 @@ mod limits;
 
 use super::comb::{Kind, Skin, Weathered};
 use super::{Around, CURVE_POINTS, Curves, Fibres, Worn};
+use crate::effects::tests::{for_a_film, worn};
 use crate::wind::Air;
 use crate::{Coat, MAX_ROOTS, Posed, Root, Touchable, Vertex, Wind};
 use glam::{Mat4, Vec2, Vec3};
@@ -54,6 +55,27 @@ fn hard(at: Vec3) -> Vec<Posed> {
     vec![bead.pose(Mat4::from_translation(at), &[]).unwrap()]
 }
 
+fn beside(hard: &[Posed], clear: f32) -> Around<'_> {
+    Around {
+        hard,
+        clear,
+        ..Around::default()
+    }
+}
+
+fn locked() -> Fibres {
+    Fibres {
+        strays: 0.0,
+        loose: 0.0,
+        under: 0.0,
+        ..Fibres::wool()
+    }
+}
+
+fn finite<const PARTS: usize>(rows: &[[f32; PARTS]]) -> bool {
+    rows.as_flattened().iter().all(|part| part.is_finite())
+}
+
 #[test]
 fn a_film_grows_its_fibres_from_the_live_coats_roots_and_then_more() {
     let (vertices, indices) = sheet();
@@ -63,10 +85,8 @@ fn a_film_grows_its_fibres_from_the_live_coats_roots_and_then_more() {
     assert_eq!(film[..live.len()], live);
     let area = f64::from(SIDE * SIDE);
     let dense = f64::from(u32::try_from(film.len()).unwrap()) / area;
-    assert!(
-        (dense - 380_000.0).abs() < 2_000.0,
-        "{dense} a square metre"
-    );
+    let near = (dense - 380_000.0).abs() < 2_000.0;
+    assert!(near, "{dense} a square metre");
     let most = Fibres {
         coat: Coat {
             density: 1.2e7,
@@ -89,7 +109,7 @@ fn a_curve_starts_at_its_root_and_is_round_and_thin() {
     for fibre in curves.points.chunks(CURVE_POINTS) {
         assert!(fibre[0][1].abs() < 1e-3, "{:?}", fibre[0]);
         assert!(fibre.is_sorted_by(|a, b| a[3] >= b[3]), "{fibre:?}");
-        assert!(fibre.iter().flatten().all(|part| part.is_finite()));
+        assert!(finite(fibre));
         thick += f64::from(fibre[0][3]) * 2e3;
     }
     let thick = thick / f64::from(u32::try_from(curves.colours.len()).unwrap());
@@ -130,12 +150,7 @@ fn wool_is_locks_over_a_short_paler_coat_with_a_few_alone() {
 
 #[test]
 fn the_fibres_of_a_lock_run_together_and_locks_differ() {
-    let wool = Fibres {
-        strays: 0.0,
-        loose: 0.0,
-        under: 0.0,
-        ..Fibres::wool()
-    };
+    let wool = locked();
     let (vertices, _) = sheet();
     let (roots, curves) = grown(&wool, &Around::default());
     let mut locks = std::collections::BTreeMap::<_, Vec<_>>::new();
@@ -154,20 +169,14 @@ fn the_fibres_of_a_lock_run_together_and_locks_differ() {
             let far = lock.iter().map(|fibre| place(fibre[slot]).distance(mean));
             far.sum::<f32>() / count(lock.len())
         };
-        assert!(
-            spread(7) < 0.8 * spread(0),
-            "{} of {}",
-            spread(7),
-            spread(0)
-        );
+        let (middle, root) = (spread(7), spread(0));
+        assert!(middle < 0.8 * root, "{middle} of {root}");
         middles.push(place(lock[0][14]) - place(lock[0][0]));
     }
     assert!(middles.len() > 200, "{} locks", middles.len());
     let mean = middles.iter().sum::<Vec3>() / count(middles.len());
-    assert!(
-        Vec2::new(mean.x, mean.z).length() < 0.005,
-        "all one way: {mean}"
-    );
+    let aside = Vec2::new(mean.x, mean.z).length();
+    assert!(aside < 0.005, "all one way: {mean}");
 }
 
 #[test]
@@ -177,11 +186,7 @@ fn fibres_keep_clear_of_a_hard_part_and_a_short_nap_goes_up_to_it() {
     let bead = hard(at);
     let kinds = [fur(), Fibres::wool()];
     for (fibres, clear) in kinds.into_iter().flat_map(|own| [(own, 0.03), (own, 0.0)]) {
-        let around = Around {
-            hard: &bead,
-            clear,
-            ..Around::default()
-        };
+        let around = beside(&bead, clear);
         let (roots, free) = grown(&fibres, &Around::default());
         let (_, curves) = grown(&fibres, &around);
         assert_eq!(curves.colours, free.colours, "no fibre is lost");
@@ -210,10 +215,8 @@ fn fibres_keep_clear_of_a_hard_part_and_a_short_nap_goes_up_to_it() {
         for (root, was) in roots.iter().zip(&before) {
             let skin = Skin::new(&vertices, root).unwrap();
             let far = at.distance(skin.at) - 0.02;
-            assert!(
-                root.length <= was.length && root.length >= 0.0,
-                "{far} m off"
-            );
+            let shorter = root.length <= was.length && root.length >= 0.0;
+            assert!(shorter, "{far} m off");
             if far > clear + 2.0 * fibres.coat.length * 1.6 {
                 assert!(root.length >= was.length, "{far} m off");
             }
@@ -229,11 +232,7 @@ fn roots_inside_a_hard_part_leave_both_levels_with_the_same_fibres() {
     let mut live = fur.coat.roots(&vertices, &indices, &[]);
     let film = fur.film_roots(&vertices, &indices, &[]);
     fur.keep_clear(&vertices, &mut live, &bead, 0.0);
-    let around = Around {
-        hard: &bead,
-        ..Around::default()
-    };
-    let curves = fur.curves(&vertices, &film, &around);
+    let curves = fur.curves(&vertices, &film, &beside(&bead, 0.0));
     let whole = live.len();
     live.retain(|root| root.length > 0.0);
     assert!(live.len() < whole, "none of {whole} was inside");
@@ -250,25 +249,13 @@ fn nothing_grows_inside_a_hard_part() {
     let block = [cube
         .pose(Mat4::from_translation(Vec3::Y * 0.5), &[])
         .unwrap()];
-    let around = Around {
-        hard: &block,
-        clear: 0.01,
-        ..Around::default()
-    };
-    let (_, free) = grown(&fur(), &around);
-    assert_eq!(
-        free,
-        grown(&fur(), &Around::default()).1,
-        "half a metre off"
-    );
+    let (_, free) = grown(&fur(), &beside(&block, 0.01));
+    let (_, alone) = grown(&fur(), &Around::default());
+    assert_eq!(free, alone, "half a metre off");
     let bead = hard(Vec3::new(0.12, 0.0, 0.12));
     for clear in [0.01, 0.0] {
-        let around = Around {
-            hard: &bead,
-            clear,
-            ..around
-        };
-        for fibre in grown(&fur(), &around).1.points.chunks(CURVE_POINTS) {
+        let (_, curves) = grown(&fur(), &beside(&bead, clear));
+        for fibre in curves.points.chunks(CURVE_POINTS) {
             for point in fibre {
                 let far = place(*point).distance(Vec3::new(0.12, 0.0, 0.12));
                 assert!(far > 0.0199, "{far} m from its middle, {clear} clear");
@@ -327,21 +314,12 @@ fn tips_apart(fibres: &Fibres, across: f32, around: &Around) -> f32 {
 
 #[test]
 fn a_films_locks_draw_together_in_the_wet_and_when_clumped() {
-    let soaked = [Worn {
-        radius: 9.0,
-        wet: 1.0,
-        ..Worn::default()
-    }];
+    let soaked = [worn(Vec3::ZERO, 9.0, [0.0, 1.0])];
     let wet = Around {
         worn: &soaked,
         ..Around::default()
     };
-    let locks = Fibres {
-        strays: 0.0,
-        loose: 0.0,
-        under: 0.0,
-        ..Fibres::wool()
-    };
+    let locks = locked();
     let cell = locks.coat.wool;
     for lean in [0.0, locks.coat.lean] {
         let own = Fibres {
@@ -391,13 +369,7 @@ fn a_place_without_an_inverse_grows_whole_curves_in_any_wind() {
                 };
                 let (_, curves) = grown(&limp, &around);
                 assert_eq!(curves.colours.len(), still.colours.len(), "{place}");
-                assert!(
-                    curves
-                        .points
-                        .as_flattened()
-                        .iter()
-                        .all(|part| part.is_finite())
-                );
+                assert!(finite(&curves.points));
                 if wind.speed <= 0.0 {
                     assert_eq!(curves, still, "{place}");
                 }
@@ -412,10 +384,7 @@ fn a_curve_with_a_broken_coordinate_is_left_out() {
     let whole = [[0.0, 0.01, 0.0, 0.001]; CURVE_POINTS];
     let bead = hard(Vec3::Y * 0.025);
     for hard in [&[][..], &bead] {
-        let around = Around {
-            hard,
-            ..Around::default()
-        };
+        let around = beside(hard, 0.0);
         assert!(super::curves::kept(&whole, root, &around).is_some());
         for (point, part) in (0..CURVE_POINTS).flat_map(|i| (0..4).map(move |j| (i, j))) {
             for bad in [f32::NAN, f32::INFINITY] {
@@ -429,14 +398,7 @@ fn a_curve_with_a_broken_coordinate_is_left_out() {
 
 #[test]
 fn curves_lie_under_weight_bend_down_the_wind_and_darken_in_the_wet() {
-    let everywhere = |pressed, wet| {
-        [Worn {
-            radius: 9.0,
-            pressed,
-            wet,
-            ..Worn::default()
-        }]
-    };
+    let everywhere = |pressed, wet| [worn(Vec3::ZERO, 9.0, [pressed, wet])];
     let breeze = Wind {
         along: Vec2::X,
         speed: 8.0,
@@ -470,24 +432,17 @@ fn curves_lie_under_weight_bend_down_the_wind_and_darken_in_the_wet() {
 
 #[test]
 fn a_pressed_fibre_rises_at_its_own_speed_in_steps_of_any_length() {
-    let quick = Fibres {
-        rises: 0.5,
+    let rising = |rises| Fibres {
+        rises,
         ..Fibres::default()
     };
-    let slow = Fibres {
-        rises: 8.0,
-        ..Fibres::default()
-    };
+    let (quick, slow, at_once) = (rising(0.5), rising(8.0), rising(0.0));
     assert!((quick.risen(0.8, 0.5) - 0.4).abs() < 1e-6);
     assert!((slow.risen(0.8, 8.0) - 0.4).abs() < 1e-6);
     let steps = (0..80).fold(0.8, |left, _| slow.risen(left, 0.1));
     assert!((steps - slow.risen(0.8, 8.0)).abs() < 1e-5, "{steps}");
     let still = |seconds| slow.risen(0.8, seconds);
     assert!((still(f32::NAN) - 0.8).abs() < 1e-6 && (still(-3.0) - 0.8).abs() < 1e-6);
-    let at_once = Fibres {
-        rises: 0.0,
-        ..quick
-    };
     assert!(at_once.risen(1.0, 0.01).abs() < 1e-9);
     assert!((at_once.risen(1.0, 0.0) - 1.0).abs() < 1e-9);
 }
@@ -509,20 +464,15 @@ fn broken_numbers_grow_no_broken_curve() {
         ..Fibres::wool()
     };
     let around = Around {
-        worn: &[Worn {
-            at: Vec3::NAN,
-            radius: 1.0,
-            pressed: 1.0,
-            wet: bad,
-        }],
+        worn: &[worn(Vec3::NAN, 1.0, [1.0, bad])],
         time: bad,
         clear: bad,
         ..Around::default()
     };
     let (_, curves) = grown(&broken, &around);
     assert_ne!(curves.colours.len(), 0);
-    assert!(curves.points.iter().flatten().all(|part| part.is_finite()));
-    assert!(curves.colours.iter().flatten().all(|part| part.is_finite()));
+    assert!(finite(&curves.points));
+    assert!(finite(&curves.colours));
     let naked = Fibres::from(Coat {
         length: 0.0,
         ..Coat::default()
@@ -533,16 +483,7 @@ fn broken_numbers_grow_no_broken_curve() {
 #[test]
 fn only_what_a_live_coat_reads_dresses_it() {
     let plain = fur();
-    let film = Fibres {
-        thick: 0.002,
-        finer: 3.0,
-        bundle: 0.5,
-        turn: 1.0,
-        waves: 1.0,
-        open: 2.0,
-        rises: 9.0,
-        ..plain
-    };
+    let film = for_a_film(plain);
     assert!(!plain.dressed() && !film.dressed());
     let with = |set: fn(&mut Fibres)| {
         let mut own = film;

@@ -9,6 +9,8 @@ use glam::Vec2;
 use neighbors::Member;
 use serde::{Deserialize, Serialize};
 
+use crate::positive_or;
+
 /// One moving agent in the local crowd steering solver.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SteerAgent {
@@ -59,7 +61,7 @@ pub fn step_crowd(
     params: SteerParams,
     dt: f32,
 ) -> Vec<(Vec2, Vec2)> {
-    let dt = if dt.is_finite() && dt > 0.0 { dt } else { 0.0 };
+    let dt = positive_or(dt, 0.0);
     let blend = blend(params.blend_rate, dt);
     neighbors::solve(agents, params.separation_radius, |member, nearby| {
         advance(member, nearby, obstacles, params, dt, blend)
@@ -84,7 +86,7 @@ fn advance(
 ) -> (Vec2, Vec2) {
     let desired = desired_velocity(*agent, nearby, idx, obstacles, params);
     let vel = agent.vel.lerp(desired, blend);
-    let speed = usable_speed(agent.max_speed);
+    let speed = positive_or(agent.max_speed, 0.0);
     let capped = capped(vel, vel.length(), speed, f32::EPSILON);
     let next_pos = resolve_overlaps(agent.pos + capped * dt, *agent, obstacles);
     (next_pos, capped)
@@ -102,14 +104,6 @@ fn away(gap: Vec2, reach: f32, on_top: Vec2) -> Option<(Vec2, f32)> {
     let len = gap.length();
     let dir = if len > 1e-4 { gap / len } else { on_top };
     (len < reach).then(|| (dir, 1.0 - len / reach.max(1e-4)))
-}
-
-fn usable_speed(max_speed: f32) -> f32 {
-    if max_speed.is_finite() && max_speed > 0.0 {
-        max_speed
-    } else {
-        0.0
-    }
 }
 
 fn usable_weight(weight: f32) -> f32 {
@@ -132,7 +126,7 @@ fn desired_velocity(
         obstacle_weight: usable_weight(params.obstacle_weight),
         ..params
     };
-    let max_speed = usable_speed(agent.max_speed);
+    let max_speed = positive_or(agent.max_speed, 0.0);
     let combined = steering_sum(agent, others, self_index, obstacles, params, max_speed);
     let total = combined.length();
     if total.is_finite() {

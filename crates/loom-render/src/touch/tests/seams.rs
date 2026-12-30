@@ -1,25 +1,12 @@
-use super::things::{ball, globe, moved, sides, some, square, still, upright, vertex};
-use super::{FAR, exact};
+use super::things::{ball, globe, moved, shifted, sides, some, square, still, upright, vertex};
+use super::{FAR, close_to, exact, over_skin, to_tips};
 use crate::cases::Cases;
 use crate::touch::tips::tips;
 use crate::touch::triangle::{nearest, over};
-use crate::touch::{Gap, Level, Posed, Touchable, touch};
+use crate::touch::{Level, Posed, Touchable, touch};
 use crate::{Coat, Skin, Vertex};
 use glam::{Mat4, Quat, Vec3};
 use std::collections::BTreeMap;
-
-fn to_tips(at: Vec3, thing: &Posed) -> Gap {
-    let met = touch(&moved(&ball(0.0), at), thing, FAR, Level::Exact);
-    met.unwrap().tips.unwrap()
-}
-
-fn shifted(vertices: &[Vertex], by: impl Fn(usize) -> Vec3) -> Vec<Vertex> {
-    let own = vertices.iter().enumerate().map(|(i, one)| Vertex {
-        at: (Vec3::from(one.at) + by(i)).to_array(),
-        ..*one
-    });
-    own.collect()
-}
 
 #[test]
 fn no_fibres_hang_between_the_sides_of_a_torn_seam() {
@@ -34,13 +21,13 @@ fn no_fibres_hang_between_the_sides_of_a_torn_seam() {
             let own = shifted(&vertices, |i| Vec3::X * f32::from(u8::from(i > 2)) * by);
             let torn = thing.bent(Mat4::IDENTITY, &own).unwrap();
             let middle = Vec3::new(0.5 + by * 0.5, 0.03, 0.5);
-            let gap = to_tips(middle, &torn);
+            let gap = to_tips(middle, 0.0, &torn);
             assert!(gap.gap > least + 6e-3, "{by}: {gap:?}");
         }
-        assert!(to_tips(middle, &still(&thing)).gap > 0.0);
+        assert!(to_tips(middle, 0.0, &still(&thing)).gap > 0.0);
         let one_end = shifted(&vertices, |i| Vec3::X * f32::from(u8::from(i == 3)) * 2.0);
         let torn = thing.bent(Mat4::IDENTITY, &one_end).unwrap();
-        let gap = to_tips(Vec3::new(1.5, 0.0, 0.1), &torn);
+        let gap = to_tips(Vec3::new(1.5, 0.0, 0.1), 0.0, &torn);
         assert!(gap.gap > 0.2, "{gap:?}");
     }
 }
@@ -67,10 +54,10 @@ fn two_furred_solids_that_part_are_each_closed() {
     let away = shifted(&both, |i| Vec3::X * f32::from(u8::from(i >= 36)) * 3.0);
     let apart = thing.bent(Mat4::IDENTITY, &away).unwrap();
     for middle in [Vec3::ZERO, Vec3::new(4.0, 1.0, 0.0)] {
-        let gap = to_tips(middle, &apart);
+        let gap = to_tips(middle, 0.0, &apart);
         assert!(gap.gap <= -0.5 + 1e-6, "{middle}: {gap:?}");
     }
-    let between = to_tips(Vec3::new(2.0, 0.5, 0.0), &apart);
+    let between = to_tips(Vec3::new(2.0, 0.5, 0.0), 0.0, &apart);
     assert!(between.gap > 1.2, "{between:?}");
 }
 
@@ -95,19 +82,8 @@ fn a_seam_is_as_open_wherever_its_mesh_is() {
 
 #[test]
 fn a_seam_whose_sides_name_their_joints_in_another_order_stays_closed() {
-    let (vertices, indices) = torn_block();
-    let own = shifted(&vertices, |_| Vec3::X * 300.0);
-    let skins: Vec<Skin> = (0..36_u8)
-        .map(|i| {
-            let (joints, weights) = if i / 6 % 2 == 0 {
-                ([0, 1, 2, 0], [0.2, 0.3, 0.5, 0.0])
-            } else {
-                ([2, 0, 1, 0], [0.5, 0.2, 0.3, 0.0])
-            };
-            Skin { joints, weights }
-        })
-        .collect();
-    let thing = Touchable::skinned(&own, &skins, &indices);
+    let own = shifted(&torn_block().0, |_| Vec3::X * 300.0);
+    let thing = reordered(&own, [0.2, 0.3, 0.5], |side| side / 2 % 2 == 1);
     let mut cases = Cases::new(3104);
     for case in 0..100 {
         let pivot = Mat4::from_translation(Vec3::X * 300.0);
@@ -137,7 +113,7 @@ fn reordered(own: &[Vertex], pulls: [f32; 3], other: impl Fn(u8) -> bool) -> Tou
 }
 
 fn is_whole(own: &[Vertex], posed: &Posed) {
-    let corners = posed.skin().body().triangles.iter().flatten();
+    let corners = posed.skin.body().triangles.iter().flatten();
     let mut places = BTreeMap::new();
     for (vertex, at) in own.iter().zip(corners) {
         let first = places.entry(vertex.at.map(f32::to_bits)).or_insert(*at);
@@ -202,15 +178,9 @@ fn a_mask_is_mixed_before_it_is_too_short_to_grow() {
     let grown = |mask: &[f32; 3]| still(&Touchable::mesh(&own, &[0, 1, 2]).with_coat(&coat, mask));
     let middle = Vec3::new(1.0, 0.0, 1.0) / 3.0;
     let mixed = grown(&[0.049, 0.051, 0.051]);
-    let met = touch(
-        &moved(&ball(0.0), middle + Vec3::Y * 0.2),
-        &mixed,
-        FAR,
-        Level::Exact,
-    );
-    let met = met.unwrap();
-    let tall = met.skin.gap - met.tips.unwrap().gap;
-    assert!((tall - 0.1 * 0.151 / 3.0).abs() < 1e-6, "{tall}");
+    let bead = moved(&ball(0.0), middle + Vec3::Y * 0.2);
+    let tall = over_skin(&bead, &mixed);
+    close_to(tall, 0.1 * 0.151 / 3.0, 1e-6, tall);
     let mut cases = Cases::new(3107);
     let (mut bare, mut tall) = (0, 0);
     for case in 0..60 {
@@ -224,7 +194,7 @@ fn a_mask_is_mixed_before_it_is_too_short_to_grow() {
         };
         for root in roots.roots(&own, &[0, 1, 2], &mask) {
             let [z, x] = root.share;
-            let gap = to_tips(Vec3::new(x, root.length * 0.1, z), &thing);
+            let gap = to_tips(Vec3::new(x, root.length * 0.1, z), 0.0, &thing);
             assert!(gap.gap.abs() < 1e-6, "{mask:?}, {root:?}: {gap:?}");
             tall += 1;
         }
@@ -232,7 +202,7 @@ fn a_mask_is_mixed_before_it_is_too_short_to_grow() {
             let [z, x] = [z, x].map(crate::touch::narrow);
             let share = mask[0] * (1.0 - z - x) + mask[1] * z + mask[2] * x;
             if share < 0.0499 {
-                let gap = to_tips(Vec3::new(x, 0.0, z), &thing);
+                let gap = to_tips(Vec3::new(x, 0.0, z), 0.0, &thing);
                 assert!(gap.gap.abs() < 1e-6, "{mask:?}, {x}, {z}: {gap:?}");
                 bare += 1;
             }
@@ -351,8 +321,8 @@ fn fibres_of_many_heights_round_one_vertex_leave_nothing_down_to_the_skin() {
     let told = |grown: [[f32; 3]; 4], at: Vec3| {
         let moss = patchwork(grown);
         for (level, most) in [(Level::Exact, 1e-4), (Level::LIVE, 5e-3)] {
-            let gap = touch(&moved(&ball(0.0), at), &moss, FAR, level);
-            let gap = gap.unwrap().tips.unwrap().gap;
+            let met = touch(&moved(&ball(0.0), at), &moss, FAR, level).unwrap();
+            let gap = met.tips.unwrap().gap;
             let want = -near(grown, at);
             assert!((gap - want).abs() < most, "{grown:?}, {at}: {gap}, {want}");
         }

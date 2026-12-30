@@ -48,8 +48,8 @@ pub struct Posed {
     thing: Touchable,
     axes: DMat3,
     normals: Vec<Vec3>,
-    skin: Arc<Layer>,
-    tips: Option<Layer>,
+    pub(super) skin: Arc<Layer>,
+    pub(super) tips: Option<Layer>,
     before: Option<Before>,
 }
 
@@ -427,19 +427,7 @@ impl Posed {
         })
     }
 
-    pub(super) fn solid(&self) -> bool {
-        self.skin.solid
-    }
-
-    pub(super) fn skin(&self) -> &Layer {
-        &self.skin
-    }
-
     pub(super) fn outside(&self) -> &Layer {
         self.tips.as_ref().unwrap_or(&self.skin)
-    }
-
-    pub(super) fn furred(&self) -> bool {
-        self.tips.is_some()
     }
 }

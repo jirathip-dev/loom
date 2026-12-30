@@ -1,10 +1,8 @@
 use super::{towards_the_sky, unlit};
-use crate::modules::SIZE;
-use crate::stage::{self, device};
+use crate::stage::{self, SIZE, device, mask};
 use loom_render::recipe::{FullscreenPass, Recipe, Shared};
 use loom_render::{
-    Ao, Attach, Device, Frame, Lit, Module, Prepass, Scene, Shadow, Target, Tone, Vec2, Vec3,
-    Visibility,
+    Ao, Attach, Device, Frame, Lit, Module, Prepass, Scene, Shadow, Target, Tone, Vec3, Visibility,
 };
 
 const VEIL: &str = "@fragment fn fs_main() -> @location(0) vec4<f32> {
@@ -31,8 +29,7 @@ fn a_callers_module_reads_this_frames_effects_and_never_the_last_ones() {
     let mut veil = Veil(output, pass);
     let bare = unlit(0.0, &[]);
     let mut masked = unlit(0.0, &[]);
-    let unseen = vec![Visibility::UNSEEN];
-    masked.visibility(Visibility::new(unseen, (1, 1), Vec2::ZERO, Vec2::ONE).unwrap());
+    masked.visibility(mask(vec![Visibility::UNSEEN], (1, 1), 0.0, 1.0));
     for (what, scene, want) in [
         ("no effect yet", &bare, [255, 255, 255]),
         ("an unseen mask", &masked, [0, 255, 255]),

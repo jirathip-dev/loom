@@ -1,7 +1,9 @@
 use glam::{Vec2, Vec3};
 use loom_core::{Arc, ArcHit, CellPos, NavGrid, Seed, StreamName, Streams, Struck, TileCost};
 
-fn arc(from: Vec3, velocity: Vec3, gravity: f32) -> Arc {
+use crate::cell;
+
+pub fn arc(from: Vec3, velocity: Vec3, gravity: f32) -> Arc {
     Arc {
         from,
         velocity,
@@ -22,16 +24,10 @@ fn a_lob_lands_where_the_parabola_does_and_clears_only_low_walls() {
     let lob = arc(Vec3::new(0.5, 0.0, 0.5), Vec3::new(10.0, 10.0, 0.0), 10.0);
     let hit = on_flat(lob, |_| None).unwrap();
     assert!((hit.time - 2.0).abs() < 1e-4 && (hit.at.x - 20.5).abs() < 1e-3);
-    assert_eq!(
-        (hit.struck, hit.cell),
-        (Struck::Ground, CellPos::new(20, 0))
-    );
+    assert_eq!((hit.struck, hit.cell), (Struck::Ground, cell(20, 0)));
     assert_eq!(on_flat(lob, wall(10, 4.9)), Some(hit));
     let hit = on_flat(lob, wall(10, 5.1)).unwrap();
-    assert_eq!(
-        (hit.struck, hit.cell),
-        (Struck::Blocker, CellPos::new(10, 0))
-    );
+    assert_eq!((hit.struck, hit.cell), (Struck::Blocker, cell(10, 0)));
     let on_top = on_flat(lob, wall(15, 3.5)).unwrap();
     assert!((on_top.at.y - 3.5).abs() < 1e-3, "{on_top:?}");
     assert!(on_top.at.x > 15.0 && on_top.at.x < 16.0);
@@ -42,15 +38,12 @@ fn a_lob_lands_where_the_parabola_does_and_clears_only_low_walls() {
 fn a_fast_shot_never_tunnels_a_thin_wall_or_a_pinched_corner() {
     let shot = arc(Vec3::new(-0.5, 1.0, 0.5), Vec3::new(1e4, 0.0, 0.0), 0.0);
     let hit = shot.first_hit(0.5, 0.25, |_| 0.0, wall(4000, f32::INFINITY));
-    assert_eq!(hit.map(|h| h.cell), Some(CellPos::new(4000, 2)));
+    assert_eq!(hit.map(|h| h.cell), Some(cell(4000, 2)));
     assert!((hit.unwrap().at.x - 1000.0).abs() < 1e-3);
     assert_eq!(on_flat(shot, wall(4000, 1.0)), None, "level with the top");
     let across = arc(Vec3::new(0.5, 1.0, 0.5), Vec3::new(1.0, 0.0, 1.0), 0.0);
-    let beside = |cell| (cell == CellPos::new(0, 1)).then_some(2.0);
-    assert_eq!(
-        on_flat(across, beside).unwrap().at,
-        Vec3::new(1.0, 1.0, 1.0)
-    );
+    let beside = |at| (at == cell(0, 1)).then_some(2.0);
+    assert_eq!(on_flat(across, beside).unwrap().at, Vec3::ONE);
     let back = arc(Vec3::new(3.0, 1.0, 0.5), Vec3::new(-1.0, 0.0, 0.0), 0.0);
     assert_eq!(on_flat(back, wall(1, 2.0)).unwrap().at.x, 2.0);
 }
@@ -122,8 +115,8 @@ fn an_upward_pull_counts_as_none_wherever_the_arc_is_asked() {
 fn a_ground_hit_names_the_cell_that_holds_it_from_either_side() {
     let sizes = [0.1, 0.8, 0.9, 1.0, 1.6];
     for (size, step) in sizes.into_iter().flat_map(|s| (1..40).map(move |i| (s, i))) {
-        let grid = NavGrid::new(CellPos::new(0, 0), 1, 1, size, TileCost(10));
-        let terrace = CellPos::new(step, 0);
+        let grid = NavGrid::new(cell(0, 0), 1, 1, size, TileCost(10));
+        let terrace = cell(step, 0);
         let ground = |at: Vec2| f32::from(u8::from(grid.world_to_cell(at) == terrace));
         let middle = grid.cell_to_world(terrace);
         for way in [-1.0, 1.0] {
@@ -143,11 +136,8 @@ fn a_ground_hit_names_the_cell_that_holds_it_from_either_side() {
 fn a_longer_limit_never_changes_what_a_flight_hits() {
     let lob = arc(Vec3::new(0.5, 1.0, 0.5), Vec3::new(10.0, 5.0, 0.0), 10.0);
     let ridge = |at: Vec2| {
-        if (9.05..9.95).contains(&at.x) {
-            3.0
-        } else {
-            0.0
-        }
+        let on_ridge = (9.05..9.95).contains(&at.x);
+        if on_ridge { 3.0 } else { 0.0 }
     };
     let hit = lob.first_hit(2.0, 1.0, ridge, |_| None).unwrap();
     assert!(hit.at.x > 9.0 && hit.at.x < 10.0, "{hit:?}");

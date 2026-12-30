@@ -2,10 +2,12 @@ use bevy_ecs::component::Component;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::world::World;
 use loom_core::{
-    NextId, Registry, SectionName, Seed, SimId, State, StateHash, Stream, StreamName, Streams,
-    Tick, canonical,
+    Registry, SectionName, SimId, State, StateHash, Stream, StreamName, Streams, Tick,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::registry_laws::name;
+use crate::shared::{bytes, core_world};
 
 #[derive(Component, Clone, Copy, Serialize, Deserialize)]
 struct Pos(f32, f32);
@@ -30,11 +32,7 @@ fn registry() -> Registry {
 }
 
 fn world() -> World {
-    let mut world = World::new();
-    world.insert_resource(Tick(9));
-    world.insert_resource(NextId(SimId(4)));
-    world.insert_resource(Streams::new(Seed(3)));
-    world
+    core_world(9, 4, 3)
 }
 
 fn forward() -> World {
@@ -93,7 +91,7 @@ fn one_changed_bit_changes_the_hash_and_names_its_section() -> Result<(), Box<dy
         .filter(|(name, hash)| after.sections.get(*name) != Some(*hash))
         .map(|(name, _)| name)
         .collect();
-    assert_eq!(differ, [&SectionName("Pos".to_owned())]);
+    assert_eq!(differ, [&name("Pos")]);
     Ok(())
 }
 
@@ -116,9 +114,7 @@ fn a_state_saved_as_json_restores_to_the_same_hash() -> Result<(), Box<dyn std::
 #[test]
 fn the_total_is_the_hash_of_the_states_canonical_bytes() -> Result<(), Box<dyn std::error::Error>> {
     let state = registry().capture(&mut forward())?;
-    let mut bytes = Vec::new();
-    canonical(&state, &mut bytes)?;
-    assert_eq!(state.hash()?.total, StateHash::of(&bytes));
+    assert_eq!(state.hash()?.total, StateHash::of(&bytes(&state)));
     Ok(())
 }
 
@@ -154,11 +150,7 @@ fn a_derived_resource_is_neither_saved_nor_hashed_and_is_known_as_derived()
     assert_eq!(self::registry().unregistered(&with), 1);
     let state = registry.capture(&mut with)?;
     assert_eq!(state, registry.capture(&mut forward())?);
-    assert!(
-        !state
-            .resources
-            .contains_key(&SectionName("Ground".to_owned()))
-    );
+    assert!(!state.resources.contains_key(&name("Ground")));
     assert_eq!(state.hash()?, registry.capture(&mut forward())?.hash()?);
     assert!(registry.is_derived("Ground"));
     assert!(!registry.is_derived("Clock"));

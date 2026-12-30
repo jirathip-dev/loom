@@ -83,8 +83,8 @@ impl Exposure {
     pub fn with_effects(mut self, depth: Target) -> Self {
         self.whole.on = |features| !features.visibility;
         let to = [Attach::clear(self.grid)];
-        let seen = self.seen.draws([([self.hdr, depth], to)]);
-        Self { seen, ..self }
+        self.seen = self.seen.draws([([self.hdr, depth], to)]);
+        self
     }
 
     fn fixed(&self) -> bool {
@@ -113,20 +113,13 @@ impl Module for Exposure {
         if self.arrived(written) {
             return;
         }
-        let (measured, adapt) = if written > 0 {
-            (1.0, self.adapt)
-        } else {
-            (0.0, 1.0)
-        };
-        let holds = if frame.features().visibility && !self.fixed() {
-            measured
-        } else {
-            0.0
-        };
+        let adapt = if written > 0 { self.adapt } else { 1.0 };
+        let holds = written > 0 && frame.features().visibility && !self.fixed();
         let [key, min, max] = [self.key, self.min, self.max].map(f32::log2);
         self.whole.record(frame);
         self.seen.record(frame);
-        self.mean.record_with(frame, [key, min, max, holds], adapt);
+        self.mean
+            .record_with(frame, [key, min, max, holds.into()], adapt);
         if self.fixed() {
             self.held.left_once_submitted = self.held.left * (1.0 - adapt);
             self.held.recorded_after = written;

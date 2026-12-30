@@ -1,7 +1,7 @@
 use glam::Vec2;
 use loom_core::{Obstacle, SteerAgent, SteerParams, step_crowd};
 
-fn agent(id: u64, pos: Vec2, goal: Vec2) -> SteerAgent {
+pub fn agent(id: u64, pos: Vec2, goal: Vec2) -> SteerAgent {
     SteerAgent {
         id,
         pos,
@@ -10,6 +10,22 @@ fn agent(id: u64, pos: Vec2, goal: Vec2) -> SteerAgent {
         radius: 0.45,
         max_speed: 2.0,
     }
+}
+
+pub fn params(values: [f32; 6]) -> SteerParams {
+    SteerParams {
+        separation_radius: values[0],
+        separation_weight: values[1],
+        obstacle_margin: values[2],
+        obstacle_weight: values[3],
+        arrival_radius: values[4],
+        blend_rate: values[5],
+    }
+}
+
+fn post(x: f32, z: f32, radius: f32) -> Obstacle {
+    let center = Vec2::new(x, z);
+    Obstacle { center, radius }
 }
 
 fn run(agents: &mut [SteerAgent], obstacles: &[Obstacle], steps: u32) -> f32 {
@@ -56,25 +72,17 @@ fn a_bad_max_speed_stops_the_agent_instead_of_freeing_it() {
             ..agent(1, Vec2::ZERO, Vec2::new(5.0, 0.0))
         }];
         let next = step_crowd(&crowd, &[], SteerParams::default(), 0.05);
-        assert_eq!(
-            next,
-            vec![(Vec2::ZERO, Vec2::ZERO)],
-            "max_speed={max_speed}"
-        );
+        assert_eq!(next, [(Vec2::ZERO, Vec2::ZERO)], "max_speed={max_speed}");
     }
 }
 
 #[test]
 fn a_zero_time_step_still_pushes_an_agent_out_of_an_obstacle() {
-    let obstacle = Obstacle {
-        center: Vec2::ZERO,
-        radius: 1.0,
-    };
     let crowd = [SteerAgent {
         radius: 0.3,
         ..agent(1, Vec2::new(0.5, 0.0), Vec2::new(0.5, 0.0))
     }];
-    let next = step_crowd(&crowd, &[obstacle], SteerParams::default(), 0.0);
+    let next = step_crowd(&crowd, &[post(0.0, 0.0, 1.0)], SteerParams::default(), 0.0);
     assert_eq!(next, vec![(Vec2::new(1.3, 0.0), Vec2::ZERO)]);
 }
 
@@ -116,33 +124,15 @@ fn edge_crowd() -> ([SteerAgent; 4], [Obstacle; 2]) {
             ..agent(4, Vec2::new(2.2, 1.5), Vec2::new(9.0, -4.0))
         },
     ];
-    let obstacles = [
-        Obstacle {
-            center: Vec2::new(2.0, 1.4),
-            radius: 0.4,
-        },
-        Obstacle {
-            center: Vec2::new(3.0, 2.0),
-            radius: 0.5,
-        },
-    ];
-    (crowd, obstacles)
+    (crowd, [post(2.0, 1.4, 0.4), post(3.0, 2.0, 0.5)])
 }
 
 fn edge_cases() -> Vec<SteerParams> {
     let mut cases: Vec<SteerParams> = (0..6)
         .flat_map(|field| EDGES.map(|value| edge_params(field, value)))
         .collect();
-    cases.extend(EDGES.iter().flat_map(|&a| {
-        EDGES.map(|b| SteerParams {
-            separation_radius: a,
-            separation_weight: b,
-            obstacle_margin: a,
-            obstacle_weight: b,
-            arrival_radius: a,
-            blend_rate: b,
-        })
-    }));
+    let pairs = EDGES.iter().flat_map(|&a| EDGES.map(|b| [a, b]));
+    cases.extend(pairs.map(|[a, b]| params([a, b, a, b, a, b])));
     cases
 }
 

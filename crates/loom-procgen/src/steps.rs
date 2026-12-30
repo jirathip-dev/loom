@@ -1,8 +1,8 @@
-use glam::{Vec2, Vec3};
+use glam::{IVec2, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::mesh::MeshData;
-use crate::noise::smoothstep;
+use crate::noise::{positive_or, smoothstep};
 
 const SOFTEST: f32 = 0.5;
 const SHARPEST: f32 = 0.02;
@@ -27,15 +27,6 @@ impl Default for Steps {
 
 #[expect(
     clippy::as_conversions,
-    clippy::cast_possible_truncation,
-    reason = "a float to int cast saturates, and a place that far out has no tile of its own"
-)]
-fn whole(value: f32) -> i32 {
-    value.floor() as i32
-}
-
-#[expect(
-    clippy::as_conversions,
     clippy::cast_precision_loss,
     reason = "a tile's number is far below the 24 bits an f32 holds exactly"
 )]
@@ -45,32 +36,23 @@ fn real(value: i32) -> f32 {
 
 impl Steps {
     fn width(self) -> f32 {
-        if self.tile.is_finite() && self.tile > 0.0 {
-            self.tile
-        } else {
-            1.0
-        }
+        positive_or(self.tile, 1.0)
     }
 
     fn slope(self) -> f32 {
-        if self.soft.is_nan() {
-            SHARPEST
-        } else {
-            self.soft.clamp(SHARPEST, SOFTEST)
-        }
+        self.soft.clamp(SHARPEST, SOFTEST).max(SHARPEST)
     }
 
     /// The tile that holds `at`, x and z.
     #[must_use]
     pub fn tile_at(self, at: Vec2) -> [i32; 2] {
-        let at = at / self.width();
-        [whole(at.x), whole(at.y)]
+        (at / self.width()).floor().as_ivec2().to_array()
     }
 
     /// The middle of a tile, x and z.
     #[must_use]
-    pub fn centre(self, [x, z]: [i32; 2]) -> Vec2 {
-        (Vec2::new(real(x), real(z)) + 0.5) * self.width()
+    pub fn centre(self, tile: [i32; 2]) -> Vec2 {
+        (IVec2::from(tile).as_vec2() + 0.5) * self.width()
     }
 
     /// The ground's height at `at`, where `level` gives the height of each tile. A tile is flat but for its slopes.
@@ -82,7 +64,7 @@ impl Steps {
         let soft = self.slope();
         let blend = |t: f32| smoothstep(0.5 - soft, 0.5 + soft, t);
         let (u, v) = (blend(part.x), blend(part.y));
-        let [x, z] = [whole(low.x), whole(low.y)];
+        let [x, z] = low.as_ivec2().to_array();
         let of = |i: i32, j: i32| level([x.saturating_add(i), z.saturating_add(j)]);
         let near = of(0, 0) * (1.0 - u) + of(1, 0) * u;
         let far = of(0, 1) * (1.0 - u) + of(1, 1) * u;

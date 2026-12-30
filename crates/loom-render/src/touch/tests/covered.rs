@@ -1,11 +1,9 @@
-use super::things::{block, joined, some, still};
-use super::{FAR, into_box, shares, sound};
+use super::things::{THREE_LEVELS as LEVELS, block, joined, some, still};
+use super::{FAR, into_box, shares, skin_gap, sound};
 use crate::cases::Cases;
 use crate::touch::triangle::over;
 use crate::touch::{Gap, Level, Posed, Touchable, touch};
 use glam::Vec3;
-
-const LEVELS: [Level; 3] = [Level::Exact, Level::LIVE, Level::Within(0.05)];
 
 fn allowed(level: Level, deep: f32) -> f32 {
     match level {
@@ -16,7 +14,7 @@ fn allowed(level: Level, deep: f32) -> f32 {
 
 fn both_ways(pair: [&Posed; 2], level: Level, reach: f32, name: &str) -> [Gap; 2] {
     [pair, [pair[1], pair[0]]].map(|pair| {
-        let gap = touch(pair[0], pair[1], reach, level).unwrap().skin;
+        let gap = skin_gap(pair[0], pair[1], reach, level);
         sound(&gap, pair, name);
         gap
     })
@@ -67,11 +65,8 @@ struct Part {
 
 impl Part {
     fn new(core: Vec<[Vec3; 3]>, round: f32) -> Self {
-        let sides: Vec<[u32; 3]> = (0..)
-            .step_by(3)
-            .map(|i| [i, i + 1, i + 2])
-            .take(core.len())
-            .collect();
+        let sides = (0..).step_by(3).map(|i| [i, i + 1, i + 2]);
+        let sides: Vec<[u32; 3]> = sides.take(core.len()).collect();
         let posed = still(&Touchable::hull(&core.concat(), &sides, round));
         Self { core, round, posed }
     }
@@ -158,7 +153,7 @@ fn what_has_a_corner_inside_is_inside_at_every_level() {
         for level in LEVELS {
             let name = format!("{case}, {level:?}, {deep}, {want}");
             for pair in [[&cube, &sheet], [&sheet, &cube]] {
-                let gap = touch(pair[0], pair[1], FAR, level).unwrap().skin.gap;
+                let gap = skin_gap(pair[0], pair[1], FAR, level).gap;
                 assert!(deep < 1e-6 || gap < 0.0, "{name}: {gap}");
                 assert!(
                     -gap.min(0.0) >= deep - allowed(level, deep),

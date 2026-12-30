@@ -72,7 +72,7 @@ fn the_platforms_curves_keep_the_contracts_the_proofs_assume() {
 #[cfg(kani)]
 mod proofs {
     use super::{PI, is_arc_tangent, is_cosine, is_log, is_power, is_sine, is_turn};
-    use crate::CameraRig;
+    use crate::invariant_proofs::centred;
     use glam::{Vec2, Vec3};
 
     fn any_where(holds: impl Fn(f32) -> bool) -> f32 {
@@ -105,14 +105,6 @@ mod proofs {
         any_where(|power| is_power(base, share, power))
     }
 
-    fn rig(yaw: f32, zoom: f32) -> CameraRig {
-        CameraRig {
-            focus: Vec2::ZERO,
-            yaw,
-            zoom,
-        }
-    }
-
     #[kani::proof]
     #[kani::stub(f32::sin, any_sine)]
     #[kani::stub(f32::cos, any_cosine)]
@@ -120,7 +112,7 @@ mod proofs {
     fn easing_never_turns_more_than_half_a_circle() {
         let end = any_where(f32::is_finite);
         let progress = f32::from(kani::any::<u8>()) / 256.0;
-        let out = rig(0.0, 0.0).transition(rig(end, 0.0), progress);
+        let out = centred(0.0, 0.0).transition(centred(end, 0.0), progress);
         assert!(out.yaw.abs() <= PI);
     }
 
@@ -128,7 +120,7 @@ mod proofs {
     #[kani::stub(f32::powf, any_power)]
     fn the_camera_is_always_between_its_nearest_and_its_farthest() {
         let zoom = any_where(|zoom| !zoom.is_nan());
-        assert!((6.0..=360.0).contains(&rig(0.0, zoom).distance()));
+        assert!((6.0..=360.0).contains(&centred(0.0, zoom).distance()));
     }
 
     #[kani::proof]
@@ -136,7 +128,7 @@ mod proofs {
     #[kani::stub(f32::sin, any_sine)]
     #[kani::stub(f32::ln, any_log)]
     fn a_framed_sphere_leaves_a_zoom_the_camera_has() {
-        let before = rig(1.0, 0.5);
+        let before = centred(1.0, 0.5);
         let mut framed = before;
         let centre = Vec3::new(kani::any(), kani::any(), kani::any());
         match framed.frame_sphere(centre, kani::any(), kani::any()) {

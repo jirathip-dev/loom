@@ -12,16 +12,10 @@ pub struct Voice {
     every: f32,
 }
 
-const fn made(source: Source, level: f32, [late, attack, hold, fall]: Shape) -> Voice {
-    let envelope = Envelope {
-        delay: late,
-        attack,
-        hold,
-        decay: fall,
-    };
+const fn made(source: Source, level: f32, shape: Shape) -> Voice {
     let layer = Layer {
         level,
-        envelope,
+        envelope: Envelope::of(shape),
         ..Layer::new(source)
     };
     Voice {

@@ -22,6 +22,7 @@ pub struct Map {
 
 /// The hills: their greatest height, the span of the broadest one and how many noise octaves shape them.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Relief {
     pub height: f32,
     pub span: f32,
@@ -40,6 +41,7 @@ impl Default for Relief {
 
 /// The one river, edge to edge: its width, its depth and how far it bends either side.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct River {
     pub width: f32,
     pub depth: f32,
@@ -48,6 +50,7 @@ pub struct River {
 
 /// The rim that rises at every edge: its width and how high it rises.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Hem {
     pub width: f32,
     pub rise: f32,

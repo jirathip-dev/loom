@@ -3,17 +3,8 @@ use crate::film::{Film, Shot, Take};
 const STYLE: &str = "body{margin:0;padding:1.5rem;background:#16181c;color:#e8e8e6;font:16px/1.45 system-ui,sans-serif}main{display:grid;gap:1.5rem;grid-template-columns:repeat(auto-fill,minmax(16rem,1fr))}figure{margin:0}img{display:block;width:100%;height:auto;border-radius:4px}figcaption p{margin:.4rem 0 0}.when{color:#a3a7ad}";
 
 fn plain(text: &str) -> String {
-    let mut plain = String::with_capacity(text.len());
-    for letter in text.chars() {
-        match letter {
-            '&' => plain.push_str("&amp;"),
-            '<' => plain.push_str("&lt;"),
-            '>' => plain.push_str("&gt;"),
-            '"' => plain.push_str("&quot;"),
-            _ => plain.push(letter),
-        }
-    }
-    plain
+    let text = text.replace('&', "&amp;").replace('<', "&lt;");
+    text.replace('>', "&gt;").replace('"', "&quot;")
 }
 
 impl<W> Film<W> {

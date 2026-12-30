@@ -66,14 +66,6 @@ impl Curves {
     }
 }
 
-struct Alone {
-    turn: f32,
-    rise: f32,
-    frizz: f32,
-    sway: f32,
-    fine: f32,
-}
-
 fn hand(chance: f32) -> f32 {
     if chance > 0.5 { 1.0 } else { -1.0 }
 }
@@ -158,7 +150,7 @@ impl Fibres {
             Kind::Locked => drawn(half, |s| {
                 skin.at + combed.spine(skin.normal, self.droop, s) * combed.long
             }),
-            kind => self.alone(skin, combed, &alone(kind, combed, chances), half),
+            kind => self.alone(skin, combed, alone(kind, combed, chances), half),
         }
     }
 
@@ -226,7 +218,9 @@ impl Fibres {
         })
     }
 
-    fn alone(&self, skin: &Skin, combed: &Combed, own: &Alone, half: f32) -> Points {
+    fn alone(&self, skin: &Skin, combed: &Combed, own: [f32; 4], half: f32) -> Points {
+        let [turn, frizz, sway, fine] = own;
+        let rise = combed.still.rise() / 0.75;
         let (normal, long) = (skin.normal, combed.long);
         let comb = skin.way(combed.turn);
         let side = normal.cross(comb);
@@ -234,22 +228,21 @@ impl Fibres {
         let by = (combed.rest.tilt - combed.still.tilt) * long;
         let [wild_ahead, wild_aside, _] = combed.chance.to_array().map(|chance| 40.0 * chance);
         let mut lie = Vec3::ZERO;
-        drawn(half * own.fine, |s| {
-            let up = long * own.rise * risen(s) * (1.0 - 0.25 * s);
-            let wild = own.frizz * long * s.min(0.6);
+        drawn(half * fine, |s| {
+            let up = long * rise * risen(s) * (1.0 - 0.25 * s);
+            let wild = frizz * long * s.min(0.6);
             let ahead = comb * (wild * (9.0 * s + wild_ahead).sin());
             let aside = side * (wild * (8.0 * s + wild_aside).cos());
             let off = normal * up + lie + ahead + aside;
-            let way = Vec2::from_angle(own.turn * s + own.sway * (TAU * (s + phase)).sin());
+            let way = Vec2::from_angle(turn * s + sway * (TAU * (s + phase)).sin());
             lie += (comb * way.x + side * way.y) * (long * STEP);
             self.moved(skin, combed, [off, by], s)
         })
     }
 }
 
-fn alone(kind: Kind, combed: &Combed, [own, more]: [Vec3; 2]) -> Alone {
+fn alone(kind: Kind, combed: &Combed, [own, more]: [Vec3; 2]) -> [f32; 4] {
     let hand = hand(own.y);
-    let rise = combed.still.rise() / 0.75;
     let mark = of_cell(combed.lock.cell, 911);
     let [turn, frizz, sway, fine] = match kind {
         Kind::Stray => {
@@ -259,13 +252,7 @@ fn alone(kind: Kind, combed: &Combed, [own, more]: [Vec3; 2]) -> Alone {
         Kind::Loose => [0.8 + 2.2 * own.z, 0.05, 0.6 * (more.y - 0.5), 0.55],
         Kind::Under | Kind::Locked => [1.0 + 2.5 * own.z, 0.03, 0.0, 1.0],
     };
-    Alone {
-        turn: hand * turn,
-        rise,
-        frizz,
-        sway,
-        fine,
-    }
+    [hand * turn, frizz, sway, fine]
 }
 
 /// `points` shortened about their `root` beside the hard parts; none for one that keeps no length or is not all numbers.

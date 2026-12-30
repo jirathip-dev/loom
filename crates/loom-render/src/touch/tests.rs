@@ -1,7 +1,8 @@
 use super::triangle::{Triangle, between, nearest, over};
 use super::{Gap, Level, Posed, Spot, Touch, Touchable, touch};
 use crate::cases::Cases;
-use glam::{DVec3, Mat4, Quat, Vec2, Vec3};
+use glam::{DVec3, Mat4, Quat, Vec3};
+use std::fmt::Display;
 
 mod beneath;
 mod close;
@@ -12,11 +13,11 @@ mod places;
 mod precise;
 mod rounds;
 mod seams;
-mod things;
+pub(super) mod things;
 
 use things::{
-    ball, block, capsule, elbow, globe, hills, leaf, limb, moved, placed, sides, some, still,
-    turned, vertex,
+    ball, block, capsule, elbow, globe, hills, leaf, limb, moved, placed, plain, sides, some,
+    still, torn, turned,
 };
 
 const FAR: f32 = f32::INFINITY;
@@ -27,14 +28,33 @@ fn exact(one: &Posed, other: &Posed) -> Gap {
     met.skin
 }
 
+fn skin_gap(one: &Posed, other: &Posed, reach: f32, level: Level) -> Gap {
+    touch(one, other, reach, level).unwrap().skin
+}
+
+fn over_skin(one: &Posed, other: &Posed) -> f32 {
+    let met = touch(one, other, FAR, Level::Exact).unwrap();
+    met.skin.gap - met.tips.unwrap().gap
+}
+
+fn to_tips(at: Vec3, radius: f32, thing: &Posed) -> Gap {
+    let met = touch(&moved(&ball(radius), at), thing, FAR, Level::Exact);
+    met.unwrap().tips.unwrap()
+}
+
+#[track_caller]
+fn close_to(got: f32, want: f32, within: f32, told: impl Display) {
+    assert!((got - want).abs() < within, "{told}");
+}
+
+fn astray(gap: &Gap) -> f32 {
+    (gap.at[0] + gap.way * gap.gap).distance(gap.at[1])
+}
+
 fn sound(gap: &Gap, [one, other]: [&Posed; 2], name: &str) {
     assert!((gap.way.length() - 1.0).abs() < 1e-4, "{name}: {gap:?}");
-    let [a, b] = gap.at;
-    assert!(
-        (a + gap.way * gap.gap).distance(b) < 2e-4,
-        "{name}: {gap:?}"
-    );
-    for (spot, (posed, at)) in gap.spots.into_iter().zip([(one, a), (other, b)]) {
+    assert!(astray(gap) < 2e-4, "{name}: {gap:?}");
+    for ((spot, at), posed) in gap.spots.into_iter().zip(gap.at).zip([one, other]) {
         let there = posed.at(spot).unwrap().at;
         assert!(there.distance(at) < 2e-4, "{name}: {there}, not {at}");
     }
@@ -191,15 +211,12 @@ fn what_is_wholly_inside_is_as_deep_as_its_furthest_place_from_the_outside() {
     let hall = still(&block(Vec3::splat(2.0)));
     let crate_ = moved(&block(Vec3::splat(0.25)), Vec3::X * 1.0);
     for reach in [FAR, 0.1] {
-        let gap = touch(&crate_, &hall, reach, Level::Exact).unwrap().skin;
+        let gap = skin_gap(&crate_, &hall, reach, Level::Exact);
         assert!((gap.gap + 1.25).abs() < 2e-3, "{gap:?}");
         assert!(gap.way.dot(Vec3::NEG_X) > 0.999, "{gap:?}");
     }
     let sunk = moved(&ball(0.1), Vec3::Y * -2.0);
-    let ground = Touchable::heights(|_| Some(0.0), Vec2::splat(-1.0), Vec2::splat(1.0), 0.5);
-    let gap = touch(&sunk, &still(&ground), 0.1, Level::Exact)
-        .unwrap()
-        .skin;
+    let gap = skin_gap(&sunk, &still(&plain(1.0, 0.5)), 0.1, Level::Exact);
     assert!((gap.gap + 2.1).abs() < 1e-4, "{gap:?}");
     assert!(gap.way.dot(Vec3::NEG_Y) > 0.999, "{gap:?}");
 }
@@ -264,7 +281,7 @@ fn a_rougher_look_is_never_wrong_by_more_than_it_says() {
             deep += u16::from(true_gap.gap < 0.0);
             apart += u16::from(true_gap.gap > 0.0);
             for within in [0.001, 0.005, 0.05] {
-                let rough = touch(one, other, FAR, Level::Within(within)).unwrap().skin;
+                let rough = skin_gap(one, other, FAR, Level::Within(within));
                 sound(&rough, [one, other], &name);
                 let off = (rough.gap - true_gap.gap).abs();
                 assert!(off <= within + 3e-4, "{name}: {off} off, not {within}");
@@ -353,12 +370,7 @@ fn far_from_the_middle_of_the_world_the_search_still_ends() {
 
 #[test]
 fn a_mesh_with_a_seam_is_still_solid() {
-    let (points, triangles) = sides(Vec3::splat(0.5));
-    let torn: Vec<_> = triangles
-        .concat()
-        .iter()
-        .map(|i| vertex(points[usize::try_from(*i).unwrap()], Vec3::Y))
-        .collect();
+    let torn = torn(Vec3::splat(0.5));
     let indices: Vec<u32> = (0..36).collect();
     let inside = moved(&ball(0.1), Vec3::X * 0.3);
     let whole = Touchable::mesh(&torn, &indices);

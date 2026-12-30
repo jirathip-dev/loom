@@ -1,6 +1,14 @@
 use glam::Vec2;
 use loom_streams::Seed;
 
+pub(crate) fn positive_or(value: f32, other: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        other
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Noise {
     seed: u64,

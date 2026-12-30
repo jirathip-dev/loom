@@ -54,7 +54,7 @@ fn blurred(blur: f32) -> DepthOfField {
 
 #[test]
 fn each_feature_with_nothing_to_show_is_left_out() {
-    let light = |diffuse, specular| {
+    let light = |(diffuse, specular)| {
         kept(Look {
             environment: Some(EnvironmentLight {
                 diffuse,
@@ -66,29 +66,20 @@ fn each_feature_with_nothing_to_show_is_left_out() {
         .environment
         .is_some()
     };
-    let lit = [
-        light(0.0, 0.0),
-        light(0.5, 0.0),
-        light(0.0, 0.5),
-        light(0.5, 0.5),
-    ];
+    let lit = [(0.0, 0.0), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5)].map(light);
     assert_eq!(lit, [false, true, true, true]);
-    let bounces = |strength, radius| {
+    let bounces = |(strength, radius)| {
         let bounce = Some(bounce(strength, radius));
         kept(Look { bounce, ..all() }).bounce.is_some()
     };
-    assert_eq!(
-        [bounces(0.0, 2.0), bounces(2.0, 0.0), bounces(0.5, 0.5)],
-        [false, false, true]
-    );
-    let shines = |density, reach| {
+    let lit = [(0.0, 2.0), (2.0, 0.0), (0.5, 0.5)].map(bounces);
+    assert_eq!(lit, [false, false, true]);
+    let shines = |(density, reach)| {
         let shafts = Some(shafts(density, reach));
         kept(Look { shafts, ..all() }).shafts.is_some()
     };
-    assert_eq!(
-        [shines(0.0, 2.0), shines(0.5, 0.0), shines(0.5, 0.5)],
-        [false, false, true]
-    );
+    let lit = [(0.0, 2.0), (0.5, 0.0), (0.5, 0.5)].map(shines);
+    assert_eq!(lit, [false, false, true]);
     let none = kept(Look {
         contact: Some(ContactShadows { length: 0.0 }),
         edges: Some(SmoothEdges { history: 0.0 }),

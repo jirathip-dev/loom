@@ -343,8 +343,8 @@ impl Touchable {
     /// A hard shape: all within `round` metres of its triangles. A ball is one triangle with its three corners in one place, a capsule one with two of them, and a block has no `round`. Its vertices are not `points`: each triangle has three of its own, in the order of `triangles` and of the corners in each, and `with_coat` and `bent` go by those.
     #[must_use]
     pub fn hull(points: &[Vec3], triangles: &[[u32; 3]], round: f32) -> Self {
-        let mut vertices = Vec::new();
-        for corners in triangles {
+        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+        for (first, corners) in (0..).step_by(3).zip(triangles) {
             let at = corners.map(|corner| {
                 let corner = usize::try_from(corner).ok();
                 corner.and_then(|corner| points.get(corner)).copied()
@@ -352,17 +352,9 @@ impl Touchable {
             let [a, b, c] = at.map(|at| at.unwrap_or(Vec3::NAN));
             let up = (b - a).cross(c - a).normalize_or_zero();
             vertices.extend([a, b, c].map(|at| bare(at, up)));
+            let sound = [a, b, c].into_iter().all(Vec3::is_finite);
+            indices.extend([0, 1, 2].map(|corner| if sound { first + corner } else { u32::MAX }));
         }
-        let gone = |face: &[Vertex]| face.iter().any(|one| !Vec3::from(one.at).is_finite());
-        let (own, _) = vertices.as_chunks::<3>();
-        let indices: Vec<u32> = (0..)
-            .step_by(3)
-            .zip(own)
-            .flat_map(|(first, face)| {
-                let bad = gone(face);
-                [0, 1, 2].map(|corner| if bad { u32::MAX } else { first + corner })
-            })
-            .collect();
         Rest {
             round: finite_non_neg(round),
             ..Rest::new(&vertices, &[], &indices)

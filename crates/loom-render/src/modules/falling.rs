@@ -65,12 +65,11 @@ impl Module for Falling {
         if drops + flakes == 0 {
             return;
         }
-        let light = if frame.wrote(self.light) {
-            Attach::keep(self.light)
-        } else {
-            Attach::clear(self.light)
-        };
-        let to = [Attach::keep(self.hdr), light, Attach::keep(self.share)];
+        let to = [
+            Attach::keep(self.hdr),
+            frame.onto(self.light),
+            Attach::keep(self.share),
+        ];
         let to = if frame.wrote(self.share) {
             &to[..]
         } else {

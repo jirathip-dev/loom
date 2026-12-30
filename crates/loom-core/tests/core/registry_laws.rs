@@ -2,9 +2,11 @@ use bevy_ecs::component::Component;
 use bevy_ecs::resource::Resource;
 use bevy_ecs::world::World;
 use loom_core::{
-    NextId, Registry, RegistryError, SectionName, Seed, SimId, State, StateHash, Streams, Tick,
+    NextId, Registry, RegistryError, SectionName, SimId, State, StateHash, Streams, Tick,
 };
 use serde::{Deserialize, Serialize};
+
+use crate::shared;
 
 #[derive(Component, Serialize, Deserialize)]
 struct Mass(f32);
@@ -22,54 +24,44 @@ struct Day(u32);
 struct Cache;
 
 fn core_world() -> World {
-    let mut world = World::new();
-    world.insert_resource(Tick(1));
-    world.insert_resource(NextId(SimId(5)));
-    world.insert_resource(Streams::new(Seed(1)));
-    world
+    shared::core_world(1, 5, 1)
 }
 
-fn name(section: &str) -> SectionName {
+pub fn name(section: &str) -> SectionName {
     SectionName(section.to_owned())
 }
 
 #[test]
 fn bug_163_every_part_present_and_not_registered_is_counted_once() {
+    let put: [fn(&mut World); 5] = [
+        |world| {
+            world.spawn((SimId(1), Mass(1.0)));
+            world.spawn((SimId(2), Mass(2.0)));
+        },
+        |world| {
+            world.spawn((SimId(3), Tag));
+        },
+        |world| world.insert_resource(Wind(1.0)),
+        |world| world.insert_resource(Day(1)),
+        |world| world.insert_resource(Cache),
+    ];
+    let register: [fn(Registry) -> Registry; 5] = [
+        |registry| registry.component::<Mass>("Mass"),
+        |registry| registry.component::<Tag>("Tag"),
+        |registry| registry.resource::<Wind>("Wind"),
+        |registry| registry.resource::<Day>("Day"),
+        |registry| registry.derived::<Cache>("Cache"),
+    ];
+    let parts_of = |set: u8| (0..5_usize).filter(move |part| set & (1_u8 << part) != 0);
     for present in 0_u8..32 {
         for registered in 0_u8..32 {
-            let has = |set: u8, part: u8| set & (1 << part) != 0;
             let mut world = core_world();
-            if has(present, 0) {
-                world.spawn((SimId(1), Mass(1.0)));
-                world.spawn((SimId(2), Mass(2.0)));
-            }
-            if has(present, 1) {
-                world.spawn((SimId(3), Tag));
-            }
-            if has(present, 2) {
-                world.insert_resource(Wind(1.0));
-            }
-            if has(present, 3) {
-                world.insert_resource(Day(1));
-            }
-            if has(present, 4) {
-                world.insert_resource(Cache);
+            for part in parts_of(present) {
+                put[part](&mut world);
             }
             let mut registry = Registry::default();
-            if has(registered, 0) {
-                registry = registry.component::<Mass>("Mass");
-            }
-            if has(registered, 1) {
-                registry = registry.component::<Tag>("Tag");
-            }
-            if has(registered, 2) {
-                registry = registry.resource::<Wind>("Wind");
-            }
-            if has(registered, 3) {
-                registry = registry.resource::<Day>("Day");
-            }
-            if has(registered, 4) {
-                registry = registry.derived::<Cache>("Cache");
+            for part in parts_of(registered) {
+                registry = register[part](registry);
             }
             let hidden = usize::try_from((present & !registered).count_ones()).unwrap();
             assert_eq!(

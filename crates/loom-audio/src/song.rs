@@ -27,22 +27,13 @@ pub struct Song {
 
 fn pitch(note: &str) -> Option<f32> {
     let mut letters = note.chars();
-    let tone = match letters.next()? {
-        'C' => 0.0,
-        'D' => 2.0,
-        'E' => 4.0,
-        'F' => 5.0,
-        'G' => 7.0,
-        'A' => 9.0,
-        'B' => 11.0,
-        _ => return None,
-    };
+    let letter = letters.next().filter(char::is_ascii_uppercase)?;
+    let tone = f32::from(u8::try_from("C D EF G A B".find(letter)?).ok()?);
     let rest = letters.as_str();
-    let (off, octave) = match rest.strip_prefix('b') {
-        Some(octave) => (-1.0, octave),
-        None => rest
-            .strip_prefix('#')
-            .map_or((0.0, rest), |rest| (1.0, rest)),
+    let (off, octave) = match rest.split_at_checked(1)? {
+        ("b", octave) => (-1.0, octave),
+        ("#", octave) => (1.0, octave),
+        _ => (0.0, rest),
     };
     let octave = f32::from(octave.parse::<u8>().ok()?);
     let share = ((tone + off - 9.0) / 12.0 + octave - 4.0).exp2();

@@ -1,5 +1,6 @@
 use crate::stage::{
-    self, apart, assert_alike, assert_brighter, felt, lamp, meshes, once, shot, sum, total_apart,
+    self, apart, assert_alike, assert_brighter, encoded, felt, lamp, meshes, once, shot, sum,
+    total_apart,
 };
 use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{Atmosphere, Eye, Gpu, Instance, Light, Mat4, MaterialId, MeshId, Scene, Vec3};
@@ -100,18 +101,10 @@ fn sheen_brightens_the_rim_at_a_grazing_angle() {
 fn the_background_is_the_sky_colour() {
     let Some(mut gpu) = gpu() else { return };
     let image = render(&mut gpu, 0.8);
-    let srgb = |linear: f32| {
-        let encoded = if linear <= 0.003_130_8 {
-            linear * 12.92
-        } else {
-            1.055 * linear.powf(1.0 / 2.4) - 0.055
-        };
-        encoded * 255.0
-    };
     for (x, y) in [(10, 10), (960, 20), (1900, 60)] {
         let got = pixel(&image, x, y);
         for (channel, linear) in SKY.iter().enumerate() {
-            let diff = (f32::from(got[channel]) - srgb(*linear)).abs();
+            let diff = (f32::from(got[channel]) - encoded(*linear)).abs();
             assert!(diff <= 1.5, "({x}, {y}) is {got:?}, sky is {SKY:?}");
         }
     }
@@ -228,8 +221,9 @@ fn point_lights_illuminate_nearby_surfaces_and_cap_deterministically() {
     let matte = felt(&mut gpu, [0.6; 3], 0.0, 0.0);
     let dark = shot(&mut gpu, &matte_floor_scene(ground, matte));
 
+    let nowhere = Vec3::new(f32::NAN, 1.0, 0.0);
     let mut nan_pos_scene = matte_floor_scene(ground, matte);
-    nan_pos_scene.point_light(lamp(Vec3::new(f32::NAN, 1.0, 0.0), [20.0; 3], 5.0));
+    nan_pos_scene.point_light(lamp(nowhere, [20.0; 3], 5.0));
     assert_alike(
         &shot(&mut gpu, &nan_pos_scene),
         &dark,
@@ -242,11 +236,7 @@ fn point_lights_illuminate_nearby_surfaces_and_cap_deterministically() {
         let dist = 40.0 + f32::from(u16::try_from(i).unwrap()) * 5.0;
         lit_scene.point_light(lamp(Vec3::new(dist, 2.0, -dist), [1.0; 3], 3.0));
     }
-    lit_scene.point_light(lamp(
-        Vec3::new(f32::NAN, 1.0, 0.0),
-        [f32::INFINITY, -1.0, 0.0],
-        f32::NAN,
-    ));
+    lit_scene.point_light(lamp(nowhere, [f32::INFINITY, -1.0, 0.0], f32::NAN));
     let lit = render_twice(&mut gpu, &lit_scene, "point light render");
 
     let lit_near = brightness(&lit, Vec3::new(-1.5, 0.0, 0.0));
@@ -369,12 +359,10 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
     );
     assert_water_wraps_smoothly(&mut gpu, |t| draw_water(mid_mesh, t), &first);
 
-    let shore_img = shot(&mut gpu, &draw_water(shore_mesh, 0.0));
-    let deep_img = shot(&mut gpu, &draw_water(deep_mesh, 0.0));
-    let (shore_px, mid_px, deep_px) = {
-        let mid = |img| sum(pixel(img, 960, 540));
-        (mid(&shore_img), mid(&first), mid(&deep_img))
-    };
+    let shore = shot(&mut gpu, &draw_water(shore_mesh, 0.0));
+    let deep = shot(&mut gpu, &draw_water(deep_mesh, 0.0));
+    let images = [&shore, &first, &deep];
+    let [shore_px, mid_px, deep_px] = images.map(|image| sum(pixel(image, 960, 540)));
     assert_brighter(shore_px, mid_px, 20, "shoreline foam over shallow water");
     assert_brighter(mid_px, deep_px, 10, "shallow over deep water");
 }
@@ -408,10 +396,8 @@ fn high_altitude_eye_keeps_shadows_across_far_cascades() {
     let scene = shadowed(&mut gpu, far_eye, towards, 0.4, enlarged(10.0, 10.0));
     let scene = scene.with_shadow_range(320.0);
     let frame = render_twice(&mut gpu, &scene, "far shadow-range render");
-    let (lit, shaded) = (
-        seen_from(far_eye, &frame, Vec3::new(-16.0, 0.0, 0.0)),
-        seen_from(far_eye, &frame, Vec3::new(16.0, 0.0, 0.0)),
-    );
+    let sample = |x| seen_from(far_eye, &frame, Vec3::new(x, 0.0, 0.0));
+    let (lit, shaded) = (sample(-16.0), sample(16.0));
     assert_brighter(lit, shaded, 30, "shadow_range(320) past 120 m");
 }
 
@@ -424,14 +410,9 @@ fn wide_shadow_range_scales_bias_and_keeps_far_shadows_clean() {
     let wide_scene = wide_scene.with_shadow_range(1_200.0);
     let wide = render_twice(&mut gpu, &wide_scene, "wide shadow-range render");
     let (lx, ly) = stage::place(SIZE, &wide_eye, Vec3::new(-60.0, 0.0, 0.0));
-    let mut lit_min = u32::MAX;
-    let mut lit_max = 0u32;
-    for dy in 0..9 {
-        for dx in 0..9 {
-            let at = sum(pixel(&wide, lx + dx - 4, ly + dy - 4));
-            (lit_min, lit_max) = (lit_min.min(at), lit_max.max(at));
-        }
-    }
+    let around = (0..81).map(|i| sum(pixel(&wide, lx + i % 9 - 4, ly + i / 9 - 4)));
+    let lit: Vec<u32> = around.collect();
+    let (lit_min, lit_max) = (*lit.iter().min().unwrap(), *lit.iter().max().unwrap());
     let wide_shaded = seen_from(wide_eye, &wide, Vec3::new(65.0, 0.0, 0.0));
     assert!(
         lit_max - lit_min <= 12,

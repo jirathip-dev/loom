@@ -2,7 +2,7 @@ use glam::{Vec2, Vec3};
 use loom_streams::Seed;
 
 use crate::mesh::byte;
-use crate::noise::Noise;
+use crate::noise::{Noise, positive_or};
 use crate::terrain::metres;
 
 const FIBRE_LAYER: u64 = 0xF1B2;
@@ -42,11 +42,7 @@ pub fn height_normal_map(
     height: impl Fn(f32, f32) -> f32,
 ) -> Pixels {
     let size = size.clamp(MIN_HEIGHT_MAP_SIZE, MAX_HEIGHT_MAP_SIZE);
-    let relief = if relief.is_finite() {
-        relief.max(0.0)
-    } else {
-        0.0
-    };
+    let relief = positive_or(relief, 0.0);
     baked(size, relief, shade_floor, |u, v| {
         let sample = height(u, v);
         if sample.is_finite() {

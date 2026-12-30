@@ -1,10 +1,9 @@
-use crate::stage::{self, apart, eye, felt, gpu};
+use crate::stage::{self, SIZE, apart, eye, felt, gpu};
 use glam::camera::rh::proj::directx;
 use loom_procgen::{Day, DayNow};
 use loom_render::{Atmosphere, Eye, Gpu, Mat4, Scene, Vec3};
 use std::f32::consts::FRAC_PI_2;
 
-const SIZE: (u32, u32) = (320, 180);
 const MIDDLE: usize = (90 * 320 + 160) * 4;
 
 fn sky(gpu: &mut Gpu, eye: Eye, night: f32, moon: Vec3) -> Vec<u8> {
@@ -21,15 +20,11 @@ fn scene_at(now: &DayNow, eye: Eye, cloud_cover: f32) -> Scene {
         cloud_cover,
         ..Atmosphere::none()
     };
-    Scene::new(
-        eye,
-        stage::light(now.towards, now.light),
-        now.sky,
-        now.ambient,
-    )
-    .with_atmosphere(air)
-    .with_night(now.night)
-    .with_moon(now.moon)
+    let light = stage::light(now.towards, now.light);
+    Scene::new(eye, light, now.sky, now.ambient)
+        .with_atmosphere(air)
+        .with_night(now.night)
+        .with_moon(now.moon)
 }
 
 fn lit(image: &[u8]) -> usize {

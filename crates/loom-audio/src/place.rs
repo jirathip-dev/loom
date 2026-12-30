@@ -5,6 +5,7 @@ const ROUNDING: f64 = 1e-9;
 
 /// A sound's position: full volume within `near`, silent from `far` on.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Place {
     pub at: [f32; 3],
     pub near: f32,
@@ -13,6 +14,7 @@ pub struct Place {
 
 /// Where the ears are and which way is right of them, at any length.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Listener {
     pub at: [f32; 3],
     pub right: [f32; 3],

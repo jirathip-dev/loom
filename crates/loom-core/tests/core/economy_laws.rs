@@ -6,6 +6,7 @@ use loom_core::{
 };
 
 use crate::cases::Cases;
+use crate::shared::issue;
 
 const AMOUNTS: [u32; 9] = [0, 1, 1, 2, 3, 5, 8, u32::MAX - 1, u32::MAX];
 const RESOURCES: [ResourceId; 3] = [ResourceId(0), ResourceId(1), ResourceId(7)];
@@ -78,17 +79,12 @@ fn an_inventory_agrees_with_its_model_after_every_move() {
         let (mut inv, mut model) = (inventory(capacity), Stock::new(capacity));
         for _ in 0..64 {
             let (resource, amount) = (cases.pick(&RESOURCES), cases.pick(&AMOUNTS));
-            if cases.below(5) < 3 {
-                assert_eq!(
-                    u64::from(inv.add(resource, amount)),
-                    model.add(resource, amount)
-                );
+            let (moved, expected) = if cases.below(5) < 3 {
+                (inv.add(resource, amount), model.add(resource, amount))
             } else {
-                assert_eq!(
-                    u64::from(inv.take(resource, amount)),
-                    model.take(resource, amount)
-                );
-            }
+                (inv.take(resource, amount), model.take(resource, amount))
+            };
+            assert_eq!(u64::from(moved), expected);
             model.check(&inv);
         }
     }
@@ -126,18 +122,15 @@ impl Depot {
 
     fn to_take(&self, at: usize, resource: ResourceId) -> u64 {
         let (site, _, model) = &self.sites[at];
-        model
-            .count(resource)
-            .saturating_sub(self.claimed(*site, |r| {
-                r.kind == ReservationKind::Take && r.resource == resource
-            }))
+        let takes = |r: &Reservation| r.kind == ReservationKind::Take && r.resource == resource;
+        let claimed = self.claimed(*site, takes);
+        model.count(resource).saturating_sub(claimed)
     }
 
     fn to_put(&self, at: usize) -> u64 {
         let (site, _, model) = &self.sites[at];
-        model
-            .free()
-            .saturating_sub(self.claimed(*site, |r| r.kind == ReservationKind::Put))
+        let claimed = self.claimed(*site, |r| r.kind == ReservationKind::Put);
+        model.free().saturating_sub(claimed)
     }
 
     fn reserve(&mut self, cases: &mut Cases, kind: ReservationKind) {
@@ -158,11 +151,7 @@ impl Depot {
         };
         assert_eq!(got.is_some(), amount > 0 && u64::from(amount) <= free);
         let Some(id) = got else { return };
-        assert!(
-            self.issued.iter().all(|&old| old < id),
-            "ids only ever grow"
-        );
-        self.issued.push(id);
+        issue(&mut self.issued, id);
         let claim = Reservation {
             id,
             holder,
@@ -220,15 +209,11 @@ impl Depot {
         assert_eq!(self.ledger.active_count(), self.claims.len());
         for (at, (site, inv, model)) in self.sites.iter().enumerate() {
             model.check(inv);
-            assert_eq!(
-                u64::from(self.ledger.free_to_put(*site, inv)),
-                self.to_put(at)
-            );
+            let room = self.ledger.free_to_put(*site, inv);
+            assert_eq!(u64::from(room), self.to_put(at));
             for resource in RESOURCES {
-                assert_eq!(
-                    u64::from(self.ledger.available_to_take(*site, inv, resource)),
-                    self.to_take(at, resource)
-                );
+                let there = self.ledger.available_to_take(*site, inv, resource);
+                assert_eq!(u64::from(there), self.to_take(at, resource));
             }
         }
     }

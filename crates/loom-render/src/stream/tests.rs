@@ -48,16 +48,10 @@ fn any_bands(cases: &mut Cases) -> Bands<u8> {
 fn settled_tiles_are_a_scan_of_the_whole_grid_and_none_is_made_or_lost_twice() {
     let mut cases = Cases::new(198);
     for case in 0..60 {
-        let (origin, bands) = (
-            cases.pick(&[(0, 0), (-3, 2), (-9, -9)]),
-            any_bands(&mut cases),
-        );
-        let coarsest = bands
-            .bands
-            .iter()
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .unwrap()
-            .1;
+        let origin = cases.pick(&[(0, 0), (-3, 2), (-9, -9)]);
+        let bands = any_bands(&mut cases);
+        let levels = bands.bands.iter();
+        let (_, coarsest) = *levels.max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
         let mut streamer = Streamer::new_with_origin(origin, bands.clone(), |tile: Tile<u8>| tile);
         let mut held = BTreeSet::new();
         for step in 0..8 {
@@ -75,11 +69,8 @@ fn settled_tiles_are_a_scan_of_the_whole_grid_and_none_is_made_or_lost_twice() {
                 assert!(held.remove(&tile), "{name}: {tile:?} was not held");
                 assert!(!wanted.contains(&tile), "{name}: {tile:?} is in reach");
             }
-            assert_eq!(
-                streamer.pending(),
-                wanted.difference(&held).count(),
-                "{name}"
-            );
+            let left = wanted.difference(&held).count();
+            assert_eq!(streamer.pending(), left, "{name}");
             streamer.settle(|tile| {
                 assert!(held.insert(tile), "{name}: {tile:?} twice");
                 tile
@@ -110,12 +101,9 @@ fn the_coarsest_level_is_asked_for_first_and_the_nearest_of_each_before_the_rest
     };
     let coarse = [2, 1, 3, 0, 4].map(|x| (7, x));
     let fine = [2, 1, 3].map(|x| (1, x));
-    assert_eq!(order(&streamer, 24.0), [&coarse[..], &fine[..]].concat());
-    assert_eq!(
-        order(&streamer, 25.0),
-        [&coarse[..], &fine[..]].concat(),
-        "ties go by tile"
-    );
+    let all = [&coarse[..], &fine[..]].concat();
+    assert_eq!(order(&streamer, 24.0), all);
+    assert_eq!(order(&streamer, 25.0), all, "ties go by tile");
     streamer.update(Vec3::new(24.0, 0.0, 5.0), |tile| tile, |_| ());
     assert_eq!(
         order(&streamer, 24.0),
@@ -129,27 +117,17 @@ fn the_coarsest_level_is_asked_for_first_and_the_nearest_of_each_before_the_rest
 
 #[test]
 fn a_grid_without_a_usable_tile_or_band_holds_nothing() {
-    let fair = grid(10.0, (3, 3), &[(50.0, 1)]);
-    let held = |bands: &Bands<u8>| near((0, 0), bands, Vec2::splat(15.0)).len();
-    assert_eq!(held(&fair), 9);
-    for wrong in [f32::NAN, f32::INFINITY, -1.0, 0.0] {
-        let tile = Bands {
-            tile: wrong,
-            ..fair.clone()
-        };
-        assert_eq!(held(&tile), 0, "a tile {wrong} wide");
-        let reach = Bands {
-            bands: vec![(wrong, 1)],
-            ..fair.clone()
-        };
-        let own = usize::from(wrong == 0.0);
-        assert_eq!(held(&reach), own, "a reach of {wrong}");
-    }
-    let none = Bands {
-        bands: Vec::new(),
-        ..fair
+    let held = |tile, bands: &[(f32, u8)]| {
+        let bands = grid(tile, (3, 3), bands);
+        near((0, 0), &bands, Vec2::splat(15.0)).len()
     };
-    assert_eq!(held(&none), 0);
+    assert_eq!(held(10.0, &[(50.0, 1)]), 9);
+    for wrong in [f32::NAN, f32::INFINITY, -1.0, 0.0] {
+        assert_eq!(held(wrong, &[(50.0, 1)]), 0, "a tile {wrong} wide");
+        let own = usize::from(wrong == 0.0);
+        assert_eq!(held(10.0, &[(wrong, 1)]), own, "a reach of {wrong}");
+    }
+    assert_eq!(held(10.0, &[]), 0);
 }
 
 fn streamer(workers: usize) -> Streamer<u8, Tile<u8>, Tile<u8>> {

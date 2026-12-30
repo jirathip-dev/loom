@@ -2,7 +2,7 @@ use glam::Vec3;
 
 use crate::material::SurfaceUniform;
 use crate::scene::{sanitize_shadow_range, sanitize_time};
-use crate::{Atmosphere, Hemisphere, Material, PbrSurface, PointLight, Stylised, TextureId, Water};
+use crate::{Atmosphere, Material, PbrSurface, PointLight, Water};
 
 fn unit(value: f32) -> bool {
     (0.0..=1.0).contains(&value)
@@ -28,45 +28,15 @@ fn clean(words: [u32; 32], terms: u32) -> SurfaceUniform {
 
 #[kani::proof]
 fn pbr_and_water_uniforms_clamped_and_nan_free() {
-    let material = Material {
-        colour: kani::any(),
-        sheen: kani::any(),
-        roughness: kani::any(),
-        fuzz: kani::any(),
-        fibre: TextureId(0),
-        stylised: Stylised::default(),
-    };
-    assert_eq!(material.uniform()[24..], [0; 8]);
+    assert_eq!(kani::any::<Material>().uniform()[24..], [0; 8]);
 
-    let has_hemi: bool = kani::any();
-    let surface = PbrSurface {
-        colour: kani::any(),
-        roughness: kani::any(),
-        metallic: kani::any(),
-        emissive: kani::any(),
-        texture: TextureId(0),
-        world_tiles: kani::any(),
-        bump: kani::any(),
-        hemisphere: has_hemi.then(|| Hemisphere {
-            warm: kani::any(),
-            cool: kani::any(),
-        }),
-    }
-    .uniform();
-    let surface = clean(surface, if has_hemi { 34 } else { 32 });
+    let surface: PbrSurface = kani::any();
+    let terms = if surface.hemisphere.is_some() { 34 } else { 32 };
+    let surface = clean(surface.uniform(), terms);
     assert!(unit(surface.colour_roughness[3]));
     assert!(unit(surface.deep[3]) && unit(surface.foam[1]));
 
-    let water = Water {
-        shallow: kani::any(),
-        deep: kani::any(),
-        foam: kani::any(),
-        wave_scale: kani::any(),
-        wave_speed: kani::any(),
-        clarity: kani::any(),
-    }
-    .uniform();
-    let water = clean(water, 16);
+    let water = clean(kani::any::<Water>().uniform(), 16);
     assert!(unit(water.rim[3]));
 
     let raw_light = PointLight {
@@ -90,15 +60,7 @@ fn pbr_and_water_uniforms_clamped_and_nan_free() {
         );
     }
 
-    let atmo = Atmosphere {
-        horizon: kani::any(),
-        fog_density: kani::any(),
-        fog_start: kani::any(),
-        fog_height_falloff: kani::any(),
-        sun_glow: kani::any(),
-        cloud_cover: kani::any(),
-    }
-    .sanitized();
+    let atmo = kani::any::<Atmosphere>().sanitized();
     for c in atmo.horizon {
         assert!(c.is_finite() && c >= 0.0);
     }

@@ -2,51 +2,61 @@ mod apart;
 mod lists;
 pub mod look;
 
-use crate::modules::{DEFAULT_LIST, Line, SIZE, ran, recorded, two_draws};
-use crate::stage::{self, alike, assert_alike, once, pane, shot};
+use crate::modules::{DEFAULT_LIST, Line, ran, recorded, two_draws};
+use crate::stage::{
+    self, SIZE, alike, assert_alike, assert_brighter, glass, mask, once, pane, shot, sum,
+};
 use loom_render::{
     Blend, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Mat4, MaterialId, MeshId, Scene,
-    SunShafts, Translucent, Vec2, Vec3, Visibility,
+    SunShafts, Vec2, Vec3, Visibility,
 };
 use std::f32::consts::FRAC_PI_2;
 
 const RED: [f32; 4] = [0.9, 0.05, 0.05, 1.0];
 const ABOVE: Vec3 = Vec3::new(0.0, 7.0, 7.0);
 
-struct Set {
-    gpu: Gpu,
+pub struct Set {
+    pub gpu: Gpu,
     floor: MeshId,
-    ball: MeshId,
-    grey: MaterialId,
+    pub ball: MeshId,
+    pub grey: MaterialId,
 }
 
-fn set() -> Option<Set> {
-    let mut gpu = stage::gpu(SIZE)?;
-    let [floor, ball] = stage::meshes(&mut gpu);
-    let grey = stage::felt(&mut gpu, [0.5; 3], 0.0, 0.0);
-    Some(Set {
-        gpu,
-        floor,
-        ball,
-        grey,
-    })
+pub fn set() -> Option<Set> {
+    stage::gpu(SIZE).map(Set::of)
 }
 
 impl Set {
+    pub fn of(mut gpu: Gpu) -> Self {
+        let [floor, ball] = stage::meshes(&mut gpu);
+        let grey = stage::felt(&mut gpu, [0.5; 3], 0.0, 0.0);
+        Self {
+            gpu,
+            floor,
+            ball,
+            grey,
+        }
+    }
+
     fn eye(from: Vec3) -> Eye {
         stage::eye(from, Vec3::ZERO, SIZE)
     }
 
-    fn scene(&self, sun: f32, balls: &[Vec3]) -> Scene {
+    pub fn ground(&self, sun: f32) -> Scene {
         let light = stage::light(Vec3::new(-1.0, 1.0, 0.0), [sun; 3]);
         let mut scene = Scene::new(Self::eye(ABOVE), light, [0.1; 3], [0.2; 3]);
         scene.draw(self.floor, self.grey, &once(Vec3::ZERO));
+        scene
+    }
+
+    fn scene(&self, sun: f32, balls: &[Vec3]) -> Scene {
+        let mut scene = self.ground(sun);
         let balls: Vec<_> = balls.iter().flat_map(|&ball| once(ball)).collect();
         scene.draw(self.ball, self.grey, &balls);
         scene
     }
 
-    fn shot(&mut self, scene: &Scene) -> impl Fn(Vec3) -> [u8; 3] + use<> {
+    pub fn shot(&mut self, scene: &Scene) -> impl Fn(Vec3) -> [u8; 3] + use<> {
         let image = shot(&mut self.gpu, scene);
         move |world| stage::pixel(&image, SIZE, &Self::eye(ABOVE), world)
     }
@@ -71,17 +81,8 @@ fn puff(at: Vec3, colour: [f32; 4], blend: Blend) -> Emitter {
     }
 }
 
-fn glass(gpu: &mut Gpu, colour: [f32; 4], glow: [f32; 3]) -> MaterialId {
-    let edge = 0.0;
-    gpu.translucent(&Translucent { colour, glow, edge })
-}
-
 fn dress(gpu: &mut Gpu, scene: &mut Scene, mesh: MeshId) {
-    let ghost = gpu.translucent(&Translucent {
-        colour: [0.2, 0.5, 0.9, 0.4],
-        glow: [0.1; 3],
-        edge: 0.5,
-    });
+    let ghost = glass(gpu, [0.2, 0.5, 0.9, 0.4], [0.1; 3], 0.5);
     scene.translucent(mesh, ghost, &once(Vec3::NEG_Z));
     let picture = gpu.texture(&[255; 4], (1, 1));
     let plain = Decal::ground(Vec3::ZERO, Vec2::ONE, 1.0, 0.0, RED);
@@ -91,7 +92,7 @@ fn dress(gpu: &mut Gpu, scene: &mut Scene, mesh: MeshId) {
         ..plain
     });
     scene.cutaway(stage::cut(Vec3::ZERO));
-    scene.visibility(Visibility::new(vec![255; 4], (2, 2), Vec2::ZERO, Vec2::ONE).unwrap());
+    scene.visibility(mask(vec![255; 4], (2, 2), 0.0, 1.0));
     for x in [0.5, 50.0] {
         scene.point_light(stage::lamp(Vec3::new(x, 1.0, 1.0), [3.0; 3], 4.0));
     }
@@ -164,7 +165,7 @@ fn a_half_clear_decal_mixes_once_with_the_one_under_it() {
 #[test]
 fn a_translucent_ball_is_seen_through_its_near_side_alone() {
     let Some(mut set) = set() else { return };
-    let glass = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.5], [0.0; 3]);
+    let glass = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.5], [0.0; 3], 0.0);
     let scene = set.scene(0.0, &[]);
     let bare = set.shot(&scene)(Vec3::ZERO);
     let facing = Mat4::from_rotation_x(std::f32::consts::FRAC_PI_4);
@@ -177,12 +178,7 @@ fn a_translucent_ball_is_seen_through_its_near_side_alone() {
     let lifted = Mat4::from_translation(Vec3::new(0.0, 1.5, 1.5));
     let (ball, pane) = (through(ball, lifted), through(floor, lifted * facing));
     assert_eq!(ball, pane, "one side of the ball is as clear as one pane");
-    stage::assert_brighter(
-        stage::sum(bare),
-        stage::sum(ball),
-        20,
-        "the ground without glass",
-    );
+    assert_brighter(sum(bare), sum(ball), 20, "the ground without glass");
 }
 
 #[test]
@@ -198,7 +194,7 @@ fn a_cutaway_opens_what_hides_its_point_and_leaves_its_shadow() {
     assert_eq!(cut(behind), open(behind), "the point shows through");
     let shadow = floor_at(3.5, 3.5);
     assert_eq!(cut(shadow), hidden(shadow));
-    assert!(stage::sum(cut(shadow)) + 60 < stage::sum(open(shadow)));
+    assert!(sum(cut(shadow)) + 60 < sum(open(shadow)));
 }
 
 #[test]
@@ -206,13 +202,8 @@ fn a_mask_hides_the_unseen_greys_the_remembered_and_leaves_the_seen() {
     let Some(mut set) = set() else { return };
     let mut scene = set.scene(3.0, &[]);
     scene.decal(Decal::ground(Vec3::ZERO, Vec2::splat(20.0), 0.5, 0.0, RED));
-    let glow = |x| {
-        puff(
-            Vec3::new(x, 0.8, 1.5),
-            [0.0, 0.5, 0.0, 1.0],
-            Blend::Additive,
-        )
-    };
+    let at = |x| Vec3::new(x, 0.8, 1.5);
+    let glow = |x| puff(at(x), [0.0, 0.5, 0.0, 1.0], Blend::Additive);
     let plain = set.shot(&scene);
     let texels = vec![
         Visibility::UNSEEN,
@@ -220,19 +211,14 @@ fn a_mask_hides_the_unseen_greys_the_remembered_and_leaves_the_seen() {
         Visibility::SEEN,
         Visibility::SEEN,
     ];
-    scene.visibility(
-        Visibility::new(texels, (4, 1), Vec2::new(-4.0, -4.0), Vec2::splat(8.0)).unwrap(),
-    );
+    scene.visibility(mask(texels, (4, 1), -4.0, 8.0));
     let masked = set.shot(&scene);
     assert_eq!(masked(floor_at(-3.4, 0.0)), [0; 3], "unseen");
     let [r, _, b] = masked(floor_at(-1.0, 0.0));
     assert!(b >= r && r > 5, "remembered is a dim grey: {r}, {b}");
-    assert_eq!(
-        masked(floor_at(2.5, 0.0)),
-        plain(floor_at(2.5, 0.0)),
-        "seen"
-    );
-    let ramp = [-3.0, -2.5, -2.0].map(|x| stage::sum(masked(floor_at(x, 0.0))));
+    let seen = floor_at(2.5, 0.0);
+    assert_eq!(masked(seen), plain(seen), "seen");
+    let ramp = [-3.0, -2.5, -2.0].map(|x| sum(masked(floor_at(x, 0.0))));
     assert!(
         ramp.is_sorted() && ramp[0] < ramp[2],
         "a soft edge: {ramp:?}"
@@ -241,7 +227,6 @@ fn a_mask_hides_the_unseen_greys_the_remembered_and_leaves_the_seen() {
         scene.emitter(glow(x));
     }
     let glowing = set.shot(&scene);
-    let at = |x| Vec3::new(x, 0.8, 1.5);
     assert_eq!(glowing(at(-1.0)), masked(at(-1.0)), "no effect in memory");
     assert!(glowing(at(2.5))[1] > masked(at(2.5))[1] + 40);
 }
@@ -256,7 +241,7 @@ fn the_nearest_lamps_cast_shadows_only_when_asked() {
     let with = set.shot(&scene);
     let (behind, open) = (floor_at(2.2, 0.0), floor_at(-1.5, 2.0));
     let (dark, bright) = (with(behind), without(behind));
-    stage::assert_brighter(stage::sum(bright), stage::sum(dark), 40, "without shadows");
+    assert_brighter(sum(bright), sum(dark), 40, "without shadows");
     assert_alike(
         &with(open),
         &without(open),
@@ -271,7 +256,7 @@ fn particles_and_translucent_meshes_blend_far_to_near_whatever_their_order() {
     let [green, blue] = [[0.0, 0.8, 0.0, 1.0], [0.0, 0.0, 0.8, 1.0]];
     let near = puff(toward * 4.0, green, Blend::Alpha);
     let far = puff(toward * 1.5, blue, Blend::Alpha);
-    let glass = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.9], [0.0; 3]);
+    let glass = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.9], [0.0; 3], 0.0);
     let pane = once(toward * 2.8);
     let bare = set.scene(1.0, &[]);
     let ground = set.shot(&bare)(Vec3::ZERO);
@@ -296,7 +281,7 @@ fn particles_and_translucent_meshes_blend_far_to_near_whatever_their_order() {
     let open = set.shot(&behind)(Vec3::ZERO);
     behind.translucent(set.ball, glass, &pane);
     let smoked = set.shot(&behind)(Vec3::ZERO);
-    stage::assert_brighter(open[2].into(), smoked[2].into(), 40, "without the pane");
+    assert_brighter(open[2].into(), smoked[2].into(), 40, "without the pane");
 }
 
 #[test]
@@ -346,25 +331,24 @@ fn a_seen_place_keeps_its_brightness_as_the_unseen_and_remembered_grow() {
     set.gpu.modules.exposure.max = limits.max;
     set.gpu.modules.exposure.adapt = 1.0;
     let open = set.shot(&scene)(place);
-    stage::assert_brighter(stage::sum(open), stage::sum(fixed), 60, "a dim ground");
+    assert_brighter(sum(open), sum(fixed), 60, "a dim ground");
     let near = |got: [u8; 3]| got.iter().zip(open).all(|(a, b)| a.abs_diff(b) <= 6);
-    let mut mask = |hidden: usize, texel| {
+    let mut hiding = |hidden: usize, texel| {
         let texels = (0..8).map(|at| if at < hidden { texel } else { Visibility::SEEN });
-        let area = (Vec2::splat(-8.0), Vec2::splat(16.0));
-        scene.visibility(Visibility::new(texels.collect(), (8, 1), area.0, area.1).unwrap());
+        scene.visibility(mask(texels.collect(), (8, 1), -8.0, 16.0));
         set.shot(&scene)(place)
     };
     for texel in [Visibility::UNSEEN, Visibility::REMEMBERED] {
         for hidden in [0, 2, 4, 5] {
-            let got = mask(hidden, texel);
+            let got = hiding(hidden, texel);
             assert!(near(got), "{hidden} of 8 at {texel}: {got:?} for {open:?}");
         }
         for _ in 0..3 {
-            mask(8, texel);
+            hiding(8, texel);
         }
-        let held = mask(8, Visibility::REMEMBERED);
+        let held = hiding(8, Visibility::REMEMBERED);
         assert!(
-            stage::sum(held) < stage::sum(open),
+            sum(held) < sum(open),
             "a view with nothing in sight holds the exposure: {held:?} for {open:?}"
         );
     }
@@ -389,8 +373,7 @@ fn under(sun: f32, sky: f32, emitters: &[Emitter]) -> Scene {
 
 pub fn expose(gpu: &mut Gpu, gain: f32) {
     gpu.modules.bloom.intensity = 0.0;
-    gpu.modules.exposure.min = gain;
-    gpu.modules.exposure.max = gain;
+    stage::fix_exposure(gpu, gain);
     gpu.modules.exposure.adapt = 1.0;
 }
 
@@ -408,7 +391,7 @@ const AIR: SunShafts = SunShafts {
 #[test]
 fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
     let Some(mut set) = set() else { return };
-    let ghost = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.2], [0.5, 0.2, 0.05]);
+    let ghost = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.2], [0.5, 0.2, 0.05], 0.0);
     let facing = pane(Vec3::Z * -10.0, FRAC_PI_2, Vec3::splat(3.0));
     let flame = puff(Vec3::ZERO, [2.0, 0.7, 0.2, 0.6], Blend::Additive);
     let smoke = puff(Vec3::Z, [0.2, 0.2, 0.2, 0.5], Blend::Alpha);
@@ -442,7 +425,7 @@ fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
             exposed(&mut set.gpu, &scene, gain)
         };
         let (sky, wall) = (shot(false), shot(true));
-        assert!(stage::sum(wall(0.0)) > 60, "{what} shows");
+        assert!(sum(wall(0.0)) > 60, "{what} shows");
         for x in [0.0, 0.2, 0.4] {
             let (sky, wall) = (sky(x), wall(x));
             assert!(
@@ -458,8 +441,8 @@ fn smoke_darkens_the_sky_whatever_the_exposure() {
     let Some(mut set) = set() else { return };
     let smoke = puff(Vec3::ZERO, [0.0, 0.0, 0.0, 0.5], Blend::Alpha);
     for gain in [0.25, 1.0, 8.0] {
-        let mut shot = |scene| stage::sum(exposed(&mut set.gpu, &scene, gain)(0.0));
+        let mut shot = |scene| sum(exposed(&mut set.gpu, &scene, gain)(0.0));
         let (sky, smoked) = (shot(unlit(0.3, &[])), shot(unlit(0.3, &[smoke])));
-        stage::assert_brighter(sky, smoked, 60, &format!("gain {gain}"));
+        assert_brighter(sky, smoked, 60, &format!("gain {gain}"));
     }
 }

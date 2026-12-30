@@ -1,5 +1,5 @@
 use crate::effects::expose;
-use crate::stage::{self, eye, felt, gpu, once, pane, plush, total_apart};
+use crate::stage::{self, SIZE, eye, felt, gpu, once, pane, plush, total_apart};
 use glam::camera::rh::proj::directx;
 use loom_render::{
     DepthOfField, EnvironmentLight, Eye, Gpu, Instance, Look, Mat4, MaterialId, MeshId,
@@ -7,7 +7,6 @@ use loom_render::{
 };
 use std::f32::consts::{FRAC_PI_2, PI};
 
-const SIZE: (u32, u32) = (320, 180);
 const TICK: f32 = 1.0 / 1_024.0;
 const DRY: Weather = Weather {
     rain: 0.0,
@@ -226,8 +225,7 @@ fn a_bent_body_and_its_coat_are_dusted_on_top_only_and_go_dark_in_rain() {
     let eye = eye(from, to, SIZE);
     for coat in [false, true] {
         let mut along = |weather: Weather, up: Vec3| {
-            let mut scene = plush.scene(from, to, SIZE);
-            scene.figure(plush.tube(to, plush::BEND, coat));
+            let mut scene = plush.scene(from, to, SIZE, [plush.tube(to, plush::BEND, coat)]);
             scene.weather(weather);
             let image = stage::shot(&mut gpu, &scene);
             let on = (3u8..9).map(|i| to + Vec3::NEG_X * 0.1 * f32::from(i) + up * 0.35);

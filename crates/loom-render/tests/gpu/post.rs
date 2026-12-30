@@ -1,11 +1,9 @@
-use crate::stage::{self, assert_alike, felt, once, shot, sum, vertex};
+use crate::stage::{self, SIZE, assert_alike, at, felt, once, shot, sum, vertex};
 use loom_render::recipe::Binding::{Depth, Filtered, Sampler};
 use loom_render::recipe::{FullscreenPass, Recipe, Shared, TENT, wgsl};
 use loom_render::{
     Attach, Frame, Gpu, Light, MeshId, Module, Scene, Target, TargetSpec, Tone, Vec3, wgpu,
 };
-
-const SIZE: (u32, u32) = (320, 180);
 
 fn gpu(auto: bool) -> Option<Gpu> {
     let mut gpu = stage::gpu(SIZE)?;
@@ -48,10 +46,6 @@ fn draw(gpu: &mut Gpu, scene: &Scene, bloom: bool, plain: Option<&mut Tone>) -> 
     gpu.pixels().unwrap()
 }
 
-fn pixel(image: &[u8], x: usize, y: usize) -> [u8; 3] {
-    stage::texel(image, SIZE, (x, y))
-}
-
 fn lamp(gpu: &mut Gpu, light: f32) -> Scene {
     let towards_eye = stage::light(Vec3::Z, [light; 3]);
     let mut scene = scene(Vec3::Z * 6.0, Vec3::ZERO, towards_eye, [0.0; 3], 0.1);
@@ -67,7 +61,7 @@ fn bloom_raises_the_pixels_around_a_bright_light_only() {
     let bright = lamp(&mut gpu, 100.0);
     let [with, without] = [true, false].map(|bloom| draw(&mut gpu, &bright, bloom, None));
     for (x, y) in [(160, 106), (175, 90), (160, 74)] {
-        let (glow, dark) = (sum(pixel(&with, x, y)), sum(pixel(&without, x, y)));
+        let (glow, dark) = (sum(at(&with, x, y)), sum(at(&without, x, y)));
         stage::assert_brighter(glow, dark, 30, &format!("bloom at ({x}, {y})"));
     }
     let dim = lamp(&mut gpu, 1.0);
@@ -226,10 +220,7 @@ fn exposure_adapts_over_frames_after_the_scene_darkens() {
         first + 40.0 < settled,
         "first dark frame {first}, settled {settled}"
     );
-    for _ in 0..150 {
-        gpu.render_ahead(&dark).unwrap();
-    }
-    let last = mean(&gpu.pixels().unwrap());
+    let last = mean(&stage::after(&mut gpu, &dark, 150));
     assert!(
         (last - settled).abs() <= 2.0,
         "after 150 frames {last}, settled {settled}"
@@ -246,11 +237,8 @@ fn landscape(gpu: &mut Gpu) -> Scene {
 fn an_identity_lut_leaves_the_frame_and_a_swap_lut_swaps_its_channels() {
     let Some(mut gpu) = gpu(true) else { return };
     let scene = landscape(&mut gpu);
-    let (hdr, output, ev) = (
-        gpu.modules.lit.hdr,
-        gpu.device.output(),
-        gpu.modules.exposure.ev,
-    );
+    let (hdr, ev) = (gpu.modules.lit.hdr, gpu.modules.exposure.ev);
+    let output = gpu.device.output();
     let mut plain = Tone::new(&mut gpu.device, hdr, output, Some(ev), None);
     let ungraded = draw(&mut gpu, &scene, false, Some(&mut plain));
     let identity = draw(&mut gpu, &scene, false, None);
@@ -259,7 +247,7 @@ fn an_identity_lut_leaves_the_frame_and_a_swap_lut_swaps_its_channels() {
     gpu.modules.grade.mood(|[r, g, b]| [b, g, r]);
     let swapped = draw(&mut gpu, &scene, false, None);
     for (x, y) in [(10, 10), (300, 20), (160, 170), (40, 160)] {
-        let ([r, g, b], got) = (pixel(&ungraded, x, y), pixel(&swapped, x, y));
+        let ([r, g, b], got) = (at(&ungraded, x, y), at(&swapped, x, y));
         let was = [r, g, b];
         assert!(r.abs_diff(b) > 20, "({x}, {y}) {was:?} is too grey");
         for (want, got) in [b, g, r].iter().zip(got) {

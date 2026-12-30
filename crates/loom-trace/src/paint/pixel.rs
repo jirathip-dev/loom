@@ -13,31 +13,17 @@ pub(super) struct Taken {
     pub samples: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Half {
     taken: Taken,
     judge: Tally,
-    still: bool,
+    done: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct Pixel {
     halves: [Half; 2],
     pub samples: u32,
-}
-
-impl Default for Pixel {
-    fn default() -> Self {
-        let half = Half {
-            taken: Taken::default(),
-            judge: Tally::default(),
-            still: true,
-        };
-        Self {
-            halves: [half; 2],
-            samples: 0,
-        }
-    }
 }
 
 impl Taken {
@@ -57,7 +43,7 @@ impl Taken {
 
 impl Pixel {
     pub(super) fn still(&self) -> bool {
-        self.halves.iter().any(|half| half.still)
+        self.halves.iter().any(|half| !half.done)
     }
 
     pub(super) fn took(&mut self, drawn: &[Taken]) {
@@ -66,7 +52,7 @@ impl Pixel {
         }
         let others = drawn.iter().rev();
         for ((half, own), other) in self.halves.iter_mut().zip(drawn).zip(others) {
-            if half.still {
+            if !half.done {
                 half.taken = *own;
                 half.judge = other.tally();
                 half.judge.spread *= f64::from(other.samples) / f64::from(self.samples);
@@ -149,7 +135,7 @@ pub(super) fn go_on(ask: &Frame, pixels: &mut [Pixel]) -> Result<bool, PaintErro
             .iter_mut()
             .filter_map(|own| own.halves.get_mut(which));
         for (half, left) in halves.zip(left) {
-            half.still &= too_grainy(ask, left);
+            half.done |= !too_grainy(ask, left);
         }
     }
     Ok(pixels.iter().any(Pixel::still))

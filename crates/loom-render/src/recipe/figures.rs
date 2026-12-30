@@ -1,5 +1,4 @@
-use super::{Recipe, Shape, placed, rows, shaped};
-use crate::Vertex;
+use super::{Recipe, Shape, corners, placed, rows, shaped};
 use wgpu::{Device, PrimitiveTopology, RenderPipeline, VertexAttribute, VertexStepMode};
 
 /// How many bytes one combed fibre takes.
@@ -19,15 +18,10 @@ pub(super) const STRAND_ATTRIBUTES: [VertexAttribute; 9] = wgpu::vertex_attr_arr
 #[must_use]
 pub fn skinned(device: &Device, recipe: Recipe) -> RenderPipeline {
     let [mesh, instance] = placed();
-    let rest = rows(
-        size_of::<Vertex>(),
-        VertexStepMode::Vertex,
-        &REST_ATTRIBUTES,
-    );
     let shape = Shape {
         entry: "vs_skinned",
         topology: PrimitiveTopology::TriangleList,
-        buffers: &[Some(mesh), Some(instance), Some(rest)],
+        buffers: &[Some(mesh), Some(instance), Some(corners(&REST_ATTRIBUTES))],
     };
     let target = recipe.target;
     shaped(device, recipe, target.as_slice(), &shape)
@@ -36,11 +30,21 @@ pub fn skinned(device: &Device, recipe: Recipe) -> RenderPipeline {
 /// A pipeline from `recipe` for `Pass::draw_coats`: its entry point `vs_coat` reads a `Strand` and the vertex index. A ribbon shows both its sides, whatever `recipe` culls.
 #[must_use]
 pub fn coated(device: &Device, recipe: Recipe) -> RenderPipeline {
-    let strands = rows(STRAND_BYTES, VertexStepMode::Instance, &STRAND_ATTRIBUTES);
+    ribbons(device, recipe, &[&STRAND_ATTRIBUTES])
+}
+
+pub(super) fn ribbons(
+    device: &Device,
+    recipe: Recipe,
+    strands: &[&'static [VertexAttribute]],
+) -> RenderPipeline {
+    let strand =
+        |own: &&'static [VertexAttribute]| Some(rows(STRAND_BYTES, VertexStepMode::Instance, own));
+    let buffers: Vec<_> = strands.iter().map(strand).collect();
     let shape = Shape {
         entry: "vs_coat",
         topology: PrimitiveTopology::TriangleStrip,
-        buffers: &[Some(strands)],
+        buffers: &buffers,
     };
     let target = recipe.target;
     let recipe = Recipe {

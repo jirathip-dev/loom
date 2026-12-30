@@ -75,7 +75,7 @@ fn a_half_is_stopped_by_what_the_other_saw_and_never_by_itself() {
     own[0].took(&[quiet, grainy]);
     assert!(go_on(&ask, &mut own).unwrap());
     assert_eq!(over(&ask, &own).unwrap(), 0, "there are samples left");
-    let still = own[0].halves.map(|half| half.still);
+    let still = own[0].halves.map(|half| !half.done);
     assert_eq!(still, [true, false], "the quiet half goes on");
     own[0].took(&[grey(24, 0.01), grey(24, 0.01)]);
     assert!(!go_on(&ask, &mut own).unwrap());
@@ -139,7 +139,7 @@ fn halves_of_unlike_length_weigh_the_same_and_their_error_says_so() {
     let mut first = cover(16, 8);
     first.rows[5][0] *= 9.0;
     own[0].took(&[cover(16, 16), first]);
-    own[0].halves[1].still = false;
+    own[0].halves[1].done = true;
     own[0].took(&[cover(64, 64), cover(64, 0)]);
     go_on(&ask, &mut own).unwrap();
     let mut out = Painted::default();

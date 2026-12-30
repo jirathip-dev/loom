@@ -189,11 +189,9 @@ impl Device {
         let mut instance = wgpu::InstanceDescriptor::new_without_display_handle();
         instance.backends = wgpu::Backends::NOOP;
         instance.backend_options.noop = wgpu::NoopBackendOptions::enabled();
-        let device = open::waited(Self::open(instance, None, size))?;
-        Ok(Self {
-            recording: true,
-            ..device
-        })
+        let mut device = open::waited(Self::open(instance, None, size))?;
+        device.recording = true;
+        Ok(device)
     }
 
     /// A device that presents each rendered frame to `window`, `size` pixels large.
@@ -377,28 +375,19 @@ impl Device {
         hull: Hull,
     ) -> MeshId {
         let read = BufferUsages::STORAGE.union(BufferUsages::COPY_SRC);
+        let kept = |label, bytes, usage| filled(&self.wgpu, label, bytes, usage);
         let (corners, order) = (
             bytemuck::cast_slice(vertices),
             bytemuck::cast_slice(indices),
         );
+        let ordered = BufferUsages::INDEX.union(BufferUsages::COPY_SRC);
         let mesh = Mesh {
-            vertices: filled(
-                &self.wgpu,
-                "vertices",
-                corners,
-                BufferUsages::VERTEX.union(read),
-            ),
-            indices: filled(
-                &self.wgpu,
-                "indices",
-                order,
-                BufferUsages::INDEX.union(BufferUsages::COPY_SRC),
-            ),
+            vertices: kept("vertices", corners, BufferUsages::VERTEX.union(read)),
+            indices: kept("indices", order, ordered),
             count: indices.len().try_into().unwrap_or(u32::MAX),
             bound: face::Bound::of(vertices),
             corners: vertices.len().try_into().unwrap_or(u32::MAX),
-            skins: skins
-                .map(|skins| filled(&self.wgpu, "skins", bytemuck::cast_slice(skins), read)),
+            skins: skins.map(|skins| kept("skins", bytemuck::cast_slice(skins), read)),
             hull,
         };
         self.meshes.push(Some(mesh));

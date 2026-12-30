@@ -130,20 +130,9 @@ fn map_check_ok_only_for_valid_ranges() {
     biomes.insert(known, Biome::default());
     let map = Map {
         size: (kani::any(), kani::any()),
-        relief: Relief {
-            height: kani::any(),
-            span: kani::any(),
-            octaves: kani::any(),
-        },
-        river: River {
-            width: kani::any(),
-            depth: kani::any(),
-            bend: kani::any(),
-        },
-        hem: Hem {
-            width: kani::any(),
-            rise: kani::any(),
-        },
+        relief: kani::any(),
+        river: kani::any(),
+        hem: kani::any(),
         moisture_span: kani::any(),
         biomes: vec![known],
     };

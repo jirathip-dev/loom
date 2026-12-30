@@ -1,4 +1,5 @@
 use loom_core::{FORMAT, InputLog, LogHeader, Refused, Stamped, Tick};
+use serde::Serialize;
 
 use crate::cases::Cases;
 
@@ -10,8 +11,11 @@ const HEADER: LogHeader<u8> = LogHeader {
     setup: 7,
 };
 
-fn written(entries: &[Stamped<u16>]) -> String {
-    let mut text = serde_json::to_string(&HEADER).unwrap();
+pub fn written<S: Serialize, C: Serialize>(
+    header: &LogHeader<S>,
+    entries: &[Stamped<C>],
+) -> String {
+    let mut text = serde_json::to_string(header).unwrap();
     for entry in entries {
         text.push('\n');
         text.push_str(&serde_json::to_string(entry).unwrap());
@@ -36,7 +40,7 @@ fn a_log_reads_back_when_it_ascends_and_names_the_first_line_that_does_not() {
         }
         let key = |i: usize| (entries[i].tick, entries[i].seq);
         let first_bad = (1..entries.len()).find(|&i| key(i) <= key(i - 1));
-        let read = Log::parse(&written(&entries), 3);
+        let read = Log::parse(&written(&HEADER, &entries), 3);
         if let Some(i) = first_bad {
             assert_eq!(read, Err(Refused::Unsorted { line: i + 2 }), "seed {seed}");
             refused += 1;
@@ -58,7 +62,7 @@ fn a_line_that_does_not_parse_is_named_by_its_number() {
             cmd: 0,
         })
         .collect();
-    let text = written(&good);
+    let text = written(&HEADER, &good);
     for broken in 0..6 {
         let mut lines: Vec<&str> = text.lines().collect();
         lines[broken] = r#"{"tick":0,"extra":1}"#;

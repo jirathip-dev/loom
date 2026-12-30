@@ -2,8 +2,11 @@ use glam::{Mat4, Vec3, Vec4};
 
 use super::{ROWS, seen_from, vertex};
 use crate::device::skinning::Skinning;
+use crate::effects::tests::root;
 use crate::recipe::{COAT, buffer, compute, group, readback, wgsl};
-use crate::{Coat, Device, Dressed, Figure, Instance, MeshId, Root, Scene, Skin, Vertex, Water};
+use crate::{
+    Coat, Device, Dressed, Fibres, Figure, Instance, MeshId, Root, Scene, Skin, Vertex, Water,
+};
 use wgpu::BufferUsages;
 
 const FIBRES: usize = 16;
@@ -77,17 +80,6 @@ impl Body<'_> {
     }
 }
 
-pub const fn root(corners: [u32; 3]) -> Root {
-    Root {
-        corners,
-        share: [0.25, 0.25],
-        colour: [255; 4],
-        length: 1.0,
-        widest: 0.0,
-        number: 0,
-    }
-}
-
 pub fn opened() -> Option<Device> {
     match Device::offscreen((600, ROWS)) {
         Err(why) if std::env::var("LOOM_GPU").as_deref() != Ok("required") => {
@@ -107,18 +99,11 @@ pub fn measured<T: bytemuck::Pod>(
 ) -> Vec<T> {
     let gpu = device.wgpu();
     let size = u64::from(count) * u64::try_from(size_of::<T>()).unwrap();
-    let got = buffer(
-        gpu,
-        "got",
-        size,
-        BufferUsages::STORAGE | BufferUsages::COPY_SRC,
-    );
-    let back = buffer(
-        gpu,
-        "back",
-        size,
-        BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-    );
+    let [got, back] = [
+        ("got", BufferUsages::STORAGE | BufferUsages::COPY_SRC),
+        ("back", BufferUsages::COPY_DST | BufferUsages::MAP_READ),
+    ]
+    .map(|(label, usage)| buffer(gpu, label, size, usage));
     let pipeline = compute(gpu, shader, "cs_test");
     let bound: Vec<_> = reads
         .iter()
@@ -162,14 +147,25 @@ fn combed(
 ) -> Vec<Fibre> {
     let mesh = body.mesh(device);
     let at = Instance::new(place, [1.0; 4]);
-    fibres(
-        device,
-        coat,
+    let roots = [root(body.grows_on); FIBRES];
+    fibres(device, coat, mesh, &roots, at, palette)
+}
+
+/// A figure of `mesh` that wears `fibres` grown from `roots`.
+pub fn wearing(
+    device: &mut Device,
+    (fibres, roots): (&Fibres, &[Root]),
+    mesh: MeshId,
+    at: Instance,
+    palette: &[Mat4],
+) -> Figure {
+    Figure {
         mesh,
-        &[root(body.grows_on); FIBRES],
+        material: device.water(&Water::default()),
         at,
-        palette,
-    )
+        palette: palette.to_vec(),
+        coat: Some(device.fibres(fibres, roots)),
+    }
 }
 
 pub fn fibres(
@@ -182,14 +178,8 @@ pub fn fibres(
 ) -> Vec<Fibre> {
     let numbered = (0..).zip(roots);
     let numbered = numbered.map(|(number, root)| Root { number, ..*root });
-    let coat = device.coat(coat, &numbered.collect::<Vec<_>>());
-    let figure = Figure {
-        mesh,
-        material: device.water(&Water::default()),
-        at,
-        palette: palette.to_vec(),
-        coat: Some(coat),
-    };
+    let numbered: Vec<Root> = numbered.collect();
+    let figure = wearing(device, (&Fibres::from(*coat), &numbered), mesh, at, palette);
     let drawn = drawn(device, figure.into(), seen_from(3.0));
     assert_eq!(drawn.len(), roots.len());
     drawn
@@ -317,14 +307,12 @@ fn the_smallest_lock_still_coils_its_fibres_as_wide_as_it_is() {
     let mut coils = |wool: f32| {
         let shape = Coat { wool, ..SHAPE };
         let fibres = combed(&mut device, &shape, &body, Mat4::IDENTITY, &[]);
-        fibres
-            .into_iter()
-            .map(|fibre| {
-                assert_eq!(fibre.segments, if wool > 0.0 { 9.0 } else { 4.0 });
-                let [.., a, b, c] = fibre.line;
-                (a - b * 2.0 + c).length() / fibre.long
-            })
-            .collect::<Vec<_>>()
+        let bows = fibres.into_iter().map(|fibre| {
+            assert_eq!(fibre.segments, if wool > 0.0 { 9.0 } else { 4.0 });
+            let [.., a, b, c] = fibre.line;
+            (a - b * 2.0 + c).length() / fibre.long
+        });
+        bows.collect::<Vec<_>>()
     };
     let plain = coils(0.0);
     assert!(plain.iter().all(|bow| *bow > 0.01), "no lock: {plain:?}");
@@ -435,11 +423,12 @@ fn bones_that_pull_every_corner_alike_leave_the_fur_as_long() {
     };
     let still = grow(&[Skin::rigid(0); 3], &[]);
     let skin = |joints, weights| Skin { joints, weights };
+    let halves = |first, second| skin([first, second, 0, 0], [0.5, 0.5, 0.0, 0.0]);
     let blends = [
-        [skin([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]); 3],
+        [halves(0, 1); 3],
         [
-            skin([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]),
-            skin([1, 0, 0, 0], [0.5, 0.5, 0.0, 0.0]),
+            halves(0, 1),
+            halves(1, 0),
             skin([1, 0, 1, 0], [0.25, 0.5, 0.25, 0.0]),
         ],
         [
@@ -447,11 +436,7 @@ fn bones_that_pull_every_corner_alike_leave_the_fur_as_long() {
             skin([4, 1, 0, 0], [0.1, 0.45, 0.45, 0.0]),
             skin([1, 4, 0, 1], [0.15, 0.1, 0.45, 0.3]),
         ],
-        [
-            skin([0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]),
-            skin([2, 3, 0, 0], [0.5, 0.5, 0.0, 0.0]),
-            skin([3, 0, 0, 0], [0.5, 0.5, 0.0, 0.0]),
-        ],
+        [halves(0, 1), halves(2, 3), halves(3, 0)],
     ];
     for way in [Vec3::X, Vec3::Y, Vec3::Z, Vec3::new(-1.0, 0.5, -1.0)] {
         for metres in [0.0, 1.0, 48.0] {

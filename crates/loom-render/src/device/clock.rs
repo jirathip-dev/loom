@@ -1,7 +1,8 @@
 use super::Device;
 use crate::GpuError;
-use crate::recipe::{CAN_WAIT, readback};
+use crate::recipe::{CAN_WAIT, buffer, readback};
 use std::time::Duration;
+use wgpu::BufferUsages;
 
 const PASSES: u32 = 64;
 const STAMP: u64 = 8;
@@ -16,15 +17,9 @@ pub(super) struct Clock {
 impl Clock {
     fn new(gpu: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let size = u64::from(PASSES) * 2 * STAMP;
-        let buffer = |label, usage| {
-            gpu.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let kept = wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC;
+        let buffer =
+            |label, usage: BufferUsages| buffer(gpu, label, size, usage | BufferUsages::COPY_DST);
+        let kept = BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC;
         Self {
             set: gpu.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("clock"),
@@ -32,7 +27,7 @@ impl Clock {
                 count: PASSES * 2,
             }),
             kept: buffer("clock", kept),
-            read: buffer("clock read", wgpu::BufferUsages::MAP_READ),
+            read: buffer("clock read", BufferUsages::MAP_READ),
             period: queue.get_timestamp_period(),
         }
     }

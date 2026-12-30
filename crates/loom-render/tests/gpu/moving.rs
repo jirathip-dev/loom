@@ -1,13 +1,11 @@
 use crate::modules::ran;
-use crate::stage::{self, eye, pane, plush};
+use crate::stage::{self, SIZE, WIDE, eye, pane, plush};
 use loom_render::{
     DefaultModules, Figure, Gpu, Instance, Look, Mat4, MaterialId, MeshId, Scene, Vec2, Vec3, Wind,
 };
 use plush::Plush;
 use std::f32::consts::FRAC_PI_2;
 
-const SIZE: (u32, u32) = (320, 180);
-const WIDE: usize = 320;
 const PIXEL: f32 = 0.025;
 const LAST: f32 = 5.3;
 const LEAN: f32 = 1.4;
@@ -51,11 +49,7 @@ fn slides(walk: &Walk, scene: &mut Scene, across: f32) {
 }
 
 fn sways(walk: &Walk, scene: &mut Scene, across: f32) {
-    let post = Instance {
-        wobble: across * 0.1,
-        sway: 0.15,
-        ..Instance::new(at(0.0, -FOOT), [1.0; 4])
-    };
+    let post = stage::swaying(at(0.0, -FOOT), across * 0.1, 0.15);
     scene.draw(walk.post, walk.dark, &[post]);
 }
 
@@ -225,8 +219,8 @@ fn the_wind_moves_only_what_it_bends() {
         for time in [1.0, 1.1] {
             walk.time = time;
             let mut scene = walk.scene(|_, _, _| {}, 0.0);
-            let still = Instance::new(at(0.0, -FOOT), [1.0; 4]);
-            scene.draw(walk.post, walk.dark, &[Instance { sway, ..still }]);
+            let post = stage::swaying(at(0.0, -FOOT), 0.0, sway);
+            scene.draw(walk.post, walk.dark, &[post]);
             scene.wind(Wind {
                 along: Vec2::X,
                 speed: 8.0,

@@ -5,6 +5,7 @@ use glam::{DMat4, DVec3, Mat4, Quat, Vec2, Vec3};
 
 use crate::Eye;
 use crate::cases::Cases;
+use crate::effects::tests::some as place;
 
 use super::{Bounds, Hit, Pickable, Ray, entry, ground, pick};
 
@@ -21,9 +22,17 @@ fn eye(from: Vec3, to: Vec3) -> Eye {
     }
 }
 
-fn place(cases: &mut Cases, reach: f32) -> Vec3 {
-    let mut any = || (f32::from(cases.below(2_001)) / 1_000.0 - 1.0) * reach;
-    Vec3::new(any(), any(), any())
+fn ray(from: Vec3, along: Vec3) -> Ray {
+    Ray { from, along }
+}
+
+fn thing(id: u64, at: Vec3) -> Pickable {
+    Pickable {
+        id,
+        place: Mat4::from_translation(at),
+        bounds: UNIT,
+        pickable: true,
+    }
 }
 
 fn any_ray(cases: &mut Cases) -> Ray {
@@ -49,12 +58,12 @@ fn a_screens_ray_meets_every_depth_of_its_pixel() {
         }
         assert!((ray.along.length() - 1.0).abs() < 1e-5);
     }
-    let blind = crate::Eye {
+    let blind = Eye {
         view: Mat4::IDENTITY,
         proj: Mat4::ZERO,
     };
     assert_eq!(Ray::from_screen(&blind, Vec2::ZERO, SCREEN), None);
-    let edge = crate::Eye {
+    let edge = Eye {
         view: Mat4::from_translation(Vec3::X * f32::INFINITY),
         ..blind
     };
@@ -136,10 +145,7 @@ fn a_box_is_met_where_the_ray_first_passes_a_face_into_it() {
             place(&mut cases, 6.0)
         };
         let to = thing.place.transform_point3(low + place(&mut cases, 2.0));
-        let ray = Ray {
-            from,
-            along: (to - from).normalize_or(Vec3::X),
-        };
+        let ray = ray(from, (to - from).normalize_or(Vec3::X));
         let got = entry(ray, &thing).map(f64::from);
         match inside(ray, &thing) {
             Met::At(want) => {
@@ -224,36 +230,21 @@ fn the_ground_is_asked_every_quarter_metre_then_by_halves() {
 
 #[test]
 fn an_endless_reach_meets_no_ground_and_a_huge_one_ends() {
-    let ray = Ray {
-        from: Vec3::Y,
-        along: Vec3::X,
-    };
+    let level = ray(Vec3::Y, Vec3::X);
     let flat = |_: Vec2| Some(0.0);
     for limit in [f32::INFINITY, f32::NAN] {
-        assert_eq!(ground(ray, limit, &flat), None);
+        assert_eq!(ground(level, limit, &flat), None);
     }
-    assert_eq!(ground(ray, -1.0, &flat), None);
-    let down = Ray {
-        from: Vec3::Y * 0.125,
-        along: Vec3::NEG_Y,
-    };
+    assert_eq!(ground(level, -1.0, &flat), None);
+    let down = ray(Vec3::Y * 0.125, Vec3::NEG_Y);
     assert_eq!(ground(down, 9.0, &flat), Some(0.125), "a gap of 0 is met");
 }
 
 #[test]
 fn a_thing_on_the_ground_loses_to_it_only_when_it_is_farther() {
-    let ray = Ray {
-        from: Vec3::Y * 4.0,
-        along: Vec3::NEG_Y,
-    };
-    let thing = |y| Pickable {
-        id: 7,
-        place: Mat4::from_translation(Vec3::Y * y),
-        bounds: UNIT,
-        pickable: true,
-    };
+    let ray = ray(Vec3::Y * 4.0, Vec3::NEG_Y);
     let flat = |_: Vec2| Some(0.0);
-    let hit = |y, reach| pick(ray, reach, flat, &[thing(y)]);
+    let hit = |y: f32, reach| pick(ray, reach, flat, &[thing(7, Vec3::Y * y)]);
     let at = Vec3::Y;
     assert_eq!(hit(0.5, 9.0), Some(Hit::Instance { id: 7, at }));
     assert_eq!(hit(0.5, 3.0), Some(Hit::Instance { id: 7, at }));
@@ -263,22 +254,14 @@ fn a_thing_on_the_ground_loses_to_it_only_when_it_is_farther() {
 
 #[test]
 fn a_thing_that_is_not_pickable_lets_the_ray_through() {
-    let ray = Ray {
-        from: Vec3::Z * 9.0,
-        along: Vec3::NEG_Z,
-    };
-    let thing = |id: u64, z, pickable| Pickable {
-        id,
-        place: Mat4::from_translation(Vec3::Z * z),
-        bounds: UNIT,
-        pickable,
+    let ray = ray(Vec3::Z * 9.0, Vec3::NEG_Z);
+    let clear = Pickable {
+        pickable: false,
+        ..thing(1, Vec3::ZERO)
     };
     let hit = |things: &[Pickable]| pick(ray, 20.0, |_| None, things);
     let at = Vec3::Z * -3.5;
-    let behind = thing(2, -4.0, true);
-    assert_eq!(
-        hit(&[thing(1, 0.0, false), behind]),
-        Some(Hit::Instance { id: 2, at })
-    );
-    assert_eq!(hit(&[thing(1, 0.0, false)]), None);
+    let through = hit(&[clear, thing(2, Vec3::Z * -4.0)]);
+    assert_eq!(through, Some(Hit::Instance { id: 2, at }));
+    assert_eq!(hit(&[clear]), None);
 }

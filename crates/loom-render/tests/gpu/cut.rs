@@ -1,7 +1,5 @@
-use crate::stage::{self, assert_alike, eye, felt, once, pane, shot};
+use crate::stage::{self, SIZE, assert_alike, eye, felt, fix_exposure, once, pane, shot};
 use loom_render::{Gpu, Look, MaterialId, MeshId, Scene, Vec3, Water, WaterReflections, Weather};
-
-const SIZE: (u32, u32) = (320, 180);
 
 struct Pond {
     gpu: Gpu,
@@ -80,14 +78,10 @@ fn a_cut_forgets_how_far_a_fixed_exposure_had_come() {
     let (Some(mut new), Some(mut used)) = (pond(), pond()) else {
         return;
     };
-    let fix = |pond: &mut Pond, gain| {
-        let exposure = &mut pond.gpu.modules.exposure;
-        (exposure.min, exposure.max) = (gain, gain);
-    };
-    fix(&mut used, 4.0);
+    fix_exposure(&mut used.gpu, 4.0);
     used.seen(BEFORE, 0);
-    fix(&mut new, 0.25);
-    fix(&mut used, 0.25);
+    fix_exposure(&mut new.gpu, 0.25);
+    fix_exposure(&mut used.gpu, 0.25);
     for _ in 0..200 {
         used.seen(BEFORE, 0);
     }

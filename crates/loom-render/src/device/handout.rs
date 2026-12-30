@@ -108,23 +108,11 @@ struct Spine {
 impl Spine {
     fn new(row: &[f32; STRAND_BYTES / 4]) -> Self {
         let [
-            x,
-            y,
-            z,
-            long,
-            normal,
-            _,
-            ahead,
-            _,
-            _,
-            _,
-            _,
-            wide,
-            warm,
-            cool,
-            shape,
-            _,
-        ] = *row;
+            [x, y, z, long],
+            [normal, _, ahead, _],
+            [.., wide],
+            [warm, cool, shape, _],
+        ]: [[f32; 4]; 4] = bytemuck::cast(*row);
         let [nx, ny, nz, turn] = signed(normal);
         let [ax, ay, az, droop] = signed(ahead);
         let normal = Vec3::new(nx, ny, nz).normalize_or(Vec3::Y);
@@ -229,11 +217,8 @@ impl Device {
         });
         let coat = |coat: &Coated| {
             let rows = slots(coat.fibres.clone());
-            combed(
-                strands.get(rows).unwrap_or_default(),
-                coat.corners,
-                coat.material,
-            )
+            let rows = strands.get(rows).unwrap_or_default();
+            combed(rows, coat.corners, coat.material)
         };
         Ok(Handout {
             eye: scene.eye,

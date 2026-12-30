@@ -24,6 +24,7 @@ const MOST_FINER: f32 = 1000.0;
 
 settings! {
     /// Fibres for any surface, from one description: fur, felt, yarn, hair, carpet, moss or grass. `Device::fibres` draws them live, and `curves` makes them round and dense for a film, in the same tufts and colours. As it is by default, all but `coat` changes nothing.
+    #[cfg_attr(kani, derive(kani::Arbitrary))]
     pub struct Fibres {
         /// How long, wide, curled, steep and many the live fibres are, their locks and their seed.
         pub coat: Coat = Coat::default() => Coat::sanitized,

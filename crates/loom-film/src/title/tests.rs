@@ -1,4 +1,5 @@
 use super::*;
+use glam::Vec4;
 
 const FILM: (u32, u32) = (8, 6);
 const GREY: u8 = 100;
@@ -144,18 +145,19 @@ fn a_smaller_copy_is_the_mean_of_what_it_covers() {
         unreachable!("it has all its pixels")
     };
     let scaled = title.scaled((2, 1));
-    let want = [[127.5, 0.0, 0.0, 0.5], [0.0, 0.0, 255.0, 1.0]];
+    let want = [[127.5, 0.0, 0.0, 0.5], [0.0, 0.0, 255.0, 1.0]].map(Vec4::from);
     assert_eq!(scaled, want, "a clear texel gives no colour");
-    let row = [[8.0, 4.0, 2.0, 1.0], [0.0; 4]];
-    assert_eq!(mean(&[(0, 0.5), (1, 0.5)], &row), [4.0, 2.0, 1.0, 0.5]);
+    let row = [Vec4::new(8.0, 4.0, 2.0, 1.0), Vec4::ZERO];
+    let half = mean(&[(0, 0.5), (1, 0.5)], &row);
+    assert_eq!(half.to_array(), [4.0, 2.0, 1.0, 0.5]);
     let Some(tall) = Title::new((1, 4), texels.concat()) else {
         unreachable!("it has all its pixels")
     };
     assert_eq!(tall.scaled((1, 2)), want, "down as across");
     let third = title.scaled((3, 1));
-    let sum: f32 = third.iter().map(|[.., alpha]| alpha).sum();
+    let sum: f32 = third.iter().map(|texel| texel.w).sum();
     assert!((sum - 2.25).abs() < 1e-5, "{third:?}");
     let same = title.scaled((4, 1));
     assert_eq!(same.len(), 4);
-    assert_eq!(same.first(), Some(&[255.0, 0.0, 0.0, 1.0]));
+    assert_eq!(same.first(), Some(&Vec4::new(255.0, 0.0, 0.0, 1.0)));
 }

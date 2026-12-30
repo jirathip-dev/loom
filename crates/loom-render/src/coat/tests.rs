@@ -3,6 +3,7 @@ use glam::Vec3;
 use super::{Coat, MAX_ROOTS, Root, thinned};
 use crate::Vertex;
 use crate::cases::Cases;
+use crate::effects::tests::root;
 
 const GOLDEN: u32 = 0x9E37_79B9;
 
@@ -91,12 +92,10 @@ fn plain(coat: &Coat, skin: &Skin, triangles: &[[u32; 3]]) -> Vec<Option<(Root, 
                 (0..=255).find(|n| f64::from(*n) > level - 0.5).unwrap()
             };
             let root = Root {
-                corners: *corners,
                 share: [0.0; 2],
                 colour: [0, 1, 2, 3].map(paint),
                 length: 0.0,
-                widest: 0.0,
-                number: 0,
+                ..root(*corners)
             };
             roots.push(Some((root, length)));
         }
@@ -129,11 +128,8 @@ fn roots_fall_on_each_triangle_by_its_area_with_its_own_paint_and_length() {
         if want.iter().any(Option::is_none) {
             continue;
         }
-        assert!(
-            got.len().abs_diff(want.len()) <= 1,
-            "case {case}: {}",
-            got.len()
-        );
+        let count = got.len();
+        assert!(count.abs_diff(want.len()) <= 1, "case {case}: {count}");
         for (n, (got, want)) in got.iter().zip(want.iter().flatten()).enumerate() {
             let name = format!("case {case}, root {n}: {got:?}, not {want:?}");
             assert_eq!(got.corners, want.0.corners, "{name}");
@@ -152,17 +148,12 @@ fn a_mesh_with_no_skin_to_grow_on_has_no_roots() {
     let mut cases = Cases::new(200);
     let mut vertices: Vec<_> = (0..3).map(|_| any_vertex(&mut cases)).collect();
     let coat = Coat::default();
-    assert_ne!(coat.roots(&vertices, &[0, 1, 2], &[]).len(), 0);
-    assert!(coat.roots(&vertices, &[0, 1, 1], &[]).is_empty(), "no area");
-    assert!(
-        coat.roots(&vertices, &[0, 1, 3], &[]).is_empty(),
-        "no vertex"
-    );
-    assert!(
-        coat.roots(&vertices, &[0, 1, 2], &[0.04; 3]).is_empty(),
-        "bare"
-    );
-    let short = coat.roots(&vertices, &[0, 1, 2], &[0.05; 3]);
+    let grown = |corners: [u32; 3], mask: &[f32]| coat.roots(&vertices, &corners, mask);
+    assert_ne!(grown([0, 1, 2], &[]).len(), 0);
+    assert!(grown([0, 1, 1], &[]).is_empty(), "no area");
+    assert!(grown([0, 1, 3], &[]).is_empty(), "no vertex");
+    assert!(grown([0, 1, 2], &[0.04; 3]).is_empty(), "bare");
+    let short = grown([0, 1, 2], &[0.05; 3]);
     assert!(!short.is_empty() && short.iter().all(|root| root.length >= 0.05));
     vertices[1].at[2] = f32::INFINITY;
     assert!(coat.roots(&vertices, &[0, 1, 2], &[]).is_empty(), "endless");
@@ -187,10 +178,8 @@ fn a_root_from_outside_is_put_back_on_its_triangle() {
     };
     let fair = root([0.25, 0.5], 0.75);
     assert_eq!(fair.sanitized(), Some(fair));
-    assert_eq!(
-        root([0.75, 0.5], 9.0).sanitized(),
-        Some(root([0.75, 0.25], 1.0))
-    );
+    let held = root([0.75, 0.5], 9.0).sanitized();
+    assert_eq!(held, Some(root([0.75, 0.25], 1.0)));
     let lost = root([f32::NAN, -1.0], 0.5).sanitized();
     assert_eq!(lost, Some(root([0.0, 0.0], 0.5)));
     for none in [0.0, -1.0, f32::NAN] {

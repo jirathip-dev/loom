@@ -117,37 +117,29 @@ fn the_repo_leaves_out_the_room_and_nothing_else() {
 #[test]
 fn code_that_ships_from_the_room_is_refused_however_it_is_loaded() {
     let within = "crates/loom-core/src/tests/mutants/mod.rs";
-    let is_told = |case: &str, files: &[(&str, &str)], file: &str| {
-        let (_, faults) = told(&built(case, files));
+    let is_told = |files: &[(&str, &str)], file: &str| {
+        let (_, faults) = told(&built("ships", files));
         let wanted = format!("{file}: it ships, and a mutants folder is for tests");
         assert!(faults.is_empty() || faults == [wanted], "{faults:?}");
         !faults.is_empty()
     };
-    for (case, declared, ships) in [
-        ("by-name", "mod tests { mod mutants; }", true),
-        (
-            "feature",
-            "#[cfg(feature = \"a\")] mod tests { mod mutants; }",
-            true,
-        ),
-        ("by-path", "#[path = \"tests/mutants/mod.rs\"] mod a;", true),
-        (
-            "dots",
-            "#[path = \"../src/tests/mutants/mod.rs\"] mod a;",
-            true,
-        ),
-        ("test", "#[cfg(test)] mod tests { mod mutants; }", false),
-        ("kani", "#[cfg(kani)] mod tests { mod mutants; }", false),
+    for (declared, ships) in [
+        ("mod tests { mod mutants; }", true),
+        ("#[cfg(feature = \"a\")] mod tests { mod mutants; }", true),
+        ("#[path = \"tests/mutants/mod.rs\"] mod a;", true),
+        ("#[path = \"../src/tests/mutants/mod.rs\"] mod a;", true),
+        ("#[cfg(test)] mod tests { mod mutants; }", false),
+        ("#[cfg(kani)] mod tests { mod mutants; }", false),
     ] {
         let files = [(LIB, declared), (within, "fn a() {}\n")];
-        assert_eq!(is_told(case, &files, within), ships, "{declared}");
+        assert_eq!(is_told(&files, within), ships, "{declared}");
     }
     let manifest = "crates/loom-core/Cargo.toml";
     for (kind, ships) in [("bin", true), ("test", false)] {
         let target = format!("[[{kind}]]\nname = \"a\"\npath = \"tests/core/mutants/stride.rs\"\n");
         let package = format!("[package]\nname = \"loom-core\"\n{target}");
         let files = [(manifest, &*package), (HELD, "fn main() {}\n")];
-        assert_eq!(is_told(kind, &files, HELD), ships, "{kind}");
+        assert_eq!(is_told(&files, HELD), ships, "{kind}");
     }
 }
 

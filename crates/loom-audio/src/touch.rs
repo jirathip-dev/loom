@@ -1,6 +1,8 @@
 mod cells;
 mod crowd;
 
+use std::collections::BTreeMap;
+
 use loom_streams::Seed;
 
 use crate::level::{LONGEST_SECS, clean};
@@ -27,13 +29,6 @@ pub enum Contact {
     Brushed,
     LetGo,
 }
-
-const CONTACTS: [Contact; 4] = [
-    Contact::Knocked,
-    Contact::Pressed,
-    Contact::Brushed,
-    Contact::LetGo,
-];
 
 /// How a material sounds in each [`Contact`], and how `hard` it is: 1 for stone, near 0 for what muffles.
 #[derive(Clone, Copy, Debug)]
@@ -188,7 +183,7 @@ impl Sound {
 #[derive(Clone, Debug)]
 struct Held {
     hard: f32,
-    sounds: [Sound; 4],
+    sounds: BTreeMap<Contact, Sound>,
 }
 
 /// Turns touches into sounds to play, each from its two materials and how hard they meet, and many small ones into one.
@@ -226,19 +221,19 @@ impl Touches {
     /// Gives the mixer a material's sounds. The plays of [`Self::heard`] are for this mixer or a copy of it.
     pub fn add(&mut self, mixer: &mut Mixer, material: &Material) -> Option<MaterialId> {
         let id = MaterialId(u32::try_from(self.held.len()).ok()?);
-        let mut sound = |rows| {
+        let mut sounds = BTreeMap::new();
+        for (contact, rows) in [
+            (Contact::Knocked, material.knocked),
+            (Contact::Pressed, material.pressed),
+            (Contact::Brushed, material.brushed),
+            (Contact::LetGo, material.let_go),
+        ] {
             let layers = rows::layers(rows);
             let recipe = Recipe { layers };
             let id = mixer.add_recipe(&recipe)?;
             let (layers, rate) = (recipe.kept().to_vec(), mixer.rate());
-            Some(Sound { id, layers, rate })
-        };
-        let sounds = [
-            sound(material.knocked)?,
-            sound(material.pressed)?,
-            sound(material.brushed)?,
-            sound(material.let_go)?,
-        ];
+            sounds.insert(contact, Sound { id, layers, rate });
+        }
         let hard = clean(material.hard, 0.01, 1.0);
         self.held.push(Held { hard, sounds });
         Some(id)
@@ -297,7 +292,7 @@ impl Touches {
     }
 
     fn voices(&self, touch: &Touch, part: Part) -> Vec<(SoundId, Part)> {
-        let sound = |id: MaterialId| of(touch.contact, &self.held.get(slot(id.0)?)?.sounds);
+        let sound = |id: MaterialId| self.held.get(slot(id.0)?)?.sounds.get(&touch.contact);
         self.each(touch, part)
             .filter_map(|(id, part)| Some((sound(id)?, part)))
             .filter(|(sound, part)| sound.audible(part.length))
@@ -343,11 +338,6 @@ impl Touches {
             ..Play::new(sound)
         })
     }
-}
-
-fn of<T>(contact: Contact, each: impl IntoIterator<Item = T>) -> Option<T> {
-    let mut each = CONTACTS.into_iter().zip(each);
-    each.find_map(|(kind, one)| (kind == contact).then_some(one))
 }
 
 #[cfg(test)]

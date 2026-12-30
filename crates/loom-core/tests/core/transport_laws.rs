@@ -8,6 +8,7 @@ use loom_core::{
 use proptest::prelude::*;
 
 use crate::cases::Cases;
+use crate::shared::{cheapest, issue};
 
 const KINDS: [LinkKind; 2] = [LinkKind(0), LinkKind(3)];
 const SPEEDS: [f32; 4] = [0.5, 1.0, 2.0, 4.0];
@@ -45,18 +46,10 @@ fn map(cases: &mut Cases) -> Map {
     }
 }
 
-fn cheapest(map: &Map, start: NodeId, allowed: &[LinkKind]) -> BTreeMap<NodeId, u32> {
-    let mut best = BTreeMap::from([(start, 0)]);
-    for _ in &map.ids {
-        for (from, to, kind, cost) in &map.links {
-            let Some(&here) = best.get(from).filter(|_| allowed.contains(kind)) else {
-                continue;
-            };
-            let there = best.entry(*to).or_insert(u32::MAX);
-            *there = (*there).min(here + cost);
-        }
-    }
-    best
+fn reached(map: &Map, start: NodeId, allowed: &[LinkKind]) -> BTreeMap<NodeId, u32> {
+    let links = map.links.iter().filter(|link| allowed.contains(&link.2));
+    let links: Vec<_> = links.map(|link| (link.0, link.1, link.3)).collect();
+    cheapest(&links, start)
 }
 
 fn first_way(
@@ -86,7 +79,7 @@ fn routes_are_cheapest(seed: u64) -> usize {
     let allowed = cases.pick(&[&KINDS[..], &KINDS[..1], &KINDS[1..], &[]]);
     let mut found = 0;
     for &start in &map.ids {
-        let best = cheapest(&map, start, allowed);
+        let best = reached(&map, start, allowed);
         for &goal in &map.ids {
             let route = map.net.route(start, goal, |k| allowed.contains(&k));
             let Some(route) = route else {
@@ -120,7 +113,7 @@ fn bug_164_a_route_is_found_exactly_when_links_join_the_ends_at_any_cost() {
             map.net.add_node(id, Vec2::new(x, 0.0));
         }
         for &start in &map.ids {
-            let joined = cheapest(&map, start, &KINDS);
+            let joined = reached(&map, start, &KINDS);
             for &goal in &map.ids {
                 let route = map.net.route(start, goal, |_| true);
                 assert_eq!(route.is_some(), joined.contains_key(&goal), "seed {seed}");
@@ -215,11 +208,7 @@ impl Orders {
         let (resource, amount) = (ResourceId(cases.below(4)), u32::from(cases.below(9)));
         let priority = cases.pick(&[0, 1, 1, 200]);
         let id = self.queue.enqueue(from, to, resource, amount, priority);
-        assert!(
-            self.issued.iter().all(|&old| old < id),
-            "ids only ever grow"
-        );
-        self.issued.push(id);
+        issue(&mut self.issued, id);
         let order = HaulOrder {
             id,
             from,
@@ -268,17 +257,15 @@ impl Orders {
     }
 
     fn release(&mut self, carrier: u64) {
+        let held = [
+            HaulState::Claimed { carrier },
+            HaulState::Carrying { carrier },
+        ];
+        let orders = self.model.values_mut();
         let mut reopened = 0;
-        for order in self.model.values_mut() {
-            if [
-                HaulState::Claimed { carrier },
-                HaulState::Carrying { carrier },
-            ]
-            .contains(&order.state)
-            {
-                order.state = HaulState::Open;
-                reopened += 1;
-            }
+        for order in orders.filter(|order| held.contains(&order.state)) {
+            order.state = HaulState::Open;
+            reopened += 1;
         }
         assert_eq!(self.queue.release_carrier(carrier), reopened);
     }

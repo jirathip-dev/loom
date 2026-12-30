@@ -48,16 +48,10 @@ fn compare(agents: &mut [SteerAgent], margin: f32) {
 fn boundaries_and_out_of_range_cells_preserve_full_scan_results() {
     let mut crowd: Vec<_> = (0..192).map(agent).collect();
     for (a, i) in crowd.iter_mut().zip(-96_i16..96) {
-        let x = f32::from(i);
+        let (even, x) = (i % 2 == 0, f32::from(i));
+        let x = if even { x.next_up() } else { x.next_down() };
         a.radius = 0.5;
-        a.pos = Vec2::new(
-            if i % 2 == 0 {
-                x.next_up()
-            } else {
-                x.next_down()
-            },
-            0.0,
-        );
+        a.pos = Vec2::new(x, 0.0);
     }
     compare(&mut crowd, 0.0);
     for a in &mut crowd {

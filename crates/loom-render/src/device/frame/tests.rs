@@ -210,11 +210,8 @@ fn smooth_edges_step_each_frame_through_sixteen_places_and_remember_the_eye() {
     assert_eq!((phase, known), (1.0, 0.0), "on again");
     assert_eq!(past, last.eye.proj * last.eye.view, "where the eye was");
     stage.device.resize((128, 64));
-    assert_eq!(
-        step(&mut stage.device, &smooth(0.0)).1,
-        0.0,
-        "after a resize"
-    );
+    let (_, known, ..) = step(&mut stage.device, &smooth(0.0));
+    assert_eq!(known, 0.0, "after a resize");
 }
 
 #[test]

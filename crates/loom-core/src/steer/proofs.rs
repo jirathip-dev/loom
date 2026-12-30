@@ -1,4 +1,5 @@
-use super::{blend, usable_speed, usable_weight};
+use super::{blend, usable_weight};
+use crate::positive_or;
 
 #[kani::proof]
 fn steering_blends_by_a_share_for_every_rate() {
@@ -14,7 +15,7 @@ fn steering_blends_by_a_share_for_every_rate() {
 #[kani::proof]
 fn a_broken_speed_or_weight_never_reaches_the_crowd() {
     let value: f32 = kani::any();
-    let speed = usable_speed(value);
+    let speed = positive_or(value, 0.0);
     assert!(speed.is_finite() && speed >= 0.0);
     let weight = usable_weight(value);
     assert!(weight.is_finite());

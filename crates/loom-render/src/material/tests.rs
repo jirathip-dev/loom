@@ -4,6 +4,10 @@ use crate::TextureId;
 const WILD: [f32; 3] = [f32::NAN, -2.0, 3.0];
 const OPEN: [f32; 3] = [0.0, -2.0, 3.0];
 const LIT: [f32; 3] = [0.0, 0.0, 3.0];
+const TINTED: Hemisphere = Hemisphere {
+    warm: WILD,
+    cool: [0.1, 0.2, 0.3],
+};
 
 fn floats(words: [u32; 32], row: usize) -> [f32; 4] {
     [0, 1, 2, 3].map(|n| f32::from_bits(words[row * 4 + n]))
@@ -29,10 +33,6 @@ fn with([x, y, z]: [f32; 3], w: f32) -> [f32; 4] {
 
 #[test]
 fn a_material_sets_a_bit_and_its_numbers_for_each_term_it_turns_on() {
-    let hemisphere = Hemisphere {
-        warm: WILD,
-        cool: [0.1, 0.2, 0.3],
-    };
     let rim = Rim {
         colour: WILD,
         strength: 5.0,
@@ -41,7 +41,7 @@ fn a_material_sets_a_bit_and_its_numbers_for_each_term_it_turns_on() {
         let has = |bit: u32| on / bit % 2 == 1;
         let stylised = Stylised {
             wrap: has(1).then_some(0.5),
-            hemisphere: has(2).then_some(hemisphere),
+            hemisphere: has(2).then_some(TINTED),
             rim: has(4).then_some(rim),
             triplanar: has(8).then_some(Triplanar { tiles: 6.0 }),
         };
@@ -85,13 +85,9 @@ fn a_pbr_surface_a_water_and_a_glass_fill_their_own_rows() {
         }
         .uniform()
     };
-    let tinted = Hemisphere {
-        warm: WILD,
-        cool: [0.1, 0.2, 0.3],
-    };
     for (hemisphere, warm, cool, bits) in [
         (None, [1.0; 3], [1.0; 3], 32),
-        (Some(tinted), LIT, [0.1, 0.2, 0.3], 34),
+        (Some(TINTED), LIT, [0.1, 0.2, 0.3], 34),
     ] {
         let words = surface(hemisphere);
         let want = [

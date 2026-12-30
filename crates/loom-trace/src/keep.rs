@@ -8,7 +8,7 @@ use crate::take::{
 const WORLD: u32 = u32::from_le_bytes(*b"LTW3");
 const FRAME: u32 = u32::from_le_bytes(*b"LTF7");
 
-trait Kept: Default {
+trait Kept {
     fn walk(&mut self, by: &mut dyn Walk) -> Done;
 }
 
@@ -54,7 +54,7 @@ impl Kept for [u8; 4] {
     }
 }
 
-fn least<T: Kept>() -> Result<usize, PaintError> {
+fn least<T: Kept + Default>() -> Result<usize, PaintError> {
     let mut by = Counter(0);
     T::default().walk(&mut by)?;
     Ok(by.0)
@@ -64,43 +64,13 @@ fn each<T: Kept>(list: &mut [T], by: &mut dyn Walk) -> Done {
     list.iter_mut().try_for_each(|one| one.walk(by))
 }
 
-impl Kept for [u32; 2] {
+impl<T: Kept, const N: usize> Kept for [T; N] {
     fn walk(&mut self, by: &mut dyn Walk) -> Done {
         each(self, by)
     }
 }
 
-impl Kept for [f32; 2] {
-    fn walk(&mut self, by: &mut dyn Walk) -> Done {
-        each(self, by)
-    }
-}
-
-impl Kept for [f32; 3] {
-    fn walk(&mut self, by: &mut dyn Walk) -> Done {
-        each(self, by)
-    }
-}
-
-impl Kept for [f32; 4] {
-    fn walk(&mut self, by: &mut dyn Walk) -> Done {
-        each(self, by)
-    }
-}
-
-impl Kept for [f32; 6] {
-    fn walk(&mut self, by: &mut dyn Walk) -> Done {
-        each(self, by)
-    }
-}
-
-impl Kept for [[f32; 4]; 3] {
-    fn walk(&mut self, by: &mut dyn Walk) -> Done {
-        each(self, by)
-    }
-}
-
-impl<T: Kept> Kept for Vec<T> {
+impl<T: Kept + Default> Kept for Vec<T> {
     fn walk(&mut self, by: &mut dyn Walk) -> Done {
         let many = by.many(self.len(), least::<T>()?)?;
         let more = many.saturating_sub(self.len());
@@ -111,7 +81,7 @@ impl<T: Kept> Kept for Vec<T> {
     }
 }
 
-impl<T: Kept> Kept for Option<T> {
+impl<T: Kept + Default> Kept for Option<T> {
     fn walk(&mut self, by: &mut dyn Walk) -> Done {
         let mut some = self.is_some();
         some.walk(by)?;
@@ -122,18 +92,8 @@ impl<T: Kept> Kept for Option<T> {
     }
 }
 
-fn all<const N: usize>(parts: [&mut dyn Part; N], by: &mut dyn Walk) -> Done {
-    parts.into_iter().try_for_each(|part| part.go(by))
-}
-
-trait Part {
-    fn go(&mut self, by: &mut dyn Walk) -> Done;
-}
-
-impl<T: Kept> Part for T {
-    fn go(&mut self, by: &mut dyn Walk) -> Done {
-        self.walk(by)
-    }
+fn all<const N: usize>(parts: [&mut dyn Kept; N], by: &mut dyn Walk) -> Done {
+    parts.into_iter().try_for_each(|part| part.walk(by))
 }
 
 impl Kept for World {
@@ -500,7 +460,7 @@ fn written(mut mark: u32, mut own: impl Kept) -> Result<Vec<u8>, PaintError> {
     Ok(by.0)
 }
 
-fn read<T: Kept>(mark: u32, bytes: &[u8]) -> Result<T, PaintError> {
+fn read<T: Kept + Default>(mark: u32, bytes: &[u8]) -> Result<T, PaintError> {
     let (words, []) = bytes.as_chunks::<4>() else {
         return Err(broken("they end within a number"));
     };

@@ -6,15 +6,12 @@ use super::{Ball, Bound, Face, Sight};
 use crate::Instance;
 use crate::cases::Cases;
 use crate::device::LAMP_AXES;
+use crate::effects::tests::some;
 
 const BLINK: f64 = 0.25;
 
 fn unit(cases: &mut Cases) -> f32 {
     f32::from(cases.below(2_001)) / 1_000.0 - 1.0
-}
-
-fn vector(cases: &mut Cases, reach: f32) -> Vec3 {
-    Vec3::new(unit(cases), unit(cases), unit(cases)) * reach
 }
 
 fn stretch(place: DMat4) -> f64 {
@@ -75,7 +72,7 @@ fn a_face_draws_each_instance_it_may_see_and_joins_near_runs() {
     for case in 0..1_500 {
         let (along, _) = cases.pick(&LAMP_AXES);
         let face = Face {
-            at: vector(&mut cases, 4.0),
+            at: some(&mut cases, 4.0),
             radius: f32::from(cases.below(60)) / 10.0,
             along,
         };
@@ -84,7 +81,7 @@ fn a_face_draws_each_instance_it_may_see_and_joins_near_runs() {
             .map(|_| {
                 let scale = Vec3::splat(0.25 + f32::from(cases.below(8)) / 8.0);
                 let turn = Quat::from_rotation_y(unit(&mut cases));
-                let at = vector(&mut cases, 12.0);
+                let at = some(&mut cases, 12.0);
                 let place = Mat4::from_scale_rotation_translation(scale, turn, at);
                 let sway = cases.pick(&[0.0, 0.1, -0.2]);
                 swaying(place, sway)

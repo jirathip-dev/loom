@@ -9,12 +9,11 @@ const GALE: f32 = 25.0;
 const ASIDE: f32 = 0.15;
 const CLOCK_WRAP: f32 = 4096.0;
 
-const GUSTS: [(f32, f32, f32); 3] = [
-    (910.0, 0.28, 0.0),
-    (1_781.0, 0.7, 0.5),
-    (4_551.0, 2.7, -0.35),
+const GUSTS: [[f32; 4]; 3] = [
+    [910.0, 0.28, 0.0, 0.55],
+    [1_781.0, 0.7, 0.5, 0.3],
+    [4_551.0, 2.7, -0.35, 0.15],
 ];
-const SHARES: [f32; 3] = [0.55, 0.3, 0.15];
 
 settings! {
     /// The air's one movement over the whole scene: plants lean with it, particles drift with it and water grows rough.
@@ -58,9 +57,17 @@ pub(crate) struct Blown {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct Wave {
+    across: Vec2,
+    tight: f32,
+    phase: f32,
+    share: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Air {
     wind: Wind,
-    phases: [f32; 3],
+    waves: [Wave; 3],
 }
 
 impl Air {
@@ -69,11 +76,14 @@ impl Air {
     }
 
     pub fn at(wind: Wind, time: f32) -> Self {
-        let turns = |(often, ..): (f32, f32, f32)| (time / CLOCK_WRAP * often).fract() * TAU;
-        Self {
-            wind,
-            phases: GUSTS.map(turns),
-        }
+        let wave = |[often, tight, turn, share]: [f32; 4]| Wave {
+            across: Vec2::from_angle(turn).rotate(wind.along),
+            tight,
+            phase: (time / CLOCK_WRAP * often).fract() * TAU,
+            share,
+        };
+        let waves = GUSTS.map(wave);
+        Self { wind, waves }
     }
 
     pub fn blown(&self) -> Blown {
@@ -83,15 +93,11 @@ impl Air {
             gusts,
         } = self.wind;
         let push = along * leans(speed);
-        let mut own = GUSTS.iter().zip(self.phases).zip(SHARES);
         Blown {
             push: [push.x, push.y, gusts, ASIDE * gusts],
-            waves: std::array::from_fn(|_| {
-                own.next()
-                    .map_or([0.0; 4], |(((_, tight, turn), phase), share)| {
-                        let way = Vec2::from_angle(*turn).rotate(along) * *tight;
-                        [way.x, way.y, phase, share]
-                    })
+            waves: self.waves.map(|wave| {
+                let way = wave.across * wave.tight;
+                [way.x, way.y, wave.phase, wave.share]
             }),
         }
     }
@@ -113,15 +119,10 @@ impl Air {
     }
 
     fn gust(&self, at: Vec2) -> [f32; 2] {
-        let mut parts = GUSTS
-            .iter()
-            .zip(self.phases)
-            .map(|((_, tight, turn), phase)| {
-                let across = Vec2::from_angle(*turn).rotate(self.wind.along);
-                (across.dot(at) * tight - phase).sin()
-            });
-        let [long, middle, short] = std::array::from_fn(|_| parts.next().unwrap_or_default());
-        let [a, b, c] = SHARES;
+        let [long, middle, short] = self
+            .waves
+            .map(|own| (own.across.dot(at) * own.tight - own.phase).sin());
+        let [a, b, c] = self.waves.map(|own| own.share);
         let wave = long * a + middle * b + short * c;
         [1.0 + self.wind.gusts * wave, middle * short]
     }

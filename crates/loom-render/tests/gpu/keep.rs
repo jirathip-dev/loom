@@ -1,5 +1,5 @@
-use crate::modules::{SIZE, two_draws};
-use crate::stage;
+use crate::modules::two_draws;
+use crate::stage::{self, SIZE};
 use loom_render::recipe::{ADD, Recipe, pipeline, wgsl};
 use loom_render::{Attach, Device, Frame, Gpu, Module, Target, wgpu};
 

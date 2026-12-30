@@ -44,6 +44,14 @@ fn terrain() -> Terrain {
     Terrain::new(Seed(0x5EED), &map, &biomes).unwrap()
 }
 
+fn bands(tile: f32, across: i16, bands: &[(f32, Lod)]) -> Bands<Lod> {
+    Bands {
+        tile,
+        tiles: (across, across),
+        bands: bands.to_vec(),
+    }
+}
+
 fn key(tile: Tile<Lod>) -> ChunkKey {
     ChunkKey {
         x: tile.x,
@@ -82,14 +90,10 @@ fn drawn<T: Send + 'static>(streamer: &Streamer<Lod, T, T>) -> BTreeMap<(i16, i1
 fn moving_the_eye_loads_near_chunks_and_drops_far_ones_with_the_same_bytes_as_this_thread() {
     let land = terrain();
     let built = land.clone();
-    let mut streamer = Streamer::new(
-        Bands {
-            tile: 64.0,
-            tiles: (16, 16),
-            bands: vec![(200.0, Lod::Far), (64.0, Lod::Near), (128.0, Lod::Mid)],
-        },
-        move |tile| built.chunk(key(tile)),
-    );
+    let reaches = [(200.0, Lod::Far), (64.0, Lod::Near), (128.0, Lod::Mid)];
+    let mut streamer = Streamer::new(bands(64.0, 16, &reaches), move |tile| {
+        built.chunk(key(tile))
+    });
     let mut dropped = Vec::new();
 
     streamer.update(Vec3::new(96.0, 0.0, 96.0), |c| c, |c| dropped.push(c));
@@ -118,19 +122,13 @@ fn moving_the_eye_loads_near_chunks_and_drops_far_ones_with_the_same_bytes_as_th
 fn a_frame_never_waits_and_draws_the_coarsest_level_until_its_own_is_built() {
     let (open, gate) = channel::<()>();
     let gate = Arc::new(Mutex::new(gate));
-    let mut streamer = Streamer::new(
-        Bands {
-            tile: 1.0,
-            tiles: (4, 4),
-            bands: vec![(1.0, Lod::Near), (10.0, Lod::Far)],
-        },
-        move |tile: Tile<Lod>| {
-            if tile.lod == Lod::Near {
-                let _closed = gate.lock().unwrap().recv();
-            }
-            tile
-        },
-    );
+    let bands = bands(1.0, 4, &[(1.0, Lod::Near), (10.0, Lod::Far)]);
+    let mut streamer = Streamer::new(bands, move |tile: Tile<Lod>| {
+        if tile.lod == Lod::Near {
+            let _closed = gate.lock().unwrap().recv();
+        }
+        tile
+    });
     let eye = Vec3::new(0.5, 0.0, 0.5);
 
     while streamer.drawn().count() < 16 {
@@ -149,15 +147,8 @@ fn a_frame_never_waits_and_draws_the_coarsest_level_until_its_own_is_built() {
 
 #[test]
 fn signed_origin_streams_negative_cells_and_drops_out_of_range_tiles() {
-    let mut streamer = Streamer::new_with_origin(
-        (-4, -4),
-        Bands {
-            tile: 16.0,
-            tiles: (8, 8),
-            bands: vec![(16.0, Lod::Near), (32.0, Lod::Far)],
-        },
-        |tile: Tile<Lod>| tile,
-    );
+    let bands = bands(16.0, 8, &[(16.0, Lod::Near), (32.0, Lod::Far)]);
+    let mut streamer = Streamer::new_with_origin((-4, -4), bands, |tile: Tile<Lod>| tile);
     let mut dropped = Vec::new();
 
     streamer.update(Vec3::new(-40.0, 0.0, -40.0), |t| t, |t| dropped.push(t));

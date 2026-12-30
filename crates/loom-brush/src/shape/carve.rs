@@ -2,7 +2,7 @@ use crate::{
     grain::{hash, mix, ramp, rand},
     shape::{
         Mesh,
-        basic::{SIDES, cap, flip, lathe, lid, seam, sheet, tinted},
+        basic::{SIDES, cap, flip, lathe, lid, nth, seam, sheet, tinted},
     },
     units,
 };
@@ -29,11 +29,7 @@ pub(crate) fn block(moss: f32) -> Mesh {
     for (normal, u) in SIDES {
         let v = normal.cross(u);
         sheet(&mut mesh, 7, 7, |i, j| {
-            let at = |n: i32| {
-                axis.get(usize::try_from(n).unwrap_or_default())
-                    .copied()
-                    .unwrap_or(0.5)
-            };
+            let at = |n: i32| nth(&axis, n);
             let p = normal * 0.5 + u * at(i) + v * at(j);
             let core = p.clamp(Vec3::splat(-0.42), Vec3::splat(0.42));
             let n = (p - core).normalize_or(normal);

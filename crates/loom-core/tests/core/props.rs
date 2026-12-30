@@ -3,11 +3,15 @@ use std::collections::BTreeMap;
 use glam::Vec2;
 use loom_core::{
     CellPos, FORMAT, InputLog, LayerCell, LayerId, LayeredNav, LinkId, LogHeader, NavGrid, NavLink,
-    Obstacle, Stamped, SteerAgent, SteerParams, Tick, TileCost, canonical, step_crowd,
+    Obstacle, Stamped, SteerAgent, SteerParams, Tick, TileCost, step_crowd,
 };
 use proptest::collection::vec;
 use proptest::prelude::*;
 use serde::Serialize;
+
+use crate::log_laws::written;
+use crate::shared::{bytes, cheapest, step_price};
+use crate::{layers, steer};
 
 const SIDE: i32 = 5;
 
@@ -22,8 +26,7 @@ enum Call {
 }
 
 fn cell(layers: u16) -> impl Strategy<Value = LayerCell> {
-    (0..layers, 0..SIDE, 0..SIDE)
-        .prop_map(|(layer, x, z)| LayerCell::new(LayerId(layer), CellPos::new(x, z)))
+    (0..layers, 0..SIDE, 0..SIDE).prop_map(|(layer, x, z)| layers::at(LayerId(layer), x, z))
 }
 
 fn cost() -> impl Strategy<Value = u16> {
@@ -59,20 +62,12 @@ fn call() -> impl Strategy<Value = Call> {
     ]
 }
 
-fn step(costs: &Costs, a: LayerCell, b: LayerCell) -> Option<u32> {
-    let (dx, dz) = (a.cell.x.abs_diff(b.cell.x), a.cell.z.abs_diff(b.cell.z));
-    let open = |x, z| costs[&LayerCell::new(a.layer, CellPos::new(x, z))] > 0;
-    let beside = a.layer == b.layer && dx.max(dz) == 1;
-    let clear = beside && open(a.cell.x, b.cell.z) && open(b.cell.x, a.cell.z);
-    let tenths = if dx + dz == 2 { 14 } else { 10 };
-    (clear && costs[&a] > 0 && costs[&b] > 0).then(|| (costs[&b] * tenths / 10).max(1))
-}
-
 fn edges(costs: &Costs, links: &[NavLink]) -> Vec<(LayerCell, LayerCell, u32)> {
     let mut edges = Vec::new();
     for &a in costs.keys() {
-        for &b in costs.keys() {
-            edges.extend(step(costs, a, b).map(|price| (a, b, price)));
+        let cost = |at| costs[&LayerCell::new(a.layer, at)];
+        for &b in costs.keys().filter(|b| b.layer == a.layer) {
+            edges.extend(step_price(cost, a.cell, b.cell).map(|price| (a, b, price)));
         }
     }
     for link in links.iter().filter(|link| link.open) {
@@ -84,25 +79,6 @@ fn edges(costs: &Costs, links: &[NavLink]) -> Vec<(LayerCell, LayerCell, u32)> {
         }
     }
     edges
-}
-
-fn cheapest(edges: &[(LayerCell, LayerCell, u32)], start: LayerCell) -> Costs {
-    let mut best = Costs::from([(start, 0)]);
-    loop {
-        let mut settled = true;
-        for &(from, to, price) in edges {
-            let Some(there) = best.get(&from).map(|here| here + price) else {
-                continue;
-            };
-            if best.get(&to).is_none_or(|&seen| there < seen) {
-                best.insert(to, there);
-                settled = false;
-            }
-        }
-        if settled {
-            return best;
-        }
-    }
 }
 
 fn price(edges: &[(LayerCell, LayerCell, u32)], path: &[LayerCell]) -> Option<u32> {
@@ -117,7 +93,7 @@ fn costs(layers: u16, cost: impl Fn(LayerCell) -> u32) -> Costs {
     let mut costs = Costs::new();
     for (layer, x) in (0..layers).flat_map(|l| (0..SIDE).map(move |x| (l, x))) {
         for z in 0..SIDE {
-            let at = LayerCell::new(LayerId(layer), CellPos::new(x, z));
+            let at = layers::at(LayerId(layer), x, z);
             costs.insert(at, cost(at));
         }
     }
@@ -125,8 +101,7 @@ fn costs(layers: u16, cost: impl Fn(LayerCell) -> u32) -> Costs {
 }
 
 fn open_grid() -> NavGrid {
-    let side = SIDE.unsigned_abs();
-    NavGrid::new(CellPos::new(0, 0), side, side, 1.0, TileCost(10))
+    layers::flat(SIDE.unsigned_abs())
 }
 
 fn near() -> impl Strategy<Value = Vec2> {
@@ -137,12 +112,10 @@ fn agent() -> impl Strategy<Value = SteerAgent> {
     let size = (0.0_f32..2.0, 0.0_f32..10.0);
     (0_u64..4, near(), near(), near(), size).prop_map(
         |(id, pos, vel, goal, (radius, max_speed))| SteerAgent {
-            id,
-            pos,
             vel,
-            goal,
             radius,
             max_speed,
+            ..steer::agent(id, pos, goal)
         },
     )
 }
@@ -152,23 +125,7 @@ fn obstacle() -> impl Strategy<Value = Obstacle> {
 }
 
 fn params() -> impl Strategy<Value = SteerParams> {
-    let any_float = || proptest::num::f32::ANY;
-    [
-        any_float(),
-        any_float(),
-        any_float(),
-        any_float(),
-        any_float(),
-        any_float(),
-    ]
-    .prop_map(|[a, b, c, d, e, f]| SteerParams {
-        separation_radius: a,
-        separation_weight: b,
-        obstacle_margin: c,
-        obstacle_weight: d,
-        arrival_radius: e,
-        blend_rate: f,
-    })
+    [proptest::num::f32::ANY; 6].prop_map(steer::params)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -187,12 +144,6 @@ fn part() -> impl Strategy<Value = Part> {
         vec(0_u8..2, 0..3).prop_map(Part::Numbers),
         (small(), small()).prop_map(|(first, rest)| Part::Maybe { first, rest }),
     ]
-}
-
-fn bytes(parts: &[Part]) -> Vec<u8> {
-    let mut out = Vec::new();
-    canonical(parts, &mut out).unwrap();
-    out
 }
 
 proptest! {
@@ -222,11 +173,7 @@ proptest! {
             .into_iter()
             .map(|((tick, seq), cmd)| Stamped { tick: Tick(tick), seq, cmd })
             .collect();
-        let mut text = serde_json::to_string(&header).unwrap();
-        for entry in &entries {
-            text.push('\n');
-            text.push_str(&serde_json::to_string(entry).unwrap());
-        }
+        let text = written(&header, &entries);
         prop_assert_eq!(InputLog::parse(&text, sim), Ok(InputLog { header, entries }));
     }
 

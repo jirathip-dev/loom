@@ -1,5 +1,5 @@
 use crate::mutants::checkout;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PLAIN: &str = "strategy:
@@ -11,11 +11,13 @@ const RUN: &str = "- run: ./.gatekeeper/run check --ci --nightly --leg ${{ matri
 const NONE: &str = "no job runs the nightly gates of leg far:";
 const REAL: &str = include_str!("../../../.github/workflows/nightly.yml");
 
-fn whole(root: &Path) -> String {
+fn repo(case: &str) -> (PathBuf, String) {
+    let root = checkout(case, "nightly");
     let jobs = std::fs::read_to_string(root.join(".github/workflows/nightly.yml")).unwrap();
     let (_, issue) = REAL.split_once("\n  issue:\n    needs: [").unwrap();
     let (_, issue) = issue.split_once(']').unwrap();
-    format!("{jobs}  issue:\n    needs: [each, solo, daily]{issue}")
+    let whole = format!("{jobs}  issue:\n    needs: [each, solo, daily]{issue}");
+    (root, whole)
 }
 
 fn told(root: &Path, whole: &str, from: &str, to: &str) -> String {
@@ -36,8 +38,7 @@ fn said(root: &Path, text: &str) -> String {
 
 #[test]
 fn a_leg_that_its_job_may_leave_out_is_told() {
-    let root = checkout("nightly", "nightly");
-    let whole = whole(&root);
+    let (root, whole) = repo("nightly");
     assert_eq!(said(&root, &whole), "\n");
     let hasty = PLAIN.replace("      fail-fast: false\n", "");
     assert_eq!(told(&root, &whole, PLAIN, &hasty), "\n");
@@ -63,8 +64,7 @@ fn a_leg_that_its_job_may_leave_out_is_told() {
 
 #[test]
 fn a_key_that_skips_a_run_or_hides_its_failure_is_told_wherever_it_stands() {
-    let root = checkout("nightly-keys", "nightly");
-    let whole = whole(&root);
+    let (root, whole) = repo("nightly-keys");
     let keys = "if: false;\"if\": false;if : false;continue-on-error: true;needs: [x]";
     for key in keys.split(';') {
         for (at, with) in [
@@ -94,14 +94,11 @@ fn a_key_that_skips_a_run_or_hides_its_failure_is_told_wherever_it_stands() {
         assert!(said.contains(NONE), "{end}");
     }
     let shell = "defaults: {run: {shell: x}}\njobs:";
+    let (limit, unlimited) = ("    timeout-minutes: 2\n", "timeout-minutes is not over");
     for (from, to, what) in [
         ("needs: [each, ", "needs: [", "opens no issue"),
         ("jobs:", shell, "the workflow: defaults"),
-        (
-            "    timeout-minutes: 2\n",
-            "",
-            "timeout-minutes is not over",
-        ),
+        (limit, "", unlimited),
     ] {
         let said = told(&root, &whole, from, to);
         assert!(said.contains(what), "{to}: {said}");
@@ -110,44 +107,25 @@ fn a_key_that_skips_a_run_or_hides_its_failure_is_told_wherever_it_stands() {
 
 #[test]
 fn a_weekly_gate_that_its_job_does_not_run_when_asked_is_told() {
-    let root = checkout("nightly-asked", "nightly");
-    let whole = whole(&root);
-    let (each, solo) = (
-        "format('--gate local/{0}', matrix.leg)",
-        "'--gate rust/week'",
-    );
+    let (root, whole) = repo("nightly-asked");
+    let each = "format('--gate local/{0}', matrix.leg)";
+    let solo = "'--gate rust/week'";
+    let asks = |gate: &str| format!(" ${{{{ inputs.mutants && {gate} || '' }}}}");
+    let red = "red && '--gate rust/week'";
+    let other = "--leg daily --gate local/other";
     let (far, own) = (NONE, "gates of leg solo:");
+    let no_input = "no input `mutants`";
     for (from, to, what) in [
-        (
-            format!(" ${{{{ inputs.mutants && {each} || '' }}}}"),
-            "",
-            far,
-        ),
-        (
-            format!(" ${{{{ inputs.mutants && {solo} || '' }}}}"),
-            "",
-            own,
-        ),
+        (asks(each), "", far),
+        (asks(solo), "", own),
         (each.into(), solo, far),
         (each.into(), "'--gate local/near'", far),
         (solo.into(), each, own),
         (solo.into(), "'--gate rust/day'", own),
-        (
-            format!("mutants && {solo}"),
-            "red && '--gate rust/week'",
-            own,
-        ),
-        (
-            "--leg daily".into(),
-            "--leg daily --gate local/other",
-            "leg daily:",
-        ),
-        (
-            "      mutants:".into(),
-            "      others:",
-            "no input `mutants`",
-        ),
-        ("type: boolean".into(), "type: string", "no input `mutants`"),
+        (format!("mutants && {solo}"), red, own),
+        ("--leg daily".into(), other, "leg daily:"),
+        ("      mutants:".into(), "      others:", no_input),
+        ("type: boolean".into(), "type: string", no_input),
     ] {
         let said = told(&root, &whole, &from, to);
         assert!(said.contains(what), "{from} as {to}: {said}");
@@ -156,8 +134,7 @@ fn a_weekly_gate_that_its_job_does_not_run_when_asked_is_told() {
 
 #[test]
 fn a_report_that_opens_no_issue_is_told() {
-    let root = checkout("nightly-report", "nightly");
-    let whole = whole(&root);
+    let (root, whole) = repo("nightly-report");
     let (_, script) = whole.split_once("      - run: |\n").unwrap();
     let (shape, does) = ("it is not one script", "its script does not open");
     let may = "its permissions are not";

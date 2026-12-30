@@ -13,11 +13,11 @@ use crate::cases::Cases;
 use crate::coat::thinned;
 use crate::device::Device;
 use crate::device::skinning::Skinning;
-use crate::effects::tests::scene;
+use crate::effects::tests::{root, scene};
 use crate::wind::Air;
 use crate::{
-    Coat, Eye, Figure, GpuError, Instance, MAX_SKINNED_VERTICES, MaterialId, MeshId, Root, Scene,
-    Skin, Vertex, Water,
+    Coat, CoatId, Eye, Figure, GpuError, Instance, MAX_SKINNED_VERTICES, MaterialId, MeshId, Root,
+    Scene, Skin, Vertex, Water,
 };
 
 const ROWS: u32 = 400;
@@ -61,7 +61,7 @@ fn stage() -> Stage {
 }
 
 fn roots(count: usize) -> Vec<Root> {
-    vec![combed::root([1, 2, 3]); count]
+    vec![root([1, 2, 3]); count]
 }
 
 fn seen_from(metres: f32) -> Scene {
@@ -80,6 +80,13 @@ impl Stage {
             at: Instance::new(place, [0.1, 0.2, 0.3, 0.4]),
             palette: Vec::new(),
             coat: None,
+        }
+    }
+
+    fn furred(&self, mesh: MeshId, place: Mat4, coat: CoatId) -> Figure {
+        Figure {
+            coat: Some(coat),
+            ..self.figure(mesh, place)
         }
     }
 
@@ -279,10 +286,7 @@ fn a_woolly_fibre_has_the_segments_to_coil_when_it_is_close() {
     let mut stage = stage();
     let drawn = |stage: &mut Stage, wool, metres| {
         let coat = stage.device.coat(&Coat { wool, ..long() }, &roots(10));
-        let figure = Figure {
-            coat: Some(coat),
-            ..stage.figure(stage.rigid, Mat4::IDENTITY)
-        };
+        let figure = stage.furred(stage.rigid, Mat4::IDENTITY, coat);
         let plan = stage.plan(&figure, &seen_from(metres), &mut 0).unwrap();
         let level = plan.growth.unwrap().uniform(&figure.at, 0, None).level;
         [level[2], level[3]]
@@ -310,13 +314,8 @@ fn a_coat_grows_only_where_it_shows_on_a_mesh_that_has_its_corners() {
     };
     let flat = stage.device.coat(&flat, &roots(10));
     let grown = |coat, z: f32, scale: f32| {
-        let figure = Figure {
-            coat: Some(coat),
-            ..stage.figure(
-                stage.rigid,
-                Mat4::from_translation(Vec3::Z * z) * Mat4::from_scale(Vec3::splat(scale)),
-            )
-        };
+        let place = Mat4::from_translation(Vec3::Z * z) * Mat4::from_scale(Vec3::splat(scale));
+        let figure = stage.furred(stage.rigid, place, coat);
         let scene = seen_from(2.0);
         let plan = stage.plan(&figure, &scene, &mut 0).unwrap();
         plan.growth.map(|growth| growth.count)
@@ -325,16 +324,10 @@ fn a_coat_grows_only_where_it_shows_on_a_mesh_that_has_its_corners() {
     let bare = [bald, wrong, flat].map(|coat| grown(coat, 0.0, 1.0));
     assert_eq!(bare, [None; 3]);
     assert_eq!([20.0, -400.0].map(|z| grown(coat, z, 1.0)), [None; 2]);
-    assert_ne!(
-        grown(coat, 5.0, 10.0),
-        None,
-        "large, it reaches round the eye"
-    );
+    let large = grown(coat, 5.0, 10.0);
+    assert_ne!(large, None, "large, it reaches round the eye");
     let place = Mat4::from_translation(Vec3::Z * 7.0) * Mat4::from_scale(Vec3::splat(3.0));
-    let mut swayed = Figure {
-        coat: Some(coat),
-        ..stage.figure(stage.rigid, place)
-    };
+    let mut swayed = stage.furred(stage.rigid, place, coat);
     for sway in [0.0, 1.0] {
         (swayed.at.wobble, swayed.at.sway) = (FRAC_PI_2, sway);
         let plan = stage.plan(&swayed, &seen_from(2.0), &mut 0).unwrap();
@@ -351,11 +344,8 @@ fn a_rigid_mesh_ignores_its_figures_palette() {
     let coat = stage.device.coat(&long(), &roots(1_000));
     let scene = seen_from(3.0);
     let seen = |palette: &[Mat4]| {
-        let figure = Figure {
-            coat: Some(coat),
-            palette: palette.to_vec(),
-            ..stage.figure(stage.rigid, Mat4::IDENTITY)
-        };
+        let mut figure = stage.furred(stage.rigid, Mat4::IDENTITY, coat);
+        figure.palette = palette.to_vec();
         let plan = stage.plan(&figure, &scene, &mut 0).unwrap();
         let growth = plan.growth.map(|own| (own.count, own.long, own.pixel));
         let bounds = stage.device.bounds(stage.rigid, palette);
@@ -381,11 +371,8 @@ fn bones_the_mesh_does_not_use_leave_its_coat_alone() {
         .skinned_mesh(&CORNERS.map(vertex), &skins, &SIDES);
     let scene = seen_from(3.0);
     let grown = |mesh, palette: Vec<Mat4>| {
-        let figure = Figure {
-            coat: Some(coat),
-            palette,
-            ..stage.figure(mesh, Mat4::IDENTITY)
-        };
+        let mut figure = stage.furred(mesh, Mat4::IDENTITY, coat);
+        figure.palette = palette;
         let growth = stage.plan(&figure, &scene, &mut 0).unwrap().growth;
         let growth = growth.unwrap();
         (growth.count, growth.long, growth.pixel)
@@ -412,10 +399,7 @@ fn a_coat_on_a_mesh_too_large_to_bind_draws_only_the_body() {
         vertices.resize(count, vertex([0.0; 3]));
         let mesh = stage.device.mesh(&vertices, &SIDES);
         let mut scene = seen_from(3.0);
-        scene.figure(Figure {
-            coat: Some(coat),
-            ..stage.figure(mesh, Mat4::IDENTITY)
-        });
+        scene.figure(stage.furred(mesh, Mat4::IDENTITY, coat));
         let cast = stage.cast(&scene, &mut Vec::new()).unwrap();
         let drawn = (cast.draws.len(), cast.coats.len());
         assert_eq!(drawn, (1, coats), "{count} vertices");
@@ -435,10 +419,8 @@ fn a_figure_with_nothing_to_draw_or_no_room_is_left_out() {
     assert_eq!(planned(empty, 0), None);
     let most = MAX_SKINNED_VERTICES;
     assert_eq!(planned(stage.bent, most - 4), Some(most));
-    assert_eq!(
-        [planned(stage.bent, most - 3), planned(stage.bent, most)],
-        [None; 2]
-    );
+    let full = [most - 3, most].map(|bent| planned(stage.bent, bent));
+    assert_eq!(full, [None; 2]);
     assert_eq!(planned(stage.rigid, most), Some(most));
 }
 

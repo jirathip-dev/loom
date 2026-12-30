@@ -151,6 +151,7 @@ impl PointLight {
 
 /// Atmospheric sky scattering, aerial-perspective distance fog and high-altitude clouds.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Atmosphere {
     pub horizon: [f32; 3],
     pub fog_density: f32,

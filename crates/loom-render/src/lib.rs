@@ -69,6 +69,7 @@ pub struct MeshId(usize);
 
 /// A texture uploaded to one `Gpu`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct TextureId(usize);
 
 /// A material made on one `Gpu`.

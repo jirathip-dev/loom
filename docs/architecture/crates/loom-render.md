@@ -433,8 +433,9 @@ fibres, each made on its first use. `Lit` and `Prepass` each hold two, for a sce
 point, the topology and the vertex buffers, each made by `rows`. `compute` is the one builder of a compute pipeline.
 
 A group of settings a caller gives (`Look`'s effects, `Coat`, `LampShadows`) is a `settings!` table in the source, one
-row a field: its doc, its type, its default, and after `=>` what a scene keeps of a given value. The default modules
-are one `default_modules!` list in `gpu.rs`, in the order they record.
+row a field: its doc, its type, its default, and after `=>` what a scene keeps of a given value. `defaults!` is the same
+table without what a scene keeps (`Emitter`, `Cutaway`). The default modules are one `default_modules!` list in
+`gpu.rs`, in the order they record.
 `uniform`, `filled`, `sampler`, `upload_2d` and `read_texture` make and read the buffers and textures.
 
 ```rust

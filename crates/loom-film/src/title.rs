@@ -1,6 +1,7 @@
 use crate::colour::{encoded, light};
 use crate::number::{byte, float, index, nearest, signed, whole};
 use crate::soft;
+use glam::Vec4;
 
 /// A picture of the caller's laid over a stretch of the film.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +26,7 @@ pub struct Laid {
     top: i64,
     wide: usize,
     film: usize,
-    texels: Vec<[f32; 4]>,
+    texels: Vec<Vec4>,
 }
 
 impl Title {
@@ -68,10 +69,10 @@ impl Title {
         }
     }
 
-    fn scaled(&self, size: (u32, u32)) -> Vec<[f32; 4]> {
+    fn scaled(&self, size: (u32, u32)) -> Vec<Vec4> {
         let whole = self.pixels.as_chunks::<4>().0;
         let across = spans(self.size.0, size.0);
-        let rows: Vec<Vec<[f32; 4]>> = whole
+        let rows: Vec<Vec<Vec4>> = whole
             .chunks(index(self.size.0))
             .map(|row| {
                 let row: Vec<_> = row.iter().map(|texel| weighed(*texel)).collect();
@@ -82,34 +83,24 @@ impl Title {
         let texel = |span: &Vec<(usize, f32)>, x: usize| {
             let column = |(y, share): &(usize, f32)| {
                 let texel = rows.get(*y).and_then(|row| row.get(x));
-                texel.copied().unwrap_or_default().map(|part| part * share)
+                texel.copied().unwrap_or_default() * *share
             };
-            span.iter().map(column).fold([0.0; 4], added)
+            span.iter().map(column).sum()
         };
         let row = |span| (0..across.len()).map(move |x| texel(span, x));
         down.iter().flat_map(row).collect()
     }
 }
 
-fn weighed([red, green, blue, alpha]: [u8; 4]) -> [f32; 4] {
+fn weighed([red, green, blue, alpha]: [u8; 4]) -> Vec4 {
     let alpha = f32::from(alpha) / 255.0;
     let [red, green, blue] = [red, green, blue].map(|part| f32::from(part) * alpha);
-    [red, green, blue, alpha]
+    Vec4::new(red, green, blue, alpha)
 }
 
-fn added(mut sum: [f32; 4], more: [f32; 4]) -> [f32; 4] {
-    for (sum, more) in sum.iter_mut().zip(more) {
-        *sum += more;
-    }
-    sum
-}
-
-fn mean(span: &[(usize, f32)], row: &[[f32; 4]]) -> [f32; 4] {
-    let part = |(at, share): &(usize, f32)| {
-        let texel = row.get(*at).copied().unwrap_or_default();
-        texel.map(|part| part * share)
-    };
-    span.iter().map(part).fold([0.0; 4], added)
+fn mean(span: &[(usize, f32)], row: &[Vec4]) -> Vec4 {
+    let part = |(at, share): &(usize, f32)| row.get(*at).copied().unwrap_or_default() * *share;
+    span.iter().map(part).sum()
 }
 
 fn spans(from: u32, to: u32) -> Vec<Vec<(usize, f32)>> {
@@ -173,9 +164,8 @@ impl Laid {
             for (x, over) in (self.left..).zip(row) {
                 let under = usize::try_from(x).ok().and_then(|x| under.get_mut(x));
                 if let Some(under) = under {
-                    let over = over.map(|part| part * strength);
-                    let [.., alpha] = over;
-                    blend(under, over, 1.0 - alpha);
+                    let over = *over * strength;
+                    blend(under, over.to_array(), 1.0 - over.w);
                 }
             }
         }

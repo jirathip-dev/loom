@@ -56,12 +56,8 @@ fn run(device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<f32> {
         .iter()
         .flat_map(|(term, a, b, _)| [f32::from(u16::try_from(*term).unwrap()), *a, *b, 0.0])
         .collect();
-    let input = filled(
-        device,
-        "cases",
-        bytemuck::cast_slice(&words),
-        BufferUsages::STORAGE,
-    );
+    let cases = bytemuck::cast_slice(&words);
+    let input = filled(device, "cases", cases, BufferUsages::STORAGE);
     let size = u64::try_from(VECTORS.len() * 4).unwrap();
     let usage = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
     let output = buffer(device, "got", size, usage);

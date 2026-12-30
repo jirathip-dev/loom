@@ -1,7 +1,8 @@
 use glam::{Mat4, Vec3};
 
 use super::{Cutaway, Decal, LampShadows, MAX_CUTAWAY_POINTS, MAX_DECALS, MAX_EMITTERS};
-use crate::{Emitter, Eye, Light, Scene, TextureId};
+use crate::cases::Cases;
+use crate::{Emitter, Eye, Fibres, Light, Root, Scene, TextureId, Worn};
 
 pub(crate) fn scene() -> Scene {
     let eye = Eye {
@@ -13,6 +14,44 @@ pub(crate) fn scene() -> Scene {
         colour: [1.0; 3],
     };
     Scene::new(eye, sun, [0.0; 3], [0.0; 3])
+}
+
+pub(crate) fn some(cases: &mut Cases, reach: f32) -> Vec3 {
+    let mut any = || (f32::from(cases.below(2_001)) / 1_000.0 - 1.0) * reach;
+    Vec3::new(any(), any(), any())
+}
+
+pub(crate) const fn root(corners: [u32; 3]) -> Root {
+    Root {
+        corners,
+        share: [0.25, 0.25],
+        colour: [255; 4],
+        length: 1.0,
+        widest: 0.0,
+        number: 0,
+    }
+}
+
+pub(crate) const fn worn(at: Vec3, radius: f32, [pressed, wet]: [f32; 2]) -> Worn {
+    Worn {
+        at,
+        radius,
+        pressed,
+        wet,
+    }
+}
+
+pub(crate) fn for_a_film(plain: Fibres) -> Fibres {
+    Fibres {
+        thick: 0.002,
+        finer: 3.0,
+        bundle: 0.5,
+        turn: 1.0,
+        waves: 1.0,
+        open: 2.0,
+        rises: 9.0,
+        ..plain
+    }
 }
 
 fn decal() -> Decal {
@@ -51,10 +90,7 @@ fn a_decal_is_kept_when_its_box_can_be_undone_and_it_shows() {
         }
         .sanitized()
     };
-    assert_eq!(
-        (shown(0.0), shown(-1.0), shown(f32::NAN)),
-        (None, None, None)
-    );
+    assert_eq!([0.0, -1.0, f32::NAN].map(shown), [None; 3]);
     let kept = shown(9.0).unwrap();
     assert_eq!((kept.colour, kept.soft), ([1.0, 0.0, 0.0, 1.0], 1.0));
 }
@@ -83,22 +119,15 @@ fn a_cutaway_keeps_its_first_whole_points_and_its_reach() {
     assert_eq!(kept.points, (0..16).map(point).collect::<Vec<_>>());
     assert_eq!(kept.points.len(), MAX_CUTAWAY_POINTS);
     assert_eq!((kept.soft, kept.clearance, kept.strength), (0.01, 0.0, 1.0));
-    let none = [
-        Cutaway {
-            points: vec![Vec3::NAN],
-            ..fair.clone()
-        },
-        Cutaway {
-            radius: 0.0,
-            ..fair.clone()
-        },
-        Cutaway {
-            strength: 0.0,
-            ..fair
-        },
+    let changes: [fn(&mut Cutaway); 3] = [
+        |own| own.points = vec![Vec3::NAN],
+        |own| own.radius = 0.0,
+        |own| own.strength = 0.0,
     ];
     let mut scene = scene();
-    for cutaway in none {
+    for change in changes {
+        let mut cutaway = fair.clone();
+        change(&mut cutaway);
         scene.cutaway(Cutaway {
             points: vec![Vec3::ZERO],
             ..Cutaway::default()

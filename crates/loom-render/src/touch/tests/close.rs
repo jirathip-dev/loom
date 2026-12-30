@@ -1,17 +1,14 @@
 use super::things::{
-    LEVELS, ball, block, capsule, from_core, moved, placed, some, square, still, turned, upright,
+    LEVELS, ball, block, capsule, from_core, joined, moved, only_top, placed, plain, some, square,
+    still, turned, upright,
 };
-use super::{FAR, exact, sound};
+use super::{FAR, astray, close_to, exact, skin_gap, sound, to_tips};
 use crate::cases::Cases;
-use crate::touch::{Gap, Level, Posed, Touchable, touch};
+use crate::touch::{Level, Posed, Touchable, touch};
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 
 fn line(from: Vec3, to: Vec3, round: f32) -> Posed {
     still(&Touchable::hull(&[from, to], &[[0, 1, 1]], round))
-}
-
-fn plain(wide: f32, step: f32) -> Touchable {
-    Touchable::heights(|_| Some(0.0), Vec2::splat(-wide), Vec2::splat(wide), step)
 }
 
 fn allowed(level: Level) -> f32 {
@@ -21,21 +18,13 @@ fn allowed(level: Level) -> f32 {
     }
 }
 
-fn at_no_reach(one: &Posed, other: &Posed, level: Level) -> Gap {
-    touch(one, other, 0.0, level).unwrap().skin
-}
-
 #[test]
 fn lines_that_nearly_run_together_meet_where_they_cross() {
     for lean in [1.0, 0.01, 1e-4, 1e-6] {
         let flat = line(Vec3::X * -50.0, Vec3::X * 50.0, 0.0);
-        let leant = line(
-            Vec3::new(-50.0, -lean, 0.0),
-            Vec3::new(50.0, lean, 0.0),
-            0.0,
-        );
+        let leant = leant_over(lean, 0.0);
         for level in LEVELS {
-            let gap = at_no_reach(&flat, &leant, level);
+            let gap = skin_gap(&flat, &leant, 0.0, level);
             assert!(gap.gap.abs() < 1e-6, "{lean}, {level:?}: {gap:?}");
         }
         let over = leant_over(lean, 0.25);
@@ -61,11 +50,11 @@ fn a_thing_just_under_the_ground_is_under_it_at_every_level() {
             for deep in [1e-3, 1e-5, 0.2] {
                 let sunk = moved(&ball(radius), Vec3::new(0.1, -deep, 0.2));
                 let name = format!("{level:?}, {radius}, {deep}");
-                let gap = at_no_reach(&sunk, &ground, level);
+                let gap = skin_gap(&sunk, &ground, 0.0, level);
                 assert!((gap.gap + deep + radius).abs() < 2e-6, "{name}: {gap:?}");
                 assert!(gap.way.dot(Vec3::NEG_Y) > 0.99, "{name}: {gap:?}");
                 sound(&gap, [&sunk, &ground], &name);
-                let back = at_no_reach(&ground, &sunk, level);
+                let back = skin_gap(&ground, &sunk, 0.0, level);
                 assert!((back.gap - gap.gap).abs() < 1e-6, "{name}: {back:?}");
                 assert!(back.way.dot(Vec3::Y) > 0.99, "{name}: {back:?}");
             }
@@ -78,7 +67,7 @@ fn a_thing_just_inside_a_solid_is_inside_it_at_every_level() {
     let hall = still(&block(Vec3::splat(0.5)));
     let held = moved(&block(Vec3::splat(0.0004)), Vec3::X * 0.4995);
     for level in LEVELS {
-        let gap = at_no_reach(&held, &hall, level);
+        let gap = skin_gap(&held, &hall, 0.0, level);
         let within = allowed(level);
         assert!((gap.gap + 9e-4).abs() < within, "{level:?}: {gap:?}");
         assert!(
@@ -98,13 +87,7 @@ fn a_place_of_a_capsule_is_never_inside_it() {
         [Vec3::ZERO, Vec3::Z],
     ];
     for core in [&post[..], &elbow, &arms] {
-        let points = core.concat();
-        let sides: Vec<[u32; 3]> = (0..)
-            .step_by(2)
-            .map(|i| [i, i + 1, i + 1])
-            .take(core.len())
-            .collect();
-        let thing = still(&Touchable::hull(&points, &sides, 0.1));
+        let thing = still(&joined(core, 0.1));
         for at in [
             Vec3::ZERO,
             Vec3::Y,
@@ -117,7 +100,7 @@ fn a_place_of_a_capsule_is_never_inside_it() {
             assert!((found.faces.length() - 1.0).abs() < 1e-5);
             for level in LEVELS {
                 let held = moved(&ball(0.05), at);
-                let gap = at_no_reach(&thing, &held, level);
+                let gap = skin_gap(&thing, &held, 0.0, level);
                 let round = from_core(core, gap.at[0]);
                 assert!((round - 0.1).abs() < 1e-5, "{at}, {level:?}: {gap:?}");
                 sound(&gap, [&thing, &held], "a ball in a capsule");
@@ -158,11 +141,9 @@ fn a_thing_under_ground_between_two_holes_is_under_it() {
     for z in [0.0, 0.2, -1.5] {
         let post = line(Vec3::new(-1.0, -1.0, z), Vec3::new(1.0, -1.0, z), 0.1);
         for level in LEVELS {
-            let gap = at_no_reach(&post, &ground, level);
-            assert!(
-                (gap.gap + 1.1).abs() < allowed(level),
-                "{z}, {level:?}: {gap:?}"
-            );
+            let gap = skin_gap(&post, &ground, 0.0, level);
+            let told = format!("{z}, {level:?}: {gap:?}");
+            close_to(gap.gap, -1.1, allowed(level), told);
             assert!(gap.way.dot(Vec3::NEG_Y) > 0.98, "{z}, {level:?}: {gap:?}");
             sound(&gap, [&post, &ground], "a post under two holes");
         }
@@ -176,7 +157,7 @@ fn a_thing_under_ground_between_two_holes_is_under_it() {
         &[[0, 1, 2]],
         0.0,
     );
-    assert!((at_no_reach(&still(&slab), &ground, Level::LIVE).gap + 1.0).abs() < 0.005);
+    assert!((skin_gap(&still(&slab), &ground, 0.0, Level::LIVE).gap + 1.0).abs() < 0.005);
     let beside = line(Vec3::new(-1.0, -1.0, 0.0), Vec3::new(-0.6, -1.0, 0.0), 0.1);
     assert!((exact(&beside, &ground).gap - (1.01_f32.sqrt() - 0.1)).abs() < 1e-5);
 }
@@ -226,7 +207,7 @@ fn ground_with_holes_is_as_deep_as_a_net_of_places_finds_it() {
         let thing = still(&Touchable::hull(&core, &[[0, 1, 2]], 0.0));
         let seen = lowest(solid, core, &ground);
         for level in [Level::Exact, Level::LIVE] {
-            let gap = exact_or(&thing, &ground, level);
+            let gap = skin_gap(&thing, &ground, FAR, level);
             assert!(
                 -gap.gap.min(0.0) >= seen - 6e-3,
                 "{case}, {level:?}: {gap:?}, {seen}"
@@ -239,23 +220,16 @@ fn ground_with_holes_is_as_deep_as_a_net_of_places_finds_it() {
     assert!(under > 80, "{under}");
 }
 
-fn exact_or(one: &Posed, other: &Posed, level: Level) -> Gap {
-    touch(one, other, FAR, level).unwrap().skin
-}
-
 #[test]
 fn wide_ground_is_met_as_closely_as_a_small_patch() {
     for wide in [1.0, 900.0] {
         let ground = still(&plain(wide, wide));
         let sunk = moved(&ball(0.1), Vec3::Y * -4e-4);
         for level in LEVELS {
-            let gap = at_no_reach(&sunk, &ground, level);
-            assert!(
-                (gap.gap + 0.1004).abs() < 1e-6,
-                "{wide}, {level:?}: {gap:?}"
-            );
-            let [from, to] = gap.at;
-            let off = (from + gap.way * gap.gap).distance(to);
+            let gap = skin_gap(&sunk, &ground, 0.0, level);
+            let told = format!("{wide}, {level:?}: {gap:?}");
+            close_to(gap.gap, -0.1004, 1e-6, told);
+            let off = astray(&gap);
             assert!(off < 1e-6, "{wide}, {level:?}: {off} off, {gap:?}");
         }
     }
@@ -272,12 +246,10 @@ fn a_fine_level_is_as_fine_as_it_says() {
         let held = placed(&block(half), turn, Vec3::ZERO);
         let post = line(turn * ends[0], turn * ends[1], 0.01);
         let want = net_in_box(half, ends);
-        let gap = touch(&post, &held, FAR, Level::Within(1e-6)).unwrap().skin;
+        let gap = skin_gap(&post, &held, FAR, Level::Within(1e-6));
         if want < -1e-3 {
-            assert!(
-                (gap.gap + 0.01 - want).abs() < 3e-6,
-                "{case}: {gap:?}, not {want}"
-            );
+            let told = format!("{case}: {gap:?}, not {want}");
+            close_to(gap.gap + 0.01, want, 3e-6, told);
             deep += 1;
         }
     }
@@ -296,29 +268,20 @@ fn fibres_end_at_a_seam_where_their_mask_does() {
     let square = Touchable::mesh(&vertices, &indices);
     let grown = |mask: &[f32]| still(&square.clone().with_coat(&upright(0.1), mask));
     let half = grown(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-    let bead = |x: f32, high: f32| moved(&ball(0.05), Vec3::new(x, high, x));
     let met = |x: f32, high: f32, thing: &Posed| {
-        let bead = bead(x, high);
+        let bead = moved(&ball(0.05), Vec3::new(x, high, x));
         let met = touch(&bead, thing, FAR, Level::Exact).unwrap();
         let tips = met.tips.unwrap();
         for gap in [tips, met.skin] {
-            assert!(
-                (gap.at[0] + gap.way * gap.gap).distance(gap.at[1]) < 1e-5,
-                "{met:?}"
-            );
+            assert!(astray(&gap) < 1e-5, "{met:?}");
         }
         (tips, met.skin)
     };
-    let (tips, skin) = met(0.25, 0.09, &half);
-    assert!(
-        (tips.gap - 0.04).abs() < 1e-6 && (skin.gap - 0.04).abs() < 1e-6,
-        "{tips:?}"
-    );
-    let (tips, skin) = met(0.75, 0.2, &half);
-    assert!(
-        (tips.gap - 0.05).abs() < 1e-6 && (skin.gap - 0.15).abs() < 1e-6,
-        "{tips:?}"
-    );
+    for (x, high, over, under) in [(0.25, 0.09, 0.04, 0.04), (0.75, 0.2, 0.05, 0.15)] {
+        let (tips, skin) = met(x, high, &half);
+        close_to(tips.gap, over, 1e-6, format_args!("{tips:?}"));
+        close_to(skin.gap, under, 1e-6, format_args!("{tips:?}"));
+    }
     let (tips, skin) = met(0.44, 0.07, &half);
     let beside = 0.06 * 2.0_f32.sqrt() - 0.05;
     assert!((tips.gap - beside.min(0.02)).abs() < 1e-5, "{tips:?}");
@@ -335,22 +298,8 @@ fn fibres_end_at_a_seam_where_their_mask_does() {
 #[test]
 fn a_solid_with_fibres_on_one_side_is_closed_at_its_seams() {
     let half = Vec3::splat(0.5);
-    let bald = block(half);
-    let (points, sides) = super::sides(half);
-    let mask: Vec<f32> = sides
-        .iter()
-        .flat_map(|side| {
-            let top = side
-                .iter()
-                .all(|i| points[usize::try_from(*i).unwrap()].y > 0.0);
-            [f32::from(u8::from(top)); 3]
-        })
-        .collect();
-    let rug = still(&bald.with_coat(&upright(0.1), &mask));
-    let tips = |at: Vec3| {
-        let met = touch(&moved(&ball(0.01), at), &rug, FAR, Level::Exact);
-        met.unwrap().tips.unwrap().gap
-    };
+    let rug = still(&block(half).with_coat(&upright(0.1), &only_top(half)));
+    let tips = |at: Vec3| to_tips(at, 0.01, &rug).gap;
     assert!((tips(Vec3::Y * 0.8) - 0.19).abs() < 1e-5);
     assert!((tips(Vec3::NEG_Y * 0.8) - 0.29).abs() < 1e-5);
     assert!((tips(Vec3::X * 0.8) - 0.29).abs() < 1e-5);
@@ -365,10 +314,8 @@ fn a_place_on_a_round_thing_comes_back_from_any_lean() {
     let wheel = ball(1.0).pose(Mat4::from_mat3(lean), &[]).unwrap();
     let bead = moved(&ball(0.1), Vec3::X * 3.0);
     let gap = exact(&wheel, &bead);
-    assert!(
-        gap.at[0].distance(Vec3::X * 2.0_f32.sqrt()) < 1e-5,
-        "{gap:?}"
-    );
+    let want = Vec3::X * 2.0_f32.sqrt();
+    assert!(gap.at[0].distance(want) < 1e-5, "{gap:?}");
     sound(&gap, [&wheel, &bead], "a leant ball");
     let mut cases = Cases::new(7);
     for case in 0..200 {
@@ -381,11 +328,8 @@ fn a_place_on_a_round_thing_comes_back_from_any_lean() {
         let place = Mat4::from_mat3(Mat3::from_cols(axes[0], axes[1], axes[2]));
         let thing = capsule(0.5, 0.2).pose(place, &[]).unwrap();
         let bead = moved(&ball(0.1), turned(&mut cases) * Vec3::X * 3.0);
-        sound(
-            &exact(&thing, &bead),
-            [&thing, &bead],
-            &format!("case {case}"),
-        );
+        let gap = exact(&thing, &bead);
+        sound(&gap, [&thing, &bead], &format!("case {case}"));
     }
     let flipped = ball(1.0).pose(Mat4::from_scale(Vec3::new(1.0, 1.0, -1.0)), &[]);
     let top = still(&ball(1.0)).nearest(Vec3::Z * 2.0).unwrap();

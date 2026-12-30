@@ -1,10 +1,8 @@
-use crate::stage::{self, eye, felt, pane};
+use crate::stage::{self, SIZE, WIDE, eye, felt, pane};
 use loom_render::{Gpu, MaterialId, MeshId, Scene, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8};
 
-const SIZE: (u32, u32) = (320, 180);
 const AWAY: f32 = 6.0;
-const WIDE: usize = 320;
 
 fn set() -> Option<(Gpu, [MeshId; 2], MaterialId, f32)> {
     let mut gpu = stage::gpu(SIZE)?;

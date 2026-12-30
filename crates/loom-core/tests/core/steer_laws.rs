@@ -2,6 +2,7 @@ use glam::Vec2;
 use loom_core::{Obstacle, SteerAgent, SteerParams, step_crowd};
 
 use crate::cases::Cases;
+use crate::steer::agent;
 
 type V = [f64; 2];
 
@@ -75,11 +76,8 @@ fn model(
         if let Some((way, depth)) = out_of(v(obstacle.center), at, reach, [0.0, 1.0]) {
             let push = depth * f64::from(params.obstacle_weight);
             let side = turned(way);
-            let goalward = if dot(side, to_goal) >= -1e-9 {
-                0.45
-            } else {
-                -0.45
-            };
+            let onward = dot(side, to_goal) >= -1e-9;
+            let goalward = if onward { 0.45 } else { -0.45 };
             want = add(add(want, way, push), side, push * goalward);
         }
     }
@@ -166,12 +164,8 @@ fn a_crowd_steps_like_a_plain_account_of_its_pushes() {
 
 fn standing(pos: Vec2, goal: Vec2) -> SteerAgent {
     SteerAgent {
-        id: 1,
-        pos,
-        vel: Vec2::ZERO,
-        goal,
         radius: 0.0,
-        max_speed: 2.0,
+        ..agent(1, pos, goal)
     }
 }
 
@@ -188,6 +182,11 @@ fn first_velocity(crowd: &[SteerAgent], params: SteerParams) -> Vec2 {
     step_crowd(crowd, &[], params, 0.5)[0].1
 }
 
+fn pushed(gap: f32, params: SteerParams) -> Vec2 {
+    let (me, other) = (Vec2::new(gap, 0.0), Vec2::ZERO);
+    first_velocity(&[standing(me, me), standing(other, other)], params)
+}
+
 #[test]
 fn an_agent_a_ten_thousandth_from_its_goal_or_another_agent_counts_as_there() {
     let edge = 1e-4_f32;
@@ -201,10 +200,7 @@ fn an_agent_a_ten_thousandth_from_its_goal_or_another_agent_counts_as_there() {
     assert_eq!(arriving(edge), Vec2::ZERO);
     assert_eq!(arriving(edge.next_up()), Vec2::new(2.0, 0.0));
 
-    let pushed = |gap| {
-        let (me, other) = (Vec2::new(gap, 0.0), Vec2::ZERO);
-        first_velocity(&[standing(me, me), standing(other, other)], at_once()).x
-    };
+    let pushed = |gap| pushed(gap, at_once()).x;
     assert!(pushed(edge) > 0.0, "the first of a tied pair goes to +x");
     assert!(pushed(-edge) > 0.0, "on top of each other: the tie decides");
     assert!(pushed((-edge).next_down()) < 0.0, "apart: straight away");
@@ -217,12 +213,8 @@ fn a_reach_ends_at_its_edge_however_short_it_is() {
         separation_radius: reach,
         ..at_once()
     };
-    let pushed = |gap| {
-        let (me, other) = (Vec2::new(gap, 0.0), Vec2::ZERO);
-        first_velocity(&[standing(me, me), standing(other, other)], params)
-    };
-    assert_eq!(pushed(reach), Vec2::ZERO);
-    let inside = pushed(2.5e-5);
+    assert_eq!(pushed(reach, params), Vec2::ZERO);
+    let inside = pushed(2.5e-5, params);
     assert!((inside - Vec2::new(1.5, 0.375)).length() < 1e-5, "{inside}");
 }
 

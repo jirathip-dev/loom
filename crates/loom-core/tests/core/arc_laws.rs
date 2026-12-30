@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use glam::{Vec2, Vec3};
 use loom_core::{Arc, CellPos, Struck};
 
+use crate::arc::arc;
 use crate::cases::Cases;
 
 struct Shot {
@@ -23,13 +24,10 @@ impl Shot {
             if cases.below(4) == still { 0.0 } else { v }
         };
         let (vx, vz) = (away(0), away(1));
+        let from = [(-4.0, 4.0), (0.0, 6.0), (-4.0, 4.0)].map(|(a, b)| rough(cases, a, b));
         Self {
             arc: Arc {
-                from: Vec3::new(
-                    rough(cases, -4.0, 4.0),
-                    rough(cases, 0.0, 6.0),
-                    rough(cases, -4.0, 4.0),
-                ),
+                from: from.into(),
                 velocity: Vec3::new(vx, rough(cases, -3.0, 9.0), vz),
                 gravity: cases.pick(&[0.0, 1.5, 9.81]),
             },
@@ -89,11 +87,8 @@ impl Shot {
             let cell = CellPos::new(x, z);
             let top = self.top(cell).map(f64::from);
             let blocked = top.map(|top| {
-                if self.height(enter) < top {
-                    enter
-                } else {
-                    self.sinks(top)
-                }
+                let below = self.height(enter) < top;
+                if below { enter } else { self.sinks(top) }
             });
             let landed = self.sinks(0.0);
             match blocked.filter(|&t| t <= landed) {
@@ -182,11 +177,7 @@ fn the_ground_is_asked_every_half_cell_of_flight_and_wherever_the_cell_changes()
 
 #[test]
 fn a_hovering_flight_is_asked_ever_more_rarely_and_still_to_its_end() {
-    let still = Arc {
-        from: Vec3::new(0.5, 1.0, 0.5),
-        velocity: Vec3::new(0.0, 1.0, 0.0),
-        gravity: 0.0,
-    };
+    let still = arc(Vec3::new(0.5, 1.0, 0.5), Vec3::Y, 0.0);
     let count = asked(still, 1e6, 1.0).len();
     let (even, growing) = (2048.0 / 0.5, 4096.0 * (1e6_f64 / 2048.0).ln());
     let expected = even + growing;

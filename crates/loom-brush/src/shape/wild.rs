@@ -200,16 +200,10 @@ fn bunch(tint: impl Fn(f32) -> Vec3) -> Mesh {
         let hue = tint(warm) * tone;
         let (foot, tip) = (at - along * 0.075, at + along * 0.095);
         let mid = at + dir * 0.014;
-        leaf(
-            &mut mesh,
-            dir + Vec3::Y * 0.35,
-            [(foot, hue * 0.6), (mid - across, hue), (tip, hue)],
-        );
-        leaf(
-            &mut mesh,
-            dir + Vec3::Y * 0.35,
-            [(foot, hue * 0.6), (mid + across, hue), (tip, hue)],
-        );
+        for side in [-across, across] {
+            let corners = [(foot, hue * 0.6), (mid + side, hue), (tip, hue)];
+            leaf(&mut mesh, dir + Vec3::Y * 0.35, corners);
+        }
     }
     mesh
 }

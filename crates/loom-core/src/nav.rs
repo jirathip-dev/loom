@@ -23,6 +23,7 @@ use crate::search::{cheapest_route, reach_within};
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
 )]
 /// Discrete grid coordinate for deterministic pathfinding.
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct CellPos {
     pub x: i32,
     pub z: i32,
@@ -83,11 +84,7 @@ impl NavGrid {
             origin,
             width,
             height,
-            cell_size: if cell_size.is_finite() && cell_size > 0.0 {
-                cell_size
-            } else {
-                1.0
-            },
+            cell_size: crate::positive_or(cell_size, 1.0),
             costs: vec![fill; len],
         }
     }

@@ -1,15 +1,10 @@
 use std::collections::BTreeMap;
 
 use loom_core::{CanonicalError, canonical};
+use serde::Serialize;
 use serde::ser::{Error as _, SerializeMap, Serializer};
-use serde::{Serialize, Serialize as Value};
 
-fn bytes<T: Value + ?Sized>(value: &T) -> Vec<u8> {
-    let mut out = vec![0xEE];
-    canonical(value, &mut out).unwrap();
-    assert_eq!(out.remove(0), 0xEE, "bytes are appended");
-    out
-}
+use crate::shared::bytes;
 
 fn text(s: &str) -> Vec<u8> {
     [&u64::try_from(s.len()).unwrap().to_le_bytes(), s.as_bytes()].concat()

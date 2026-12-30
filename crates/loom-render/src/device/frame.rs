@@ -76,11 +76,9 @@ impl Attach {
     }
 
     #[must_use]
-    pub fn layer(self, layer: u32) -> Self {
-        Self {
-            layer: Some(layer),
-            ..self
-        }
+    pub fn layer(mut self, layer: u32) -> Self {
+        self.layer = Some(layer);
+        self
     }
 }
 
@@ -327,6 +325,16 @@ impl Frame<'_> {
     #[must_use]
     pub fn wrote(&self, target: Target) -> bool {
         self.wrote.contains(&target)
+    }
+
+    /// `target` with what this frame has drawn into it so far, or cleared if it has not.
+    #[must_use]
+    pub fn onto(&self, target: Target) -> Attach {
+        if self.wrote(target) {
+            Attach::keep(target)
+        } else {
+            Attach::clear(target)
+        }
     }
 
     /// Whether the last submitted frame wrote `target`: if not, a history kept in it is more than a frame old.

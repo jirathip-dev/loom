@@ -2,21 +2,11 @@ use crate::take::{Body, Moment, Strands, World};
 
 const MOMENTS_TO_BE_STILL: u64 = 2;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Coat {
     last: Strands,
     alike: u64,
     wanted: u64,
-}
-
-impl Default for Coat {
-    fn default() -> Self {
-        Self {
-            last: Strands::default(),
-            alike: 0,
-            wanted: MOMENTS_TO_BE_STILL,
-        }
-    }
 }
 
 impl Coat {
@@ -26,7 +16,7 @@ impl Coat {
             self.alike = 0;
         }
         self.alike += many;
-        if self.alike < self.wanted {
+        if self.alike < self.wanted.max(MOMENTS_TO_BE_STILL) {
             return false;
         }
         *self = Self {

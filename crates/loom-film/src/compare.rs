@@ -2,7 +2,7 @@ use crate::colour::encoded;
 use crate::number::{byte, index};
 use crate::record::named;
 use crate::{Maker, Raw, Record, RecordError};
-use glam::Vec4;
+use glam::{Vec3, Vec4};
 use std::collections::BTreeMap;
 
 const BLOCK: usize = 8;
@@ -49,18 +49,12 @@ pub enum Repeat {
     Other(Difference),
 }
 
-fn shown(light: [f32; 3]) -> [f32; 3] {
-    light.map(|light| {
+fn shown(light: [f32; 3]) -> Vec3 {
+    Vec3::from(light.map(|light| {
         let black_as_in_pixels = light.is_nan();
         let light = if black_as_in_pixels { 0.0 } else { light };
         encoded(light.clamp(0.0, 1.0)) * 255.0
-    })
-}
-
-fn furthest(parts: [f32; 3]) -> f32 {
-    parts
-        .into_iter()
-        .fold(0.0, |most, part| most.max(part.abs()))
+    }))
 }
 
 impl Raw {
@@ -73,20 +67,17 @@ impl Raw {
         let wide = index(self.size().0);
         let across = wide.div_ceil(BLOCK);
         let both = || self.light().iter().zip(other.light());
-        let apart = |(one, other): (&[f32; 3], &[f32; 3])| {
-            let [one, other] = [*one, *other].map(shown);
-            std::array::from_fn(|n| one.get(n).zip(other.get(n)).map_or(0.0, |(a, b)| a - b))
-        };
-        let steps: Vec<[f32; 3]> = both().map(apart).collect();
+        let apart = |(one, other): (&[f32; 3], &[f32; 3])| shown(*one) - shown(*other);
+        let steps: Vec<Vec3> = both().map(apart).collect();
         let mut blocks = Vec::new();
         for rows in steps.chunks(wide * BLOCK) {
             blocks.extend((0..across).map(|nth| {
                 let own = rows
                     .chunks(wide)
                     .filter_map(|row| row.chunks(BLOCK).nth(nth));
-                let pixels = own.flatten().map(|[r, g, b]| Vec4::new(*r, *g, *b, 1.0));
-                let [red, green, blue, many] = pixels.sum::<Vec4>().to_array();
-                furthest([red, green, blue]) / many
+                let pixels = own.flatten().map(|step| step.extend(1.0));
+                let sum = pixels.sum::<Vec4>();
+                sum.truncate().abs().max_element() / sum.w
             }));
         }
         let (mut worst, mut at, mut sum, mut many) = (0.0, 0, 0.0, 0.0);
@@ -98,10 +89,10 @@ impl Raw {
             many += 1.0;
         }
         let place = |blocks: usize| u32::try_from(blocks * BLOCK).unwrap_or(u32::MAX);
-        let seen = |(nth, pixel): (usize, &[f32; 3])| {
+        let seen = |(nth, pixel): (usize, &Vec3)| {
             let (x, y) = (nth % wide, nth / wide);
             let own = blocks.get(y / BLOCK * across + x / BLOCK);
-            let [red, green, blue] = pixel.map(|part| byte(part.abs() * BRIGHTER));
+            let [red, green, blue] = pixel.to_array().map(|part| byte(part.abs() * BRIGHTER));
             let past = own.is_some_and(|by| *by > limit.block);
             let red = if past { red.max(FRAMED) } else { red };
             [red, green, blue, u8::MAX]

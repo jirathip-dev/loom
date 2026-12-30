@@ -2,16 +2,7 @@ use super::{Coat, FULL_PIXELS, GONE_PIXELS, LONGEST, MAX_FIBRES, Root, float, pa
 
 #[kani::proof]
 fn a_coat_is_usable_after_sanitizing_for_every_input() {
-    let coat = Coat {
-        length: kani::any(),
-        width: kani::any(),
-        curl: kani::any(),
-        lean: kani::any(),
-        wool: kani::any(),
-        density: kani::any(),
-        seed: kani::any(),
-    }
-    .sanitized();
+    let coat = kani::any::<Coat>().sanitized();
     for size in [coat.length, coat.width, coat.wool] {
         assert!((0.0..=LONGEST).contains(&size));
     }
@@ -23,14 +14,7 @@ fn a_coat_is_usable_after_sanitizing_for_every_input() {
 
 #[kani::proof]
 fn a_root_stays_on_its_triangle() {
-    let root = Root {
-        corners: kani::any(),
-        share: kani::any(),
-        colour: kani::any(),
-        length: kani::any(),
-        widest: kani::any(),
-        number: kani::any(),
-    };
+    let root: Root = kani::any();
     let Some(clean) = root.sanitized() else {
         assert!(!root.length.is_finite() || root.length <= 0.0);
         return;

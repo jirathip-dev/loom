@@ -50,11 +50,7 @@ impl TransportNetwork {
 
     /// Links `a` and `b` both ways; a speed below 0.05 counts as 0.05, one not positive and finite as 1.
     pub fn connect_both(&mut self, a: NodeId, b: NodeId, kind: LinkKind, speed_factor: f32) {
-        let speed_factor = if speed_factor.is_finite() && speed_factor > 0.0 {
-            speed_factor.max(MIN_SPEED)
-        } else {
-            1.0
-        };
+        let speed_factor = crate::positive_or(speed_factor, 1.0).max(MIN_SPEED);
         self.links
             .extend([(a, b), (b, a)].map(|(from, to)| TransportLink {
                 from,

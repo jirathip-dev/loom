@@ -1,9 +1,11 @@
 use glam::{IVec3, Mat4, Vec3, Vec4};
 
-use super::combed::{Fibre, SHAPE, fibres, lean_dot, measured, opened, root};
+use super::combed::{Fibre, SHAPE, fibres, lean_dot, measured, opened};
+use super::dressed::{all_ways, raised};
 use super::vertex;
 use crate::cases::Cases;
 use crate::device::skinning::{COMB, Uniform};
+use crate::effects::tests::root;
 use crate::fibres::{nearest_lock, of_cell};
 use crate::recipe::{filled, wgsl};
 use crate::{Coat, Device, Instance, Root, Skin, Vertex};
@@ -210,9 +212,7 @@ fn neighbours_in_a_lock_lean_alike_however_steep_their_skin_is() {
         for turn in 0..8_u8 {
             let turn = f32::from(turn) * 0.8;
             let [some, others] = [-0.001, 0.001].map(|more| {
-                let high = steep + more;
-                let flat = (1.0 - high * high).sqrt();
-                let normal = Vec3::new(turn.cos() * flat, high, turn.sin() * flat);
+                let normal = raised(steep + more, turn);
                 let at = normal * 0.33 + Vec3::X * more * 0.1;
                 rooted(&mut device, &[(at, normal)], FIBRES)
             });
@@ -227,14 +227,7 @@ fn neighbours_in_a_lock_lean_alike_however_steep_their_skin_is() {
 #[test]
 fn no_skin_is_turned_so_that_neighbours_in_its_lock_lean_apart() {
     let Some(mut device) = opened() else { return };
-    let ways: Vec<Vec3> = (0..4000_u16)
-        .map(|i| {
-            let high = 1.0 - (f32::from(i) + 0.5) / 2000.0;
-            let turn = f32::from(i) * 2.399_963;
-            let flat = (1.0 - high * high).sqrt();
-            Vec3::new(turn.cos() * flat, high, turn.sin() * flat)
-        })
-        .collect();
+    let ways = all_ways(4000);
     let mut facing = |at: Vec3, tilt: f32| {
         let tilted = |way: &Vec3| (*way + way.any_orthonormal_pair().0 * tilt).normalize();
         let spots: Vec<_> = ways.iter().map(|way| (at, tilted(way))).collect();
@@ -299,12 +292,17 @@ fn over(corners: [Vec3; 3], normals: [Vec3; 3]) -> (Vec<Vertex>, Vec<Root>) {
         normal: normal.normalize().to_array(),
         ..vertex(at.to_array())
     });
+    (vertices.collect(), spread())
+}
+
+/// Roots spread over one triangle.
+pub fn spread() -> Vec<Root> {
     let spread = (0..40_u8).flat_map(|i| (0..40_u8 - i).map(move |j| [i, j]));
     let roots = spread.map(|share| Root {
         share: share.map(|part| (f32::from(part) + 0.25) / 40.0),
         ..root([0, 1, 2])
     });
-    (vertices.collect(), roots.collect())
+    roots.collect()
 }
 
 fn by_lock(fibres: &[Woolly]) -> Vec<Vec<&Woolly>> {
@@ -379,11 +377,9 @@ fn a_fibre_keeps_near_its_locks_lean_whatever_the_shading() {
                 let [lean, was] = [still.lean, still.fibre.leans.normalize()]
                     .map(|way| place.transform_vector3(way));
                 let off = lean.dot(leans).clamp(-1.0, 1.0).acos();
-                assert!(
-                    off < FURTHEST + ROUNDED,
-                    "{off}, splayed {splay} at {place}"
-                );
-                assert!(was.dot(leans) > 0.999, "splayed {splay} at {place}");
+                let what = format!("splayed {splay} at {place}");
+                assert!(off < FURTHEST + ROUNDED, "{off}, {what}");
+                assert!(was.dot(leans) > 0.999, "{what}");
             }
         }
     }
@@ -410,14 +406,25 @@ fn a_film_finds_the_locks_that_the_comb_does() {
         }
         met += 1;
         let off = told.lean.distance(drawn.lean);
-        assert!(
-            off < 2e-2,
-            "{at}, {normal}: {} for {}",
-            told.lean,
-            drawn.lean
-        );
+        let what = format!("{} for {}", told.lean, drawn.lean);
+        assert!(off < 2e-2, "{at}, {normal}: {what}");
     }
     assert!(met > 590, "{met} of 600 in the same lock");
+}
+
+fn answered<T: bytemuck::Pod>(
+    device: &Device,
+    (label, kernel): (&str, &str),
+    asked: &[impl bytemuck::Pod],
+) -> Vec<T> {
+    let gpu = device.wgpu();
+    let rows = bytemuck::cast_slice(asked);
+    let given = filled(gpu, "asked", rows, wgpu::BufferUsages::STORAGE);
+    let encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let [figure, place, dress, comb] = COMB;
+    let shader = wgsl(label, &[figure, place, dress, comb, kernel]);
+    let count = u32::try_from(asked.len()).unwrap();
+    measured(device, encoder, shader, &[&given], count)
 }
 
 fn middle_off(cell: [i32; 3], at: Vec3) -> f64 {
@@ -444,15 +451,8 @@ fn a_film_finds_the_very_locks_that_the_comb_does_however_far_off() {
             [at, any().normalize_or(Vec3::Y)].map(|part| part.extend(0.0))
         })
         .collect();
-    let gpu = device.wgpu();
-    let rows = bytemuck::cast_slice(asked.as_flattened());
-    let given = filled(gpu, "asked", rows, wgpu::BufferUsages::STORAGE);
-    let encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let [figure, place, dress, comb] = COMB;
-    let shader = wgsl("far locks", &[figure, place, dress, comb, FAR]);
-    let count = u32::try_from(asked.len()).unwrap();
-    let found: Vec<Rooted> = measured(&device, encoder, shader, &[&given], count);
-    let exact = gpu.adapter_info().backend == wgpu::Backend::Metal;
+    let found: Vec<Rooted> = answered(&device, ("far locks", FAR), &asked);
+    let exact = device.wgpu().adapter_info().backend == wgpu::Backend::Metal;
     for ([at, normal], drawn) in asked.iter().zip(found) {
         let at = at.truncate();
         let told = nearest_lock(at, normal.truncate());
@@ -472,7 +472,6 @@ fn a_film_finds_the_very_locks_that_the_comb_does_however_far_off() {
 #[test]
 fn wool_keeps_the_very_tufts_it_had_before_there_were_fibres() {
     let Some(device) = opened() else { return };
-    let gpu = device.wgpu();
     let mut cases = Cases::new(3164);
     let tie = Vec3::new(-40.774_998, 73.315, -89.579);
     let far_tie = Vec3::new(4_259.25, 4_437.0, -322.499_88);
@@ -488,13 +487,7 @@ fn wool_keeps_the_very_tufts_it_had_before_there_were_fibres() {
         .into_iter()
         .chain(any)
         .collect();
-    let rows = bytemuck::cast_slice(&asked);
-    let given = filled(gpu, "asked", rows, wgpu::BufferUsages::STORAGE);
-    let encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let [figure, place, dress, comb] = COMB;
-    let shader = wgsl("locks before", &[figure, place, dress, comb, BEFORE]);
-    let count = u32::try_from(asked.len()).unwrap();
-    let told: Vec<[[i32; 4]; 2]> = measured(&device, encoder, shader, &[&given], count);
+    let told: Vec<[[i32; 4]; 2]> = answered(&device, ("locks before", BEFORE), &asked);
     for (at, [now, before]) in asked.iter().zip(&told) {
         assert_eq!(before[3], 0, "changed within {} tufts, or at {at}", at.w);
         assert_eq!(now[..3], before[..3], "{at}");

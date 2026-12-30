@@ -37,6 +37,21 @@ pub struct Envelope {
     pub decay: f32,
 }
 
+impl Envelope {
+    pub(crate) const fn of([late, attack, hold, fall]: [f32; 4]) -> Self {
+        Self {
+            delay: late,
+            attack,
+            hold,
+            decay: fall,
+        }
+    }
+
+    pub(crate) const fn secs(self) -> [f32; 4] {
+        [self.delay, self.attack, self.hold, self.decay]
+    }
+}
+
 /// Which side of a filter's frequency is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pass {
@@ -128,12 +143,7 @@ impl Layer {
         Self {
             source,
             level: 1.0,
-            envelope: Envelope {
-                delay: 0.0,
-                attack: 0.005,
-                hold: 0.0,
-                decay: 0.3,
-            },
+            envelope: Envelope::of([0.0, 0.005, 0.0, 0.3]),
             filter: Filter {
                 pass: Pass::All,
                 hz: 1000.0,
@@ -149,13 +159,7 @@ impl Layer {
 
     pub(crate) fn audible(self, rate: u32, length: f32) -> bool {
         let layer = self.lasting(length);
-        let Envelope {
-            attack,
-            hold,
-            decay,
-            ..
-        } = layer.envelope;
-        let [attack, hold, decay] = [attack, hold, decay].map(|one| frames(one, rate));
+        let [_, attack, hold, decay] = layer.envelope.secs().map(|one| frames(one, rate));
         let opens = attack.min(1);
         let lingers = layer.filter.pass != Pass::All;
         let first = layer
@@ -172,18 +176,7 @@ impl Layer {
         if let Source::Tone { glide, .. } = &mut layer.source {
             *glide = long(*glide);
         }
-        let Envelope {
-            delay,
-            attack,
-            hold,
-            decay,
-        } = self.envelope;
-        layer.envelope = Envelope {
-            delay: long(delay),
-            attack: long(attack),
-            hold: long(hold),
-            decay: long(decay),
-        };
+        layer.envelope = Envelope::of(self.envelope.secs().map(long));
         layer
     }
 }

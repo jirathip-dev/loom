@@ -1,19 +1,15 @@
-use super::{SIDE, count, fur, grown, hard, place, sheet};
+use super::{SIDE, beside, count, fur, grown, hard, place, sheet};
+use crate::effects::tests::{root, worn};
 use crate::fibres::comb::Skin;
 use crate::{
-    Around, CURVE_POINTS, Coat, Curves, Fibres, MAX_CURVES, MAX_ROOTS, Posed, Root, Touchable,
-    Wind, Worn,
+    Around, CURVE_POINTS, Coat, Curves, Fibres, MAX_CURVES, MAX_ROOTS, Posed, Root, Touchable, Wind,
 };
 use glam::{Mat4, Vec3};
 
 fn on_the_sheet(share: [f32; 2]) -> Root {
     Root {
-        corners: [0, 1, 2],
         share,
-        colour: [255; 4],
-        length: 1.0,
-        widest: 0.0,
-        number: 0,
+        ..root([0, 1, 2])
     }
 }
 
@@ -82,14 +78,8 @@ fn an_upright_thread_pressed_right_at_its_root_lies_along_the_thread() {
     let root = on_the_sheet([0.25, 0.25]);
     let at = Skin::new(&vertices, &root).unwrap().at;
     let tip = |pressed| {
-        let worn = [Worn {
-            at,
-            radius: 0.1,
-            pressed,
-            wet: 0.0,
-        }];
         let around = Around {
-            worn: &worn,
+            worn: &[worn(at, 0.1, [pressed, 0.0])],
             ..Around::default()
         };
         let curves = upright.curves(&vertices, &[root], &around);
@@ -170,12 +160,7 @@ fn dug(to: Vec3, clear: f32) -> [usize; 2] {
     let mut live = fur.coat.roots(&vertices, &indices, &[]);
     fur.keep_clear(&vertices, &mut live, &ground, clear);
     live.retain(|root| root.length > 0.0);
-    let around = Around {
-        hard: &ground,
-        clear,
-        ..Around::default()
-    };
-    let (_, film) = grown(&fur, &around);
+    let (_, film) = grown(&fur, &beside(&ground, clear));
     [live.len(), film.colours.len()]
 }
 
@@ -202,15 +187,11 @@ fn a_fibre_beside_deep_ground_stops_at_its_side() {
     for high in [0.05, 1.0, 100.0] {
         let to = Mat4::from_translation(Vec3::new(edge, high, -0.1));
         let ground = [ground.pose(to, &[]).unwrap()];
-        let around = Around {
-            hard: &ground,
-            ..Around::default()
-        };
         let (mut live, free) = grown(&fibres, &Around::default());
         fibres.keep_clear(&vertices, &mut live, &ground, 0.0);
         live.retain(|root| root.length > 0.0);
         let kept = fibres.curves(&vertices, &live, &Around::default());
-        let film = grown(&fibres, &around).1;
+        let film = grown(&fibres, &beside(&ground, 0.0)).1;
         let deepest = |curves: &Curves| {
             let within = |at: &Vec3| at.z < SIDE - 0.1;
             let points = curves.points.iter().map(|point| place(*point));
@@ -246,12 +227,7 @@ fn the_densest_coat_keeps_its_live_fibres_in_a_film() {
 fn every_curve_starts_right_at_its_root() {
     let (vertices, _) = sheet();
     let bead = hard(Vec3::new(0.12, 0.022, 0.12));
-    let soaked = [Worn {
-        at: Vec3::new(0.1, 0.0, 0.1),
-        radius: 0.1,
-        pressed: 0.6,
-        wet: 0.8,
-    }];
+    let soaked = [worn(Vec3::new(0.1, 0.0, 0.1), 0.1, [0.6, 0.8])];
     let mixed = Fibres {
         strays: 0.2,
         loose: 0.2,
@@ -271,9 +247,7 @@ fn every_curve_starts_right_at_its_root() {
             Around {
                 worn: &soaked,
                 wind: breeze,
-                hard: &bead,
-                clear: 0.01,
-                ..Around::default()
+                ..beside(&bead, 0.01)
             },
         ] {
             let (roots, curves) = grown(&fibres, &around);

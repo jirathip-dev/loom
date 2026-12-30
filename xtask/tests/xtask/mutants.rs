@@ -35,6 +35,10 @@ fn judged(root: &Path, what: &str) -> (Option<i32>, String) {
     (out.status.code(), said)
 }
 
+fn assert_says(said: &str, line: &str) {
+    assert!(said.contains(line), "{said}");
+}
+
 #[test]
 fn every_target_that_shares_a_name_has_its_mutants_judged_and_its_tests_met() {
     let (code, said) = judged(&checkout("mutants", "mutants"), "same");
@@ -50,14 +54,8 @@ fn every_target_that_shares_a_name_has_its_mutants_judged_and_its_tests_met() {
         "unreached crates/same/tool.rs:8:5: replace unmet -> i32 with 0",
     ];
     assert_eq!(alive, by_none.into(), "{said}");
-    assert!(
-        said.contains("4 of them are in code this build leaves out"),
-        "{said}"
-    );
-    assert!(
-        said.contains("13 judged together and 6 alone: 7 alive"),
-        "{said}"
-    );
+    assert_says(&said, "4 of them are in code this build leaves out");
+    assert_says(&said, "13 judged together and 6 alone: 7 alive");
     assert_eq!(code, Some(1));
 }
 
@@ -65,12 +63,9 @@ fn every_target_that_shares_a_name_has_its_mutants_judged_and_its_tests_met() {
 fn a_part_of_a_crate_is_judged_alone_and_one_that_is_not_there_is_an_error() {
     let root = checkout("mutants-part", "mutants");
     let (code, said) = judged(&root, "same/main");
-    let wanted = [
-        "8 mutants in 4 functions",
-        "2 of them are in code this build leaves out",
-        "5 judged together and 1 alone: 3 alive",
-    ];
-    assert!(wanted.iter().all(|line| said.contains(line)), "{said}");
+    assert_says(&said, "8 mutants in 4 functions");
+    assert_says(&said, "2 of them are in code this build leaves out");
+    assert_says(&said, "5 judged together and 1 alone: 3 alive");
     assert_eq!(code, Some(1));
     let own = root.join("target/mutants/same/tree/crates/same");
     let git = |args: &[&str]| done(Command::new("git").arg("-C").arg(&own).args(args)).stdout;
@@ -78,7 +73,7 @@ fn a_part_of_a_crate_is_judged_alone_and_one_that_is_not_there_is_an_error() {
     git(&["rev-parse", "HEAD"]);
     std::fs::write(root.join("crates/same/src/empty.rs"), "").unwrap();
     let (code, said) = judged(&root, "same/empty");
-    assert!(said.contains("0 mutants in 0 functions"), "{said}");
+    assert_says(&said, "0 mutants in 0 functions");
     assert_eq!(code, Some(0));
     std::fs::write(root.join("crates/same/src/notes.txt"), "").unwrap();
     for part in [
@@ -109,10 +104,7 @@ fn a_target_that_does_not_build_is_an_error_and_not_code_left_out() {
     let kept = listed.lines().filter(|line| !line.contains("tool.rs"));
     std::fs::write(&list, kept.collect::<Vec<_>>().join("\n")).unwrap();
     let (code, said) = judged(&root, "same");
-    assert!(
-        said.contains("cannot tell which functions are built"),
-        "{said}"
-    );
-    assert!(said.contains("cannot find function `gone`"), "{said}");
+    assert_says(&said, "cannot tell which functions are built");
+    assert_says(&said, "cannot find function `gone`");
     assert_eq!(code, Some(1));
 }

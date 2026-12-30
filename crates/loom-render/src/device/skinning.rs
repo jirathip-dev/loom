@@ -116,12 +116,8 @@ impl Skinning {
             return 0;
         }
         let [skin, comb] = self.made.get_or_insert_with(|| made(gpu));
-        let uniforms = filled(
-            gpu,
-            "figures",
-            bytemuck::cast_slice(&rows),
-            BufferUsages::UNIFORM,
-        );
+        let rows = bytemuck::cast_slice(&rows);
+        let uniforms = filled(gpu, "figures", rows, BufferUsages::UNIFORM);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("figures"),
             timestamp_writes: None,
@@ -141,11 +137,8 @@ impl Skinning {
             let bound: Vec<_> = std::iter::once(own).chain(buffers).collect();
             let [count, ..] = job.uniform.counts;
             pass.set_pipeline(pipeline);
-            pass.set_bind_group(
-                0,
-                &group(gpu, &pipeline.get_bind_group_layout(0), &bound),
-                &[],
-            );
+            let bound = group(gpu, &pipeline.get_bind_group_layout(0), &bound);
+            pass.set_bind_group(0, &bound, &[]);
             pass.dispatch_workgroups(count.div_ceil(GROUP), 1, 1);
             ran += 1;
         }
@@ -153,25 +146,15 @@ impl Skinning {
     }
 }
 
-/// The frame's bone matrices, one after another.
-pub fn bones(gpu: &wgpu::Device, rows: &[Mat4]) -> wgpu::Buffer {
-    let rest = [Mat4::IDENTITY];
-    let rows = if rows.is_empty() { &rest } else { rows };
-    filled(
-        gpu,
-        "bones",
-        bytemuck::cast_slice(rows),
-        BufferUsages::STORAGE,
-    )
-}
-
-/// The places where the frame's figures are pressed or wet, one after another.
-pub fn worn(gpu: &wgpu::Device, rows: &[[f32; 8]]) -> wgpu::Buffer {
-    let rows = if rows.is_empty() { &[[0.0; 8]] } else { rows };
-    filled(
-        gpu,
-        "worn",
-        bytemuck::cast_slice(rows),
-        BufferUsages::STORAGE,
-    )
+/// The frame's `rows` for its shaders, one after another, or the one row `none` where it has none.
+pub fn stored<T: bytemuck::NoUninit>(
+    gpu: &wgpu::Device,
+    label: &str,
+    rows: &[T],
+    none: T,
+) -> wgpu::Buffer {
+    let none = [none];
+    let rows = if rows.is_empty() { &none } else { rows };
+    let rows = bytemuck::cast_slice(rows);
+    filled(gpu, label, rows, BufferUsages::STORAGE)
 }

@@ -1,8 +1,8 @@
 use super::{Attach, Frame};
 use crate::GpuError;
 use crate::device::{Device, Target};
-use crate::recipe::{copied, failed, filled};
-use wgpu::{BufferUsages, TexelCopyBufferInfo, TexelCopyBufferLayout};
+use crate::recipe::{copied, failed, filled, rows_in};
+use wgpu::BufferUsages;
 
 impl Device {
     pub(super) fn hand_over(&mut self) {
@@ -42,17 +42,8 @@ impl Frame<'_> {
         self.save(target);
         self.wrote.push(target);
         let rows = filled(self.wgpu(), "fill", &rows, BufferUsages::COPY_SRC);
-        let layout = TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(padded),
-            rows_per_image: None,
-        };
-        let from = TexelCopyBufferInfo {
-            buffer: &rows,
-            layout,
-        };
         self.encoder
-            .copy_buffer_to_texture(from, into.as_image_copy(), size);
+            .copy_buffer_to_texture(rows_in(&rows, padded), into.as_image_copy(), size);
         Ok(())
     }
 

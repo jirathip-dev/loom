@@ -169,11 +169,7 @@ impl Body {
 
     /// Moves the body on by `dt` seconds, at most a tenth. It slides along what it cannot pass, and never ends up inside the ground. A long move is made in up to 64 parts, each no longer than half its radius or a centimetre, and stops short where those do not reach.
     pub fn step(&mut self, wish: Wish, gait: &Gait, around: &Around, dt: f32) {
-        let dt = if dt.is_finite() {
-            dt.clamp(0.0, LONGEST)
-        } else {
-            0.0
-        };
+        let dt = crate::positive_or(dt, 0.0).min(LONGEST);
         if dt <= 0.0 || !self.at.is_finite() {
             return;
         }

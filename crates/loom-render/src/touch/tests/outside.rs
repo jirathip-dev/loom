@@ -1,12 +1,12 @@
 use super::things::{
-    ball, block, capsule, from_core, joined, moved, placed, sides, some, still, turned, vertex,
+    THREE_LEVELS as LEVELS, ball, block, capsule, from_core, joined, moved, placed, shifted, sides,
+    some, still, torn, turned,
 };
-use super::{FAR, exact, sound};
+use super::{FAR, exact, skin_gap, sound};
 use crate::cases::Cases;
-use crate::touch::{Gap, Level, Posed, Touchable, touch};
+use crate::touch::{Level, Touchable};
 use glam::{Mat4, Quat, Vec2, Vec3};
 
-const LEVELS: [Level; 3] = [Level::Exact, Level::LIVE, Level::Within(0.05)];
 const AXES: [Vec3; 6] = [
     Vec3::X,
     Vec3::Y,
@@ -15,10 +15,6 @@ const AXES: [Vec3; 6] = [
     Vec3::NEG_Y,
     Vec3::NEG_Z,
 ];
-
-fn at_level(one: &Posed, other: &Posed, level: Level) -> Gap {
-    touch(one, other, FAR, level).unwrap().skin
-}
 
 fn inside_out(half: Vec3) -> Touchable {
     let (points, triangles) = sides(half);
@@ -50,7 +46,7 @@ fn blocks_that_rest_on_each_other_leave_square_to_the_faces_that_meet() {
             for level in levels {
                 let name = format!("{way}, {lean}, {level:?}, {turn}");
                 for (pair, side) in [([&one, &other], 1.0), ([&other, &one], -1.0)] {
-                    let gap = at_level(pair[0], pair[1], *level);
+                    let gap = skin_gap(pair[0], pair[1], FAR, *level);
                     assert!(gap.gap.abs() < 1e-6, "{name}: {gap:?}");
                     assert!(gap.way.dot(turn * way) * side > 0.999, "{name}: {gap:?}");
                     sound(&gap, pair, &name);
@@ -93,7 +89,7 @@ fn a_capsule_right_through_a_block_is_touched_on_its_outside() {
             let pair = [still(&joined(&core, 0.1)), still(&block(half))];
             for level in LEVELS {
                 let name = format!("{half}, {lean}, {level:?}");
-                let gap = at_level(&pair[0], &pair[1], level);
+                let gap = skin_gap(&pair[0], &pair[1], FAR, level);
                 let round = from_core(&core, gap.at[0]);
                 assert!((round - 0.1).abs() < 1e-5, "{name}: {gap:?}, {round}");
                 let within = match level {
@@ -102,7 +98,7 @@ fn a_capsule_right_through_a_block_is_touched_on_its_outside() {
                 };
                 assert!((gap.gap + 0.6).abs() < within, "{name}: {gap:?}");
                 sound(&gap, [&pair[0], &pair[1]], &name);
-                let back = at_level(&pair[1], &pair[0], level);
+                let back = skin_gap(&pair[1], &pair[0], FAR, level);
                 let round = from_core(&core, back.at[1]);
                 assert!((round - 0.1).abs() < 1e-5, "{name}: {back:?}, {round}");
             }
@@ -131,7 +127,7 @@ fn a_place_of_joined_capsules_is_on_the_outside_of_them_all() {
             placed(&capsule(0.4, 0.07), turn, small),
         ];
         for (other, level) in others.iter().zip(LEVELS.into_iter().cycle().skip(case % 3)) {
-            let gap = at_level(&thing, other, level);
+            let gap = skin_gap(&thing, other, FAR, level);
             let round = from_core(core, gap.at[0]);
             let name = format!("{case}, {level:?}");
             assert!((round - 0.1).abs() < 1e-5, "{name}: {gap:?}, {round}");
@@ -166,43 +162,30 @@ fn a_bead_in_a_crook_is_as_deep_as_the_way_out_of_it() {
 
 #[test]
 fn a_solid_whose_seam_comes_apart_has_no_inside() {
-    let (points, triangles) = sides(Vec3::splat(0.5));
-    let corners = triangles.concat();
-    let torn = corners
-        .iter()
-        .map(|i| vertex(points[usize::try_from(*i).unwrap()], Vec3::Y));
-    let torn: Vec<_> = torn.collect();
+    let torn = torn(Vec3::splat(0.5));
     let indices: Vec<u32> = (0..36).collect();
     let thing = Touchable::mesh(&torn, &indices);
     let bead = still(&ball(0.0));
-    let bent = |by: &dyn Fn(usize, Vec3) -> Vec3| {
-        let own = torn.iter().enumerate().map(|(i, one)| crate::Vertex {
-            at: by(i / 3, one.at.into()).to_array(),
-            ..*one
-        });
-        let own: Vec<_> = own.collect();
-        exact(&bead, &thing.bent(Mat4::IDENTITY, &own).unwrap()).gap
+    let bent = |by: &dyn Fn(usize) -> Vec3| {
+        let own = thing.bent(Mat4::IDENTITY, &shifted(&torn, by)).unwrap();
+        exact(&bead, &own).gap
     };
-    let low = |face: usize| (6..8).contains(&face);
-    let whole = bent(&|_, at| at * Vec3::new(1.0, 2.0, 1.0));
+    let low = |i: usize| f32::from(u8::from((6..8).contains(&(i / 3))));
+    let whole = bent(&|i| Vec3::Y * torn[i].at[1]);
     assert!((whole + 0.5).abs() < 1e-6, "{whole}");
-    let open = bent(&|face, at| at - Vec3::Y * f32::from(u8::from(low(face))));
+    let open = bent(&|i| Vec3::Y * -low(i));
     assert!((open - 0.5).abs() < 1e-6, "{open}");
-    let split = bent(&|face, at| at + Vec3::Y * 0.01 * f32::from(u8::from(face == 0)));
+    let split = bent(&|i| Vec3::Y * 0.01 * f32::from(u8::from(i < 3)));
     assert!(split > 0.0, "{split}");
-    let hair = bent(&|face, at| at + Vec3::Y * 3e-8 * f32::from(u8::from(low(face))));
+    let hair = bent(&|i| Vec3::Y * 3e-8 * low(i));
     assert!((hair + 0.5).abs() < 1e-6, "{hair}");
 }
 
 #[test]
 fn two_solids_that_shared_a_seam_stay_solid_when_they_part() {
-    let (points, triangles) = sides(Vec3::splat(0.5));
-    let mut vertices = Vec::new();
-    for shift in [Vec3::ZERO, Vec3::X] {
-        let corner = |i: &u32| points[usize::try_from(*i).unwrap()] + shift;
-        let corners = triangles.as_flattened().iter();
-        vertices.extend(corners.map(|i| vertex(corner(i), Vec3::Y)));
-    }
+    let one = torn(Vec3::splat(0.5));
+    let other = shifted(&one, |_| Vec3::X);
+    let mut vertices = [one, other].concat();
     let indices: Vec<u32> = (0..72).collect();
     let thing = Touchable::mesh(&vertices, &indices);
     for one in &mut vertices[36..] {

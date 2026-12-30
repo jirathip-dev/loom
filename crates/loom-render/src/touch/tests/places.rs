@@ -63,10 +63,8 @@ fn a_place_on_a_ball_goes_round_with_it() {
     let now = after.at(top).unwrap();
     assert!(now.at.distance(Vec3::X * 2.5) < 1e-5, "{now:?}");
     assert!(now.faces.distance(Vec3::X) < 1e-5, "{now:?}");
-    assert!(
-        now.moves.distance(Vec3::new(3.0, -1.0, 0.0)) < 1e-4,
-        "{now:?}"
-    );
+    let moves = Vec3::new(3.0, -1.0, 0.0);
+    assert!(now.moves.distance(moves) < 1e-4, "{now:?}");
     let swollen = wheel.pose(Mat4::from_scale(Vec3::splat(3.0)), &[]).unwrap();
     assert!(swollen.at(top).unwrap().at.distance(Vec3::Y * 1.5) < 1e-5);
 }
@@ -79,14 +77,8 @@ fn a_place_keeps_the_callers_count_of_triangles() {
     let posed = still(&thing);
     let found = posed.nearest(Vec3::new(0.25, 1.0, 0.25)).unwrap();
     assert_eq!(found.triangle, 1);
-    assert!(
-        posed
-            .at(found)
-            .unwrap()
-            .at
-            .distance(Vec3::new(0.25, 0.0, 0.25))
-            < 1e-6
-    );
+    let on = posed.at(found).unwrap().at;
+    assert!(on.distance(Vec3::new(0.25, 0.0, 0.25)) < 1e-6);
     for gone in [0, 2, u32::MAX] {
         assert_eq!(posed.at(spot(gone, [0.0; 2])), None);
     }
@@ -105,11 +97,8 @@ fn what_cannot_be_posed_is_refused() {
     ] {
         assert!(thing.pose(bad, &[]).is_none(), "{bad}");
     }
-    assert!(
-        Touchable::mesh(&[], &[])
-            .pose(Mat4::IDENTITY, &[])
-            .is_none()
-    );
+    let empty = Touchable::mesh(&[], &[]);
+    assert!(empty.pose(Mat4::IDENTITY, &[]).is_none());
     let (vertices, indices) = leaf();
     let leaf = Touchable::mesh(&vertices, &indices);
     assert!(leaf.bent(Mat4::IDENTITY, &vertices[1..]).is_none());
@@ -153,11 +142,8 @@ fn a_leaf_in_the_wind_is_where_the_scene_draws_it() {
     };
     let mut scene = scene();
     let tip = |scene: &Scene| {
-        leaf.drawn(scene, one, &[])
-            .unwrap()
-            .at(leaf_tip())
-            .unwrap()
-            .at
+        let drawn = leaf.drawn(scene, one, &[]).unwrap();
+        drawn.at(leaf_tip()).unwrap().at
     };
     let rest = still(&leaf).at(leaf_tip()).unwrap().at;
     let swung = rest + Vec3::X * (1.2_f32.sin() * 0.3 * 0.64);

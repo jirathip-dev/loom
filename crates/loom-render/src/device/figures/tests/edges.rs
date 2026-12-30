@@ -1,14 +1,13 @@
 use glam::{Mat4, Vec3};
 
-use super::combed::{Fibre, drawn, opened};
-use super::dressed::{kinds, ribbon};
+use super::combed::{Fibre, drawn, opened, wearing};
+use super::dressed::{SKIN, kinds, ribbon};
 use super::{ROWS, View, seen_from, vertex};
 use crate::device::face::longest_stretch;
+use crate::effects::tests::root;
 use crate::fibres::{RestSkin, Weathered};
 use crate::wind::Air;
-use crate::{
-    Coat, Device, Fibres, Figure, Instance, MeshId, Root, Scene, Skin, Vertex, Water, Wind,
-};
+use crate::{Coat, Device, Fibres, Figure, Instance, MeshId, Root, Scene, Skin, Vertex, Wind};
 
 const FACE: [[f32; 3]; 3] = [[-0.01, 0.0, -0.01], [0.01, 0.0, -0.01], [0.0, 0.0, 0.015]];
 
@@ -16,12 +15,9 @@ fn spread(count: u32) -> Vec<Root> {
     let shares = [[0.2, 0.2], [0.6, 0.2], [0.2, 0.6], [0.4, 0.3]];
     let shares = shares.into_iter().cycle();
     let roots = (0..count).zip(shares).map(|(number, share)| Root {
-        corners: [0, 1, 2],
         share,
-        colour: [255; 4],
-        length: 1.0,
-        widest: 0.0,
         number,
+        ..root([0, 1, 2])
     });
     roots.collect()
 }
@@ -43,13 +39,8 @@ fn worn_by(
     place: Mat4,
     palette: &[Mat4],
 ) -> Figure {
-    Figure {
-        mesh,
-        material: device.water(&Water::default()),
-        at: Instance::new(place, [1.0; 4]),
-        palette: palette.to_vec(),
-        coat: Some(device.fibres(fibres, &spread(512))),
-    }
+    let at = Instance::new(place, [1.0; 4]);
+    wearing(device, (fibres, &spread(512)), mesh, at, palette)
 }
 
 fn is_drawn(device: &Device, figure: &Figure, eye: &Scene) -> bool {
@@ -139,12 +130,7 @@ fn no_fibre_gets_further_than_its_coat_is_thought_to_reach() {
 }
 
 fn facing(normals: [[f32; 3]; 3]) -> Vec<Vertex> {
-    let corners = [
-        [-0.21, 0.03, -0.13],
-        [0.19, 0.06, -0.09],
-        [-0.07, 0.01, 0.18],
-    ];
-    let corners = corners.into_iter().zip(normals);
+    let corners = SKIN.into_iter().zip(normals);
     let corners = corners.map(|(at, normal)| Vertex {
         normal,
         ..vertex(at)

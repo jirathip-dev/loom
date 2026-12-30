@@ -1,5 +1,6 @@
-use crate::modules::{DEFAULT_LIST, SIZE, ran, recorded};
-use crate::stage::{self, gpu, once, sum};
+use crate::effects::{Set, set};
+use crate::modules::{DEFAULT_LIST, ran, recorded};
+use crate::stage::{self, SIZE, once, sum};
 use loom_render::recipe::{Casters, DEPTH, Recipe, pipeline, wgsl};
 use loom_render::{
     Attach, Gpu, Instance, LampShadows, MaterialId, MeshId, Scene, TargetSpec, Vec3,
@@ -8,16 +9,10 @@ use loom_render::{
 type Put = fn(&mut Scene, MeshId, MaterialId, &[Instance]);
 
 const PUTS: [Put; 2] = [Scene::draw, Scene::draw_shadowless];
-const ABOVE: Vec3 = Vec3::new(0.0, 7.0, 7.0);
 
-fn ball_over_floor(gpu: &mut Gpu, sun: f32, put: Put) -> Scene {
-    let [floor, ball] = stage::meshes(gpu);
-    let grey = stage::felt(gpu, [0.5; 3], 0.0, 0.0);
-    let light = stage::light(Vec3::new(-1.0, 1.0, 0.0), [sun; 3]);
-    let eye = stage::eye(ABOVE, Vec3::ZERO, SIZE);
-    let mut scene = Scene::new(eye, light, [0.1; 3], [0.2; 3]);
-    scene.draw(floor, grey, &once(Vec3::ZERO));
-    put(&mut scene, ball, grey, &once(Vec3::Y));
+fn ball_over_floor(set: &Set, sun: f32, put: Put) -> Scene {
+    let mut scene = set.ground(sun);
+    put(&mut scene, set.ball, set.grey, &once(Vec3::Y));
     scene
 }
 
@@ -33,13 +28,13 @@ fn draws(gpu: &Gpu, pass: &str) -> u32 {
 
 #[test]
 fn a_shadowless_draw_is_in_the_eyes_passes_and_in_no_shadow_pass() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
+    let mut set = Set::of(Gpu::recording(SIZE).unwrap());
     let nothing: Put = |_, _, _, _| {};
     let [casting, shadowless, bare] = [PUTS[0], PUTS[1], nothing].map(|put| {
-        let mut scene = ball_over_floor(&mut gpu, 3.0, put);
+        let mut scene = ball_over_floor(&set, 3.0, put);
         lamp(&mut scene);
-        gpu.render(&scene).unwrap();
-        ["prepass", "lit", "shadow", "lamps"].map(|pass| draws(&gpu, pass))
+        set.gpu.render(&scene).unwrap();
+        ["prepass", "lit", "shadow", "lamps"].map(|pass| draws(&set.gpu, pass))
     });
     assert_eq!(casting[..2], [2, 2]);
     assert_eq!(shadowless[..2], [2, 2]);
@@ -63,12 +58,12 @@ fn a_shadowless_draw_leaves_the_list_of_passes_as_it_was() {
 
 #[test]
 fn a_modules_own_shadow_map_leaves_it_out_and_a_second_eye_does_not() {
-    let mut gpu = Gpu::recording(SIZE).unwrap();
-    let scene = ball_over_floor(&mut gpu, 3.0, Scene::draw_shadowless);
+    let set = Set::of(Gpu::recording(SIZE).unwrap());
+    let scene = ball_over_floor(&set, 3.0, Scene::draw_shadowless);
+    let mut gpu = set.gpu;
     let casters = Casters::new(gpu.device.wgpu(), "own", 1);
-    let map = gpu
-        .device
-        .target(TargetSpec::fixed("own", DEPTH, (64, 64), 1));
+    let own = TargetSpec::fixed("own", DEPTH, (64, 64), 1);
+    let map = gpu.device.target(own);
     let output = gpu.device.output();
     let shader = "@vertex fn vs_main() -> @builtin(position) vec4<f32> { return vec4<f32>(0.0); }
         @fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }";
@@ -90,16 +85,14 @@ fn a_modules_own_shadow_map_leaves_it_out_and_a_second_eye_does_not() {
 
 #[test]
 fn a_shadowless_ball_darkens_no_floor_under_the_sun_or_a_lamp() {
-    let Some(mut gpu) = gpu(SIZE) else { return };
-    let eye = stage::eye(ABOVE, Vec3::ZERO, SIZE);
+    let Some(mut set) = set() else { return };
     for (sun, behind) in [(3.0, 1.2), (0.0, 2.2)] {
         let [casting, shadowless] = PUTS.map(|put| {
-            let mut scene = ball_over_floor(&mut gpu, sun, put);
+            let mut scene = ball_over_floor(&set, sun, put);
             if sun == 0.0 {
                 lamp(&mut scene);
             }
-            let image = stage::shot(&mut gpu, &scene);
-            sum(stage::pixel(&image, SIZE, &eye, Vec3::X * behind))
+            sum(set.shot(&scene)(Vec3::X * behind))
         });
         stage::assert_brighter(shadowless, casting, 40, &format!("no caster, sun {sun}"));
     }

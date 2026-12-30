@@ -2,17 +2,10 @@ use super::{Heard, Listener, Place, kept, narrow};
 
 #[kani::proof]
 fn a_place_or_listener_is_valid_only_when_every_number_is_finite() {
-    let place = Place {
-        at: kani::any(),
-        near: kani::any(),
-        far: kani::any(),
-    };
+    let place: Place = kani::any();
     let finite = place.at.iter().all(|v| v.is_finite());
     assert!(place.valid() == (finite && place.near.is_finite() && place.far.is_finite()));
-    let listener = Listener {
-        at: kani::any(),
-        right: kani::any(),
-    };
+    let listener: Listener = kani::any();
     let finite = listener.at.iter().all(|v| v.is_finite());
     assert!(listener.valid() == (finite && listener.right.iter().all(|v| v.is_finite())));
 }

@@ -1,32 +1,9 @@
 use super::{Fibres, LONGEST, MOST_FINER, Worn};
-use crate::Coat;
 use glam::Vec3;
 
 #[kani::proof]
 fn fibres_are_usable_after_sanitizing_for_every_input() {
-    let own = Fibres {
-        coat: Coat::default(),
-        tuft: kani::any(),
-        clump: kani::any(),
-        mottle: kani::any(),
-        strays: kani::any(),
-        loose: kani::any(),
-        under: kani::any(),
-        short: kani::any(),
-        pale: kani::any(),
-        tip: kani::any(),
-        stiff: kani::any(),
-        droop: kani::any(),
-        thread: kani::any(),
-        rises: kani::any(),
-        thick: kani::any(),
-        finer: kani::any(),
-        bundle: kani::any(),
-        turn: kani::any(),
-        waves: kani::any(),
-        open: kani::any(),
-    }
-    .sanitized();
+    let own = kani::any::<Fibres>().sanitized();
     for share in [
         own.clump, own.mottle, own.strays, own.loose, own.under, own.short, own.stiff, own.droop,
         own.bundle, own.waves,

@@ -1,7 +1,7 @@
 use super::{BEND, SIZE, differ};
 use crate::stage::{self, gpu, plush, shot, texel};
 use loom_render::{
-    Figure, Instance, Level, Mat4, Posed, Ray, Scene, Touch, Touchable, Vec2, Vec3, Wind, touch,
+    Figure, Level, Mat4, Posed, Ray, Scene, Touch, Touchable, Vec2, Vec3, Wind, touch,
 };
 
 const FROM: Vec3 = Vec3::new(0.3, 0.7, 2.6);
@@ -39,7 +39,7 @@ fn needles(image: &[u8], empty: &[u8], thing: &Posed) -> Vec<(Option<Touch>, boo
             let needle = needle.pose(Mat4::IDENTITY, &[]).unwrap();
             let met = touch(&needle, thing, REACH, Level::Exact);
             let of = |image| texel(image, SIZE, (x.into(), y.into()));
-            (met, differ(of(image), of(empty)))
+            (met, differ(&of(image), &of(empty)))
         })
         .collect()
 }
@@ -54,11 +54,7 @@ fn a_figure_is_touched_where_it_is_drawn_bent_and_in_the_wind() {
     let empty = shot(&mut gpu, &alone(vec![]));
     let turned = Mat4::from_translation(Vec3::Y * -0.3) * Mat4::from_rotation_y(0.4);
     for (angle, sway) in [(0.0, 0.0), (BEND, 0.0), (BEND, 0.25)] {
-        let at = Instance {
-            wobble: 0.7,
-            sway,
-            ..Instance::new(turned, [1.0; 4])
-        };
+        let at = stage::swaying(turned, 0.7, sway);
         let figure = |coat| Figure {
             at,
             ..plush.tube(Vec3::ZERO, angle, coat)

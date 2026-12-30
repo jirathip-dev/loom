@@ -55,7 +55,7 @@ impl Frame<'_> {
             device.times = clock.times(&device.wgpu, &self.timed)?;
         }
         device.skinning.submitted(self.smooth);
-        let last = Last {
+        let mut last = Last {
             recorded: self.log,
             past: Some(self.steady),
             smooth: self.smooth,
@@ -80,10 +80,10 @@ impl Frame<'_> {
                 .chain(coats.iter().map(Coated::triangles))
                 .fold(0, u32::saturating_add),
         };
-        device.last = Last {
-            stood: if last.smooth { stood } else { Stood::default() },
-            ..last
-        };
+        if last.smooth {
+            last.stood = stood;
+        }
+        device.last = last;
         Ok(stats)
     }
 }

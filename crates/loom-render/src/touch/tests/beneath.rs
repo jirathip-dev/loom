@@ -1,5 +1,8 @@
-use super::things::{ball, block, moved, placed, sides, some, still, turned, vertex};
-use super::{FAR, sound};
+use super::things::{
+    ball, block, moved, only_top, placed, plain, shifted, sides, some, still, torn, turned,
+    upright, vertex,
+};
+use super::{FAR, close_to, exact, over_skin, skin_gap, sound};
 use crate::cases::Cases;
 use crate::touch::near::Open;
 use crate::touch::{Level, Posed, Touchable, touch};
@@ -55,7 +58,7 @@ fn what_is_under_a_closed_slab_of_ground_is_inside_it() {
     deep_at_any_reach(&bead(-0.05), &slab, 0.15, "a ball in a slab");
     let crate_ = moved(&block(Vec3::splat(0.05)), Vec3::new(0.25, -1.0, 0.25));
     deep_at_any_reach(&crate_, &slab, 0.85, "a block under a slab");
-    let above = touch(&bead(0.5), &slab, FAR, Level::Exact).unwrap().skin;
+    let above = exact(&bead(0.5), &slab);
     assert!((above.gap - 0.4).abs() < 1e-6, "{above:?}");
 }
 
@@ -83,29 +86,20 @@ fn ground_has_what_is_under_each_of_its_edges_and_nothing_beside_them() {
             deep_at_any_reach(&moved(&ball(0.1), at), own, want, &format!("under {at}"));
             let out = (at - Vec3::new(0.5, -1.0, 0.5)) * 2e-3;
             let beside = moved(&ball(0.1), at + out);
-            let gap = touch(&beside, own, FAR, Level::Exact).unwrap().skin.gap;
+            let gap = exact(&beside, own).gap;
             let is_out = out != Vec3::ZERO;
             assert_eq!(gap > 0.0, is_out, "beside {at}: {gap}");
         }
     }
     let hole = |at: Vec2| (at.length() > 0.1).then_some(0.0);
-    let torn = still(&Touchable::heights(
-        hole,
-        Vec2::splat(-2.0),
-        Vec2::splat(2.0),
-        1.0,
-    ));
+    let edge = Vec2::splat(2.0);
+    let torn = still(&Touchable::heights(hole, -edge, edge, 1.0));
     for x in [-1.0, 1.0] {
-        let at = Vec3::new(x, -1.0, 0.0);
-        deep_at_any_reach(
-            &moved(&ball(0.1), at),
-            &torn,
-            1.1,
-            "under the edge of a hole",
-        );
+        let under = moved(&ball(0.1), Vec3::new(x, -1.0, 0.0));
+        deep_at_any_reach(&under, &torn, 1.1, "under the edge of a hole");
     }
     let middle = moved(&ball(0.1), Vec3::Y * -1.0);
-    assert!(touch(&middle, &torn, FAR, Level::Exact).unwrap().skin.gap > 0.0);
+    assert!(exact(&middle, &torn).gap > 0.0);
 }
 
 #[test]
@@ -114,8 +108,7 @@ fn a_post_along_under_an_edge_of_the_ground_is_under_it_at_every_side() {
     for _ in 0..60 {
         let [wide, near, far] = some(&mut cases, 1.0).abs().to_array();
         let wide = wide + 0.1;
-        let flat = Touchable::heights(|_| Some(0.0), Vec2::splat(-wide), Vec2::splat(wide), wide);
-        let flat = still(&flat);
+        let flat = still(&plain(wide, wide));
         for (off, turned) in [-wide, 0.0, wide]
             .map(|off| [(off, false), (off, true)])
             .concat()
@@ -135,7 +128,7 @@ fn an_upright_triangle_of_ground_has_nothing_under_it() {
     let points = [Vec3::ZERO, Vec3::X, Vec3::new(0.3, 1.0, 0.0)];
     let wall = still(&ground(&points, &[[0, 1, 2]]));
     let bead = moved(&ball(0.1), Vec3::new(0.3, -1.0, 0.0));
-    let gap = touch(&bead, &wall, FAR, Level::Exact).unwrap().skin.gap;
+    let gap = exact(&bead, &wall).gap;
     assert!((gap - 0.9).abs() < 1e-6, "{gap}");
 }
 
@@ -168,7 +161,7 @@ fn a_place_is_in_the_ground_when_any_triangle_is_over_it() {
             let seen: Option<Vec<bool>> = roofs.iter().map(|roof| over(*roof, at)).collect();
             let Some(seen) = seen else { continue };
             let want = seen.contains(&true);
-            let body = soup.skin().body();
+            let body = soup.skin.body();
             let found = body.around(at.as_dvec3(), &mut Open::new());
             assert_eq!(found, want, "case {case}: {at}");
             under += u32::from(want);
@@ -187,12 +180,10 @@ fn a_rough_look_at_ground_with_a_thickness_is_as_right_as_it_says() {
         let half = some(&mut cases, 0.2).abs() + 0.05;
         let at = some(&mut cases, 0.6) + Vec3::new(0.3, -0.4, 0.3);
         let thing = placed(&block(half), turned(&mut cases), at);
-        let gap = |level| touch(&thing, &slab, FAR, level).unwrap().skin.gap;
+        let gap = |level| skin_gap(&thing, &slab, FAR, level).gap;
         let (exact, rough) = (gap(Level::Exact), gap(Level::LIVE));
-        assert!(
-            (exact - rough).abs() < 5.3e-3,
-            "case {case}: {exact} {rough}"
-        );
+        let told = format!("case {case}: {exact} {rough}");
+        close_to(exact, rough, 5.3e-3, told);
         deep += u32::from(exact < 0.0);
     }
     assert!(deep > 30 && deep < 80, "{deep}");
@@ -200,32 +191,20 @@ fn a_rough_look_at_ground_with_a_thickness_is_as_right_as_it_says() {
 
 #[test]
 fn a_mask_and_a_bent_hull_go_by_the_corners_of_its_triangles() {
-    let (points, triangles) = sides(Vec3::splat(0.5));
-    let hull = Touchable::hull(&points, &triangles, 0.0);
-    let corners = || triangles.as_flattened().iter();
-    let at = |i: &u32| points[usize::try_from(*i).unwrap()];
-    let bent = |up: Vec3| {
-        corners()
-            .map(|i| vertex(at(i) + up, up))
-            .collect::<Vec<_>>()
-    };
-    let raised = hull.bent(Mat4::IDENTITY, &bent(Vec3::Y)).unwrap();
+    let half = Vec3::splat(0.5);
+    let (hull, (points, _)) = (block(half), sides(half));
+    let bent = shifted(&torn(half), |_| Vec3::Y);
+    let raised = hull.bent(Mat4::IDENTITY, &bent).unwrap();
     let bead = moved(&ball(0.1), Vec3::Y * 2.0);
-    let gap = touch(&bead, &raised, FAR, Level::Exact).unwrap().skin.gap;
+    let gap = exact(&bead, &raised).gap;
     assert!((gap - 0.4).abs() < 1e-6, "{gap}");
     let shared: Vec<_> = points.iter().map(|at| vertex(*at, Vec3::Y)).collect();
     assert!(hull.bent(Mat4::IDENTITY, &shared).is_none());
 
-    let top = |face: &[u32; 3]| face.iter().all(|i| at(i).y > 0.0);
-    let mask: Vec<f32> = triangles
-        .iter()
-        .flat_map(|face| [f32::from(u8::from(top(face))); 3])
-        .collect();
-    let mossy = still(&hull.with_coat(&super::things::upright(0.05), &mask));
+    let mossy = still(&hull.with_coat(&upright(0.05), &only_top(half)));
     for (way, tall) in [(Vec3::Y, 0.05), (Vec3::NEG_Y, 0.0)] {
         let bead = moved(&ball(0.1), way);
-        let met = touch(&bead, &mossy, FAR, Level::Exact).unwrap();
-        let grown = met.skin.gap - met.tips.unwrap().gap;
+        let grown = over_skin(&bead, &mossy);
         assert!((grown - tall).abs() < 1e-5, "{way}: {grown}");
     }
 }
@@ -252,7 +231,7 @@ fn a_post_along_under_a_slanting_edge_is_as_deep_at_any_reach() {
         deep_at_any_reach(&post, &edge, 1.1, &format!("case {case}: {ends:?}"));
         let out = side.normalize() * -1e-3;
         let beside = moved(&Touchable::hull(&ends, &[[0, 1, 1]], 0.1), out);
-        let gap = touch(&beside, &edge, FAR, Level::Exact).unwrap().skin.gap;
+        let gap = exact(&beside, &edge).gap;
         assert!((gap - 0.9).abs() < 1e-3, "beside, case {case}: {gap}");
     }
 }

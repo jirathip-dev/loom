@@ -1,10 +1,9 @@
-use crate::stage::{self, alike, assert_alike, eye, look, once};
+use crate::stage::{self, SIZE, alike, assert_alike, eye, look, once};
 use loom_render::{
     Eye, Gpu, Instance, Look, Mat4, MaterialId, MeshId, Module as _, Scene, Vec3, Water,
     WaterReflections,
 };
 
-const SIZE: (u32, u32) = (320, 180);
 const FROM: Vec3 = Vec3::new(0.0, 3.0, 8.0);
 const POST: Vec3 = Vec3::new(0.0, 1.0, -2.0);
 
@@ -171,7 +170,7 @@ fn bug_248_water_that_mirrors_the_sun_sparkles_softly_and_is_never_a_white_sheet
     let Some(mut pond) = pond() else { return };
     let sun = stage::light(Vec3::new(0.0, FROM.y, -FROM.z), [3.0; 3]);
     let mut scene = Scene::new(over_the_water(), sun, [0.4; 3], [0.1; 3]);
-    let open = Instance::new(loom_render::Mat4::IDENTITY, [1.0, 1.0, 1.0, 0.0]);
+    let open = Instance::new(Mat4::IDENTITY, [1.0, 1.0, 1.0, 0.0]);
     scene.draw(pond.meshes[0], pond.made[0], &[open]);
     let image = stage::shot(&mut pond.gpu, &scene);
     let path = image.chunks(320 * 4).skip(70).take(60);

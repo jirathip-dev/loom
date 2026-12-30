@@ -24,6 +24,7 @@ const COILS: f32 = 1.5;
 
 settings! {
     /// Short curved fibres over a mesh: how each one is shaped and how many there are.
+    #[cfg_attr(kani, derive(kani::Arbitrary))]
     pub struct Coat {
         /// Metres from root to tip.
         pub length: f32 = 0.022 => |length| finite_non_neg(length).min(LONGEST),
@@ -44,6 +45,7 @@ settings! {
 /// Where one fibre grows: a triangle of the mesh and the place on it, so the fibre goes wherever the skin does.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+#[cfg_attr(kani, derive(kani::Arbitrary))]
 pub struct Root {
     /// The triangle's vertices.
     pub corners: [u32; 3],

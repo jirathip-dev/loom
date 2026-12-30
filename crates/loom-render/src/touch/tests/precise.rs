@@ -1,4 +1,4 @@
-use super::things::{LEVELS, ball, moved, still};
+use super::things::{LEVELS, ball, moved, plain, still};
 use super::{exact, sound};
 use crate::touch::{Gap, Level, Posed, Touchable, touch};
 use glam::{Vec2, Vec3};
@@ -23,8 +23,7 @@ fn wide(high: f32) -> Posed {
 
 #[test]
 fn a_shallow_part_is_inside_in_any_reach() {
-    let ground = Touchable::heights(|_| Some(0.0), Vec2::splat(-1.0), Vec2::splat(1.0), 0.5);
-    let ground = still(&ground);
+    let ground = still(&plain(1.0, 0.5));
     for (over, under) in [(1e-4, 1e-3), (1e-5, 2e-5), (1e-6, 1e-6), (1e-3, 1e-5)] {
         for aside in [0.0, 0.3] {
             let at = [Vec3::Y * over, Vec3::new(aside, -under, 0.0)];

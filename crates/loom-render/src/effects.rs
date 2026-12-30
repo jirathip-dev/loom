@@ -1,7 +1,7 @@
 #[cfg(kani)]
 mod proofs;
 use crate::emitter::Emitter;
-use crate::material::{finite_non_neg, finite_or_zero, finite_unit, settings};
+use crate::material::{defaults, finite_non_neg, finite_or_zero, finite_unit, settings};
 use crate::scene::Draw;
 use crate::{Instance, MaterialId, MeshId, Scene, TextureId};
 use glam::{Mat4, Vec2, Vec3};
@@ -67,30 +67,20 @@ impl Decal {
     }
 }
 
-/// Fades what stands between the eye and each point by a dither; its shadow stays whole, and so does what `Scene::draw_whole` and `Scene::figure_whole` draw.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Cutaway {
-    /// What must stay in view. Seen from above, geometry below a point's height is never cut.
-    pub points: Vec<Vec3>,
-    /// The radius in metres of the opening around the line from the eye to a point.
-    pub radius: f32,
-    /// The metres over which the opening's edge fades.
-    pub soft: f32,
-    /// The metres in front of a point that stay whole.
-    pub clearance: f32,
-    /// How much of the geometry goes, 0 to 1.
-    pub strength: f32,
-}
-
-impl Default for Cutaway {
-    fn default() -> Self {
-        Self {
-            points: Vec::new(),
-            radius: 1.5,
-            soft: 0.5,
-            clearance: 0.75,
-            strength: 1.0,
-        }
+defaults! {
+    /// Fades what stands between the eye and each point by a dither; its shadow stays whole, and so does what `Scene::draw_whole` and `Scene::figure_whole` draw.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Cutaway {
+        /// What must stay in view. Seen from above, geometry below a point's height is never cut.
+        pub points: Vec<Vec3> = Vec::new(),
+        /// The radius in metres of the opening around the line from the eye to a point.
+        pub radius: f32 = 1.5,
+        /// The metres over which the opening's edge fades.
+        pub soft: f32 = 0.5,
+        /// The metres in front of a point that stay whole.
+        pub clearance: f32 = 0.75,
+        /// How much of the geometry goes, 0 to 1.
+        pub strength: f32 = 1.0,
     }
 }
 

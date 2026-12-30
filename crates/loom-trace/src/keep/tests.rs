@@ -11,7 +11,13 @@ fn surfaces() -> Vec<Surface> {
         laid,
         picture,
         sheen: [0.1, 0.2, 0.3],
-        ..Surface::default()
+        colour: [0.4, 0.5, 0.6],
+        glow: [0.7, 0.8, 0.9],
+        roughness: 0.15,
+        metallic: 0.25,
+        gloss: 0.35,
+        fuzz: 0.45,
+        bump: 0.55,
     };
     vec![
         surface(Kind::Solid, Laid::Uv, None),
@@ -205,9 +211,8 @@ fn a_list_that_the_bytes_cannot_hold_is_refused_before_there_is_room_for_it() {
     }
 }
 
-#[test]
-fn a_drawn_frame_comes_back_from_its_bytes_as_it_was() {
-    let film = Painted {
+fn drawn() -> Painted {
+    Painted {
         number: 7,
         size: [2, 1],
         light: vec![[1.0, 2.0, 3.0, 1.0], [0.5, 0.25, 0.125, 0.0]],
@@ -230,7 +235,12 @@ fn a_drawn_frame_comes_back_from_its_bytes_as_it_was() {
         samples: 6_000_000_005,
         over: 1,
         grain: Some(0.1),
-    };
+    }
+}
+
+#[test]
+fn a_drawn_frame_comes_back_from_its_bytes_as_it_was() {
+    let film = drawn();
     for film in [
         Painted {
             grain: None,
@@ -242,4 +252,91 @@ fn a_drawn_frame_comes_back_from_its_bytes_as_it_was() {
         assert_eq!(Painted::from_bytes(&bytes).unwrap(), film);
         assert!(Frame::from_bytes(&bytes).is_err(), "a picture is no frame");
     }
+}
+
+#[test]
+fn the_bytes_of_a_file_stay_what_older_files_hold() {
+    let mut one = drawn();
+    one.size = [1, 1];
+    one.open.remove(0);
+    one.light.truncate(1);
+    one.front.truncate(1);
+    one.detail.truncate(1);
+    let kept = [
+        world().into_bytes(),
+        every_number().into_bytes(),
+        one.into_bytes(),
+    ];
+    let sums = kept.map(|bytes| {
+        let bytes = bytes.unwrap();
+        let sum = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |sum, byte| {
+            (sum ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+        (bytes.len(), sum)
+    });
+    assert_eq!(
+        sums,
+        [
+            (924, 0xf72e_824c_6821_1a00),
+            (1120, 0xbfc8_c5bc_bc01_4f61),
+            (168, 0x23ea_a9df_7b4d_30ba),
+        ]
+    );
+}
+
+fn every_number() -> Frame {
+    let mut count = 0.0;
+    let mut next = || {
+        count += 1.0;
+        count
+    };
+    let mut own = frame();
+    let moment = &mut own.moments[0];
+    let mut three = || [next(), next(), next()];
+    let lens = &mut moment.lens;
+    (lens.at, lens.right, lens.up, lens.ahead) = (three(), three(), three(), three());
+    ([lens.tall, lens.opening, lens.focus], lens.parallel) = (three(), true);
+    [lens.near, lens.far, moment.studio.wind] = three();
+    let dome = &mut moment.studio.dome;
+    (dome.all, dome.glow, dome.glow_towards, dome.floor) = (three(), three(), three(), three());
+    let haze = &mut moment.studio.haze;
+    [haze.density, haze.start, haze.falloff] = three();
+    haze.colour = three();
+    [haze.sun, dome.glow_power, own.grain] = three();
+    let studio = &mut moment.studio;
+    studio.balls = vec![Ball {
+        at: three(),
+        radius: 0.5,
+        light: three(),
+    }];
+    studio.pane = Some(Pane {
+        towards: three(),
+        half: 0.75,
+        light: three(),
+    });
+    studio.beam = Some(Beam {
+        towards: three(),
+        light: three(),
+        at: three(),
+        right: three(),
+        up: three(),
+        soft: 0.25,
+    });
+    studio.lamps = vec![Lamp {
+        at: three(),
+        radius: 0.125,
+        light: three(),
+        reach: 9.5,
+        casts: true,
+        clear: 0.375,
+    }];
+    let four = |[x, y, z]: [f32; 3]| [x, y, z, 0.5];
+    studio.decals = vec![Decal {
+        place: [four(three()), four(three()), four(three())],
+        inverse: [four(three()), four(three()), four(three())],
+        colour: four(three()),
+        soft: 0.625,
+        picture: Some(3),
+    }];
+    own
 }

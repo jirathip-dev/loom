@@ -5,8 +5,8 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use wgpu::{
-    Buffer, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, Device, Extent3d, Queue, Texture,
-    TextureFormat,
+    Buffer, BufferUsages, COPY_BYTES_PER_ROW_ALIGNMENT, Device, Extent3d, Queue,
+    TexelCopyBufferInfo, TexelCopyBufferLayout, Texture, TextureFormat,
 };
 
 pub(crate) fn failed(why: impl Display) -> GpuError {
@@ -102,6 +102,17 @@ pub(crate) fn copied(
     Ok((row, padded, bytes))
 }
 
+pub(crate) const fn rows_in(buffer: &Buffer, padded: u32) -> TexelCopyBufferInfo<'_> {
+    TexelCopyBufferInfo {
+        buffer,
+        layout: TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(padded),
+            rows_per_image: None,
+        },
+    }
+}
+
 /// Reads a `COPY_SRC` colour texture back, row by row from the top left with no padding.
 pub fn read_texture(
     device: &Device,
@@ -122,16 +133,7 @@ pub async fn read_texture_async(
     let usage = BufferUsages::COPY_DST.union(BufferUsages::MAP_READ);
     let copy = buffer(device, "readback", bytes, usage);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let layout = wgpu::TexelCopyBufferLayout {
-        offset: 0,
-        bytes_per_row: Some(padded),
-        rows_per_image: None,
-    };
-    let into = wgpu::TexelCopyBufferInfo {
-        buffer: &copy,
-        layout,
-    };
-    encoder.copy_texture_to_buffer(texture.as_image_copy(), into, size);
+    encoder.copy_texture_to_buffer(texture.as_image_copy(), rows_in(&copy, padded), size);
     queue.submit([encoder.finish()]);
     let [row, padded] = [row, padded].map(|n| usize::try_from(n).unwrap_or(0));
     let lines = readback_async::<u8>(device, &copy).await?;

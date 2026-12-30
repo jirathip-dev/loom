@@ -1,12 +1,8 @@
-use super::things::{ball, block, elbow, globe, hills, limb, moved, still, upright};
-use super::{FAR, sound};
+use super::things::{ball, block, elbow, globe, hills, limb, moved, plain, still, upright};
+use super::{FAR, close_to, over_skin, sound, to_tips};
 use crate::touch::{Level, Touchable, touch};
 use crate::{Coat, Vertex};
-use glam::{Mat4, Vec2, Vec3};
-
-fn flat() -> Touchable {
-    Touchable::heights(|_| Some(0.0), Vec2::splat(-1.0), Vec2::splat(1.0), 0.2)
-}
+use glam::{Mat4, Vec3};
 
 #[test]
 fn a_fibre_reaches_as_high_as_its_lean_and_curl_let_it() {
@@ -52,8 +48,7 @@ fn skin_pulled_one_way_keeps_its_fibres_short_and_larger_skin_does_not() {
         });
         let posed = furred.bent(place, &pulled.collect::<Vec<_>>()).unwrap();
         let bead = moved(&ball(0.01), Vec3::Y * 9.0);
-        let met = touch(&bead, &posed, FAR, Level::Exact).unwrap();
-        met.skin.gap - met.tips.unwrap().gap
+        over_skin(&bead, &posed)
     };
     let twice = Mat4::from_scale(Vec3::splat(2.0));
     for (place, by, want) in [
@@ -66,16 +61,14 @@ fn skin_pulled_one_way_keeps_its_fibres_short_and_larger_skin_does_not() {
         (twice, Vec3::new(0.0, 1.0, 0.0), 0.0),
     ] {
         let got = height(place, by) / 0.02;
-        assert!(
-            (got - want).abs() < 0.02 * want + 1e-3,
-            "{by}: {got}, not {want}"
-        );
+        let told = format!("{by}: {got}, not {want}");
+        close_to(got, want, 0.02 * want + 1e-3, told);
     }
 }
 
 #[test]
 fn a_foot_on_moss_is_told_of_the_tips_and_of_the_ground() {
-    let moss = still(&flat().with_coat(&upright(0.05), &[]));
+    let moss = still(&plain(1.0, 0.2).with_coat(&upright(0.05), &[]));
     for (high, tips, skin) in [(0.2, 0.05, 0.1), (0.13, -0.02, 0.03), (0.08, -0.07, -0.02)] {
         let foot = moved(&ball(0.1), Vec3::Y * high);
         for level in [Level::Exact, Level::Within(0.002)] {
@@ -107,10 +100,8 @@ fn fibres_of_both_count() {
     ] {
         let pair = [still(&cheek(own)), moved(&cheek(other), away)];
         let met = touch(&pair[0], &pair[1], FAR, Level::Exact).unwrap();
-        assert!(
-            (met.tips.unwrap().gap - want).abs() < 1e-3,
-            "{met:?}, {want}"
-        );
+        let tips = met.tips.unwrap().gap;
+        close_to(tips, want, 1e-3, format_args!("{met:?}, {want}"));
         assert!((met.skin.gap - 0.1).abs() < 1e-3, "{met:?}");
         sound(&met.skin, [&pair[0], &pair[1]], "the skins of two cheeks");
     }
@@ -120,19 +111,13 @@ fn fibres_of_both_count() {
 fn fibres_stand_on_the_edges_of_a_block_and_on_a_ball() {
     let coat = upright(0.05);
     let rug = still(&block(Vec3::splat(0.5)).with_coat(&coat, &[]));
-    let bead = |at: Vec3| moved(&ball(0.01), at);
-    let tips = |at: Vec3| {
-        touch(&bead(at), &rug, FAR, Level::Exact)
-            .unwrap()
-            .tips
-            .unwrap()
-            .gap
-    };
     for side in [Vec3::X, Vec3::NEG_Y, Vec3::Z] {
-        assert!((tips(side * 0.7) - 0.14).abs() < 1e-4, "{side}");
+        let gap = to_tips(side * 0.7, 0.01, &rug).gap;
+        assert!((gap - 0.14).abs() < 1e-4, "{side}");
     }
     let burr = ball(0.1).with_coat(&coat, &[]);
-    let met = touch(&still(&burr), &bead(Vec3::X * 0.3), FAR, Level::Exact).unwrap();
+    let bead = moved(&ball(0.01), Vec3::X * 0.3);
+    let met = touch(&still(&burr), &bead, FAR, Level::Exact).unwrap();
     assert!((met.tips.unwrap().gap - 0.14).abs() < 1e-6, "{met:?}");
     assert!((met.skin.gap - 0.19).abs() < 1e-6, "{met:?}");
 }
@@ -146,12 +131,9 @@ fn fibres_grow_with_the_thing_and_go_where_it_bends() {
         let place = Mat4::from_scale(Vec3::splat(scale));
         let posed = furred.pose(place, &elbow(angle)).unwrap();
         let tip = Mat4::from_rotation_z(angle).transform_point3(Vec3::X) * scale * 2.0;
-        let met = touch(&posed, &moved(&ball(0.01), tip), FAR, Level::Exact).unwrap();
-        let grown = met.skin.gap - met.tips.unwrap().gap;
-        assert!(
-            (grown - 0.02 * scale).abs() < 2e-3 * scale,
-            "{scale}: {grown}"
-        );
+        let grown = over_skin(&posed, &moved(&ball(0.01), tip));
+        let told = format!("{scale}: {grown}");
+        close_to(grown, 0.02 * scale, 2e-3 * scale, told);
     }
 }
 
@@ -160,16 +142,8 @@ fn a_mask_too_short_to_grow_is_bare() {
     let ground = hills();
     let count = 61 * 61;
     let moss = |grows: f32| ground.clone().with_coat(&upright(0.1), &vec![grows; count]);
-    let gap = |grows: f32| {
-        let met = touch(
-            &moved(&ball(0.1), Vec3::Y),
-            &still(&moss(grows)),
-            FAR,
-            Level::Exact,
-        );
-        let met = met.unwrap();
-        met.skin.gap - met.tips.unwrap().gap
-    };
+    let bead = moved(&ball(0.1), Vec3::Y);
+    let gap = |grows: f32| over_skin(&bead, &still(&moss(grows)));
     assert!(gap(0.04).abs() < 1e-6 && gap(f32::NAN).abs() < 1e-6);
     assert!(gap(0.5) > 0.04 && gap(9.0) > 0.09);
 }

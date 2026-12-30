@@ -1,13 +1,14 @@
 use glam::{Mat4, Vec2, Vec3};
 
-use super::combed::{Fibre, drawn, opened};
+use super::combed::{Fibre, drawn, opened, wearing};
 use super::{seen_from, vertex};
 use crate::device::handout::combed as combed_rows;
+use crate::effects::tests::{for_a_film, root, worn as worn_at};
 use crate::fibres::{Combed, RestSkin, Weathered};
 use crate::wind::Air;
-use crate::{Coat, Device, Fibres, Figure, Instance, Root, Touchable, Vertex, Water, Wind, Worn};
+use crate::{Coat, Device, Fibres, Instance, Root, Scene, Touchable, Vertex, Wind, Worn};
 
-const SKIN: [[f32; 3]; 3] = [
+pub const SKIN: [[f32; 3]; 3] = [
     [-0.21, 0.03, -0.13],
     [0.19, 0.06, -0.09],
     [-0.07, 0.01, 0.18],
@@ -61,16 +62,8 @@ pub fn kinds() -> [(&'static str, Fibres); 6] {
         stiff: 0.5,
         ..Fibres::from(fur)
     };
-    let larger = Fibres::wool();
-    let larger = Fibres {
-        coat: Coat {
-            length: 0.06,
-            wool: 0.03,
-            ..larger.coat
-        },
-        stiff: 0.6,
-        ..larger
-    };
+    let mut larger = Fibres::wool();
+    (larger.coat.length, larger.coat.wool, larger.stiff) = (0.06, 0.03, 0.6);
     [
         ("fur", fur.into()),
         ("mixed", mixed),
@@ -114,17 +107,17 @@ fn combed_from(
     worn: &[Worn],
     wind: Wind,
 ) -> Vec<Fibre> {
-    let vertices = skin();
-    let figure = Figure {
-        mesh: device.mesh(&vertices, &[0, 2, 1]),
-        material: device.water(&Water::default()),
-        at: Instance::new(place, [1.0; 4]),
-        palette: Vec::new(),
-        coat: Some(device.fibres(fibres, roots)),
-    };
+    let mesh = device.mesh(&skin(), &[0, 2, 1]);
+    let at = Instance::new(place, [1.0; 4]);
+    let figure = wearing(device, (fibres, roots), mesh, at, &[]);
+    let dressed = figure.worn(worn.iter().copied());
+    drawn(device, dressed, blown(metres, wind))
+}
+
+fn blown(metres: f32, wind: Wind) -> Scene {
     let mut scene = seen_from(metres).with_time(3.0);
     scene.wind(wind);
-    drawn(device, figure.worn(worn.iter().copied()), scene)
+    scene
 }
 
 /// Where the live ribbon of `film`'s fibre has its middle, which starts a little under the skin.
@@ -136,18 +129,8 @@ pub fn ribbon(film: &Combed, skin: &RestSkin, fibres: &Fibres, t: f32) -> Vec3 {
 
 fn places() -> Vec<Worn> {
     vec![
-        Worn {
-            at: Vec3::new(-0.1, 0.02, 0.0),
-            radius: 0.12,
-            pressed: 1.0,
-            wet: 0.0,
-        },
-        Worn {
-            at: Vec3::new(0.08, 0.03, 0.0),
-            radius: 0.1,
-            pressed: 0.3,
-            wet: 0.9,
-        },
+        worn_at(Vec3::new(-0.1, 0.02, 0.0), 0.12, [1.0, 0.0]),
+        worn_at(Vec3::new(0.08, 0.03, 0.0), 0.1, [0.3, 0.9]),
     ]
 }
 
@@ -177,11 +160,8 @@ fn a_film_combs_each_fibre_as_the_live_coat_does() {
                 let what = format!("{name}, {root:?}, {film:?}");
                 assert!((live.long / film.long - 1.0).abs() < 0.01, "{what}");
                 assert!((live.wide / film.half - 1.0).abs() < 0.01, "{what}");
-                assert!(
-                    live.colour.distance(film.colour) < 0.01,
-                    "{what}: {}",
-                    live.colour
-                );
+                let colour = live.colour;
+                assert!(colour.distance(film.colour) < 0.01, "{what}: {colour}");
                 let furthest = (0..10_u8).zip(live.line).map(|(i, drawn)| {
                     let own = ribbon(&film, &skin, &fibres, f32::from(i) / 9.0);
                     let own = place.transform_point3(own);
@@ -212,13 +192,7 @@ fn a_fibre_pressed_right_at_its_root_lies_the_same_way_live_and_in_a_film() {
                 ..root
             };
             let skin = RestSkin::new(&vertices, &root).unwrap();
-            let worn = Worn {
-                at: skin.at,
-                radius: 0.05,
-                pressed: 1.0,
-                wet: 0.0,
-            };
-            (root, worn)
+            (root, worn_at(skin.at, 0.05, [1.0, 0.0]))
         })
         .collect();
     for (name, fibres) in kinds() {
@@ -273,12 +247,7 @@ fn fibres_lie_under_weight_bend_down_the_wind_and_darken_in_the_wet() {
             ..Coat::default()
         })
     };
-    let everywhere = |pressed, wet| Worn {
-        radius: 9.0,
-        pressed,
-        wet,
-        ..Worn::default()
-    };
+    let everywhere = |pressed, wet| worn_at(Vec3::ZERO, 9.0, [pressed, wet]);
     let mut told = |worn: Worn, wind| {
         let got = combed(&mut device, &grass, Mat4::IDENTITY, &[worn], wind);
         let count = f32::from(u16::try_from(got.len()).unwrap());
@@ -308,12 +277,7 @@ fn what_only_a_film_reads_leaves_the_live_ribbons_as_they_are() {
         let each = combed.iter().map(|one| (one.line, one.wide, one.colour));
         each.collect::<Vec<_>>()
     };
-    let elsewhere = Worn {
-        at: Vec3::splat(9.0),
-        radius: 0.1,
-        pressed: 1.0,
-        wet: 1.0,
-    };
+    let elsewhere = worn_at(Vec3::splat(9.0), 0.1, [1.0, 1.0]);
     let [(_, fur), _, _, (_, wool), ..] = kinds();
     for lean in [0.0, 0.6, 1.0] {
         for wool in [0.0, wool.coat.wool] {
@@ -322,16 +286,7 @@ fn what_only_a_film_reads_leaves_the_live_ribbons_as_they_are() {
                 wool,
                 ..fur.coat
             });
-            let film = Fibres {
-                thick: 0.002,
-                finer: 3.0,
-                bundle: 0.5,
-                turn: 1.0,
-                waves: 1.0,
-                open: 2.0,
-                rises: 9.0,
-                ..plain
-            };
+            let film = for_a_film(plain);
             let still = told(&plain, &[]);
             assert_eq!(told(&film, &[]), still, "{lean} lean, {wool} wool");
             for (one, other) in told(&plain, &[elsewhere]).iter().zip(&still) {
@@ -359,13 +314,10 @@ fn live_fibres_keep_clear_of_a_hard_part_to_their_edges_from_any_distance() {
         fibres.keep_clear(&vertices, &mut roots, &bead, clear);
         roots.retain(|root| root.length > 0.0);
         assert!(roots.len() < whole, "{name}: nothing grows inside");
-        let free: Vec<Root> = roots
-            .iter()
-            .map(|root| Root {
-                widest: 0.0,
-                ..*root
-            })
-            .collect();
+        let mut free = roots.clone();
+        for root in &mut free {
+            root.widest = 0.0;
+        }
         let (mut near, mut wider) = (0, 0);
         for metres in [0.5, 2.0, 4.0, 8.0] {
             for (worn, wind) in [
@@ -406,22 +358,23 @@ fn triangles_facing(faces: &[Vec3]) -> (Vec<Vertex>, Vec<Root>) {
         })
     });
     let roots = (0..).take(faces.len()).map(|number| Root {
-        corners: [0, 1, 2].map(|corner| 3 * number + corner),
         share: [0.0, 0.0],
-        colour: [255; 4],
-        length: 1.0,
-        widest: 0.0,
         number,
+        ..root([0, 1, 2].map(|corner| 3 * number + corner))
     });
     (vertices.collect(), roots.collect())
 }
 
-fn all_ways(count: u16) -> Vec<Vec3> {
+/// The way that is `high` up, turned by `turn` round the upright.
+pub fn raised(high: f32, turn: f32) -> Vec3 {
+    let flat = (1.0 - high * high).sqrt();
+    Vec3::new(turn.cos() * flat, high, turn.sin() * flat)
+}
+
+pub fn all_ways(count: u16) -> Vec<Vec3> {
     let ways = (0..count).map(|i| {
         let high = 1.0 - 2.0 * (f32::from(i) + 0.5) / f32::from(count);
-        let turn = f32::from(i) * 2.399_963;
-        let flat = (1.0 - high * high).sqrt();
-        Vec3::new(turn.cos() * flat, high, turn.sin() * flat)
+        raised(high, f32::from(i) * 2.399_963)
     });
     ways.collect()
 }
@@ -433,13 +386,9 @@ fn grown_on(
     roots: &[Root],
 ) -> Vec<Fibre> {
     let indices: Vec<u32> = (0..).take(vertices.len()).collect();
-    let figure = Figure {
-        mesh: device.mesh(vertices, &indices),
-        material: device.water(&Water::default()),
-        at: Instance::new(Mat4::IDENTITY, [1.0; 4]),
-        palette: Vec::new(),
-        coat: Some(device.fibres(fibres, roots)),
-    };
+    let mesh = device.mesh(vertices, &indices);
+    let at = Instance::new(Mat4::IDENTITY, [1.0; 4]);
+    let figure = wearing(device, (fibres, roots), mesh, at, &[]);
     drawn(device, figure.into(), seen_from(0.5))
 }
 
@@ -487,21 +436,12 @@ fn each_fibre_is_handed_out_where_its_ribbon_is_drawn_and_in_its_colours() {
     let tip = [0.5, 1.0, 1.75];
     for (name, fibres) in kinds() {
         let vertices = skin();
-        let figure = Figure {
-            mesh: device.mesh(&vertices, &[0, 2, 1]),
-            material: device.water(&Water::default()),
-            at: Instance::new(turned, [1.0; 4]),
-            palette: Vec::new(),
-            coat: Some(device.fibres(&Fibres { tip, ..fibres }, &roots(&vertices))),
-        };
-        let blown = || {
-            let mut scene = seen_from(0.5).with_time(3.0);
-            scene.wind(BREEZE);
-            scene
-        };
-        let dressed = figure.worn(places());
-        let live = drawn(&device, dressed.clone(), blown());
-        let mut scene = blown();
+        let mesh = device.mesh(&vertices, &[0, 2, 1]);
+        let tipped = Fibres { tip, ..fibres };
+        let (roots, at) = (roots(&vertices), Instance::new(turned, [1.0; 4]));
+        let dressed = wearing(&mut device, (&tipped, &roots), mesh, at, &[]).worn(places());
+        let live = drawn(&device, dressed.clone(), blown(0.5, BREEZE));
+        let mut scene = blown(0.5, BREEZE);
         scene.figure(dressed);
         let out = device.hand_out(&scene).unwrap();
         let rows = device.back(device.skinning.strands.as_ref()).unwrap();

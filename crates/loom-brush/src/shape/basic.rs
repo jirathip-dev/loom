@@ -24,29 +24,25 @@ pub(crate) const SIDES: [(Vec3, Vec3); 6] = [
     (Vec3::NEG_Z, Vec3::X),
 ];
 
+pub(crate) fn nth(all: &[f32], n: i32) -> f32 {
+    let n = usize::try_from(n).unwrap_or_default();
+    all.get(n).copied().unwrap_or_default()
+}
+
 pub(crate) fn block() -> Mesh {
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
+    let mut mesh = Mesh::default();
     let axis = [-0.5, -0.43, 0.43, 0.5];
-    for (normal, u) in SIDES {
-        let v = normal.cross(u);
-        let offset = units::vertex_index(vertices.len());
-        for &y in &axis {
-            for &x in &axis {
-                let p = normal * 0.5 + u * x + v * y;
-                let core = p.clamp(Vec3::splat(-0.43), Vec3::splat(0.43));
-                let n = (p - core).normalize();
-                vertices.push(vertex(core + n * 0.07, n, [x, y]));
-            }
-        }
-        for j in 0..3 {
-            for i in 0..3 {
-                let a = offset + i + 4 * j;
-                indices.extend([a, a + 1, a + 5, a, a + 5, a + 4]);
-            }
-        }
+    for (normal, across) in SIDES {
+        let up = normal.cross(across);
+        sheet(&mut mesh, 3, 3, |i, j| {
+            let (x, y) = (nth(&axis, i), nth(&axis, j));
+            let p = normal * 0.5 + across * x + up * y;
+            let core = p.clamp(Vec3::splat(-0.43), Vec3::splat(0.43));
+            let n = (p - core).normalize();
+            vertex(core + n * 0.07, n, [x, y])
+        });
     }
-    (vertices, indices)
+    mesh
 }
 
 /// Adds a grid of `columns` by `rows` cells to `mesh`, with a vertex from `corner` at each of its crossings.
@@ -109,10 +105,7 @@ pub(crate) fn tinted(at: Vec3, normal: Vec3, uv: [f32; 2], colour: Vec3) -> Vert
 pub(crate) fn lathe(profile: &[f32], sides: i32, colour: impl Fn(f32) -> Vec3) -> Mesh {
     let mut mesh = Mesh::default();
     let rows = i32::try_from(profile.len()).unwrap_or(1) - 1;
-    let radius = |j: i32| {
-        let j = usize::try_from(j.clamp(0, rows)).unwrap_or_default();
-        profile.get(j).copied().unwrap_or_default()
-    };
+    let radius = |j: i32| nth(profile, j.clamp(0, rows));
     sheet(&mut mesh, sides, rows, |i, j| {
         let (s, c) = (-units::scalar(i % sides) * TAU / units::scalar(sides)).sin_cos();
         let t = units::scalar(j) / units::scalar(rows);

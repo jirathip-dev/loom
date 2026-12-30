@@ -304,27 +304,21 @@ impl Brushes {
     }
     /// Hands all that was put down to `scene`, and starts anew.
     pub fn flush(&mut self, scene: &mut Scene) {
-        let light = self
-            .light
-            .iter_mut()
-            .map(|(key, batch)| (key, batch, false));
-        let casts = self
-            .batches
-            .iter_mut()
-            .map(|(key, batch)| (key, batch, true));
-        for ((surface, shape), batch, casts) in casts.chain(light) {
-            if let (Some(&mesh), Some(&material), false) = (
-                self.meshes.get(shape),
-                self.surfaces.get(surface),
-                batch.is_empty(),
-            ) {
-                if casts {
-                    scene.draw(mesh, material, batch);
-                } else {
-                    scene.draw_shadowless(mesh, material, batch);
+        for (batches, casts) in [(&mut self.batches, true), (&mut self.light, false)] {
+            for ((surface, shape), batch) in batches {
+                if let (Some(&mesh), Some(&material), false) = (
+                    self.meshes.get(shape),
+                    self.surfaces.get(surface),
+                    batch.is_empty(),
+                ) {
+                    if casts {
+                        scene.draw(mesh, material, batch);
+                    } else {
+                        scene.draw_shadowless(mesh, material, batch);
+                    }
                 }
+                batch.clear();
             }
-            batch.clear();
         }
     }
 }

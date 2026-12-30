@@ -75,8 +75,7 @@ fn a_body_that_starts_clear_never_enters_a_solid_or_a_cliff_and_is_never_thrown(
         let (face, edge) = (way(&mut cases), real(&mut cases, 0.5, 2.5));
         let around = Around {
             ground: &|at| if at.dot(face) > edge { 40.0 } else { 0.0 },
-            water: &|_| None,
-            solids: &solids,
+            ..on_flat(&solids)
         };
         let dt = cases.pick(&[1.0 / 60.0, 1.0 / 30.0, 0.1]);
         runs += i32::from(roams(&mut cases, &around, dt, |body| {
@@ -169,10 +168,8 @@ fn a_gap_is_the_way_from_the_nearest_side_of_a_rounded_box() {
             (half.x + own.x, Vec2::NEG_X),
         ];
         let (far, out) = if past == Vec2::ZERO {
-            let (depth, out) = sides
-                .into_iter()
-                .min_by(|a, b| a.0.total_cmp(&b.0))
-                .unwrap();
+            let nearest = sides.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
+            let (depth, out) = nearest.unwrap();
             (-depth, out)
         } else {
             (past.length(), past.normalize())
@@ -196,12 +193,8 @@ fn on_flat(solids: &[Solid]) -> Around<'_> {
 
 fn after(mut body: Body, velocity: Vec2, solids: &[Solid], dt: f32) -> Body {
     let jump = velocity == Vec2::Y;
-    body.step(
-        Wish { velocity, jump },
-        &Gait::default(),
-        &on_flat(solids),
-        dt,
-    );
+    let wish = Wish { velocity, jump };
+    body.step(wish, &Gait::default(), &on_flat(solids), dt);
     body
 }
 

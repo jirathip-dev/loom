@@ -210,17 +210,11 @@ impl<'a, S: Copy + Ord> Paper<'a, S> {
 
     /// Something to press; `lit` when it is chosen.
     pub fn key(&mut self, rect: [f32; 4], lit: bool, spot: Option<S>) {
-        let Tints {
-            paper,
-            shade,
-            seam,
-            lit: rim,
-            ..
-        } = self.tints;
+        let own = self.tints;
         let look = Look {
-            fill: rgb(if lit { paper } else { shade }).alpha(if lit { 250 } else { 215 }),
+            fill: rgb(if lit { own.paper } else { own.shade }).alpha(if lit { 250 } else { 215 }),
             radius: 12.0,
-            border: rgb(if lit { rim } else { seam }),
+            border: rgb(if lit { own.lit } else { own.seam }),
             border_width: if lit { 3.0 } else { 1.2 },
             shadow: self.soft(if lit { 90 } else { 45 }),
             ..Look::default()

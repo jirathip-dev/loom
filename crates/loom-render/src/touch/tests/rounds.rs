@@ -1,10 +1,11 @@
-use super::things::{ball, capsule, from_core, joined, moved, placed, some, still, turned};
-use super::{FAR, exact, sound};
+use super::things::{
+    THREE_LEVELS as LEVELS, ball, capsule, from_core, joined, moved, placed, sides, some, still,
+    turned, vertex,
+};
+use super::{FAR, close_to, exact, skin_gap, sound};
 use crate::cases::Cases;
 use crate::touch::{Level, Posed, Touchable, touch};
 use glam::{Mat3, Mat4, Quat, Vec3};
-
-const LEVELS: [Level; 3] = [Level::Exact, Level::LIVE, Level::Within(0.05)];
 
 #[test]
 fn what_overlaps_does_so_at_every_level_and_reach() {
@@ -14,7 +15,7 @@ fn what_overlaps_does_so_at_every_level_and_reach() {
     for level in LEVELS {
         for reach in [0.0, 1e-3, 1.0, FAR] {
             for pair in [[&stone, &bar], [&bar, &stone]] {
-                let gap = touch(pair[0], pair[1], reach, level).unwrap().skin;
+                let gap = skin_gap(pair[0], pair[1], reach, level);
                 assert!((gap.gap + 1e-4).abs() < 1e-6, "{level:?}, {reach}: {gap:?}");
             }
         }
@@ -32,7 +33,7 @@ fn what_overlaps_does_so_at_every_level_and_reach() {
         let thing = still(&joined(&core, round));
         let want = exact(&thing, &other).gap;
         for level in LEVELS {
-            let gap = touch(&thing, &other, FAR, level).unwrap().skin;
+            let gap = skin_gap(&thing, &other, FAR, level);
             let name = format!("{case}, {level:?}: {gap:?}, not {want}");
             assert!((gap.gap < 0.0) == (want < 0.0), "{name}");
             let met = touch(&thing, &other, 0.0, level);
@@ -56,14 +57,12 @@ fn two_balls_in_one_are_left_where_their_outsides_cross() {
     for radius in [0.0, 1e-3, 0.02, 0.05, 0.2] {
         for level in LEVELS {
             let held = still(&ball(radius));
-            let gap = touch(&pair, &held, FAR, level).unwrap().skin;
-            let back = touch(&held, &pair, FAR, level).unwrap().skin;
+            let gap = skin_gap(&pair, &held, FAR, level);
+            let back = skin_gap(&held, &pair, FAR, level);
             let want = -ring - radius;
             for gap in [gap, back] {
-                assert!(
-                    (gap.gap - want).abs() < 1e-6,
-                    "{radius}: {gap:?}, not {want}"
-                );
+                let told = format!("{radius}: {gap:?}, not {want}");
+                close_to(gap.gap, want, 1e-6, told);
             }
             sound(&gap, [&pair, &held], "a ball in two");
             sound(&back, [&held, &pair], "two balls about one");
@@ -156,10 +155,8 @@ fn a_place_on_a_capsule_stays_on_its_outside_as_it_leans() {
             let on = found.at - found.faces * round;
             let [u, v] = spot.share;
             let part = narrow_part(core, on);
-            assert!(
-                (part - crate::touch::narrow(u + v)).abs() < 1e-4,
-                "{case}: {part}"
-            );
+            let want = crate::touch::narrow(u + v);
+            close_to(part, want, 1e-4, format_args!("{case}: {part}"));
         }
         let gone = now.clone().after(&was, 0.25).at(spot).unwrap();
         let step = now.at(spot).unwrap().at - was.at(spot).unwrap().at;
@@ -173,7 +170,7 @@ fn narrow_part([from, to]: [Vec3; 2], at: Vec3) -> f32 {
 
 #[test]
 fn a_place_on_a_rounded_block_stays_on_its_outside_as_it_leans() {
-    let (points, sides) = super::sides(Vec3::splat(0.5));
+    let (points, sides) = sides(Vec3::splat(0.5));
     let thing = Touchable::hull(&points, &sides, 0.1);
     let mut cases = Cases::new(3106);
     for case in 0..150 {
@@ -182,21 +179,15 @@ fn a_place_on_a_rounded_block_stays_on_its_outside_as_it_leans() {
         let now = thing.pose(place, &[]).unwrap();
         let found = now.at(spot).unwrap();
         let round = round_of(place, 0.1);
-        let core = still(&Touchable::hull(
-            &points
-                .iter()
-                .map(|at| place.transform_point3(*at))
-                .collect::<Vec<_>>(),
-            &sides,
-            0.0,
-        ));
-        let far = exact(&moved(&ball(0.0), found.at), &core).gap;
+        let leant = points.iter().map(|at| place.transform_point3(*at));
+        let core = Touchable::hull(&leant.collect::<Vec<_>>(), &sides, 0.0);
+        let far = exact(&moved(&ball(0.0), found.at), &still(&core)).gap;
         assert!((far - round).abs() < 1e-5, "{case}: {far}, not {round}");
     }
 }
 
 fn bent(thing: &Touchable, ends: [Vec3; 2]) -> Posed {
-    let own = [ends[0], ends[1], ends[1]].map(|at| super::vertex(at, Vec3::Y));
+    let own = [ends[0], ends[1], ends[1]].map(|at| vertex(at, Vec3::Y));
     thing.bent(Mat4::IDENTITY, &own).unwrap()
 }
 
@@ -214,10 +205,8 @@ fn a_place_on_a_capsule_goes_where_its_caller_bends_it() {
         assert!(same.faces.distance(found.faces) < 1e-6, "{angle}");
     }
     let shrunk = bent(&post, [Vec3::Y; 2]).at(spot).unwrap();
-    assert!(
-        (shrunk.at.distance(Vec3::Y) - 0.1).abs() < 1e-6,
-        "{shrunk:?}"
-    );
+    let far = shrunk.at.distance(Vec3::Y);
+    close_to(far, 0.1, 1e-6, format_args!("{shrunk:?}"));
 }
 
 #[test]
@@ -235,22 +224,16 @@ fn a_crook_is_as_deep_from_either_side_and_at_either_level() {
         let bead = moved(&ball(0.0), from);
         let way_out = thing.at(thing.nearest(from).unwrap()).unwrap().at;
         let into = exact(&thing, &bead).gap;
-        assert!(
-            (into.abs() - way_out.distance(from)).abs() < 3e-6,
-            "{case}: {into}"
-        );
+        let out = way_out.distance(from);
+        close_to(into.abs(), out, 3e-6, format_args!("{case}: {into}"));
         for other in [bead, still(&joined(&[ends], 0.05))] {
             let want = exact(&thing, &other);
             let back = exact(&other, &thing);
-            assert!(
-                (back.gap - want.gap).abs() < 1e-5,
-                "{case}: {want:?}, {back:?}"
-            );
-            let live = touch(&thing, &other, FAR, Level::LIVE).unwrap().skin;
-            assert!(
-                (live.gap - want.gap).abs() < 5e-3,
-                "{case}: {want:?}, {live:?}"
-            );
+            let told = format!("{case}: {want:?}, {back:?}");
+            close_to(back.gap, want.gap, 1e-5, told);
+            let live = skin_gap(&thing, &other, FAR, Level::LIVE);
+            let told = format!("{case}: {want:?}, {live:?}");
+            close_to(live.gap, want.gap, 5e-3, told);
             sound(&live, [&thing, &other], "a crook");
             deep += u16::from(want.gap < -0.1);
         }
@@ -267,13 +250,10 @@ fn no_way_out_of_overlapping_rounded_blocks_is_shorter_than_the_one_found() {
         let middles = [some(&mut cases, 0.15), some(&mut cases, 0.15)];
         let (mut points, mut faces) = (Vec::new(), Vec::new());
         for ((half, middle), first) in halves.into_iter().zip(middles).zip([0, 8]) {
-            let (corners, sides) = super::sides(half);
+            let (corners, sides) = sides(half);
             points.extend(corners.into_iter().map(|at| at + middle));
-            faces.extend(
-                sides
-                    .into_iter()
-                    .map(|side| side.map(|corner| corner + first)),
-            );
+            let sides = sides.into_iter();
+            faces.extend(sides.map(|side| side.map(|corner| corner + first)));
         }
         let thing = still(&Touchable::hull(&points, &faces, 0.05));
         let off = |at: Vec3| {

@@ -63,19 +63,13 @@ default_modules! {
 
 impl DefaultModules {
     pub fn new(device: &mut Device) -> Self {
-        let made = Self::chained(device);
-        let shafts = made.shafts.with_effects(made.transparent.light);
-        let lit = made
-            .lit
+        let mut made = Self::chained(device);
+        made.shafts = made.shafts.with_effects(made.transparent.light);
+        made.lit = (made.lit)
             .with_reflections(made.reflections.seen)
             .with_weather(made.cover.map);
-        let settle = made.settle.with_motion(made.motion.moved);
-        Self {
-            lit,
-            shafts,
-            settle,
-            ..made
-        }
+        made.settle = made.settle.with_motion(made.motion.moved);
+        made
     }
 }
 

@@ -7,6 +7,7 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::mesh::MeshData;
+use crate::noise::positive_or;
 use ray::{Ray, holder, middle};
 use surface::Surface;
 
@@ -59,19 +60,11 @@ pub struct BlockHit {
 
 impl Blocks {
     fn width(self) -> f32 {
-        if self.size.is_finite() && self.size > 0.0 {
-            self.size.min(WIDEST)
-        } else {
-            1.0
-        }
+        positive_or(self.size, 1.0).min(WIDEST)
     }
 
     fn softness(self) -> f32 {
-        if self.soft.is_nan() {
-            SHARPEST
-        } else {
-            self.soft.clamp(SHARPEST, SOFTEST)
-        }
+        self.soft.clamp(SHARPEST, SOFTEST).max(SHARPEST)
     }
 
     /// The block that holds `at`, or the nearest one an `i32` can number.

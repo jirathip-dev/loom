@@ -1,17 +1,12 @@
 use crate::cell;
-use loom_core::{Explored, NavGrid, Seen, TileCost, Viewer, canonical};
+use crate::shared::bytes;
+use loom_core::{Explored, NavGrid, Seen, TileCost, Viewer};
 
 fn viewer(x: i32, z: i32, radius: f32) -> Viewer {
     Viewer {
         cell: cell(x, z),
         radius,
     }
-}
-
-fn bytes(explored: &Explored) -> Vec<u8> {
-    let mut out = Vec::new();
-    canonical(explored, &mut out).unwrap();
-    out
 }
 
 #[test]

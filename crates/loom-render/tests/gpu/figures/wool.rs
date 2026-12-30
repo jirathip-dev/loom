@@ -12,11 +12,7 @@ fn grown(gpu: &mut Gpu, coat: Coat) -> CoatId {
 }
 
 fn drawn(gpu: &mut Gpu, plush: &Plush, figure: Option<Figure>) -> Vec<u8> {
-    let mut scene = plush.scene(FROM, TO, SIZE);
-    if let Some(figure) = figure {
-        scene.figure(figure);
-    }
-    shot(gpu, &scene)
+    shot(gpu, &plush.scene(FROM, TO, SIZE, figure))
 }
 
 #[test]
@@ -61,17 +57,13 @@ fn wool_gathers_a_coat_into_locks_of_its_own_size() {
     };
     let differ = |a: &[u8], b: &[u8]| {
         let pairs = a.chunks(4).zip(b.chunks(4));
-        pairs
-            .filter(|(a, b)| super::differ([a[0], a[1], a[2]], [b[0], b[1], b[2]]))
-            .count()
+        let differ = pairs.filter(|(a, b)| super::differ(&a[..3], &b[..3]));
+        differ.count()
     };
     let [none, small, large] = [0.0, 0.02, 0.06].map(&mut woolly);
     assert_eq!(differ(&none, &woolly(f32::NAN)), 0, "no number is no wool");
     assert_eq!(differ(&large, &woolly(0.06)), 0, "the same each time");
-    let apart = [
-        differ(&none, &small),
-        differ(&small, &large),
-        differ(&none, &large),
-    ];
+    let pairs = [[&none, &small], [&small, &large], [&none, &large]];
+    let apart = pairs.map(|[a, b]| differ(a, b));
     assert!(apart.iter().all(|count| *count > 1_000), "{apart:?}");
 }

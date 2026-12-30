@@ -43,3 +43,11 @@ pub use transport::{
     DispatchQueue, HaulOrder, HaulOrderId, HaulState, LinkKind, NodeId, Route, TransportLink,
     TransportNetwork,
 };
+
+fn positive_or(value: f32, other: f32) -> f32 {
+    if value.is_finite() && value > 0.0 {
+        value
+    } else {
+        other
+    }
+}

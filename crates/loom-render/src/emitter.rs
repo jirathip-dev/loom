@@ -1,6 +1,6 @@
 #[cfg(kani)]
 mod proofs;
-use crate::material::{finite_non_neg, finite_or_zero, finite_unit};
+use crate::material::{defaults, finite_non_neg, finite_or_zero, finite_unit};
 use glam::Vec3;
 
 /// How many particles one emitter keeps alive.
@@ -29,61 +29,39 @@ pub enum Blend {
     Additive,
 }
 
-/// A source of soft particles that face the eye, each a pure function of `seed` and `time`: nothing is kept between frames.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Emitter {
-    pub seed: u64,
-    pub at: Vec3,
-    /// Seconds since the emitter started.
-    pub time: f32,
-    /// The time after which no particle is born; the last ones live out their lives. Only `None` never stops: a time that is not finite counts as 0.
-    pub stop: Option<f32>,
-    /// Every particle is born at time 0, once.
-    pub burst: bool,
-    /// How many live at once.
-    pub count: u32,
-    /// Seconds a particle lives.
-    pub life: f32,
-    /// The radius of the ball particles are born in.
-    pub scatter: f32,
-    pub velocity: Vec3,
-    /// The most metres a second added to `velocity`, in a random direction.
-    pub spread: f32,
-    pub gravity: Vec3,
-    /// The share of its speed a particle loses a second.
-    pub drag: f32,
-    /// Colour and opacity at birth, halfway and at death; the colour may pass 1 to glow.
-    pub colour: [[f32; 4]; 3],
-    /// The radius in metres at birth, halfway and at death.
-    pub size: [f32; 3],
-    pub blend: Blend,
-    /// How far the scene's light shades the colour, from 0, its own light, to 1.
-    pub lit: f32,
-    /// The metres over which a particle fades into the surface behind it.
-    pub soft: f32,
-}
-
-impl Default for Emitter {
-    fn default() -> Self {
-        Self {
-            seed: 0,
-            at: Vec3::ZERO,
-            time: 0.0,
-            stop: None,
-            burst: false,
-            count: 32,
-            life: 1.0,
-            scatter: 0.1,
-            velocity: Vec3::Y,
-            spread: 0.3,
-            gravity: Vec3::ZERO,
-            drag: 0.0,
-            colour: [[1.0; 4], [1.0; 4], [1.0, 1.0, 1.0, 0.0]],
-            size: [0.1; 3],
-            blend: Blend::Alpha,
-            lit: 0.0,
-            soft: 0.25,
-        }
+defaults! {
+    /// A source of soft particles that face the eye, each a pure function of `seed` and `time`: nothing is kept between frames.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Emitter {
+        pub seed: u64 = 0,
+        pub at: Vec3 = Vec3::ZERO,
+        /// Seconds since the emitter started.
+        pub time: f32 = 0.0,
+        /// The time after which no particle is born; the last ones live out their lives. Only `None` never stops: a time that is not finite counts as 0.
+        pub stop: Option<f32> = None,
+        /// Every particle is born at time 0, once.
+        pub burst: bool = false,
+        /// How many live at once.
+        pub count: u32 = 32,
+        /// Seconds a particle lives.
+        pub life: f32 = 1.0,
+        /// The radius of the ball particles are born in.
+        pub scatter: f32 = 0.1,
+        pub velocity: Vec3 = Vec3::Y,
+        /// The most metres a second added to `velocity`, in a random direction.
+        pub spread: f32 = 0.3,
+        pub gravity: Vec3 = Vec3::ZERO,
+        /// The share of its speed a particle loses a second.
+        pub drag: f32 = 0.0,
+        /// Colour and opacity at birth, halfway and at death; the colour may pass 1 to glow.
+        pub colour: [[f32; 4]; 3] = [[1.0; 4], [1.0; 4], [1.0, 1.0, 1.0, 0.0]],
+        /// The radius in metres at birth, halfway and at death.
+        pub size: [f32; 3] = [0.1; 3],
+        pub blend: Blend = Blend::Alpha,
+        /// How far the scene's light shades the colour, from 0, its own light, to 1.
+        pub lit: f32 = 0.0,
+        /// The metres over which a particle fades into the surface behind it.
+        pub soft: f32 = 0.25,
     }
 }
 
@@ -218,11 +196,7 @@ impl Emitter {
                 at: at.to_array(),
                 size,
                 colour: [r, g, b, a],
-                additive: if self.blend == Blend::Additive {
-                    1.0
-                } else {
-                    0.0
-                },
+                additive: (self.blend == Blend::Additive).into(),
                 lit: finite_unit(self.lit),
                 soft: finite_non_neg(self.soft).max(0.001),
                 pad: 0.0,

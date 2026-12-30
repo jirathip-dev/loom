@@ -8,14 +8,14 @@ use wgpu::naga;
 
 const GRID: &str = "const GRID: f32 = 32.0;";
 
+const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/shaders");
+
 fn read(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
-    std::fs::read_to_string(dir.join(name)).unwrap()
+    std::fs::read_to_string(Path::new(DIR).join(name)).unwrap()
 }
 
 fn shaders() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shaders");
-    let names = std::fs::read_dir(&dir).unwrap();
+    let names = std::fs::read_dir(DIR).unwrap();
     let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
     names
         .filter_map(|name| Some((name.strip_suffix(".wgsl")?.to_owned(), read(&name))))
@@ -111,24 +111,18 @@ fn every_figure_shader_validates_with_the_parts_it_runs_with() {
     let own = |name: &str| read(&format!("figures/{name}.wgsl"));
     let lit = [read("lit.wgsl"), own("lit_figures")].join("\n");
     let effects = [EFFECTS, LIT_EFFECTS, "const HOLDS: f32 = 1.0;", WEATHER].join("\n");
-    let sources = [
-        vec![own("figure"), own("skin")],
-        vec![own("figure"), PLACE.into(), own("dress"), own("comb")],
-        vec![EFFECTS.into(), MOTION.into(), COAT.into(), own("motion")],
-        vec![own("depth_whole"), COAT.into(), own("depth")],
-        vec![EFFECTS.into(), own("depth_cut"), COAT.into(), own("depth")],
-        vec![
-            PLACE.into(),
-            STYLE.into(),
-            LIT_PLAIN.into(),
-            WEATHER_NONE.into(),
-            COAT.into(),
-            lit.clone(),
-        ],
-        vec![PLACE.into(), STYLE.into(), effects, COAT.into(), lit],
+    let (figure, depth) = (own("figure"), own("depth"));
+    let sources: [&[&str]; 7] = [
+        &[&figure, &own("skin")],
+        &[&figure, PLACE, &own("dress"), &own("comb")],
+        &[EFFECTS, MOTION, COAT, &own("motion")],
+        &[&own("depth_whole"), COAT, &depth],
+        &[EFFECTS, &own("depth_cut"), COAT, &depth],
+        &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, COAT, &lit],
+        &[PLACE, STYLE, &effects, COAT, &lit],
     ];
-    for source in sources.map(|parts| parts.join("\n")) {
+    for source in sources {
         let packs = naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;
-        validate("a figure's shader", &source, packs);
+        validate("a figure's shader", &source.join("\n"), packs);
     }
 }

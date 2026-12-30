@@ -4,9 +4,12 @@ use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_render::{
     Cutaway, DefaultModules, Device, Eye, Frame, Gpu, GpuError, Instance, Light, Look, Mat4,
     Material, MaterialId, MeshId, Module as _, PbrSurface, PointLight, Scene, SmoothEdges,
-    Stylised, Vec3, Vertex,
+    Stylised, Translucent, Vec2, Vec3, Vertex, Visibility,
 };
 use std::f32::consts::PI;
+
+pub const SIZE: (u32, u32) = (320, 180);
+pub const WIDE: usize = 320;
 
 pub fn required(what: &str, e: &GpuError) {
     assert_ne!(
@@ -21,9 +24,13 @@ pub fn gpu(size: (u32, u32)) -> Option<Gpu> {
     let mut gpu = Gpu::offscreen(size)
         .inspect_err(|e| required("GPU test", e))
         .ok()?;
-    gpu.modules.exposure.min = 1.0;
-    gpu.modules.exposure.max = 1.0;
+    fix_exposure(&mut gpu, 1.0);
     Some(gpu)
+}
+
+pub fn fix_exposure(gpu: &mut Gpu, gain: f32) {
+    let exposure = &mut gpu.modules.exposure;
+    (exposure.min, exposure.max) = (gain, gain);
 }
 
 pub fn device(size: (u32, u32)) -> Option<Device> {
@@ -111,6 +118,11 @@ pub fn texel(image: &[u8], size: (u32, u32), (x, y): (usize, usize)) -> [u8; 3] 
     [image[at], image[at + 1], image[at + 2]]
 }
 
+/// The pixel in column `x` and row `y` of an image of `SIZE`.
+pub fn at(image: &[u8], x: usize, y: usize) -> [u8; 3] {
+    texel(image, SIZE, (x, y))
+}
+
 pub fn pixel(image: &[u8], size: (u32, u32), eye: &Eye, world: Vec3) -> [u8; 3] {
     texel(image, size, place(size, eye, world))
 }
@@ -125,6 +137,16 @@ fn index(at: f32, size: u32) -> usize {
 
 pub fn sum(rgb: [u8; 3]) -> u32 {
     rgb.iter().map(|c| u32::from(*c)).sum()
+}
+
+/// Linear light, 0 to 1, as an sRGB image holds it, 0 to 255.
+pub fn encoded(light: f32) -> f32 {
+    let share = if light <= 0.003_130_8 {
+        light * 12.92
+    } else {
+        1.055 * light.powf(1.0 / 2.4) - 0.055
+    };
+    share * 255.0
 }
 
 pub fn felt(device: &mut Device, colour: [f32; 3], sheen: f32, fuzz: f32) -> MaterialId {
@@ -160,6 +182,10 @@ pub fn surface(
     })
 }
 
+pub fn glass(device: &mut Device, colour: [f32; 4], glow: [f32; 3], edge: f32) -> MaterialId {
+    device.translucent(&Translucent { colour, glow, edge })
+}
+
 pub fn smooth() -> Look {
     look(|look| look.edges = Some(SmoothEdges::default()))
 }
@@ -170,6 +196,14 @@ pub fn meshes(device: &mut Device) -> [MeshId; 2] {
 
 pub fn once(at: Vec3) -> [Instance; 1] {
     [Instance::new(Mat4::from_translation(at), [1.0; 4])]
+}
+
+pub fn swaying(place: Mat4, wobble: f32, sway: f32) -> Instance {
+    Instance {
+        wobble,
+        sway,
+        ..Instance::new(place, [1.0; 4])
+    }
 }
 
 /// One instance scaled, then turned by `turn` from facing up towards +z.
@@ -191,9 +225,21 @@ pub fn cut(at: Vec3) -> Cutaway {
     }
 }
 
-pub fn shot(gpu: &mut Gpu, scene: &Scene) -> Vec<u8> {
-    gpu.render_ahead(scene).unwrap();
+/// A square mask, `across` metres wide from its corner at `from` on both axes.
+pub fn mask(texels: Vec<u8>, size: (u32, u32), from: f32, across: f32) -> Visibility {
+    Visibility::new(texels, size, Vec2::splat(from), Vec2::splat(across)).unwrap()
+}
+
+/// The last of `frames` frames of one scene.
+pub fn after(gpu: &mut Gpu, scene: &Scene, frames: u32) -> Vec<u8> {
+    for _ in 0..frames {
+        gpu.render_ahead(scene).unwrap();
+    }
     gpu.pixels().unwrap()
+}
+
+pub fn shot(gpu: &mut Gpu, scene: &Scene) -> Vec<u8> {
+    after(gpu, scene, 1)
 }
 
 pub fn to_the_sky(list: &mut DefaultModules, frame: &mut Frame<'_>) {
@@ -218,6 +264,12 @@ pub fn apart(a: &[u8], b: &[u8]) -> (usize, u8) {
     differ
         .filter(|by| *by > 0)
         .fold((0, 0), |(count, most), by| (count + 1, most.max(by)))
+}
+
+/// How many pixels are not the same.
+pub fn unlike(a: &[u8], b: &[u8]) -> usize {
+    let pairs = a.chunks(4).zip(b.chunks(4));
+    pairs.filter(|(a, b)| a != b).count()
 }
 
 /// Every byte's difference, added up.

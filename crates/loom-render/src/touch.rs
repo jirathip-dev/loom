@@ -102,12 +102,12 @@ pub struct Touch {
 #[must_use]
 pub fn touch(one: &Posed, other: &Posed, reach: f32, level: Level) -> Option<Touch> {
     let pair = [one, other];
-    if one.furred() || other.furred() {
+    if one.tips.is_some() || other.tips.is_some() {
         let (tips, [own, there]) = gap(pair, pair.map(Posed::outside), reach, level, None)?;
         let under = [one.outside().under(own), other.outside().under(there)];
         let (skin, _) = gap(
             pair,
-            pair.map(Posed::skin),
+            pair.map(|one| &*one.skin),
             f32::INFINITY,
             level,
             Some(under),
@@ -117,7 +117,7 @@ pub fn touch(one: &Posed, other: &Posed, reach: f32, level: Level) -> Option<Tou
             tips: Some(tips),
         });
     }
-    let (skin, _) = gap(pair, pair.map(Posed::skin), reach, level, None)?;
+    let (skin, _) = gap(pair, pair.map(|one| &*one.skin), reach, level, None)?;
     Some(Touch { skin, tips: None })
 }
 
@@ -144,13 +144,13 @@ fn sunken(
     guesses: [Option<Pair>; 2],
 ) -> Option<(Pair, bool)> {
     let [first, second] = layers.map(Layer::body);
-    let into = other.solid().then(|| {
+    let into = other.skin.solid.then(|| {
         let guesses = guesses.map(|on| on.map(|[own, _]| own));
         let there = Bare::new(second, slack.nearest)?;
         deepest(first, there, crossing, 0.0, slack, guesses)
     });
     let into = into.flatten();
-    let out = one.solid().then(|| {
+    let out = one.skin.solid.then(|| {
         let guesses = guesses.map(|on| on.map(|[_, own]| own));
         let floor = into.map_or(0.0, |found| found.under);
         let there = Bare::new(first, slack.nearest)?;

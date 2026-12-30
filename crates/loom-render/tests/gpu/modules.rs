@@ -1,8 +1,6 @@
-use crate::stage::{self, gpu};
+use crate::stage::{self, SIZE, at, gpu};
 use loom_render::recipe::{FullscreenPass, Recipe, Shared, pipeline, wgsl};
 use loom_render::{Attach, Device, Frame, Gpu, GpuError, Module, Scene, Target, Tone, Vec3, wgpu};
-
-pub const SIZE: (u32, u32) = (320, 180);
 
 pub fn two_draws(gpu: &mut Gpu) -> Scene {
     let corner = |x: f32, y: f32| stage::vertex(Vec3::new(x, y, 0.0), Vec3::Z, [x, y]);
@@ -81,10 +79,8 @@ impl Haze {
     fn new(device: &Device, hdr: Target) -> Self {
         let clear = "@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(0.0); }";
         let recipe = Recipe::screen("haze", clear, device.format(hdr));
-        Self(
-            hdr,
-            FullscreenPass::new(device, &[], Shared::Effects, recipe),
-        )
+        let pass = FullscreenPass::new(device, &[], Shared::Effects, recipe);
+        Self(hdr, pass)
     }
 }
 
@@ -233,10 +229,6 @@ fn shot(gpu: &mut Gpu, scene: &Scene, overlay: Option<&mut Overlay>) -> Vec<u8> 
     }
     frame.submit().unwrap();
     gpu.pixels().unwrap()
-}
-
-fn at(image: &[u8], x: usize, y: usize) -> [u8; 3] {
-    stage::texel(image, SIZE, (x, y))
 }
 
 #[test]

@@ -213,37 +213,9 @@ impl Body<'_> {
         }
         best.map(|(on, squared)| (on, squared.sqrt()))
     }
-
-    fn split(&self, at: usize) -> Option<[usize; 2]> {
-        match self.tree.node(at)? {
-            Node::Split(parts) => Some(parts),
-            Node::Leaf(_) => None,
-        }
-    }
-
-    fn leaf(&self, at: usize) -> Option<usize> {
-        match self.tree.node(at)? {
-            Node::Leaf(triangle) => Some(triangle),
-            Node::Split(_) => None,
-        }
-    }
 }
 
 type Parts = [usize; 2];
-
-fn smaller(bodies: &[Body<'_>; 2], [i, j]: Parts) -> Option<[Parts; 2]> {
-    let [one, other] = bodies;
-    let (first, second) = (one.split(i), other.split(j));
-    let size = |body: &Body<'_>, at: usize| body.boxes.get(at).map_or(0.0, wide);
-    match (first, second) {
-        (Some(parts), None) => Some(parts.map(|part| [part, j])),
-        (Some(parts), Some(_)) if size(one, i) >= size(other, j) => {
-            Some(parts.map(|part| [part, j]))
-        }
-        (_, Some(parts)) => Some(parts.map(|part| [i, part])),
-        (None, None) => None,
-    }
-}
 
 fn meet([one, other]: &[Body<'_>; 2], [i, j]: Parts, below: f64) -> Option<Near> {
     let (a, b) = one.triangles.get(i).zip(other.triangles.get(j))?;
@@ -290,17 +262,23 @@ pub fn closest(
         if far > furthest || best.is_some_and(|best| far + spare(&best) >= best.apart) {
             continue;
         }
-        if let Some(halves) = smaller(&bodies, parts) {
-            let [a, b] = halves.map(|half| (least(half).unwrap_or(0.0), half));
-            open.extend(if a.0 < b.0 { [b, a] } else { [a, b] });
-            continue;
-        }
         let [i, j] = parts;
-        let Some((i, j)) = one.leaf(i).zip(other.leaf(j)) else {
-            continue;
+        let size = |body: &Body<'_>, at: usize| body.boxes.get(at).map_or(0.0, wide);
+        let halves = match one.tree.node(i).zip(other.tree.node(j)) {
+            Some((Node::Split(parts), Node::Leaf(_))) => parts.map(|part| [part, j]),
+            Some((Node::Split(parts), _)) if size(one, i) >= size(other, j) => {
+                parts.map(|part| [part, j])
+            }
+            Some((_, Node::Split(parts))) => parts.map(|part| [i, part]),
+            Some((Node::Leaf(i), Node::Leaf(j))) => {
+                let below = best.map_or(f64::INFINITY, |best| best.apart - spare(&best));
+                best = meet(&bodies, [i, j], below).or(best);
+                continue;
+            }
+            None => continue,
         };
-        let below = best.map_or(f64::INFINITY, |best| best.apart - spare(&best));
-        best = meet(&bodies, [i, j], below).or(best);
+        let [a, b] = halves.map(|half| (least(half).unwrap_or(0.0), half));
+        open.extend(if a.0 < b.0 { [b, a] } else { [a, b] });
     }
     best.filter(held)
 }

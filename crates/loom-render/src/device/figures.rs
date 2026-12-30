@@ -1,6 +1,6 @@
 use super::face::{longest_stretch, roam};
 use super::frame::Span;
-use super::skinning::{Job, Skinning, Uniform, bytes};
+use super::skinning::{Job, Skinning, Uniform, bytes, stored};
 use super::{Device, Mesh, Recorded};
 use crate::coat::{WIDEST, float, thinned};
 use crate::fibres::shown;
@@ -164,15 +164,11 @@ impl Fur {
             .take(if shape.coat.length > 0.0 { most } else { 0 })
             .collect();
         let last = kept.iter().flat_map(|root| root.corners).max();
+        let roots = bytemuck::cast_slice(&kept);
         Self {
             dressed: shape.dressed(),
             shape,
-            roots: filled(
-                gpu,
-                "roots",
-                bytemuck::cast_slice(&kept),
-                wgpu::BufferUsages::STORAGE,
-            ),
+            roots: filled(gpu, "roots", roots, wgpu::BufferUsages::STORAGE),
             count: of(kept.len()),
             corners: last.map_or(0, |last| last.saturating_add(1)),
         }
@@ -210,25 +206,18 @@ impl Growth<'_> {
     }
 
     fn uniform(&self, at: &Instance, first: u32, skin: Option<Bend>) -> Uniform {
-        let Coat {
-            length,
-            width,
-            curl,
-            lean,
-            wool,
-            ..
-        } = self.fur.shape.coat;
+        let coat = self.fur.shape.coat;
         let wider = (float(self.fur.count) / float(self.count.max(1))).sqrt();
         Uniform {
             place: at.place,
             tint: at.tint,
             life: [at.wobble, at.sway, at.blink, at.pad],
-            shape: [length, width * 0.5, curl, lean],
+            shape: [coat.length, coat.width * 0.5, coat.curl, coat.lean],
             level: [
                 wider.min(WIDEST),
                 self.pixel * LEAST_HALF_PIXELS,
                 self.segments().into(),
-                wool,
+                coat.wool,
             ],
             counts: [
                 self.count,
@@ -409,8 +398,8 @@ impl Device {
         let fibres = growths.map(|growth| growth.count).sum::<u32>();
         let posed = skinning.posed(&self.wgpu, all.bent);
         let strands = skinning.strands(&self.wgpu, fibres);
-        let palettes = super::skinning::bones(&self.wgpu, &all.bones);
-        let pressed = super::skinning::worn(&self.wgpu, &all.worn);
+        let palettes = stored(&self.wgpu, "bones", &all.bones, Mat4::IDENTITY);
+        let pressed = stored(&self.wgpu, "worn", &all.worn, [0.0; 8]);
         let mut cast = Cast::default();
         let (mut skins, mut combs) = (Vec::new(), Vec::new());
         let mut next = 0;

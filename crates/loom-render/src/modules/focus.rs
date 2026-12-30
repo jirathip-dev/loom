@@ -38,7 +38,7 @@ impl Focus {
 
     /// Blurs the `light` that stands before the sky as the hdr that holds it, so `Tone` can still tell them apart.
     #[must_use]
-    pub fn with_effects(self, _: &mut Device, light: Target) -> Self {
+    pub fn with_effects(mut self, _: &mut Device, light: Target) -> Self {
         let [hdr, share, depth] = self.reads;
         let reads = [
             hdr.into(),
@@ -54,13 +54,9 @@ impl Focus {
         });
         let soft = self.soft.map(Attach::clear);
         let both = reads.into_iter().chain(self.soft.map(Read::from));
-        let gather = self.gather.draws([(reads, soft)]);
-        let join = self.join.draws([(both, writes)]);
-        Self {
-            gather,
-            join,
-            ..self
-        }
+        self.gather = self.gather.draws([(reads, soft)]);
+        self.join = self.join.draws([(both, writes)]);
+        self
     }
 }
 

@@ -8,6 +8,7 @@ use loom_core::{
 
 use crate::cases::Cases;
 use crate::cell;
+use crate::shared::{cheapest, step_price};
 
 const PRICES: [u16; 9] = [0, 0, 1, 3, 7, 10, 10, 16, u16::MAX];
 
@@ -43,11 +44,7 @@ impl Plan {
     }
 
     fn step(&self, a: CellPos, b: CellPos) -> Option<u32> {
-        let (dx, dz) = (a.x.abs_diff(b.x), a.z.abs_diff(b.z));
-        let corners = [b, cell(a.x, b.z), cell(b.x, a.z)];
-        let open = corners.iter().all(|&c| self.price(c) > 0);
-        let tenths = [10, 14][usize::from(dx + dz == 2)];
-        (open && dx.max(dz) == 1).then(|| (self.price(b) * tenths / 10).max(1))
+        step_price(|at| self.price(at), a, b)
     }
 
     fn steps(&self, at: CellPos) -> impl Iterator<Item = (CellPos, u32)> {
@@ -56,24 +53,11 @@ impl Plan {
     }
 
     fn cheapest(&self, start: CellPos) -> BTreeMap<CellPos, u32> {
-        let mut best = BTreeMap::new();
-        if self.price(start) > 0 {
-            best.insert(start, 0);
-        }
-        loop {
-            let before = best.clone();
-            for (&a, &here) in &before {
-                for &b in self.cells.keys() {
-                    if let Some(step) = self.step(a, b) {
-                        let there = best.entry(b).or_insert(u32::MAX);
-                        *there = (*there).min(here + step);
-                    }
-                }
-            }
-            if best == before {
-                return best;
-            }
-        }
+        let steps = |&a: &CellPos| self.steps(a).map(move |(b, step)| (a, b, step));
+        let steps: Vec<_> = self.cells.keys().flat_map(steps).collect();
+        let mut best = cheapest(&steps, start);
+        best.retain(|_, _| self.price(start) > 0);
+        best
     }
 
     fn guess(&self, at: CellPos, goal: CellPos) -> u32 {
@@ -159,10 +143,7 @@ fn routes_and_reach_cost_what_relaxing_every_step_costs() {
             assert_eq!(plan.walked(&path), cost);
         }
         for goal in around {
-            assert_eq!(
-                plan.grid.cost(goal).0,
-                plan.cells.get(&goal).copied().unwrap_or(0)
-            );
+            assert_eq!(u32::from(plan.grid.cost(goal).0), plan.price(goal));
             let path = plan.grid.find_path(start, goal);
             let cost = path.as_ref().map(|path| plan.walked(path));
             assert_eq!(cost, best.get(&goal).copied(), "{start:?} to {goal:?}");
@@ -272,11 +253,8 @@ fn a_cell_centre_falls_in_its_cell_and_a_broken_point_in_the_first() {
     }
     for size in [0.0, -1.0, f32::NAN, f32::INFINITY] {
         let grid = NavGrid::new(cell(0, 0), 3, 3, size, TileCost(1));
-        assert_eq!(
-            grid.cell_to_world(cell(1, 2)),
-            Vec2::new(1.5, 2.5),
-            "{size}"
-        );
+        let world = grid.cell_to_world(cell(1, 2));
+        assert_eq!(world, Vec2::new(1.5, 2.5), "{size}");
     }
 }
 

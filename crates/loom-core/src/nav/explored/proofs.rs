@@ -3,7 +3,7 @@ use super::{CellPos, Explored, Seen};
 fn any_known() -> Explored {
     let (now, before): ([u64; 2], [u64; 2]) = (kani::any(), kani::any());
     Explored {
-        origin: CellPos::new(kani::any(), kani::any()),
+        origin: kani::any(),
         width: 9,
         height: 8,
         now: now.to_vec(),
@@ -11,15 +11,11 @@ fn any_known() -> Explored {
     }
 }
 
-fn any_cell() -> CellPos {
-    CellPos::new(kani::any(), kani::any())
-}
-
 #[kani::proof]
 #[kani::unwind(4)]
 fn marking_a_cell_shows_that_cell_and_no_other() {
     let mut known = any_known();
-    let (cell, other) = (any_cell(), any_cell());
+    let (cell, other): (CellPos, CellPos) = kani::any();
     kani::assume(cell != other);
     let before = known.seen(other);
     let on_grid = known.slot(cell).is_some();
@@ -33,7 +29,7 @@ fn marking_a_cell_shows_that_cell_and_no_other() {
 #[kani::unwind(4)]
 fn a_cell_once_seen_is_never_forgotten() {
     let mut known = any_known();
-    let cell = any_cell();
+    let cell: CellPos = kani::any();
     let before = known.seen(cell);
     known.now.fill(0);
     let after = known.seen(cell);
@@ -43,7 +39,7 @@ fn a_cell_once_seen_is_never_forgotten() {
         before
     };
     assert_eq!(after, expected);
-    known.mark(any_cell());
+    known.mark(kani::any());
     assert!(known.seen(cell) >= after);
     for (now, ever) in known.now.iter().zip(&known.ever) {
         assert_eq!(now & !ever, 0);

@@ -1,11 +1,11 @@
-use crate::stage::{self, assert_alike, ball, eye, felt, gpu, pixel, plane, sum};
+use crate::stage::{
+    self, SIZE, assert_alike, ball, eye, felt, fix_exposure, gpu, mask, once, pixel, plane, sum,
+};
 use loom_render::recipe::HDR;
 use loom_render::{
-    Cutaway, DefaultModules, Gpu, Instance, Mat4, MaterialId, MeshId, Module as _, Scene,
-    TargetSpec, Vec2, Vec3, Visibility,
+    DefaultModules, Gpu, MaterialId, MeshId, Module as _, Scene, TargetSpec, Vec3, Visibility,
 };
 
-const SIZE: (u32, u32) = (320, 180);
 const FROM: Vec3 = Vec3::new(0.0, 2.0, 6.0);
 const FAR: Vec3 = Vec3::new(0.0, 0.5, -8.5);
 const BALL: u32 = 48 * 96 * 2;
@@ -29,10 +29,20 @@ fn placed(
 ) -> Scene {
     let sun = stage::light(towards, [3.0; 3]);
     let mut scene = Scene::new(eye(from, at, SIZE), sun, [0.4, 0.6, 0.9], [0.1; 3]);
-    let at = |place: &Vec3| Instance::new(Mat4::from_translation(*place), [1.0; 4]);
-    scene.draw(ground, matte, &[at(&Vec3::ZERO)]);
-    scene.draw(ball, matte, &balls.iter().map(at).collect::<Vec<_>>());
+    scene.draw(ground, matte, &once(Vec3::ZERO));
+    let balls: Vec<_> = balls.iter().flat_map(|&ball| once(ball)).collect();
+    scene.draw(ball, matte, &balls);
     scene
+}
+
+fn waited(gpu: &mut Gpu, scene: &Scene) -> Vec<u8> {
+    gpu.render(scene).unwrap();
+    gpu.pixels().unwrap()
+}
+
+fn middle(image: &[u8]) -> u32 {
+    let view = eye(FROM, Vec3::ZERO, SIZE);
+    sum(pixel(image, SIZE, &view, Vec3::ZERO))
 }
 
 fn triangles(gpu: &Gpu, pass: &str) -> Vec<u32> {
@@ -84,9 +94,7 @@ fn a_ball_above_the_view_still_shades_the_ground_in_it() {
     let mut shade = |towards: Vec3, material, balls: &[Vec3]| {
         let made = (ball, ground, material);
         let scene = placed(made, (FROM, Vec3::ZERO), towards, balls);
-        gpu.render(&scene).unwrap();
-        let view = eye(FROM, Vec3::ZERO, SIZE);
-        sum(pixel(&gpu.pixels().unwrap(), SIZE, &view, Vec3::ZERO))
+        middle(&waited(&mut gpu, &scene))
     };
     let above = Vec3::Y * 12.0;
     let cases = [(Vec3::Y, matte), (Vec3::Y, surface), (Vec3::ZERO, surface)];
@@ -108,13 +116,13 @@ fn a_fixed_exposure_is_measured_only_until_it_is_reached() {
         triangles(gpu, "exposure").len()
     };
     assert_eq!((passes(&mut gpu), passes(&mut gpu)), (2, 2), "a free one");
-    (gpu.modules.exposure.min, gpu.modules.exposure.max) = (2.0, 2.0);
+    fix_exposure(&mut gpu, 2.0);
     assert_eq!(passes(&mut gpu), 2, "on its way");
     for _ in 0..200 {
         passes(&mut gpu);
     }
     assert_eq!(passes(&mut gpu), 0, "there");
-    (gpu.modules.exposure.min, gpu.modules.exposure.max) = (1.0, 1.0);
+    fix_exposure(&mut gpu, 1.0);
     assert_eq!(passes(&mut gpu), 2, "a new one");
 }
 
@@ -133,31 +141,23 @@ fn a_fixed_exposure_is_reached_while_a_mask_hides_the_view() {
     let Some(mut gpu) = gpu(SIZE) else { return };
     let open = stage(&mut gpu, Vec3::Y, &[]);
     let mut hidden = stage(&mut gpu, Vec3::Y, &[]);
-    let unseen = vec![Visibility::UNSEEN];
-    hidden.visibility(Visibility::new(unseen, (1, 1), Vec2::ZERO, Vec2::ONE).unwrap());
-    let ground = |gpu: &mut Gpu| {
-        gpu.render(&open).unwrap();
-        let view = eye(FROM, Vec3::ZERO, SIZE);
-        sum(pixel(&gpu.pixels().unwrap(), SIZE, &view, Vec3::ZERO))
-    };
-    let fix = |gpu: &mut Gpu, gain: f32| {
-        (gpu.modules.exposure.min, gpu.modules.exposure.max) = (gain, gain);
-    };
+    hidden.visibility(mask(vec![Visibility::UNSEEN], (1, 1), 0.0, 1.0));
+    let ground = |gpu: &mut Gpu| middle(&waited(gpu, &open));
     let pass = |gpu: &mut Gpu, scene: &Scene, frames: u32| {
         for _ in 0..frames {
             gpu.render(scene).unwrap();
         }
     };
     let once = ground(&mut gpu);
-    fix(&mut gpu, 4.0);
+    fix_exposure(&mut gpu, 4.0);
     pass(&mut gpu, &open, 200);
     let want = ground(&mut gpu);
     assert!(once + 60 < want, "{once} at 1x, {want} at 4x");
     for unseen in [110, 200] {
-        fix(&mut gpu, 1.0);
+        fix_exposure(&mut gpu, 1.0);
         pass(&mut gpu, &open, 200);
         assert!(ground(&mut gpu).abs_diff(once) <= 3, "back at 1x");
-        fix(&mut gpu, 4.0);
+        fix_exposure(&mut gpu, 4.0);
         pass(&mut gpu, &hidden, unseen);
         pass(&mut gpu, &open, 200 - unseen);
         let got = ground(&mut gpu);
@@ -174,7 +174,7 @@ fn a_frame_that_is_dropped_brings_a_fixed_exposure_no_nearer() {
     let scene = stage(&mut gpu, Vec3::Y, &[]);
     let mut settled = |dropped: &[usize]| {
         gpu.modules = DefaultModules::new(&mut gpu.device);
-        (gpu.modules.exposure.min, gpu.modules.exposure.max) = (4.0, 4.0);
+        fix_exposure(&mut gpu, 4.0);
         for at in 0..300 {
             if dropped.contains(&at) {
                 let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
@@ -183,8 +183,7 @@ fn a_frame_that_is_dropped_brings_a_fixed_exposure_no_nearer() {
             gpu.render(&scene).unwrap();
         }
         assert_eq!(triangles(&gpu, "exposure").len(), 0, "there");
-        let view = eye(FROM, Vec3::ZERO, SIZE);
-        sum(pixel(&gpu.pixels().unwrap(), SIZE, &view, Vec3::ZERO))
+        middle(&gpu.pixels().unwrap())
     };
     let want = settled(&[]);
     for dropped in [&[0][..], &[0, 1, 2], &[5]] {
@@ -200,13 +199,11 @@ fn a_frame_that_is_dropped_brings_a_fixed_exposure_no_nearer() {
 fn a_scene_drawn_smaller_is_enlarged_to_nearly_the_same_image() {
     let Some(mut gpu) = gpu(SIZE) else { return };
     let scene = stage(&mut gpu, Vec3::new(1.0, 1.0, 1.0), &[Vec3::Y * 0.5]);
-    gpu.render(&scene).unwrap();
-    let whole = gpu.pixels().unwrap();
+    let whole = waited(&mut gpu, &scene);
     assert_eq!(triangles(&gpu, "enlarge").len(), 0);
     gpu.render_scale(0.75);
     assert_eq!((gpu.drawn(), gpu.shown()), ((240, 135), SIZE));
-    gpu.render(&scene).unwrap();
-    let enlarged = gpu.pixels().unwrap();
+    let enlarged = waited(&mut gpu, &scene);
     assert_eq!(triangles(&gpu, "enlarge").len(), 1);
     assert_eq!(enlarged.len(), whole.len());
     let (off, bytes) = (stage::total_apart(&whole, &enlarged), whole.len());
@@ -215,8 +212,7 @@ fn a_scene_drawn_smaller_is_enlarged_to_nearly_the_same_image() {
         "off by {off} over {bytes} bytes"
     );
     gpu.render_scale(1.0);
-    gpu.render(&scene).unwrap();
-    assert_eq!(gpu.pixels().unwrap(), whole);
+    assert_eq!(waited(&mut gpu, &scene), whole);
 }
 
 #[test]
@@ -274,41 +270,29 @@ fn far_cascades_take_turns_only_while_the_eye_and_the_sun_stay() {
         triangles(gpu, "shadow").len()
     };
     let (o, up, step) = (Vec3::ZERO, Vec3::Y, Vec3::X * 0.05);
+    let (aside, sun) = (Vec3::X * 20.0, Vec3::ONE);
     assert_eq!(cascades(&mut gpu, o, o, up), 3);
     assert_eq!(cascades(&mut gpu, o, o, up), 3, "off");
     gpu.shadows_in_turn(true);
     assert_eq!(cascades(&mut gpu, o, o, up), 2, "on");
     assert_eq!(cascades(&mut gpu, step, step, up), 2, "a step");
-    assert_eq!(cascades(&mut gpu, o, Vec3::X * 20.0, up), 3, "a cut");
-    assert_eq!(
-        cascades(&mut gpu, o, Vec3::X * 20.0, Vec3::ONE),
-        3,
-        "a new sun"
-    );
-    assert_eq!(cascades(&mut gpu, o, Vec3::X * 20.0, Vec3::ONE), 2, "still");
+    assert_eq!(cascades(&mut gpu, o, aside, up), 3, "a cut");
+    assert_eq!(cascades(&mut gpu, o, aside, sun), 3, "a new sun");
+    assert_eq!(cascades(&mut gpu, o, aside, sun), 2, "still");
     gpu.shadows_in_turn(false);
-    assert_eq!(
-        cascades(&mut gpu, o, Vec3::X * 20.0, Vec3::ONE),
-        3,
-        "off again"
-    );
+    assert_eq!(cascades(&mut gpu, o, aside, sun), 3, "off again");
 }
 
 #[test]
 fn a_far_shadow_drawn_in_turn_is_right_within_two_frames() {
     let Some(mut gpu) = gpu(SIZE) else { return };
     let [bare, shaded] = [&[][..], &[FAR]].map(|balls| stage(&mut gpu, Vec3::ONE, balls));
-    let mut shown = |scene: &Scene| {
-        gpu.render(scene).unwrap();
-        gpu.pixels().unwrap()
-    };
-    let want = [&bare, &shaded].map(&mut shown);
+    let want = [&bare, &shaded].map(|scene| waited(&mut gpu, scene));
     assert!(want[0] != want[1]);
     gpu.shadows_in_turn(true);
     for (scene, want) in [(&bare, &want[0]), (&shaded, &want[1]), (&bare, &want[0])] {
         gpu.render(scene).unwrap();
-        gpu.render(scene).unwrap();
-        assert!(gpu.pixels().unwrap() == *want);
+        assert!(waited(&mut gpu, scene) == *want);
     }
 }
 
@@ -316,8 +300,7 @@ fn a_far_shadow_drawn_in_turn_is_right_within_two_frames() {
 fn a_far_shadow_keeps_its_turn_when_frames_between_are_dropped() {
     let Some(mut gpu) = gpu(SIZE) else { return };
     let [bare, shaded] = [&[][..], &[FAR]].map(|balls| stage(&mut gpu, Vec3::ONE, balls));
-    gpu.render(&shaded).unwrap();
-    let want = gpu.pixels().unwrap();
+    let want = waited(&mut gpu, &shaded);
     gpu.shadows_in_turn(true);
     for before in [2, 3] {
         for _ in 0..before {
@@ -342,25 +325,14 @@ fn a_cutaway_parts_only_the_draw_of_what_it_may_open() {
     let half_way = (FROM + Vec3::Y * 0.5) * 0.5;
     let mut draws = |balls: &[Vec3]| {
         let mut scene = stage(&mut gpu, Vec3::Y, balls);
-        scene.cutaway(Cutaway {
-            points: vec![Vec3::Y * 0.5],
-            ..Cutaway::default()
-        });
+        scene.cutaway(stage::cut(Vec3::Y * 0.5));
         gpu.render(&scene).unwrap();
         let recorded = gpu.recorded().iter();
         let lines: Vec<_> = recorded.filter(|line| line.pass == "prepass").collect();
         assert_eq!(lines.len(), 1);
         (lines[0].draws, lines[0].triangles)
     };
-    let aside = Vec3::new(-3.0, 0.5, -3.0);
-    assert_eq!(
-        draws(&[aside, aside]),
-        (2, 2 + 2 * BALL),
-        "nothing hides it"
-    );
-    assert_eq!(
-        draws(&[aside, half_way]),
-        (3, 2 + 2 * BALL),
-        "one ball does"
-    );
+    let (aside, both) = (Vec3::new(-3.0, 0.5, -3.0), 2 + 2 * BALL);
+    assert_eq!(draws(&[aside, aside]), (2, both), "nothing hides it");
+    assert_eq!(draws(&[aside, half_way]), (3, both), "one ball does");
 }

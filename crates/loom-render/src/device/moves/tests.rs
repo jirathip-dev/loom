@@ -62,31 +62,19 @@ fn how_far_an_instance_went_counts_its_place_its_lean_and_its_blink() {
         blink: 1.0,
         ..still
     };
-    let swayed = Instance {
+    let swayed = |by| Instance {
         sway: 0.1,
-        ..scaled(3.0)
+        ..scaled(by)
     };
+    let back = leant(std::f32::consts::PI, 0.1);
     for (what, now, was, want) in [
         ("still", still, still, 0.0),
         ("across", at(3.0), still, 3.0),
         ("grown", scaled(1.5), still, 1.0),
         ("leaning", leant(0.0, 0.1), still, 0.4),
-        (
-            "leaning the other way",
-            leant(0.0, 0.1),
-            leant(std::f32::consts::PI, 0.1),
-            0.8,
-        ),
-        ("a large one leaning", swayed, scaled(3.0), 1.2),
-        (
-            "grown as it leant",
-            Instance {
-                sway: 0.1,
-                ..scaled(2.0)
-            },
-            leant(0.0, 0.1),
-            2.4,
-        ),
+        ("leaning the other way", leant(0.0, 0.1), back, 0.8),
+        ("a large one leaning", swayed(3.0), scaled(3.0), 1.2),
+        ("grown as it leant", swayed(2.0), leant(0.0, 0.1), 2.4),
         ("blinking", blinks, still, BLINK_REACH),
         ("opening", still, blinks, BLINK_REACH),
     ] {

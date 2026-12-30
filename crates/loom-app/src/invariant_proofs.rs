@@ -31,9 +31,9 @@ fn transition_endpoints_are_exact() {
     }
 }
 
-fn flat_rig(focus_x: f32, yaw: f32, zoom: f32) -> CameraRig {
+pub(crate) fn centred(yaw: f32, zoom: f32) -> CameraRig {
     CameraRig {
-        focus: Vec2::new(focus_x, 0.0),
+        focus: Vec2::ZERO,
         yaw,
         zoom,
     }
@@ -49,21 +49,15 @@ fn transition_keeps_zoom_in_unit_interval() {
     let (a, b) = (sixteenth(16), sixteenth(16));
     let progress = sixteenth(15);
     kani::assume(progress > 0.0);
-    let out =
-        flat_rig(0.0, f32::NEG_INFINITY, a).transition(flat_rig(0.0, f32::INFINITY, b), progress);
+    let out = centred(f32::NEG_INFINITY, a).transition(centred(f32::INFINITY, b), progress);
     assert!(out.zoom.is_finite() && (0.0..=1.0).contains(&out.zoom));
 }
 
 #[kani::proof]
 fn transition_holds_yaw_when_arc_overflows() {
-    let mut start = any_rig();
-    let mut end = any_rig();
+    let (start, end) = (centred(kani::any(), 0.0), centred(kani::any(), 1.0));
     kani::assume(start.yaw.is_finite() && end.yaw.is_finite());
     kani::assume(!(end.yaw - start.yaw).is_finite());
-    start.focus = Vec2::ZERO;
-    end.focus = Vec2::ZERO;
-    start.zoom = 0.0;
-    end.zoom = 1.0;
     let progress: f32 = kani::any();
     kani::assume(progress > 0.0 && progress < 1.0);
     let out = start.transition(end, progress);
