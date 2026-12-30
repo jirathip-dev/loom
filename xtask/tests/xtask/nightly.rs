@@ -20,20 +20,44 @@ fn repo(case: &str) -> (PathBuf, String) {
     (root, whole)
 }
 
-fn told(root: &Path, whole: &str, from: &str, to: &str) -> String {
+fn changed(whole: &str, from: &str, to: &str) -> String {
     assert!(whole.contains(from), "{from}");
-    said(root, &whole.replacen(from, to, 1))
+    whole.replacen(from, to, 1)
+}
+
+fn run(root: &Path, files: &[String]) -> String {
+    let mut nightly = Command::new("ci/nightly");
+    let out = nightly.args(files).current_dir(root).output().unwrap();
+    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+    assert_eq!(out.status.success(), said == "\n", "{said}");
+    said
 }
 
 fn said(root: &Path, text: &str) -> String {
     std::fs::write(root.join(".github/workflows/nightly.yml"), text).unwrap();
-    let out = Command::new("ci/nightly")
-        .current_dir(root)
-        .output()
-        .unwrap();
-    let said = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
-    assert_eq!(out.status.success(), said == "\n", "{said}");
-    said
+    run(root, &[])
+}
+
+fn each_said(root: &Path, texts: &[String]) -> Vec<String> {
+    let files = Vec::from_iter((0..texts.len()).map(|n| format!("{n}.yml")));
+    for (file, text) in files.iter().zip(texts) {
+        std::fs::write(root.join(file), text).unwrap();
+    }
+    let said = run(root, &files);
+    let mut each = vec![String::new(); texts.len()];
+    for line in said.lines().filter(|line| !line.is_empty()) {
+        let (n, what) = line.split_once(".yml: ").expect(line);
+        each[n.parse::<usize>().expect(line)].extend([what, "\n"]);
+    }
+    each
+}
+
+fn assert_told(root: &Path, whole: &str, cases: &[(&str, &str, &str)]) {
+    let texts = cases.iter().map(|(from, to, _)| changed(whole, from, to));
+    let each = each_said(root, &Vec::from_iter(texts));
+    for ((from, to, what), said) in cases.iter().zip(each) {
+        assert!(said.contains(what), "{from} as {to}: {said}");
+    }
 }
 
 #[test]
@@ -41,9 +65,12 @@ fn a_leg_that_its_job_may_leave_out_is_told() {
     let (root, whole) = repo("nightly");
     assert_eq!(said(&root, &whole), "\n");
     let hasty = PLAIN.replace("      fail-fast: false\n", "");
-    assert_eq!(told(&root, &whole, PLAIN, &hasty), "\n");
+    let leg = changed(&whole, ", far]", "]");
+    assert!(said(&root, &leg).contains(NONE));
+    let fine = [changed(&whole, PLAIN, &hasty), whole.clone()];
+    assert_eq!(each_said(&root, &fine), ["", ""]);
     let flow = "matrix: {leg: [near, far], exclude: [{leg: far}]}";
-    for strategy in [
+    let strategies = [
         format!("{PLAIN}\n        exclude: [{{leg: far}}]"),
         PLAIN.replace("leg:", "exclude: [{leg: far}]\n        leg:"),
         format!("{PLAIN}\n        exclude:\n          - leg: far"),
@@ -52,36 +79,28 @@ fn a_leg_that_its_job_may_leave_out_is_told() {
         format!("{PLAIN}\n        os: [a, b]"),
         format!("strategy:\n      {flow}"),
         format!("strategy: {{{flow}}}"),
-    ] {
-        let said = told(&root, &whole, PLAIN, &strategy);
-        assert!(said.contains("more than one plain list of legs"), "{said}");
-        assert!(said.contains(NONE), "{strategy}: {said}");
+    ];
+    let mut cases = vec![("- run", "# - run", NONE)];
+    for strategy in &strategies {
+        cases.push((PLAIN, strategy, "more than one plain list of legs"));
+        cases.push((PLAIN, strategy, NONE));
     }
-    for (from, to) in [(", far]", "]"), ("- run", "# - run")] {
-        assert!(told(&root, &whole, from, to).contains(NONE), "{to}");
-    }
+    assert_told(&root, &whole, &cases);
 }
 
 #[test]
 fn a_key_that_skips_a_run_or_hides_its_failure_is_told_wherever_it_stands() {
     let (root, whole) = repo("nightly-keys");
     let keys = "if: false;\"if\": false;if : false;continue-on-error: true;needs: [x]";
+    let skips = "may skip it or hide its failure";
+    let mut changes = Vec::new();
     for key in keys.split(';') {
-        for (at, with) in [
-            ("    timeout", format!("    {key}\n    timeout")),
-            ("  solo:", format!("    {key}\n  solo:")),
-        ] {
-            let said = told(&root, &whole, at, &with);
-            let what = "may skip it or hide its failure";
-            assert!(said.contains(what), "{key} {at}: {said}");
-        }
-        for step in [
-            RUN.replace("- ", &format!("- {key}\n        ")),
-            format!("{RUN}\n        {key}"),
-        ] {
-            let said = told(&root, &whole, RUN, &step);
-            assert!(said.contains(NONE), "{step}: {said}");
-        }
+        changes.extend([
+            ("    timeout", format!("    {key}\n    timeout"), skips),
+            ("  solo:", format!("    {key}\n  solo:"), skips),
+            (RUN, RUN.replace("- ", &format!("- {key}\n        ")), NONE),
+            (RUN, format!("{RUN}\n        {key}"), NONE),
+        ]);
     }
     let ends = [
         " || true",
@@ -89,20 +108,16 @@ fn a_key_that_skips_a_run_or_hides_its_failure_is_told_wherever_it_stands() {
         " ${{ '|| true' }}",
         "; true",
     ];
-    for end in ends {
-        let said = told(&root, &whole, RUN, &format!("{RUN}{end}"));
-        assert!(said.contains(NONE), "{end}");
-    }
+    changes.extend(ends.map(|end| (RUN, format!("{RUN}{end}"), NONE)));
     let shell = "defaults: {run: {shell: x}}\njobs:";
     let (limit, unlimited) = ("    timeout-minutes: 2\n", "timeout-minutes is not over");
-    for (from, to, what) in [
+    let mut cases = vec![
         ("needs: [each, ", "needs: [", "opens no issue"),
         ("jobs:", shell, "the workflow: defaults"),
         (limit, "", unlimited),
-    ] {
-        let said = told(&root, &whole, from, to);
-        assert!(said.contains(what), "{to}: {said}");
-    }
+    ];
+    cases.extend(changes.iter().map(|(from, to, what)| (*from, &**to, *what)));
+    assert_told(&root, &whole, &cases);
 }
 
 #[test]
@@ -115,21 +130,19 @@ fn a_weekly_gate_that_its_job_does_not_run_when_asked_is_told() {
     let other = "--leg daily --gate local/other";
     let (far, own) = (NONE, "gates of leg solo:");
     let no_input = "no input `mutants`";
-    for (from, to, what) in [
-        (asks(each), "", far),
-        (asks(solo), "", own),
-        (each.into(), solo, far),
-        (each.into(), "'--gate local/near'", far),
-        (solo.into(), each, own),
-        (solo.into(), "'--gate rust/day'", own),
-        (format!("mutants && {solo}"), red, own),
-        ("--leg daily".into(), other, "leg daily:"),
-        ("      mutants:".into(), "      others:", no_input),
-        ("type: boolean".into(), "type: string", no_input),
-    ] {
-        let said = told(&root, &whole, &from, to);
-        assert!(said.contains(what), "{from} as {to}: {said}");
-    }
+    let cases = [
+        (&*asks(each), "", far),
+        (&asks(solo), "", own),
+        (each, solo, far),
+        (each, "'--gate local/near'", far),
+        (solo, each, own),
+        (solo, "'--gate rust/day'", own),
+        (&format!("mutants && {solo}"), red, own),
+        ("--leg daily", other, "leg daily:"),
+        ("      mutants:", "      others:", no_input),
+        ("type: boolean", "type: string", no_input),
+    ];
+    assert_told(&root, &whole, &cases);
 }
 
 #[test]
@@ -138,7 +151,7 @@ fn a_report_that_opens_no_issue_is_told() {
     let (_, script) = whole.split_once("      - run: |\n").unwrap();
     let (shape, does) = ("it is not one script", "its script does not open");
     let may = "its permissions are not";
-    for (from, to, what) in [
+    let cases = [
         ("failure() ||", "false &&", shape),
         ("- run: |", "- if: false\n        run: |", shape),
         (script, "          exit 0\n", does),
@@ -162,8 +175,6 @@ fn a_report_that_opens_no_issue_is_told() {
         ("${{ github.token }}", "none", "the right GH_TOKEN"),
         ("toJSON(needs)", "toJSON(x)", "the right NEEDS"),
         ("      TITLE:", "      NAME:", "the right TITLE"),
-    ] {
-        let said = told(&root, &whole, from, to);
-        assert!(said.contains(what), "{from} as {to}: {said}");
-    }
+    ];
+    assert_told(&root, &whole, &cases);
 }

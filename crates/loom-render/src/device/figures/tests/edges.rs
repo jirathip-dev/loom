@@ -1,13 +1,13 @@
 use glam::{Mat4, Vec3};
 
-use super::combed::{Fibre, drawn, opened, wearing};
+use super::combed::{Fibre, Lab, drawn, opened, wearing};
 use super::dressed::{SKIN, kinds, ribbon};
 use super::{ROWS, View, seen_from, vertex};
 use crate::device::face::longest_stretch;
 use crate::effects::tests::root;
 use crate::fibres::{RestSkin, Weathered};
 use crate::wind::Air;
-use crate::{Coat, Device, Fibres, Figure, Instance, MeshId, Root, Scene, Skin, Vertex, Wind};
+use crate::{Coat, Fibres, Figure, Instance, MeshId, Root, Scene, Skin, Vertex, Wind};
 
 const FACE: [[f32; 3]; 3] = [[-0.01, 0.0, -0.01], [0.01, 0.0, -0.01], [0.0, 0.0, 0.015]];
 
@@ -33,7 +33,7 @@ fn strays() -> Fibres {
 }
 
 fn worn_by(
-    device: &mut Device,
+    device: &mut Lab,
     fibres: &Fibres,
     mesh: MeshId,
     place: Mat4,
@@ -43,7 +43,7 @@ fn worn_by(
     wearing(device, (fibres, &spread(512)), mesh, at, palette)
 }
 
-fn is_drawn(device: &Device, figure: &Figure, eye: &Scene) -> bool {
+fn is_drawn(device: &Lab, figure: &Figure, eye: &Scene) -> bool {
     let view = View::new(eye, ROWS);
     let plan = device.plan(figure, &view, &mut 0, &mut Vec::new());
     plan.unwrap().unwrap().growth.is_some()

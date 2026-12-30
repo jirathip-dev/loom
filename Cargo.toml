@@ -38,3 +38,6 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+
+[profile.test.package.loom-physics]
+opt-level = 3

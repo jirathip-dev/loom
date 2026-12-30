@@ -36,8 +36,8 @@ The rules this record sets, each with its enforcer, are in `docs/architecture/`:
 ## Toolchain and dependencies
 
 Rust 1.100 stable, pinned in `mise.toml`, with `cargo-nextest` and `sccache`. Dev profile: `opt-level = 1`
-for workspace crates, `3` for dependencies. Exact versions are `Cargo.lock`'s; each direct dependency has its
-reason in `.gatekeeper/deps.toml`.
+for workspace crates, `3` for dependencies; `cargo test` builds loom-physics at `3` too. Exact versions are
+`Cargo.lock`'s; each direct dependency has its reason in `.gatekeeper/deps.toml`.
 
 | Crate | Used by | Why | Pinned |
 |---|---|---|---|

@@ -3,6 +3,8 @@ use crate::stage::{self, gpu, plush, shot, texel};
 use loom_render::{
     Figure, Level, Mat4, Posed, Ray, Scene, Touch, Touchable, Vec2, Vec3, Wind, touch,
 };
+use std::num::NonZero;
+use std::thread;
 
 const FROM: Vec3 = Vec3::new(0.3, 0.7, 2.6);
 const TO: Vec3 = Vec3::new(0.0, 0.3, 0.0);
@@ -31,17 +33,24 @@ fn needles(image: &[u8], empty: &[u8], thing: &Posed) -> Vec<(Option<Touch>, boo
     let size = Vec2::new(wide.into(), high.into());
     let rows = (0..high).step_by(EVERY);
     let pixels = rows.flat_map(|y| (0..wide).step_by(EVERY).map(move |x| (x, y)));
-    pixels
-        .map(|(x, y)| {
-            let at = Vec2::new(x.into(), y.into()) + 0.5;
-            let ray = Ray::from_screen(&eye, at, size).unwrap();
-            let needle = Touchable::hull(&[ray.at(0.0), ray.at(9.0)], &[[0, 1, 1]], 0.0);
-            let needle = needle.pose(Mat4::IDENTITY, &[]).unwrap();
-            let met = touch(&needle, thing, REACH, Level::Exact);
-            let of = |image| texel(image, SIZE, (x.into(), y.into()));
-            (met, differ(&of(image), &of(empty)))
-        })
-        .collect()
+    let pixels: Vec<_> = pixels.collect();
+    let one = |&(x, y): &(u16, u16)| {
+        let at = Vec2::new(x.into(), y.into()) + 0.5;
+        let ray = Ray::from_screen(&eye, at, size).unwrap();
+        let needle = Touchable::hull(&[ray.at(0.0), ray.at(9.0)], &[[0, 1, 1]], 0.0);
+        let needle = needle.pose(Mat4::IDENTITY, &[]).unwrap();
+        let met = touch(&needle, thing, REACH, Level::Exact);
+        let of = |image| texel(image, SIZE, (x.into(), y.into()));
+        (met, differ(&of(image), &of(empty)))
+    };
+    let workers = thread::available_parallelism().map_or(1, NonZero::get);
+    thread::scope(|scope| {
+        let parts = pixels.chunks(pixels.len().div_ceil(workers));
+        let parts = parts.map(|part| scope.spawn(move || part.iter().map(one).collect::<Vec<_>>()));
+        let parts: Vec<_> = parts.collect();
+        let parts = parts.into_iter().map(|part| part.join().unwrap());
+        parts.flatten().collect()
+    })
 }
 
 #[test]

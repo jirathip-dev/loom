@@ -1,4 +1,6 @@
 use glam::{Mat4, Vec3, Vec4};
+use std::cell::{RefCell, RefMut};
+use std::ops::{Deref, DerefMut};
 
 use super::{ROWS, seen_from, vertex};
 use crate::device::skinning::Skinning;
@@ -80,18 +82,67 @@ impl Body<'_> {
     }
 }
 
-pub fn opened() -> Option<Device> {
+/// A device and what it compiled, which takes longer than all a test draws with it.
+pub struct Lab {
+    device: Device,
+    skinning: RefCell<Skinning>,
+    kernels: RefCell<Vec<(String, wgpu::ComputePipeline)>>,
+}
+
+impl Deref for Lab {
+    type Target = Device;
+
+    fn deref(&self) -> &Device {
+        &self.device
+    }
+}
+
+impl DerefMut for Lab {
+    fn deref_mut(&mut self) -> &mut Device {
+        &mut self.device
+    }
+}
+
+impl Lab {
+    fn with_no_earlier_frame(&self) -> RefMut<'_, Skinning> {
+        let mut skinning = self.skinning.borrow_mut();
+        (skinning.posed, skinning.strands) = (None, None);
+        skinning.was = [None, None];
+        skinning
+    }
+
+    fn kernel(&self, shader: wgpu::ShaderModuleDescriptor) -> wgpu::ComputePipeline {
+        let wgpu::ShaderSource::Wgsl(text) = &shader.source else {
+            panic!("a kernel is WGSL");
+        };
+        let text = text.to_string();
+        let mut kernels = self.kernels.borrow_mut();
+        let known = kernels.iter().find(|(known, _)| *known == text);
+        if let Some((_, pipeline)) = known {
+            return pipeline.clone();
+        }
+        let pipeline = compute(self.wgpu(), shader, "cs_test");
+        kernels.push((text, pipeline.clone()));
+        pipeline
+    }
+}
+
+pub fn opened() -> Option<Lab> {
     match Device::offscreen((600, ROWS)) {
         Err(why) if std::env::var("LOOM_GPU").as_deref() != Ok("required") => {
             eprintln!("GPU test skipped: {why}");
             None
         }
-        opened => Some(opened.unwrap()),
+        opened => Some(Lab {
+            device: opened.unwrap(),
+            skinning: RefCell::default(),
+            kernels: RefCell::default(),
+        }),
     }
 }
 
 pub fn measured<T: bytemuck::Pod>(
-    device: &Device,
+    device: &Lab,
     mut encoder: wgpu::CommandEncoder,
     shader: wgpu::ShaderModuleDescriptor,
     reads: &[&wgpu::Buffer],
@@ -104,7 +155,7 @@ pub fn measured<T: bytemuck::Pod>(
         ("back", BufferUsages::COPY_DST | BufferUsages::MAP_READ),
     ]
     .map(|(label, usage)| buffer(gpu, label, size, usage));
-    let pipeline = compute(gpu, shader, "cs_test");
+    let pipeline = device.kernel(shader);
     let bound: Vec<_> = reads
         .iter()
         .chain([&&got])
@@ -138,13 +189,7 @@ const fn level<'a>(corners: &'a [[f32; 3]], skins: &'a [Skin]) -> Body<'a> {
     }
 }
 
-fn combed(
-    device: &mut Device,
-    coat: &Coat,
-    body: &Body,
-    place: Mat4,
-    palette: &[Mat4],
-) -> Vec<Fibre> {
+fn combed(device: &mut Lab, coat: &Coat, body: &Body, place: Mat4, palette: &[Mat4]) -> Vec<Fibre> {
     let mesh = body.mesh(device);
     let at = Instance::new(place, [1.0; 4]);
     let roots = [root(body.grows_on); FIBRES];
@@ -153,7 +198,7 @@ fn combed(
 
 /// A figure of `mesh` that wears `fibres` grown from `roots`.
 pub fn wearing(
-    device: &mut Device,
+    device: &mut Lab,
     (fibres, roots): (&Fibres, &[Root]),
     mesh: MeshId,
     at: Instance,
@@ -169,7 +214,7 @@ pub fn wearing(
 }
 
 pub fn fibres(
-    device: &mut Device,
+    device: &mut Lab,
     coat: &Coat,
     mesh: MeshId,
     roots: &[Root],
@@ -186,17 +231,17 @@ pub fn fibres(
 }
 
 /// The fibres that the frame of `scene` draws of `dressed`, as it combs them, looking at its last bone.
-pub fn drawn(device: &Device, dressed: Dressed, mut scene: Scene) -> Vec<Fibre> {
+pub fn drawn(device: &Lab, dressed: Dressed, mut scene: Scene) -> Vec<Fibre> {
     let Figure { at, palette, .. } = &dressed.figure;
     let bone = palette.last().unwrap_or(&Mat4::IDENTITY);
     scene.eye.view *= Mat4::from_translation(-(at.place * *bone).w_axis.truncate());
     scene.figure(dressed);
     let gpu = device.wgpu();
     let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    let mut skinning = Skinning::default();
+    let mut skinning = device.with_no_earlier_frame();
     let cast = device.cast(&mut skinning, &scene, &mut Vec::new(), &mut encoder);
     let count = cast.unwrap().coats[0].fibres.end;
-    let strands = skinning.strands.unwrap();
+    let strands = skinning.strands.take().unwrap();
     let shader = wgsl("fibres", &[COAT, KERNEL]);
     let rows: Vec<[[f32; 4]; ROW]> = measured(device, encoder, shader, &[&strands], count);
     let fibres = rows.iter().map(|row| Fibre {

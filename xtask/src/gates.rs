@@ -2,9 +2,10 @@ use crate::declared::{inline_is_unshipped, times_in_function};
 use crate::modules::{Loaded, Target, json, normal, targets};
 use crate::token::tokens;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 
 type Names = BTreeSet<String>;
 
@@ -77,7 +78,16 @@ const AS_JSON: &str =
     "import json, sys, tomllib; print(json.dumps(tomllib.load(open(sys.argv[1], 'rb'))))";
 
 pub(crate) fn toml(file: &Path) -> Result<Value, String> {
-    json(Command::new("python3").args(["-c", AS_JSON]).arg(file))
+    static READ: Mutex<BTreeMap<Vec<u8>, Value>> = Mutex::new(BTreeMap::new());
+    let read = || READ.lock().unwrap_or_else(PoisonError::into_inner);
+    let text = std::fs::read(file).map_err(|why| format!("{}: {why}", file.display()))?;
+    let known = read().get(&text).cloned();
+    if let Some(known) = known {
+        return Ok(known);
+    }
+    let value = json(Command::new("python3").args(["-c", AS_JSON]).arg(file))?;
+    read().insert(text, value.clone());
+    Ok(value)
 }
 
 pub(crate) fn strings<'a>(toml: &'a Value, at: &str) -> Result<BTreeSet<&'a str>, String> {

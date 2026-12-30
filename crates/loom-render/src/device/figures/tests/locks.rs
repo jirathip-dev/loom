@@ -1,6 +1,6 @@
 use glam::{IVec3, Mat4, Vec3, Vec4};
 
-use super::combed::{Fibre, SHAPE, fibres, lean_dot, measured, opened};
+use super::combed::{Fibre, Lab, SHAPE, fibres, lean_dot, measured, opened};
 use super::dressed::{all_ways, raised};
 use super::vertex;
 use crate::cases::Cases;
@@ -8,7 +8,7 @@ use crate::device::skinning::{COMB, Uniform};
 use crate::effects::tests::root;
 use crate::fibres::{nearest_lock, of_cell};
 use crate::recipe::{filled, wgsl};
-use crate::{Coat, Device, Instance, Root, Skin, Vertex};
+use crate::{Coat, Instance, Root, Skin, Vertex};
 
 const FIBRES: usize = 16;
 const LOCKS: Coat = Coat { wool: 0.1, ..SHAPE };
@@ -143,7 +143,7 @@ const AT_REST: Pose = Pose {
     palette: &[],
 };
 
-fn woolly(device: &mut Device, vertices: &[Vertex], roots: &[Root], pose: &Pose) -> Vec<Woolly> {
+fn woolly(device: &mut Lab, vertices: &[Vertex], roots: &[Root], pose: &Pose) -> Vec<Woolly> {
     let indices: Vec<u32> = (0..).take(vertices.len()).collect();
     let mesh = if pose.skins.is_empty() {
         device.mesh(vertices, &indices)
@@ -178,7 +178,7 @@ fn woolly(device: &mut Device, vertices: &[Vertex], roots: &[Root], pose: &Pose)
         .collect()
 }
 
-fn rooted(device: &mut Device, spots: &[(Vec3, Vec3)], each: usize) -> Vec<Woolly> {
+fn rooted(device: &mut Lab, spots: &[(Vec3, Vec3)], each: usize) -> Vec<Woolly> {
     let (mut vertices, mut roots) = (Vec::new(), Vec::new());
     for (at, normal) in spots {
         let (e, f) = normal.any_orthonormal_pair();
@@ -413,7 +413,7 @@ fn a_film_finds_the_locks_that_the_comb_does() {
 }
 
 fn answered<T: bytemuck::Pod>(
-    device: &Device,
+    device: &Lab,
     (label, kernel): (&str, &str),
     asked: &[impl bytemuck::Pod],
 ) -> Vec<T> {

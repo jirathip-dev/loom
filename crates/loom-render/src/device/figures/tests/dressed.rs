@@ -1,12 +1,12 @@
 use glam::{Mat4, Vec2, Vec3};
 
-use super::combed::{Fibre, drawn, opened, wearing};
+use super::combed::{Fibre, Lab, drawn, opened, wearing};
 use super::{seen_from, vertex};
 use crate::device::handout::combed as combed_rows;
 use crate::effects::tests::{for_a_film, root, worn as worn_at};
 use crate::fibres::{Combed, RestSkin, Weathered};
 use crate::wind::Air;
-use crate::{Coat, Device, Fibres, Instance, Root, Scene, Touchable, Vertex, Wind, Worn};
+use crate::{Coat, Fibres, Instance, Root, Scene, Touchable, Vertex, Wind, Worn};
 
 pub const SKIN: [[f32; 3]; 3] = [
     [-0.21, 0.03, -0.13],
@@ -86,13 +86,7 @@ pub fn kinds() -> [(&'static str, Fibres); 6] {
     ]
 }
 
-fn combed(
-    device: &mut Device,
-    fibres: &Fibres,
-    place: Mat4,
-    worn: &[Worn],
-    wind: Wind,
-) -> Vec<Fibre> {
+fn combed(device: &mut Lab, fibres: &Fibres, place: Mat4, worn: &[Worn], wind: Wind) -> Vec<Fibre> {
     let roots = roots(&skin());
     let combed = combed_from(device, (fibres, &roots), 0.5, place, worn, wind);
     assert_eq!(combed.len(), roots.len());
@@ -100,7 +94,7 @@ fn combed(
 }
 
 fn combed_from(
-    device: &mut Device,
+    device: &mut Lab,
     (fibres, roots): (&Fibres, &[Root]),
     metres: f32,
     place: Mat4,
@@ -217,9 +211,8 @@ fn a_fibre_pressed_right_at_its_root_lies_the_same_way_live_and_in_a_film() {
 #[test]
 fn a_coat_alone_is_the_same_whichever_way_it_is_handed_in() {
     let Some(mut device) = opened() else { return };
-    let still = |device: &mut Device, fibres: &Fibres, wind| {
-        combed(device, fibres, Mat4::IDENTITY, &[], wind)
-    };
+    let still =
+        |device: &mut Lab, fibres: &Fibres, wind| combed(device, fibres, Mat4::IDENTITY, &[], wind);
     let fur = kinds()[0].1;
     let woolly = Coat {
         wool: 0.03,
@@ -379,12 +372,7 @@ pub fn all_ways(count: u16) -> Vec<Vec3> {
     ways.collect()
 }
 
-fn grown_on(
-    device: &mut Device,
-    fibres: &Fibres,
-    vertices: &[Vertex],
-    roots: &[Root],
-) -> Vec<Fibre> {
+fn grown_on(device: &mut Lab, fibres: &Fibres, vertices: &[Vertex], roots: &[Root]) -> Vec<Fibre> {
     let indices: Vec<u32> = (0..).take(vertices.len()).collect();
     let mesh = device.mesh(vertices, &indices);
     let at = Instance::new(Mat4::IDENTITY, [1.0; 4]);
