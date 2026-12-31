@@ -36,7 +36,7 @@ pub use pacer::Pacer;
 pub use run::run;
 #[cfg(target_family = "wasm")]
 pub use web::run_on_canvas;
-pub use winit::event::{MouseButton, WindowEvent};
+pub use winit::event::{MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 pub use winit::keyboard::KeyCode;
 pub use winit::window::Window;
 

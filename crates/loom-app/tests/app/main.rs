@@ -5,3 +5,4 @@ mod cases;
 mod pacer;
 #[cfg(not(target_family = "wasm"))]
 mod props;
+mod wheel;

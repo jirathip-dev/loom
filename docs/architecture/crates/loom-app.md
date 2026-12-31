@@ -77,6 +77,11 @@ impl Pacer {
   Kani proves the range for every `f32`.
 - `Actions::feed` takes one raw `Input` (a key, a mouse button, the wheel, the cursor's move, a pad button
   or a stick) and `Actions::step` folds the frame's input into the values; the loop calls both, and a test can.
+- `Source::Wheel` counts lines and turns pixels into them, so it does not tell a mouse wheel from a trackpad. A game that
+  zooms differently with each reads `WindowEvent::MouseWheel` in `window_event` and returns `Handled::Yes`; `loom_app`
+  exports the `MouseScrollDelta` and the `TouchPhase` in it. On macOS a notched wheel is a `LineDelta` and a trackpad a
+  `PixelDelta`, whose phase says when a gesture starts and ends. Windows and X11 give lines for both and only ever
+  `TouchPhase::Moved`; a browser also gives only `Moved`, and may give pixels for a wheel too.
 - A window that loses the focus hears no key-up, so the loop calls `Actions::release` then: every key, mouse button and
   finger is let go, and its next press is a new one, `pressed` also on the very next frame. A pad is polled all the
   same and keeps its values.
