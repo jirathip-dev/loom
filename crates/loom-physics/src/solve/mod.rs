@@ -173,15 +173,17 @@ fn fall(motion: &mut Motion, piece: &Piece, step: &Step) {
     hold_back(motion, step.h);
 }
 
-fn go(motion: &mut Motion, piece: &Piece, h: f32) {
+fn go(motion: &mut Motion, piece: &Piece, h: f32) -> Vec3 {
     if motion.lightness > 0.0 {
         hold_back(motion, h);
     }
     motion.at += motion.velocity * h;
-    motion.turn = (Quat::from_scaled_axis(motion.spin * h) * motion.turn).normalize();
+    let by = motion.spin * h;
+    motion.turn = (Quat::from_scaled_axis(by) * motion.turn).normalize();
     if motion.lightness > 0.0 {
         motion.ease = piece.eased_at(motion.turn);
     }
+    by
 }
 
 fn solve(
@@ -199,7 +201,7 @@ fn solve(
     }
 }
 
-fn settle(piece: &mut Piece, motion: &Motion) {
+fn settle(piece: &mut Piece, (motion, turned): (&Motion, Vec3)) {
     piece.let_go();
     let sound = motion.at.is_finite()
         && motion.turn.is_normalized()
@@ -208,6 +210,7 @@ fn settle(piece: &mut Piece, motion: &Motion) {
     if sound {
         (piece.at, piece.turn) = (held_in(motion.at), motion.turn);
         (piece.velocity, piece.spin) = (motion.velocity, motion.spin);
+        piece.turned += turned;
         piece.sane();
     } else {
         (piece.velocity, piece.spin) = (Vec3::ZERO, Vec3::ZERO);
@@ -241,6 +244,7 @@ pub fn run(
         .iter()
         .map(|piece| piece.as_ref().is_some_and(|piece| !piece.asleep()))
         .collect();
+    let mut turned = vec![Vec3::ZERO; pieces.len()];
     for part in 0..step.count {
         let each = || pieces.iter().zip(&awake);
         for (motion, (piece, awake)) in motions.0.iter_mut().zip(each()) {
@@ -258,9 +262,10 @@ pub fn run(
         }
         yielding.solve(&mut motions, step, true);
         solve(&mut motions, joints, touching, step.h, true);
-        for (motion, (piece, awake)) in motions.0.iter_mut().zip(each()) {
+        let own = motions.0.iter_mut().zip(&mut turned);
+        for ((motion, turned), (piece, awake)) in own.zip(each()) {
             if let Some(piece) = piece.as_ref().filter(|_| *awake) {
-                go(motion, piece, step.h);
+                *turned += go(motion, piece, step.h);
             }
         }
         yielding.go(step.h);
@@ -280,9 +285,10 @@ pub fn run(
         joint.remember(step);
         joint.forget_bad();
     }
-    for ((piece, motion), awake) in pieces.iter_mut().zip(&motions.0).zip(awake) {
+    let ends = motions.0.iter().zip(turned);
+    for ((piece, end), awake) in pieces.iter_mut().zip(ends).zip(awake) {
         if let Some(piece) = piece.as_mut().filter(|_| awake) {
-            settle(piece, motion);
+            settle(piece, end);
         }
     }
 }

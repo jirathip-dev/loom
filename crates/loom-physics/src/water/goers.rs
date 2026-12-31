@@ -1,13 +1,14 @@
 use super::flow::Work;
 use super::goer::{Goer, Hold, Mark, STANDS, Weight};
 use super::knit::Push;
-use super::leave::{Forces, force_on};
+use super::leave::{EASES, Forces, force_on};
 use super::walls::Walls;
 use crate::drops::{Around, Before, Hung};
 use crate::soft::Bound;
 use crate::world::index;
 use crate::{Kind, Thing, World};
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Quat, Vec3, Vec4};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 const BEARS: f32 = 2.0;
@@ -16,7 +17,7 @@ const BEARS: f32 = 2.0;
 #[derive(Clone, Copy, Debug)]
 pub struct Grip {
     goer: usize,
-    arm: Vec3,
+    pub arm: Vec3,
     from: usize,
     to: usize,
 }
@@ -37,27 +38,29 @@ struct Stop {
 pub struct Goers {
     pub(super) each: Vec<Goer>,
     nodes: Vec<(usize, f32)>,
-    hits: Vec<(Grip, Vec3, Option<usize>)>,
+    hits: Vec<(Grip, Vec3, f32, Option<usize>)>,
     stops: Vec<Stop>,
     /// The kilograms of a grain, how wide one is and the seconds of a step.
     pub mass: f32,
     pub grain: f32,
     pub h: f32,
+    /// Whether what is pushed lies on matter that bears it, and not in water.
+    pub lies: bool,
 }
 
 impl Goers {
-    /// Those of `world` that `counts` names, which came in `dt` seconds to where they are, pushed as hard as `forces` has it.
+    /// Those of `world` that `counts` names, which came in `dt` seconds to where they are, pushed as hard as `forces` has it. What holds a soft one together does so for `bonds` seconds in a step.
     pub fn new(
         world: &World,
         (before, forces): (&Before, &Forces),
-        [dt, mass, grain, h]: [f32; 4],
+        [dt, mass, grain, h, bonds]: [f32; 5],
         counts: &dyn Fn(Thing) -> bool,
     ) -> Self {
         let hard = world.pieces().filter(|own| own.1.kind != Kind::Fixed);
         let hard = hard.filter(|own| counts(own.0.into()));
         let hard = hard.map(|(id, own)| Goer::hard(id, own, before, dt));
         let soft = world.softs().filter(|own| counts(own.0.into()));
-        let soft = soft.map(|(id, own)| Goer::soft(id, own, before, [dt, mass, grain]));
+        let soft = soft.map(|(id, own)| Goer::soft(id, own, before, [dt, mass, grain, bonds]));
         let mut each: Vec<Goer> = hard.chain(soft).collect();
         each.sort_by_key(|own| own.on);
         for goer in &mut each {
@@ -71,6 +74,25 @@ impl Goers {
             mass,
             grain,
             h,
+            lies: false,
+        }
+    }
+
+    /// Lets each hard one that is free get as fast through the tick as `world` had it do, any other go evenly, and lets what sleeps on the matter do so while that holds it up.
+    pub fn lean(&mut self, world: &World, dt: f32) {
+        let falls = world.pull().length() * dt;
+        self.lies = true;
+        let parts = f32::from(world.substeps.max(1));
+        for goer in &mut self.each {
+            if let Thing::Piece(id) = goer.on
+                && let Some(own) = world.piece(id)
+            {
+                let free = own.kind == Kind::Free;
+                let eases = if free { falls * EASES } else { 0.0 };
+                let turns = eases / own.reach.max(self.grain);
+                let left = [(own.velocity, eases), (own.spin, turns)];
+                goer.leans(left, dt, parts);
+            }
         }
     }
 
@@ -81,6 +103,64 @@ impl Goers {
             goer.goes_on([from, share], self.h);
             goer.stand(share, world);
         }
+    }
+
+    /// The same for a step of matter that takes so many of them that nothing is looked for in most: what stands in the way of each is as `meet` found it.
+    pub fn goes_on(&mut self, shares: [f32; 2]) {
+        for goer in &mut self.each {
+            goer.goes_on(shares, self.h);
+            goer.set(shares[1]);
+            goer.strains(self.grain, self.h);
+            goer.draws();
+        }
+        let mut stops = std::mem::take(&mut self.stops);
+        for stop in &mut stops {
+            stop.clear += self.speed(&stop.grip).dot(stop.out) * self.h / self.grain;
+        }
+        self.stops = stops;
+    }
+
+    /// Puts all where they are by now, held together, after a share of the tick.
+    pub fn stand_by(&mut self, share: f32, world: &mut World) {
+        for goer in &mut self.each {
+            goer.set(share);
+            goer.stand(share, world);
+            goer.stiffen(world);
+        }
+    }
+
+    /// Lets nothing be faster than what touched it in the step.
+    pub fn calm(&mut self, bears: f32) {
+        for goer in &mut self.each {
+            goer.calm(bears * BEARS, self.h);
+        }
+    }
+
+    /// Where the place is by now, and how what it is on is turned. Of a soft thing that is where all that holds it up is.
+    pub fn place(&self, grip: &Grip) -> (DVec3, Quat) {
+        let Some(goer) = self.each.get(grip.goer) else {
+            return (DVec3::ZERO, Quat::IDENTITY);
+        };
+        if let Thing::Piece(_) = goer.on {
+            return (goer.middle[1], goer.turns);
+        }
+        let nodes = self.nodes.get(grip.nodes()).unwrap_or_default();
+        let each = nodes.iter();
+        let each = each.filter_map(|(node, share)| Some(*goer.now.get(*node)? * *share));
+        (each.sum::<Vec3>().as_dvec3(), Quat::IDENTITY)
+    }
+
+    /// Where a place of something soft is by now, by where all is that holds it up, and how fast it goes.
+    pub fn drawn(&self, grip: &Grip) -> (Vec3, Vec3) {
+        let Some(goer) = self.each.get(grip.goer) else {
+            return (Vec3::ZERO, Vec3::ZERO);
+        };
+        let nodes = self.nodes.get(grip.nodes()).unwrap_or_default();
+        let both = nodes.iter().fold([Vec4::ZERO; 2], |all, (node, share)| {
+            let own = goer.drawn.get(*node).copied().unwrap_or_default();
+            [all[0] + own[0] * *share, all[1] + own[1] * *share]
+        });
+        both.map(Vec4::truncate).into()
     }
 
     /// Takes what the walls were pushed by in this step into account.
@@ -109,17 +189,23 @@ impl Goers {
         self.each.binary_search_by_key(&on, |own| own.on).ok()
     }
 
-    fn hang(&mut self, on: &Bound, share: f32) {
-        let each = on.nodes.iter().zip(on.shares);
-        let each = each.map(|(node, own)| (index(*node), own * share));
-        self.nodes.extend(each.filter(|own| own.1 != 0.0));
+    fn hang(&mut self, from: usize, on: &Bound, share: f32) {
+        for (node, own) in on.nodes.iter().zip(on.shares) {
+            let (node, own) = (index(*node), own * share);
+            let mut known = self.nodes.iter_mut().skip(from);
+            if let Some(known) = known.find(|known| known.0 == node) {
+                known.1 += own;
+            } else if own != 0.0 {
+                self.nodes.push((node, own));
+            }
+        }
     }
 
     /// How a place of something soft hangs on it, if that may be pushed.
     pub fn hold(&mut self, on: Option<Thing>, hung: &Hung) -> Option<Grip> {
         let goer = self.goer(on?)?;
         let from = self.nodes.len();
-        hung.bears(|on, share| self.hang(on, share));
+        hung.bears(|on, share| self.hang(from, on, share));
         Some(Grip {
             goer,
             arm: Vec3::ZERO,
@@ -146,7 +232,7 @@ impl Goers {
             Thing::Soft(id) => {
                 let shell = around.shells_of(id).find(|shell| {
                     let was = self.nodes.len();
-                    shell.bears(at, self.grain, |on, share| self.hang(on, share));
+                    shell.bears(at, self.grain, |on, share| self.hang(was, on, share));
                     self.nodes.len() > was
                 });
                 shell?;
@@ -189,10 +275,7 @@ impl Goers {
             {
                 let goes = (*now - *was).as_vec3();
                 let reach = radius + self.grain + goes.length();
-                view.sides(*was, reach, |side, _| {
-                    if !stands(side.on) {
-                        return;
-                    }
+                view.sides_of(*was, [reach; 2], stands, |side, _| {
                     let clear =
                         |at: &DVec3| side.off - radius + (*at - *was).as_vec3().dot(side.out);
                     let from = self.nodes.len();
@@ -306,10 +389,15 @@ impl Goers {
 
     /// Pushes a thing back by what drags or stops a grain, which gives that so many grains in a step, once `settle` is called. What is light goes along and feels less. If it is told which grain that is, so does that.
     pub fn hits(&mut self, grip: &Grip, push: Vec3, by: Option<usize>) {
+        self.hits_with(grip, push, (1.0, by));
+    }
+
+    /// The same for no more than the share `firm` of a grain.
+    pub fn hits_with(&mut self, grip: &Grip, push: Vec3, (firm, by): (f32, Option<usize>)) {
         let way = push.normalize_or_zero();
         if way != Vec3::ZERO {
-            self.ask(grip, way, push.length());
-            self.hits.push((*grip, push, by));
+            self.ask_of(grip, way, [push.length(), firm]);
+            self.hits.push((*grip, push, firm, by));
         }
     }
 
@@ -321,10 +409,10 @@ impl Goers {
             return felt;
         }
         self.share();
-        for (grip, push, by) in hits {
+        for (grip, push, firm, by) in hits {
             let way = push.normalize_or_zero();
             let push = push + way * self.gave(&grip, way);
-            self.pushed(&grip, push);
+            self.pushed(&grip, push * firm);
             felt.extend(by.map(|by| (by, grip, push)));
         }
         felt
@@ -364,8 +452,24 @@ impl Goers {
         works
     }
 
-    /// Where the place is in the thing's own space, as it is at rest.
-    pub fn at_rest(&self, grip: &Grip, world: &World) -> Option<Vec3> {
+    /// The same of a place on something, whether that may be pushed or not. The ground has no space of its own.
+    pub fn rests(
+        &self,
+        (on, grip): (Option<Thing>, &Option<Grip>),
+        place: DVec3,
+        world: &World,
+    ) -> Option<Vec3> {
+        match (grip, on) {
+            (Some(grip), _) => self.at_rest(grip, world),
+            (None, Some(Thing::Piece(id))) => world.piece(id).map(|own| {
+                let (from, turn) = own.place();
+                turn.inverse() * (place - from.as_dvec3()).as_vec3()
+            }),
+            (None, _) => Some(place.as_vec3()),
+        }
+    }
+
+    fn at_rest(&self, grip: &Grip, world: &World) -> Option<Vec3> {
         let goer = self.each.get(grip.goer)?;
         match goer.on {
             Thing::Piece(id) => {
@@ -385,4 +489,45 @@ impl Goers {
             }
         }
     }
+}
+
+/// All that may come to one of so many places in `dt` seconds, no further than `round` from them, and how fast the fastest of it goes.
+pub fn beside(
+    world: &World,
+    before: &Before,
+    (ends, round): (impl Iterator<Item = Vec3>, f32),
+    dt: f32,
+) -> (BTreeSet<Thing>, f32) {
+    let start = [Vec3::INFINITY, Vec3::NEG_INFINITY];
+    let [low, high] = ends.fold(start, |[low, high], at| [low.min(at), high.max(at)]);
+    let within = |at: Vec3, far: f32| {
+        let off = at - at.clamp(low, high);
+        off.length() <= round + far
+    };
+    let mut near = BTreeSet::new();
+    let mut fast = 0.0_f32;
+    for (id, own) in world.pieces() {
+        let went = before
+            .motion(id, own, dt)
+            .map_or(0.0, |goes| goes.most(own.reach) / dt);
+        let speed = own.velocity.length() + own.spin.length() * own.reach;
+        let speed = speed.max(went);
+        if within(own.at, own.reach + speed * dt) {
+            near.insert(Thing::Piece(id));
+            fast = fast.max(speed);
+        }
+    }
+    for (id, own) in world.softs() {
+        let first = own.at.first().copied().unwrap_or(Vec3::ZERO);
+        let far = own.at.iter().map(|at| at.distance(first));
+        let was = before.was(id, own, dt);
+        let went = was.iter().zip(&own.at).map(|(was, at)| was.distance(*at));
+        let speed = own.swiftest().max(went.fold(0.0, f32::max) / dt);
+        let far = 2.0 * far.fold(0.0, f32::max) + speed * dt;
+        if within(first, far) {
+            near.insert(Thing::Soft(id));
+            fast = fast.max(speed);
+        }
+    }
+    (near, fast)
 }

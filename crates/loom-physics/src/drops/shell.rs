@@ -12,6 +12,7 @@ const EVEN: f32 = 0.999;
 const TOUCH: f32 = 1e-6;
 const FLUSH: f32 = 1e-5;
 const CLOSE: f32 = 2e-3;
+const ABOUT: f32 = 0.25;
 /// How far something that lies may have got from its place in a tick.
 pub const NEARBY: f32 = 1e-3;
 
@@ -124,6 +125,9 @@ impl Shell {
     }
 
     fn face(&self, face: [u32; 3], from: DVec3, when: f32) -> [Vec3; 3] {
+        if when >= 1.0 {
+            return three(&self.now.corners, face).map(|now| (now.as_dvec3() - from).as_vec3());
+        }
         face.map(|at| {
             let [was, now] = [&self.was, &self.now].map(|laid| corner(&laid.corners, at));
             (was.as_dvec3().lerp(now.as_dvec3(), when.into()) - from).as_vec3()
@@ -150,6 +154,12 @@ impl Shell {
             off: place.off,
             out: place.out,
         }
+    }
+
+    /// Which side of a sheet that place is seen from: 1 for its front, -1 for its back, and between those round its edge.
+    pub fn front(&self, place: &Place, when: f32) -> Option<f32> {
+        self.cover.thick?;
+        Some(self.at(place, when).1.dot(place.out))
     }
 
     /// Numbers of which one changes if any of its corners is elsewhere at the end of the tick.
@@ -222,15 +232,27 @@ impl Shell {
     }
 
     fn found(&self, at: DVec3, when: f32, most: f32) -> Option<([u32; 3], Seen)> {
+        self.about(at, when, [most, f32::INFINITY])
+    }
+
+    fn about(&self, at: DVec3, when: f32, [most, sure]: [f32; 2]) -> Option<([u32; 3], Seen)> {
         let guess = self.tree.guess(at);
         let guess = guess.and_then(|own| self.cover.faces.get(own)).copied();
-        let guess = guess.map(|face| facet::near(self.face(face, at, when)).1.length() + TOUCH);
-        let most = Cell::new(guess.map_or(most, |far| far.min(most)));
+        let first = guess.and_then(|face| {
+            let corners = self.face(face, at, when);
+            let place = facet::near(corners);
+            Some((face, corners, place)).filter(|own| own.2.1.length() <= most)
+        });
+        let far = first.map_or(most, |own| own.2.1.length() + TOUCH);
+        let most = Cell::new(far.min(most));
+        let spare = |most: f32| (most - sure).max(0.0);
         let near = |[low, high]: Room| {
             let off = (at - at.clamp(low, high)).as_vec3();
-            off.length_squared() <= most.get() * most.get()
+            let most = most.get() - ABOUT * spare(most.get());
+            off.length_squared() <= most * most
         };
-        let mut best: Option<([u32; 3], Seen)> = None;
+        let first = first.filter(|_| spare(most.get()) != 0.0);
+        let mut best = first.map(|(face, corners, place)| (face, facet::seen(corners, place)));
         for face in self.tree.seek(near) {
             let Some(face) = self.cover.faces.get(face) else {
                 continue;
@@ -294,7 +316,23 @@ impl Shell {
             let inside = !self.cover.flat && self.may_hold(at) && self.holds(at, when);
             inside.then(|| self.found(at, when, f32::INFINITY))?
         };
-        let (face, seen) = near.or_else(deep)?;
+        self.faced(at, when, near.or_else(deep)?, reach)
+    }
+
+    /// The same for a place that is no deeper in it than `reach`. What is further off than `sure` may have a place that is a little further than the nearest.
+    pub fn close(&self, at: DVec3, when: f32, [reach, sure]: [f32; 2]) -> Option<Place> {
+        let most = (reach + self.thick()).max(CLOSE);
+        let near = self.about(at, when, [most, sure + self.thick()])?;
+        self.faced(at, when, near, reach)
+    }
+
+    fn faced(
+        &self,
+        at: DVec3,
+        when: f32,
+        (face, seen): ([u32; 3], Seen),
+        reach: f32,
+    ) -> Option<Place> {
         let mut place = self.place(face, &seen, when);
         if self.cover.thick.is_none() && place.off < 0.0 && !self.holds(at, when) {
             (place.off, place.way) = (-place.off, -place.way);

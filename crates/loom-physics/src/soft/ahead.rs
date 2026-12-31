@@ -57,6 +57,7 @@ fn blown(soft: &Soft, web: &Web, ahead: &Ahead) -> Vec<Vec3> {
     let winds = soft.wind().unwrap_or(&[]).iter().copied();
     let winds = winds.chain(std::iter::repeat(Vec3::ZERO));
     let masses = soft.masses().iter().zip(&web.held);
+    let falls = (ahead.gravity + soft.borne) * h;
     let each = soft.speeds.iter().zip(web.sails(&soft.at)).zip(winds);
     let goes = each.zip(masses).zip(soft.posed_speeds()).map(
         |((((speed, sail), wind), (mass, held)), posed)| {
@@ -71,7 +72,7 @@ fn blown(soft: &Soft, web: &Web, ahead: &Ahead) -> Vec<Vec3> {
             };
             let (mut speed, mut goes) = (*speed, Vec3::ZERO);
             for _ in 0..ahead.parts.max(1) {
-                speed = paced(gust.on(speed, h) + ahead.gravity * h, posed);
+                speed = paced(gust.on(speed, h) + falls, posed);
                 goes += speed * h;
             }
             goes

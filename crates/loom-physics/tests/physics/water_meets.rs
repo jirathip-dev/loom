@@ -402,3 +402,24 @@ fn a_thing_that_is_taken_away_or_put_in_is_no_trouble() {
             .all(|at| at.is_finite() && at.y < 0.3)
     );
 }
+
+#[test]
+fn a_thing_that_is_swapped_for_one_elsewhere_does_not_rush_through_the_water() {
+    for kind in [Kind::Moved, Kind::Free] {
+        let own = || Piece::new(kind, [dense(cube(0.016), 500.0)]);
+        let aside = Vec3::new(0.9, 0.3, 0.0);
+        let [put, swapped] = [false, true].map(|swapped| {
+            let (mut world, mut water) = pool();
+            let id = world.add(own().placed(Vec3::Y * (BASE + 0.05), Quat::IDENTITY));
+            pass((&mut world, &mut water), &none, TICK, 30);
+            if swapped {
+                *world.piece_mut(id).unwrap() = own().placed(aside, Quat::IDENTITY);
+            } else {
+                world.put(id, aside, Quat::IDENTITY);
+            }
+            pass((&mut world, &mut water), &none, TICK, 5);
+            level(&water, 0.04)
+        });
+        assert_eq!(put, swapped, "{kind:?}");
+    }
+}

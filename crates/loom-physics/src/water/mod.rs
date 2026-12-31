@@ -13,8 +13,13 @@ mod told;
 mod walls;
 
 pub use fill::Tap;
-pub(crate) use near::Pool;
+pub(crate) use fill::filled;
+pub(crate) use give::count;
+pub(crate) use goers::{Goers, Grip, beside};
+pub(crate) use leave::Forces;
+pub(crate) use near::{Pool, cell};
 pub use skin::Skin;
+pub(crate) use skin::skin;
 pub use told::{Splash, Touch};
 
 use crate::drops::{Around, Before, exact, short};
@@ -24,8 +29,6 @@ use crate::world::LONGEST;
 use crate::{Liquid, Part, Thing, World};
 use flow::Stream;
 use glam::{DVec3, Vec2, Vec3};
-use goers::Goers;
-use leave::Forces;
 use near::Bit;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -178,11 +181,11 @@ impl Water {
         before.follow_those(world, 0.0, &|_| true);
         let around = Around::new(world, ground, &before, 0.0);
         let size = (self.grain, self.room(), self.from);
-        let mut new = fill::filled(form, size, &around.view(1.0), &self.each);
+        let others = self.each.iter().map(|own| own.at);
+        let new = fill::filled(form, size, &around.view(1.0), others);
         let velocity = at_most(velocity, FASTEST);
-        for mote in &mut new {
-            *mote = Mote::new(mote.at, velocity);
-        }
+        let new = new.into_iter().map(|at| Mote::new(at, velocity));
+        let mut new: Vec<Mote> = new.collect();
         new.retain(Mote::is_near);
         let count = short(new.iter().fold(0.0, |all, _| all + f64::from(whole)));
         self.each.extend(new);
@@ -239,6 +242,9 @@ impl Water {
         if dt <= 0.0 {
             return;
         }
+        world.number_all();
+        self.forces.retain(|own| self.before.stayed(own.0, world));
+        self.before.meet(world);
         if self.each.is_empty() && self.taps.is_empty() {
             self.leaves(world);
             self.forces.clear();
@@ -284,42 +290,8 @@ impl Water {
         let fastest = fastest.fold(0.0, f32::max) + gravity * dt;
         let ends = self.each.iter().map(|own| self.from + own.at);
         let ends = ends.chain(taps.flat_map(|tap| [tap.at - tap.radius, tap.at + tap.radius]));
-        let [low, high] = ends.fold([Vec3::INFINITY, Vec3::NEG_INFINITY], |[low, high], at| {
-            [low.min(at), high.max(at)]
-        });
         let round = fastest * dt + BESIDE + 3.0 * self.grain;
-        let within = |at: Vec3, far: f32| {
-            let off = at - at.clamp(low, high);
-            off.length() <= round + far
-        };
-        let mut near = BTreeSet::new();
-        let mut fast = 0.0_f32;
-        for (id, own) in world.pieces() {
-            let went = self.before.motion(id, own, dt).map_or(0.0, |goes| {
-                let [(from, was), (to, now)] = [0.0, 1.0].map(|when| goes.at(when));
-                let turns = was.angle_between(now) * own.reach;
-                ((to - from).as_vec3().length() + turns) / dt
-            });
-            let speed = own.velocity.length() + own.spin.length() * own.reach;
-            let speed = speed.max(went);
-            if within(own.at, own.reach + speed * dt) {
-                near.insert(Thing::Piece(id));
-                fast = fast.max(speed);
-            }
-        }
-        for (id, own) in world.softs() {
-            let first = own.at.first().copied().unwrap_or(Vec3::ZERO);
-            let far = own.at.iter().map(|at| at.distance(first));
-            let was = self.before.was(id, own, dt);
-            let went = was.iter().zip(&own.at).map(|(was, at)| was.distance(*at));
-            let speed = own.swiftest().max(went.fold(0.0, f32::max) / dt);
-            let far = 2.0 * far.fold(0.0, f32::max) + speed * dt;
-            if within(first, far) {
-                near.insert(Thing::Soft(id));
-                fast = fast.max(speed);
-            }
-        }
-        (near, fast)
+        beside(world, &self.before, (ends, round), dt)
     }
 
     fn tick(&mut self, dt: f32, world: &mut World, ground: &dyn Fn(Vec2) -> f32) {
@@ -336,7 +308,7 @@ impl Water {
         }
         self.last = h;
         let mut before = std::mem::take(&mut self.before);
-        let sizes = [dt, mass, grain, h];
+        let sizes = [dt, mass, grain, h, dt];
         let mut goers = Goers::new(world, (&before, &self.forces), sizes, &counts);
         let from = self.from.as_dvec3();
         let mut telling = Telling::new(grain, mass, from);

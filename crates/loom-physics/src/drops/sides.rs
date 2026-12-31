@@ -1,8 +1,9 @@
 use super::around::View;
-use super::floor::{is_wall, lands, over};
+use super::floor::{is_wall, lands, over, wall};
 use super::one::Side;
 use super::path::Path;
 use super::shell::{Place, Shell};
+use crate::Thing;
 use crate::soft::Bound;
 use glam::{DVec3, Vec2, Vec3};
 
@@ -23,6 +24,7 @@ const FLUSH: f32 = 1e-4;
 pub struct Hung<'a> {
     shell: &'a Shell,
     place: Place,
+    when: f32,
     dt: f32,
 }
 
@@ -30,6 +32,11 @@ impl Hung<'_> {
     /// How fast it goes, in metres a second.
     pub fn speed(&self) -> Vec3 {
         self.shell.speed(&self.place) / self.dt
+    }
+
+    /// Which side of a sheet it is on: 1 for its front, -1 for its back, and between those round its edge.
+    pub fn front(&self) -> Option<f32> {
+        self.shell.front(&self.place, self.when)
     }
 
     /// Hands over the places of the soft piece that hold it up, and how much each does.
@@ -40,22 +47,98 @@ impl Hung<'_> {
 
 impl View<'_> {
     /// Hands over the nearest place of each thing whose outside is no further than `reach` from `at`, with what it hangs on if that is soft, and of the ground under it. Of a sheet it is on the side that `at` is on.
-    pub fn sides(&self, at: DVec3, reach: f32, mut takes: impl FnMut(Side, Option<Hung>)) {
+    pub fn sides(&self, at: DVec3, reach: f32, takes: impl FnMut(Side, Option<Hung>)) {
+        let place = |shell: &Shell| shell.beside(at, self.when, reach);
+        let floor = || self.floor(at, reach).filter(|side| !is_wall(side.out));
+        self.each((at, reach), |_| true, (place, floor), takes);
+    }
+
+    /// The same of what `counts` names, for a place that is not deep in any of it. Of what is soft and further off than `sure` it is a place that is about as near.
+    pub fn sides_of(
+        &self,
+        at: DVec3,
+        [reach, sure]: [f32; 2],
+        counts: impl Fn(Option<Thing>) -> bool,
+        mut takes: impl FnMut(Side, Option<Hung>),
+    ) {
+        let place = |shell: &Shell| shell.close(at, self.when, [reach, sure]);
+        let ground = counts(None).then(|| self.banks(at, reach));
+        let [floor, bank] = ground.unwrap_or_default();
+        self.each((at, reach), counts, (place, || floor), &mut takes);
+        if let Some(bank) = bank {
+            takes(bank, None);
+        }
+    }
+
+    /// The ground beside `at` or over it, no further off than `reach`, also where it is too steep for `sides`.
+    pub fn bank(&self, at: DVec3, reach: f32) -> Option<Side> {
+        let [_, bank] = self.banks(at, reach);
+        bank.or_else(|| self.floor(at, reach))
+    }
+
+    fn floor(&self, at: DVec3, reach: f32) -> Option<Side> {
+        let side = self.ground(at, reach, None);
+        side.filter(|side| side.off <= reach)
+    }
+
+    fn banks(&self, at: DVec3, reach: f32) -> [Option<Side>; 2] {
+        let height = self.around.height;
+        let walls = RING.iter().filter_map(|way| {
+            let lean = Vec3::new(way.x, 0.0, way.y);
+            let (place, out) = wall(height, at, lean, reach)?;
+            let off = (at - place).as_vec3().dot(out);
+            Some(Side {
+                on: None,
+                at: place,
+                off,
+                out,
+            })
+        });
+        let bank = walls.min_by(|a, b| a.off.abs().total_cmp(&b.off.abs()));
+        let floor = self.floor(at, reach);
+        let floor = floor.filter(|side| !is_wall(side.out));
+        match (floor, bank) {
+            (Some(own), Some(other)) if own.off < 0.0 || other.off < 0.0 => {
+                if own.off.abs() <= other.off.abs() {
+                    [floor, None]
+                } else {
+                    [None, bank]
+                }
+            }
+            both => both.into(),
+        }
+    }
+
+    fn each(
+        &self,
+        (at, reach): (DVec3, f32),
+        counts: impl Fn(Option<Thing>) -> bool,
+        (place, floor): (impl Fn(&Shell) -> Option<Place>, impl Fn() -> Option<Side>),
+        mut takes: impl FnMut(Side, Option<Hung>),
+    ) {
         let round = DVec3::splat(f64::from(reach));
-        for solid in self.solids(at - round, at + round) {
+        let solids = self.solids(at - round, at + round);
+        for solid in solids.filter(|own| counts(Some(Thing::Piece(own.id)))) {
             let side = solid.side(at);
             if side.off <= reach {
                 takes(side, None);
             }
         }
-        for shell in self.shells(at - round, at + round) {
-            if let Some(place) = shell.beside(at, self.when, reach) {
-                let dt = self.around.dt;
-                takes(shell.side(at, &place), Some(Hung { shell, place, dt }));
+        let shells = self.shells(at - round, at + round);
+        for shell in shells.filter(|own| counts(Some(Thing::Soft(own.on)))) {
+            if let Some(place) = place(shell) {
+                let (when, dt) = (self.when, self.around.dt);
+                let side = shell.side(at, &place);
+                let hung = Hung {
+                    shell,
+                    place,
+                    when,
+                    dt,
+                };
+                takes(side, Some(hung));
             }
         }
-        let ground = self.ground(at, reach, None);
-        if let Some(side) = ground.filter(|side| side.off <= reach && !is_wall(side.out)) {
+        if let Some(side) = floor() {
             takes(side, None);
         }
     }

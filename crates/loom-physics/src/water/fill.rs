@@ -1,6 +1,6 @@
 use super::Mote;
 use super::near::cell;
-use crate::drops::{View, off};
+use crate::drops::{Side, View, off};
 use crate::shape::{at_most, finite_or, held_in, sound_part};
 use crate::solve::FASTEST;
 use crate::{Part, Shape};
@@ -109,12 +109,13 @@ fn across(half: f32, grain: f32) -> Vec<f32> {
 
 /// Whether there is room for a grain among all that stands there, which may be closer to what it leaves by going `way`.
 pub fn is_free(view: &View, at: DVec3, way: Vec3, grain: f32) -> bool {
-    let mut free = true;
-    view.sides(at, grain, |side, _| {
+    let clears = |side: &Side| {
         let leaves = side.off >= -FLUSH && side.out.dot(way) > LEAVES;
-        free &= leaves || side.off >= grain * ROOM;
-    });
-    free
+        leaves || side.off >= grain * ROOM
+    };
+    let mut free = true;
+    view.sides(at, grain, |side, _| free &= clears(&side));
+    free && view.bank(at, grain).as_ref().is_none_or(clears)
 }
 
 /// The grains that fill a form in the world, at most so many, wherever there is room for one.
@@ -122,8 +123,8 @@ pub fn filled(
     part: Part,
     (grain, most, from): (f32, usize, Vec3),
     view: &View,
-    others: &[Mote],
-) -> Vec<Mote> {
+    others: impl Iterator<Item = Vec3>,
+) -> Vec<Vec3> {
     let part = sound_part(part);
     let half = match part.shape {
         Shape::Ball { radius } => Vec3::splat(radius),
@@ -135,7 +136,7 @@ pub fn filled(
     let close = APART * grain;
     let mut index: BTreeMap<u64, Vec<Vec3>> = BTreeMap::new();
     for own in others {
-        index.entry(cell(own.at, close)).or_default().push(own.at);
+        index.entry(cell(own, close)).or_default().push(own);
     }
     let sides = [-close, 0.0, close];
     let near = |at: Vec3| {
@@ -164,7 +165,7 @@ pub fn filled(
                 }
                 let at = part.at - from + part.turn * own;
                 if is_free(view, from.as_dvec3() + at.as_dvec3(), Vec3::ZERO, grain) && !near(at) {
-                    new.push(Mote::new(at, Vec3::ZERO));
+                    new.push(at);
                 }
             }
         }

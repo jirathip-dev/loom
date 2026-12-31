@@ -130,6 +130,13 @@ impl Knit {
         knit
     }
 
+    /// Lets one of its places give way to nothing from now on.
+    pub fn stop(&mut self, node: usize) {
+        if let Some(own) = self.own.get_mut(node) {
+            *own = None;
+        }
+    }
+
     /// Has it held together by others.
     pub fn bind(&mut self, bonds: &[Bond]) {
         let mut all = Bonds::default();
@@ -153,11 +160,16 @@ impl Knit {
         for ((out, own), of) in out.iter_mut().zip(&self.own).zip(of) {
             *out = *of * own.unwrap_or(1.0);
         }
-        for push in pushes {
-            let on = nodes.get(push.on.clone()).unwrap_or_default();
-            let far: f32 = on.iter().map(|on| at(of, on.0).dot(push.out) * on.1).sum();
+        for same in pushes.chunk_by(|one, other| one.on == other.on) {
+            let on = same.first().and_then(|push| nodes.get(push.on.clone()));
+            let on = on.unwrap_or_default();
+            let far: Vec3 = on.iter().map(|(node, share)| at(of, *node) * *share).sum();
+            let by = same
+                .iter()
+                .map(|push| push.out * (far.dot(push.out) * push.firm));
+            let by: Vec3 = by.sum();
             for (node, share) in on {
-                add(out, *node, push.out * (far * share * push.firm));
+                add(out, *node, by * *share);
             }
         }
         for tie in &self.bonds.ties {
@@ -213,6 +225,19 @@ impl Knit {
         (left, stiff)
     }
 
+    /// Lets all go on as fast as `speeds` have it for a while: `by` makes grains of a speed.
+    pub fn goes(&mut self, speeds: &[Vec3], by: f32) {
+        for tie in &mut self.bonds.ties {
+            tie.gap += tie.far(speeds) * by;
+        }
+        let far = self.bonds.folds();
+        let far = far.map(|(fold, parts)| moved(speeds, fold.way, parts) * by);
+        let far: Vec<Vec3> = far.collect();
+        for (fold, far) in self.bonds.folds.iter_mut().zip(far) {
+            fold.gap += far;
+        }
+    }
+
     /// How far each place goes for all pushes at once, where each grain that pushes weighs one and goes the rest of its way itself, in grains.
     pub fn gives(&mut self, pushes: &[Push], nodes: &[(usize, f32)]) -> Vec<Vec3> {
         let (mut left, stiff) = self.lacks(pushes, nodes);
@@ -249,17 +274,7 @@ impl Knit {
                 *goes = next + *goes * keeps;
             }
         }
-        for tie in &mut self.bonds.ties {
-            tie.gap += tie.far(&gone);
-        }
-        let far: Vec<Vec3> = self
-            .bonds
-            .folds()
-            .map(|(fold, parts)| moved(&gone, fold.way, parts))
-            .collect();
-        for (fold, far) in self.bonds.folds.iter_mut().zip(far) {
-            fold.gap += far;
-        }
+        self.goes(&gone, 1.0);
         gone
     }
 }

@@ -1,6 +1,6 @@
 # loom-physics
 
-Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, thin cloth that hangs and folds, drops that burst, run and drip on all of these and leave them wet, a small body of water that splashes, pours and fills, and cars. A game that wants none of it leaves the crate out: nothing in
+Rigid pieces that fall, stack, roll, slide and are pushed, joints that hold them together, stuffed things that give and spring back, bendy things that swing, thin cloth that hangs and folds, drops that burst, run and drip on all of these and leave them wet, a small body of water that splashes, pours and fills, thick matter such as snow, mud and dough that keeps a dent, and cars. A game that wants none of it leaves the crate out: nothing in
 loom depends on it. It is simulation code, so every rule in `../determinism.md` holds.
 
 May use: `glam`, `serde`. Never: another loom crate, a clock, a thread, randomness.
@@ -145,6 +145,21 @@ impl Stains {                                                                   
     pub fn gathered(&self, on: Option<Thing>, most: usize) -> Vec<Stain>;             // as so many balls at most
 }
 
+pub struct Thick { pub matter: Matter, pub most: f32, .. }                             // Serialize, Deserialize
+impl Thick {
+    pub fn new(matter: Matter, grain: f32) -> Self;                                   // 0.01 for a film
+    pub fn live(matter: Matter) -> Self;                                              // for a live frame
+    pub fn fill(&mut self, form: impl Into<Part>, velocity: Vec3, world: &World, ground: &dyn Fn(Vec2) -> f32) -> f32;
+    pub fn step(&mut self, dt: f32, world: &mut World, ground: &dyn Fn(Vec2) -> f32); // after World::step
+    pub fn clear(&mut self, world: &mut World);                                       // and wake, asleep, volume, grain
+    pub fn loads(&self) -> &[Load];                                                   // and skin
+    pub fn frame(&self) -> Mould;                                                     // to save beside a film, and to draw from
+}
+pub struct Matter { pub density: f32, pub stiffness: f32, pub bears: f32, pub rubs: f32, pub packs: f32, pub crushes: f32,
+                    pub holds: f32, pub clings: f32 }                                 // kg/m³, Pa, Pa, share, share, Pa, Pa, Pa
+pub struct Load { pub on: Option<Thing>, pub at: Vec3, pub area: f32, pub push: Vec3 }   // at rest, m², N
+pub struct Mould { pub skin: Skin, pub loads: Vec<Load> }
+
 pub struct Wheel { pub at: Vec3, pub radius: f32, pub steers: bool, pub drives: bool, .. }
 pub struct Drive { pub push: f32, pub steer: f32, pub brake: f32 }
 pub struct Car { pub body: PieceId, pub wheels: Vec<Wheel>, pub travel: f32, pub spring: f32, pub grip: f32 }
@@ -287,7 +302,7 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - **What it does** follows from the `Liquid`. It bursts if it lands hard, sticks if it is small, runs if it is large or the surface steep, joins what it touches, hangs under an edge and drips once it is too heavy. More `viscosity` runs slower and bursts later.
   Less `cling` lets smaller drops run. For drops that are to look larger than life, raise `tension` with the square of their size, and they behave as small ones do.
 - **What it lands on**: the ground and all there is in the world, hard, stuffed, bendy and cloth, whether it stands or moves. It bursts there, runs down, gathers and drips off the edge as anywhere. One that lies goes along with what it lies on: it is thrown on where that stops short, off where that shakes, and let go where that is gone or `put` elsewhere.
-  Move a thing by `carry`, `lead` or its own weight and the drops see its way; what is `put` jumps, and meets nothing on the way. Call `step` while there are no drops too: that is how a new one knows where all came from. What comes at a drop that lies, or that it is carried against, takes it along from there, if it is as high as the middle of the drop. It runs down the outside that a mesh bound to the thing has.
+  Move a thing by `carry`, `lead` or its own weight and the drops see its way; what is `put` or swapped for another jumps, and meets nothing on the way. Call `step` while there are no drops too: that is how a new one knows where all came from. What comes at a drop that lies, or that it is carried against, takes it along from there, if it is as high as the middle of the drop. It runs down the outside that a mesh bound to the thing has.
 - **To have drops push**, call `push` after each `step`, once. A leaf nods, a corner of a cloth gives and a feather is knocked away; what would set off at less than 1 cm/s feels nothing and sleeps on. Every drop that lies on what was pushed goes on with it: no hit of a drop throws others off, but the swing or the spring back that follows may.
   Ground that changes needs no word: a drop feels its new height and slope within 1/60 s. Ground or a hole narrower than 2 cm may be missed by a drop that goes over or past it sideways. One that falls straight down beside it misses only a spike narrower than itself or a corner sharper than a right angle.
 - **Where there is nothing under them**, as past the end of the ground, set `falls` to how many seconds a drop may fall. One that runs down a cliff with nothing at its foot runs on until it dries. At 0, as it starts, each falls until it lands, and counts against `most` until then.
@@ -319,9 +334,29 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - Other liquids are told by `liquid`, as for `Drops`.
 - `cargo run --release -p loom-physics --example water -- <folder>` pours a jug into a cup with a ball in it, and lets a tap run over a leaf into a hollow with a block of wood and a cloth. It saves each frame in the folder and draws them from what it saved.
 
+## Thick matter
+
+- **`Thick`** is matter that bears a little, gives way under more and stays as it was left: a lump, or a bed under the feet. It is kept by the caller beside its `World` and saved with it. Call `step` after `World::step`, with the same `dt` and ground. It moves the world too: it slows and holds up what comes into it, sticks to it a little, weighs in a cloth, and wakes what sleeps when it comes.
+- **To have some**, `fill` a form: it is filled wherever nothing stands and over the ground, however steep that is, up to `most`, and gives how much came. A bed needs walls, or a hollow in the ground, to keep its edges.
+- **Snow, mud and dough** are three sets of numbers in `Matter`; `examples/thick.rs` and `examples/thick_timing.rs` have them. It is soft or firm by `bears`: a broad foot sinks in where it presses about five times as hard. `rubs` is how much more it bears for how hard it is pressed, 0 for clay and about 0.5 for sand. `packs` and `crushes` let it take less room for good, as snow does. `holds` is what pulls it apart, and `clings` what it takes to get something off it. `stiffness` hardly shows, but the stiffer and the lighter it is, the more steps it takes.
+- **What it meets** is all there is in the world: hard, stuffed, bendy and cloth, each both ways. A hand or a foot that follows an animation is `carry` for a hard one and `lead` for a soft one: that goes as far as its pose, but for what it `gives`, however firm the matter is.
+- **To draw it**, take `skin`: the outside as triangles, with the way out at each corner. It is made when asked for.
+- **For what gets dirty, and for sounds**, take `loads`: each place it touched in the last step, in the thing's own space at rest, and how hard it pushed there.
+- **It sleeps** once nothing in it or beside it moves, and costs next to nothing then. Something that comes near wakes it, and so does a thing beside or under it, hard or soft, that is taken away, put elsewhere, swapped for another through `piece_mut` or `soft_mut`, changed, or has crept or given way by more than 0.1 mm in all since, however slowly. When the ground changes, call `wake`. What is to lift it is `Kind::Moved` and goes by `carry`: a fixed thing that is put a little higher each step has no speed, and gets into the matter.
+- **For a film**, take `Thick::new(matter, 0.01)`, step once a frame and save `frame` beside it, once. The film is then drawn from those, in any order. **For a live frame**, take `Thick::live`: up to 2 litres, 16 mm fine.
+- `cargo run --release -p loom-physics --example thick -- <folder>` sets a foot in a bed of snow and leads a soft hand into a lump of dough. It saves each frame in the folder and draws them from what it saved.
+
 ## What it promises
 
-- The same calls give the same bits, and a saved world goes on as if it had not stopped.
+- The same calls give the same bits, and a saved world goes on as if it had not stopped. So does one that was saved before
+  there was `Thick`, with its `Water` and `Drops`, whatever is put, swapped or taken out first.
+- What stands elsewhere than where `piece_mut` or `soft_mut` gave it out was put there, however that came about: also a copy
+  from earlier, from another world or from a save, and also if the world is saved before its next step. It sets off
+  from there, however fast it goes or spins: nothing is met on the way.
+- What is `put` elsewhere or swapped goes on as if the old one had been taken out and the new one added there, as fast as it is
+  then: it is awake, what lay on it or beside it wakes, and nothing that bore it, lay on it or pressed it before does so now, a `press`
+  of that step among it. Press it after that and it counts. What is not so: its joints and seams go on, and so does what `Wet`
+  has on it, and what tells of it has the same name. A drop that lay on it is let go, and lies there again if it finds it under itself.
 - What lies still for half a second falls asleep with all it touches, and costs almost nothing until something wakes it.
   Something has to hold it up, a piece, a joint or the ground, unless `gravity` is zero: what is thrown up does not stop at
   the top.
@@ -411,6 +446,10 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - The same calls of `Water` give the same bits, and one that was saved goes on as if it had not stopped. Copies that are kept of it, of its `World` or its `Drops` change nothing, also when it is cleared. How the time is cut into frames changes where a splash goes, not where the water comes to lie.
 - How hard a piece is to turn is found in `f64` and kept about its own three axes, so a drum of 5 mm by a kilometre is
   right to a thousandth however it lies in its piece.
+- `Thick` loses and makes none, but what gets 200 m from the rest is gone. A print stays as it was left to a tenth of a millimetre, also one that was pressed in ever so slowly. All of it comes to rest, and so does what lies on it: most within two seconds, and in six at the most of what was tried.
+- None of it gets through a wall, a thing or a cloth, however thin that is and however fast either goes, at 24, 60 and 144 steps a second, also with matter on both sides. What is driven against a second wall is stopped by that too, at up to 28 m/s from 40 cm off. A blade takes along what it sweeps over at up to 150 radians a second, though it goes round more than once in a step: set its `spin` for that, since `carry` turns by no more than half a turn. A place that is found just across a cloth goes back to its side: matter gets from one side to the other only round an edge.
+- It gives nothing more energy than that had: what falls into it is not thrown out. What is filled in round a thing does not push that away.
+- The same calls of `Thick` give the same bits, and one that was saved goes on as if it had not stopped. Copies that are kept of it, and looking at it, change nothing. One that was cleared is as good as new, and what lay on it falls.
 
 ## What it does not do yet
 
@@ -419,6 +458,8 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - Drops on a flat floor lie beside each other and make no pool, and where many run into a hollow they lie on top of each other: what is to fill something is `Water`. A cloth does not tear, and does not stay creased.
 - Drops that lie weigh nothing on a leaf, and those that slide do not drag it: only a landing pushes. A stuffed thing that was saved before drops could land on it has no outside for them until it is made anew. Drops do not meet each other in the air. A drop that runs leaves none of itself behind but for what `Wetness` takes.
 - `Water` has no air in it: no bubbles and no foam. It gets under nothing that lies flat on a dry floor, and into no gap narrower than its parts. A flat thing that sinks may stay up to two parts above the floor. It is no sea and no river: over about 5 l a frame of a film takes many seconds. What is much thicker than oil goes faster than it should.
+- `Thick` is no field: 2 litres may move in a live frame, and the rest of a field of snow stays drawn ground. The finer it is, the deeper a thing sinks in, so a live print and that of a film are not equally deep, and how deep something goes in that comes at 40 m/s depends on the length of the step too. Nothing narrower than two grains is seen: a palm shows live, and fingers need about 5 mm. Two bodies of it do not meet each other, nor `Water` and `Drops`. So fill two lumps that something is to lie across in one `Thick`: what lies across two of them may tremble by a tenth of a millimetre and keep both awake. It does not dry, melt or get wet, and tears only in lumps.
+- What is much lighter than the matter on it, thirty times or more, may go on trembling a little under that, and keeps it awake. So may a very light board that lies only partly on it. What is pressed to next to nothing between two hard things goes up to a centimetre into them, and comes back once it has room. Over a cloth that is thinner than a grain its `skin` closes from both sides.
 - What is soaked does not drip, weighs nothing and does not wet what it touches. The face of a cliff in the ground gets no place, so what lies there stays as it is. What is wet of the ground follows it once a second, so for that long water may run by the shape the ground had.
 - Each frame of `Stains` takes about 150 bytes a place as JSON, so a long film of a large wet thing is better saved in a tighter form, or with a coarser `grain`.
 - On the ground a drop goes by how that slopes over 10 cm, so a ripple narrower than that does not steer it, and one that runs over the brink of a step may hop there and be told to land again.
@@ -489,6 +530,10 @@ It goes by how many places there are, dry ones left out.
 A `live` cup of `Water`, 190 ml in 860 parts, took 6 to 10 ms a tick with two balls in it and 18 to 25 with a cloth and a stuffed ball, on a shared 4-core cloud machine, and `skin` 7 to 12 ms more. There that is all of a live frame or more, so set `rough` or make it coarser where the rest of a frame needs its time. A pan for a film, 1.6 l in 58,000 parts, took 2.6 to 3.4 s for a frame of 1/24 s, and its `skin` 0.3 to 0.5 s: a film of ten seconds takes 12 to 16 minutes to make, once.
 It goes by how much water there is and by how fine it is, moving or not. The same gate limits them to 12 ms, 30 ms and 5 s (`examples/water_timing.rs`).
 
+A `live` lump of `Thick`, 2 l in 512 parts, took 2 to 3 ms in its worst tick with a hard ball thrown at it, 2 to 5 with a cloth or a stuffed ball and 5 to 9 with a soft hand of a palm and three fingers, let fall or led into it, on a busy M6. Snow is the dearest. `skin` took 2 to 3 ms more, and at rest it costs next to nothing.
+A block for a film, 30 l in 30,000 parts, took 0.25 to 0.5 s for a frame of 1/24 s, with a hard ball or a led soft hand, and its `skin` 0.1 s: a film of ten seconds takes 1 to 3 minutes to make, once. It goes by how much of it there is while any of it moves, and by how stiff, light and fine it is: half the `grain` is sixteen times the work.
+The same gate limits the worst tick to 16 ms and a frame of a film to 5 s (`examples/thick_timing.rs`).
+
 Making the pillow took 3 ms. When the length of a step changes, what a soft piece looks ahead with is made again, which costs about as much, so
 keep `dt` the same where soft pieces are many. A hit harder than its spring can stop makes it again too, a few times until it is over: for a
 `firmness` of 10,000 and a `density` of 60 that is from about 6 m/s.
@@ -496,5 +541,5 @@ keep `dt` the same where soft pieces are many. A hit harder than its spring can 
 ## Mutants
 
 Every mutant of `drops/before`, `drops/clock`, `drops/facet`, `drops/form`, `drops/liquid`, `drops/motion`, `drops/one`, `drops/path`, `drops/push`, `drops/rain`, `drops/room`, `drops/shell`, `drops/swept`, `drops/trail`, `drops/tree`, `drops/view`, `joint`, `lib`, `outline`, `piece`, `ray`, `rod`, `rope`, `sleep`, `soft/bind`, `soft/blow`, `soft/cover`, `soft/give`, `soft/lead`, `soft/near`, `soft/poise`, `soft/press`,
-`soft/sew`, `soft/tap`, `solve/bent/goal`, `solve/ends`, `solve/pace`, `solve/six` and `wet` fails a test, and `local/mutants-physics` keeps it so (`docs/architecture/crates/loom-core.md`, "Laws under test"). No gate judges
+`soft/sew`, `soft/tap`, `solve/bent/goal`, `solve/ends`, `solve/pace`, `solve/six`, `thick` and `wet` fails a test, and `local/mutants-physics` keeps it so (`docs/architecture/crates/loom-core.md`, "Laws under test"). No gate judges
 the rest yet: `JUDGED_BY_NONE_YET` in `xtask/src/gates.rs` names each file. A file whose last survivor is gone is added to the gate and taken off that list.

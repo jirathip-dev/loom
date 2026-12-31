@@ -1,5 +1,6 @@
 use crate::find::{Seen, near};
 use crate::joint::Joint;
+use crate::puts::{self, Places};
 use crate::ray::{Strike, cast};
 use crate::shape::{at_most, finite_or, unit};
 use crate::sleep;
@@ -51,6 +52,14 @@ pub struct World {
     felt: (Vec3, Surface),
     #[serde(default)]
     pub(crate) softs: Softs,
+    #[serde(default)]
+    pub(crate) bedded: Vec<(Thing, f32)>,
+    #[serde(default)]
+    pub(crate) came: Places,
+    #[serde(default)]
+    pub(crate) lent: Places,
+    #[serde(default)]
+    pub(crate) puts: u32,
     #[serde(skip)]
     pub(crate) knocks: Vec<Knock>,
     #[serde(skip)]
@@ -71,6 +80,10 @@ impl Default for World {
             leaning: Vec::new(),
             felt: (Vec3::ZERO, Surface::default()),
             softs: Softs::default(),
+            bedded: Vec::new(),
+            came: Places::default(),
+            lent: Places::default(),
+            puts: 0,
             knocks: Vec::new(),
             pools: Vec::new(),
         }
@@ -106,9 +119,6 @@ impl World {
     /// Adds a piece, awake, and gives its name.
     pub fn add(&mut self, mut piece: Piece) -> PieceId {
         piece.sane();
-        piece.wake();
-        piece.put = true;
-        piece.let_go();
         let empty = self.pieces.iter().position(Option::is_none);
         let slot = empty.unwrap_or(self.pieces.len());
         if let Some(own) = self.pieces.get_mut(slot) {
@@ -117,10 +127,12 @@ impl World {
             self.pieces.push(Some(piece));
             self.born.push(0);
         }
-        PieceId {
+        let id = PieceId {
             slot: number(slot),
             born: self.born.get(slot).copied().unwrap_or(0),
-        }
+        };
+        self.number(&BTreeSet::from([id.into()]));
+        id
     }
 
     /// Takes a piece out, waking what leant on it.
@@ -128,7 +140,7 @@ impl World {
         self.piece(id)?;
         self.wake(id);
         let slot = index(id.slot);
-        self.wake_beside(id.slot);
+        self.leaves(id);
         self.drop_joints_of(id);
         self.forget_soft_touch(id);
         self.leaning.retain(|pair| !pair.contains(&id));
@@ -136,8 +148,6 @@ impl World {
         if let Some(born) = self.born.get_mut(slot) {
             *born = born.wrapping_add(1);
         }
-        self.touching
-            .retain(|touch| touch.key[0] != id.slot && touch.key[2] != id.slot);
         gone
     }
 
@@ -150,9 +160,13 @@ impl World {
 
     /// The piece to change, awake from now on.
     pub fn piece_mut(&mut self, id: PieceId) -> Option<&mut Piece> {
-        self.piece(id)?;
+        self.lend(id.into());
+        self.woken(id)
+    }
+
+    fn woken(&mut self, id: PieceId) -> Option<&mut Piece> {
         self.wake(id);
-        self.pieces.get_mut(index(id.slot))?.as_mut()
+        self.own(id)
     }
 
     /// Every piece, in the order of their names.
@@ -169,7 +183,7 @@ impl World {
         if !impulse.is_finite() || !at.is_finite() {
             return;
         }
-        if let Some(piece) = self.piece_mut(id) {
+        if let Some(piece) = self.woken(id) {
             piece.push(impulse, at);
         }
     }
@@ -181,7 +195,7 @@ impl World {
     }
 
     pub(crate) fn stir(&mut self, id: PieceId) {
-        if let Some(piece) = self.piece_mut(id) {
+        if let Some(piece) = self.woken(id) {
             piece.still = 0.0;
         }
     }
@@ -195,22 +209,25 @@ impl World {
         if !force.is_finite() || !at.is_finite() {
             return;
         }
-        if let Some(piece) = self.piece_mut(id) {
+        self.number_new(id.into());
+        if let Some(piece) = self.woken(id) {
             piece.lean(force, at);
         }
     }
 
-    /// Puts a piece somewhere else at once, pushing nothing on the way; what sleeps there wakes.
+    /// Puts a piece somewhere else at once, pushing nothing on the way; what sleeps there wakes. It goes on as fast as it went, and nothing presses it there that did before.
     pub fn put(&mut self, id: PieceId, at: Vec3, turn: Quat) {
-        self.wake_beside(id.slot);
-        if let Some(piece) = self.piece_mut(id) {
+        if let Some(piece) = self.woken(id) {
             piece.put(at, turn);
+            if piece.puts == puts::NONE {
+                self.number(&BTreeSet::from([id.into()]));
+            }
         }
     }
 
     /// Sets a moved piece going so that a step of `dt`, held to a twentieth as in `step`, brings it to `at` and `turn`, pushing what is in the way.
     pub fn carry(&mut self, id: PieceId, at: Vec3, turn: Quat, dt: f32) {
-        let Some(piece) = self.piece_mut(id) else {
+        let Some(piece) = self.woken(id) else {
             return;
         };
         let Some(turn) = unit(turn).filter(|_| at.is_finite()) else {
@@ -252,6 +269,12 @@ impl World {
         }
     }
 
+    pub(crate) fn leaves(&mut self, id: PieceId) {
+        self.wake_beside(id.slot);
+        self.touching
+            .retain(|touch| touch.key[0] != id.slot && touch.key[2] != id.slot);
+    }
+
     fn wake_beside(&mut self, slot: u32) {
         if let Some(id) = self.name(slot) {
             self.rouse_beside(Thing::Piece(id));
@@ -282,6 +305,7 @@ impl World {
     pub fn step(&mut self, dt: f32, ground: &dyn Fn(Vec2) -> f32) {
         let dt = finite_or(dt, 0.0).clamp(0.0, LONGEST);
         self.knocks.clear();
+        self.number_all();
         self.sane();
         self.unburden();
         if dt < SHORTEST {
@@ -289,11 +313,47 @@ impl World {
             return;
         }
         self.pools.clear();
-        self.bear_softs(dt);
+        self.came = self.comes();
+        let stood = self.stood();
+        for piece in self.pieces.iter_mut().flatten() {
+            piece.turned = Vec3::ZERO;
+        }
         if let Some(sweep) = self.sweep(dt) {
             self.go_along(&sweep, dt, ground);
         } else {
             self.advance((dt, Some(dt)), ground);
+        }
+        for piece in self.pieces.iter_mut().flatten() {
+            piece.turned /= dt;
+        }
+        self.unbear_softs();
+        self.bedded.clear();
+        for (id, at, turn) in stood {
+            if let Some(own) = self.own(id).filter(|own| own.asleep()) {
+                (own.at, own.turn) = (at, turn);
+            }
+        }
+    }
+
+    fn stood(&self) -> Vec<(PieceId, Vec3, Quat)> {
+        let bedded = self.bedded.iter().filter_map(|(on, _)| match on {
+            Thing::Piece(id) => Some((*id, self.piece(*id)?)),
+            Thing::Soft(_) => None,
+        });
+        let bedded = bedded.filter(|(_, own)| !own.asleep());
+        bedded.map(|(id, own)| (id, own.at, own.turn)).collect()
+    }
+
+    fn comes(&self) -> Places {
+        let pieces = self.pieces().filter(|(_, own)| own.put);
+        let softs = self.softs().filter(|(_, own)| own.put);
+        Places {
+            pieces: pieces
+                .map(|(id, own)| (id, own.puts, own.at, own.turn))
+                .collect(),
+            softs: softs
+                .map(|(id, own)| (id, own.puts, own.at.clone()))
+                .collect(),
         }
     }
 

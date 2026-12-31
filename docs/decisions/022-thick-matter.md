@@ -1,6 +1,6 @@
 # 022: thick matter that keeps a dent
 
-Status: accepted by the owner, 2026-12-31 (#296, q7313: "Yes, particles on a grid"). It is to be built in #350. It would add no crate, no dependency and no arrow, and change no crate rule.
+Status: accepted by the owner, 2026-12-31 (#296, q7313: "Yes, particles on a grid"). Built in #350, with no crate, dependency or arrow added and no crate rule changed. What it costs with soft things in it, and its outside to draw, which this note had not measured, is in `docs/architecture/crates/loom-physics.md`.
 
 Mud, snow and dough bear a little, give way under more, and stay as they were left. A `Soft` springs back and `Water` levels out, so neither can be made to do it by other numbers.
 

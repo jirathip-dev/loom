@@ -2,6 +2,7 @@ use super::{Bound, Row, Soft};
 use crate::world::number;
 use crate::{Part, Shape};
 use glam::{Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::{PI, TAU};
 
 const ROUND: u8 = 32;
@@ -26,7 +27,7 @@ pub struct Cover {
 }
 
 /// All of a soft piece that its covers are made from: they are the same as long as this is.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Mould {
     rest: Vec<Vec3>,
     rough: bool,

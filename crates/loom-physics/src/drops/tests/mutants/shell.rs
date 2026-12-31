@@ -347,8 +347,7 @@ fn a_place_hangs_on_the_corners_round_it_by_how_near_they_are() {
     assert_eq!(told, same);
 }
 
-#[test]
-fn the_nearest_of_many_is_found_whichever_is_guessed_first() {
+fn many(thick: f32) -> (Shell, Vec<Shell>) {
     let mut nodes = Vec::new();
     let mut faces = Vec::new();
     for own in 0..12_u8 {
@@ -358,20 +357,61 @@ fn the_nearest_of_many_is_found_whichever_is_guessed_first() {
         nodes.extend(plate(0.0).map(|at| at + from));
         faces.push([first, first + 1, first + 2]);
     }
-    let all = covered(&nodes, &faces, Some(0.0));
+    let all = covered(&nodes, &faces, Some(thick));
     let single = faces.iter().map(|face| {
         let own = face.map(|at| nodes[usize::try_from(at).unwrap()]);
-        covered(&own, &[[0, 1, 2]], Some(0.0))
+        covered(&own, &[[0, 1, 2]], Some(thick))
     });
-    let single: Vec<Shell> = single.collect();
-    for own in 0..60_u8 {
+    (all, single.collect())
+}
+
+fn round_them() -> impl Iterator<Item = DVec3> {
+    (0..240_u8).map(|own| {
         let turn = f64::from(own) * 1.7;
-        let from = at(turn.sin() * 6.0, turn.cos() * 4.0, (turn * 0.3).sin() * 6.0);
-        let each = single.iter().filter_map(|one| seen(one, from, 30.0));
-        let least = each.map(|place| place.off).fold(f32::INFINITY, f32::min);
+        at(turn.sin() * 6.0, turn.cos() * 4.0, (turn * 0.3).sin() * 6.0)
+    })
+}
+
+fn least(single: &[Shell], from: DVec3) -> f32 {
+    let each = single.iter().filter_map(|one| seen(one, from, 30.0));
+    each.map(|place| place.off).fold(f32::INFINITY, f32::min)
+}
+
+#[test]
+fn the_nearest_of_many_is_found_whichever_is_guessed_first() {
+    let (all, single) = many(0.0);
+    for from in round_them() {
+        let least = least(&single, from);
         let found = seen(&all, from, 30.0).unwrap().off;
         assert!((found - least).abs() < 3e-6, "{from}: {found} {least}");
     }
+}
+
+#[test]
+fn what_is_close_is_the_nearest_and_what_is_further_is_nearly_so() {
+    let (all, single) = many(0.25);
+    let mut told = [0; 3];
+    for from in round_them() {
+        let least = least(&single, from);
+        let found = all.close(from, 0.0, [5.0, 4.0]).map(|place| place.off);
+        let Some(found) = found else {
+            assert!(least > 5.0 * 0.75 - 0.25, "{from}: {least}");
+            told[2] += 1;
+            continue;
+        };
+        let more = if least < 4.0 { 0.0 } else { 0.35 * least };
+        assert!(found - least < more + 3e-6, "{from}: {found} {least}");
+        told[usize::from(least >= 4.0)] += 1;
+    }
+    assert!(told.iter().all(|own| *own > 5), "{told:?}");
+    let sheet = one(0.0, Some(0.5));
+    for (high, is_there) in [(1.5, true), (1.6, false)] {
+        let place = sheet.close(at(1.0, high, 1.0), 0.0, [1.0, 0.0]);
+        assert_eq!(place.map(|own| own.off), is_there.then_some(1.0));
+    }
+    let film = one(0.0, Some(0.0));
+    let place = film.close(at(1.0, 1.0, 1.0), 0.0, [1.0, 0.0]);
+    assert_eq!(place.map(|own| own.off), Some(1.0));
 }
 
 #[test]

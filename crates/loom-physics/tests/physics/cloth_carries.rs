@@ -6,12 +6,12 @@ const NOWHERE: f32 = f32::NEG_INFINITY;
 const HIGH: Vec3 = Vec3::new(0.0, 5.0, 0.0);
 
 enum Load {
-    Hard(Piece),
+    Hard(Box<Piece>),
     Limp(Box<Soft>),
 }
 
 fn hard(shape: impl Into<Part>, at: Vec3) -> Load {
-    Load::Hard(free(shape, at))
+    Load::Hard(Box::new(free(shape, at)))
 }
 
 fn limp(soft: Soft, at: Vec3) -> Load {
@@ -59,7 +59,7 @@ impl Held {
         let mut world = World::default();
         let id = world.add_soft(soft.clone().placed(HIGH, Quat::IDENTITY));
         let thing: Thing = match load {
-            Load::Hard(piece) => world.add(piece).into(),
+            Load::Hard(piece) => world.add(*piece).into(),
             Load::Limp(soft) => world.add_soft(*soft).into(),
         };
         let mut seams: Vec<(Vec3, Place)> = Vec::new();

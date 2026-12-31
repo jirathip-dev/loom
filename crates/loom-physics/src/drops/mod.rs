@@ -45,16 +45,18 @@ pub(crate) use trail::{Deed, Rest, Told};
 pub(crate) use tree::Tree;
 pub use view::{Bead, Frame, Landing};
 
-use crate::World;
+use crate::puts::Places;
 use crate::shape::{at_most, finite_or, held_in};
 use crate::solve::FASTEST;
-use crate::world::LONGEST;
+use crate::world::{LONGEST, NOTHING};
+use crate::{Thing, World};
 use clock::Time;
 use fall::Air;
 use glam::{Vec2, Vec3};
 use now::Now;
 use room::Room;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use trail::Trail;
 
 const FINE: f64 = 240.0;
@@ -94,6 +96,8 @@ pub struct Drops {
     start: Option<Start>,
     #[serde(default)]
     before: Before,
+    #[serde(default)]
+    beds: Places,
     #[serde(skip)]
     landings: Vec<Landing>,
     #[serde(skip)]
@@ -126,6 +130,7 @@ impl Default for Drops {
             gone: 0.0,
             start: None,
             before: Before::default(),
+            beds: Places::default(),
             landings: Vec::new(),
             trail: Trail::default(),
         }
@@ -197,6 +202,8 @@ impl Drops {
         if dt <= 0.0 {
             return;
         }
+        self.lets_go(world);
+        self.before.meet(world);
         let pace = if self.rough { ROUGH } else { FINE };
         let by = exact(dt) * pace;
         if self.each.is_empty() && self.rain.is_empty() {
@@ -242,8 +249,28 @@ impl Drops {
             air.end = short(end);
         }
         self.keep(now);
+        self.beds = world.noted(&self.on());
         before.note(world);
         self.before = before;
+    }
+
+    fn on(&self) -> BTreeSet<Thing> {
+        self.each.iter().filter_map(|one| one.bed?.on).collect()
+    }
+
+    fn lets_go(&mut self, world: &World) {
+        let beds = std::mem::take(&mut self.beds);
+        let mut gone = self.on();
+        gone.retain(|on| !world.stays(*on, &beds));
+        if gone.is_empty() {
+            return;
+        }
+        self.seen = !self.seen;
+        for bed in self.each.iter_mut().filter_map(|one| one.bed.as_mut()) {
+            if bed.on.is_some_and(|on| gone.contains(&on)) {
+                bed.on = Some(NOTHING.into());
+            }
+        }
     }
 
     fn air<'a>(&self, world: &'a World, around: &'a Around<'a>, [dt, end]: [f32; 2]) -> Air<'a> {

@@ -9,14 +9,14 @@ const NOWHERE: f32 = f32::NEG_INFINITY;
 const FAR: Vec3 = Vec3::new(300.0, 1.0, -200.0);
 
 enum Load {
-    Hard(Piece),
+    Hard(Box<Piece>),
     Limp(Box<Soft>),
 }
 
 impl Load {
     fn add(self, world: &mut World) -> Thing {
         match self {
-            Self::Hard(piece) => world.add(piece).into(),
+            Self::Hard(piece) => world.add(*piece).into(),
             Self::Limp(soft) => world.add_soft(*soft).into(),
         }
     }
@@ -25,7 +25,7 @@ impl Load {
 fn hard(shape: impl Into<Part>, at: Vec3, speed: f32) -> Load {
     let mut piece = free(shape, at);
     piece.velocity = Vec3::NEG_Y * speed;
-    Load::Hard(piece)
+    Load::Hard(Box::new(piece))
 }
 
 fn limp(soft: Soft, at: Vec3, speed: f32) -> Load {

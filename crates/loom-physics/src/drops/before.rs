@@ -1,6 +1,7 @@
 use super::motion::Motion;
 use super::one::{Bed, One};
 use super::shell::Shell;
+use crate::puts::put;
 use crate::soft::Mould;
 use crate::{Kind, Piece, PieceId, Soft, SoftId, Thing, World};
 use glam::{DVec3, Quat, Vec3};
@@ -14,11 +15,13 @@ struct Kept {
     shells: Vec<Shell>,
 }
 
-/// Where each thing that may move was at the end of the last step, and how often it had been put elsewhere by then.
+/// Where each thing that may move was at the end of the last step, and the number it had from being put there.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Before {
     pieces: Vec<(PieceId, u32, Vec3, Quat)>,
     softs: Vec<(SoftId, u32, Vec<Vec3>)>,
+    #[serde(skip)]
+    stood: BTreeSet<Thing>,
     #[serde(skip)]
     kept: BTreeMap<SoftId, Kept>,
 }
@@ -32,20 +35,8 @@ fn places(soft: &Soft, was: Option<&Vec<Vec3>>, dt: f32) -> Vec<Vec3> {
     })
 }
 
-fn put<T>(all: &mut Vec<T>, at: Result<usize, usize>, own: Option<T>) {
-    match (at, own) {
-        (Ok(at), Some(own)) => {
-            if let Some(was) = all.get_mut(at) {
-                *was = own;
-            }
-        }
-        (Err(at), Some(own)) => all.insert(at, own),
-        (_, None) => {}
-    }
-}
-
 impl Before {
-    /// How a piece went in the last `dt` seconds, if it did. One that was not seen before, or was put where it is, is taken to have gone as fast as it goes now.
+    /// How a piece went in the last `dt` seconds, if it did. One that is not known of is taken to have gone as fast as it goes now.
     pub fn motion(&self, id: PieceId, piece: &Piece, dt: f32) -> Option<Motion> {
         if piece.kind == Kind::Fixed {
             return None;
@@ -56,8 +47,54 @@ impl Before {
         let back = if piece.asleep() { 0.0 } else { dt };
         let turn = Quat::from_scaled_axis(piece.spin * -back) * piece.turn;
         let guess = (piece.at - piece.velocity * back, turn);
-        let was = known.map_or(guess, |(_, _, at, turn)| (*at, *turn));
-        Motion::new(was, (piece.at, piece.turn))
+        let guess = (guess, piece.spin * back);
+        let turned = if self.stood.contains(&id.into()) {
+            Vec3::ZERO
+        } else {
+            piece.turned * dt
+        };
+        let (was, about) = known.map_or(guess, |(_, _, at, turn)| ((*at, *turn), turned));
+        Motion::new(was, (piece.at, piece.turn), about)
+    }
+
+    /// Lets what was not seen before, or was put where it is, have come from where the world had it as its last step began, or from where it was put since: that has gone nowhere, however fast it is to go on.
+    pub fn meet(&mut self, world: &World) {
+        for own in &world.came.pieces {
+            let new = world.piece(own.0);
+            let new = new.is_some_and(|new| new.kind != Kind::Fixed);
+            let known = self.pieces.binary_search_by_key(&own.0, |own| own.0);
+            let was = known.ok().and_then(|at| self.pieces.get(at));
+            if new && was.is_none_or(|was| was.1 != own.1) {
+                put(&mut self.pieces, known, Some(*own));
+            }
+        }
+        for own in &world.came.softs {
+            let new = world.soft(own.0).is_some();
+            let known = self.softs.binary_search_by_key(&own.0, |own| own.0);
+            let was = known.ok().and_then(|at| self.softs.get(at));
+            if new && was.is_none_or(|was| was.1 != own.1) {
+                put(&mut self.softs, known, Some(own.clone()));
+            }
+        }
+        let stood = world.unnumbered();
+        self.note_those(world, &stood);
+        self.stood = stood;
+    }
+
+    /// Whether it is what was there at the last step, and was not put or swapped since.
+    pub fn stayed(&self, on: Thing, world: &World) -> bool {
+        match on {
+            Thing::Piece(id) => {
+                let known = self.pieces.binary_search_by_key(&id, |own| own.0).ok();
+                let known = known.and_then(|at| self.pieces.get(at));
+                known.map(|own| own.1) == world.piece(id).map(|own| own.puts)
+            }
+            Thing::Soft(id) => {
+                let known = self.softs.binary_search_by_key(&id, |own| own.0).ok();
+                let known = known.and_then(|at| self.softs.get(at));
+                known.map(|own| own.1) == world.soft(id).map(|own| own.puts)
+            }
+        }
     }
 
     /// Where the places of a soft piece were `dt` seconds ago.
@@ -173,11 +210,27 @@ impl Before {
 
     /// Keeps where all is now for the next step.
     pub fn note(&mut self, world: &World) {
+        self.note_but(world, &|_| false);
+    }
+
+    /// Does so but for those that `stays` names: of them it goes on knowing where they were.
+    pub fn note_but(&mut self, world: &World, stays: &dyn Fn(Thing) -> bool) {
+        let was = std::mem::take(&mut self.pieces);
         let pieces = world.pieces().filter(|(_, own)| own.kind != Kind::Fixed);
-        let pieces = pieces.map(|(id, own)| (id, own.puts, own.at, own.turn));
+        let pieces = pieces.map(|(id, own)| {
+            let known = was.binary_search_by_key(&id, |own| own.0).ok();
+            let known = known.filter(|_| stays(id.into()));
+            let known = known.and_then(|at| was.get(at)).copied();
+            known.unwrap_or((id, own.puts, own.at, own.turn))
+        });
         self.pieces = pieces.collect();
-        let softs = world.softs();
-        let softs = softs.map(|(id, own)| (id, own.puts, own.at.clone()));
+        let was = std::mem::take(&mut self.softs);
+        let softs = world.softs().map(|(id, own)| {
+            let known = was.binary_search_by_key(&id, |own| own.0).ok();
+            let known = known.filter(|_| stays(id.into()));
+            let known = known.and_then(|at| was.get(at)).cloned();
+            known.unwrap_or_else(|| (id, own.puts, own.at.clone()))
+        });
         self.softs = softs.collect();
     }
 }

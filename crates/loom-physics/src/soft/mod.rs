@@ -44,6 +44,7 @@ pub use sew::{Seam, SeamId, Thing};
 pub use web::{Cloth, Fold, Tie, Web, nearest, shares};
 pub use world::Softs;
 
+use crate::puts;
 use crate::shape::{at_most, finite_or, held_in, sound_part, unit};
 use crate::solve::FASTEST;
 use crate::world::index;
@@ -74,6 +75,12 @@ pub struct SoftId {
 
 /// What bears on how a soft piece holds up what lies on it: its surface, its firmness, and how far it gives if it is led.
 pub type Feel = (Surface, f32, Option<f32>);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Laden {
+    pub each: Vec<f32>,
+    pub told: bool,
+}
 
 /// One soft thing: a stuffed one gives where it is pressed, keeps its volume and springs back; a bendy one bends and swings back.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -117,6 +124,8 @@ pub struct Soft {
     pub(crate) felt: Feel,
     #[serde(default)]
     pub(crate) borne: Vec3,
+    #[serde(default)]
+    pub(crate) laden: Laden,
     #[serde(skip)]
     give: Give,
     #[serde(skip)]
@@ -170,9 +179,10 @@ impl Soft {
             still: 0.0,
             asleep: None,
             put: true,
-            puts: 0,
+            puts: puts::NONE,
             felt: Feel::default(),
             borne: Vec3::ZERO,
+            laden: Laden::default(),
             give: Give::default(),
             lies: None,
         };
@@ -207,7 +217,7 @@ impl Soft {
         self.forget_gone();
         self.led = None;
         self.put = true;
-        self.puts = self.puts.wrapping_add(1);
+        self.puts = puts::NONE;
     }
 
     /// Gives all of it this speed, and this spin about its middle.
@@ -346,6 +356,34 @@ impl Soft {
         each.fold(0.0, f32::max).sqrt()
     }
 
+    pub(crate) fn whole_masses(&self) -> impl Iterator<Item = f32> {
+        let laden = self
+            .laden
+            .each
+            .iter()
+            .copied()
+            .chain(std::iter::repeat(0.0));
+        let each = self.masses().iter().zip(laden);
+        each.map(|(mass, laden)| mass + laden)
+    }
+
+    pub(crate) fn lade(&mut self, laden: Vec<f32>) {
+        let was: Vec<f32> = self.whole_masses().collect();
+        if !std::mem::replace(&mut self.laden.told, true) || self.laden.each.is_empty() {
+            self.laden.each = laden;
+        } else {
+            for (own, more) in self.laden.each.iter_mut().zip(laden) {
+                *own += more;
+            }
+        }
+        let now: Vec<f32> = self.whole_masses().collect();
+        for ((speed, was), now) in self.speeds.iter_mut().zip(was).zip(now) {
+            if now > was {
+                *speed *= was / now;
+            }
+        }
+    }
+
     pub(crate) fn creeps(&self) -> f32 {
         if self.row.is_some() {
             1.0 + self.damping * CREEP
@@ -377,6 +415,11 @@ impl Soft {
         self.asleep = None;
         self.still = 0.0;
         self.lies = None;
+    }
+
+    pub(crate) fn unladen(&mut self) {
+        self.borne = Vec3::ZERO;
+        self.laden = Laden::default();
     }
 
     pub(crate) fn lie(&mut self) {

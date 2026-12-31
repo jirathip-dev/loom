@@ -1,4 +1,5 @@
 use crate::inertia::{Ease, Inertia};
+use crate::puts;
 use crate::shape::{
     FIRMEST, FURTHEST, Part, Placed, Shape, at_most, finite_or, held_in, sound_part, unit,
 };
@@ -80,6 +81,8 @@ pub struct Piece {
     pub(crate) put: bool,
     #[serde(default)]
     pub(crate) puts: u32,
+    #[serde(default)]
+    pub(crate) turned: Vec3,
     pub(crate) felt: Surface,
 }
 
@@ -134,7 +137,8 @@ impl Piece {
             still: 0.0,
             asleep: None,
             put: true,
-            puts: 0,
+            puts: puts::NONE,
+            turned: Vec3::ZERO,
             felt: Surface::default(),
         }
     }
@@ -157,7 +161,7 @@ impl Piece {
             self.turn = turn;
             self.at = held_in(at + self.turn * self.middle);
             self.put = true;
-            self.puts = self.puts.wrapping_add(1);
+            self.puts = puts::NONE;
         }
     }
 

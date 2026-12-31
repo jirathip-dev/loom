@@ -154,6 +154,21 @@ pub fn face(height: Height, at: DVec3, lean: Vec3, reach: f32) -> Option<(DVec3,
     settled(height, along(far), lean)
 }
 
+/// The place on the ground beside `at` where that is a wall, no further than `reach` along `lean`, the way that the wall may face, and the way out there.
+pub fn wall(height: Height, at: DVec3, lean: Vec3, reach: f32) -> Option<(DVec3, Vec3)> {
+    let along = |far: f32| at + (lean * far).as_dvec3();
+    let from = if within(height, at) { reach } else { 0.0 };
+    if within(height, along(from)) || !within(height, along(-reach)) {
+        return None;
+    }
+    let [far, _] = halve(from, -reach, |far| within(height, along(far)));
+    let at = along(far);
+    let near = at.as_vec3();
+    let out = upward(height, near).and_then(|up| outward(height, near, up));
+    let out = out.filter(|out| is_wall(*out) && out.dot(lean) > 0.0)?;
+    Some((at, out))
+}
+
 /// The way out of the ground that something at `at` lies on, if it still does and no further than `slack` from it. It was `lean` when it was last asked for.
 pub fn holds(height: Height, at: DVec3, lean: Vec3, slack: f32) -> Option<Vec3> {
     let here = height(flat(at));

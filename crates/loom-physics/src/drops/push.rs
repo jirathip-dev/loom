@@ -50,7 +50,7 @@ impl Spot {
         match self {
             Self::Hard(id, at) => world.push(*id, push, *at),
             Self::Soft(id, on) => {
-                if let Some(soft) = world.soft_mut(*id) {
+                if let Some(soft) = world.woken_soft(*id) {
                     soft.tap(on, push);
                 }
             }

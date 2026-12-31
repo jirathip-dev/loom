@@ -1,8 +1,9 @@
 use super::form::Bead;
 use super::rail::Cut;
 use super::stretch::turned;
-use super::{Bound, FITS, Feel, Give, Soft};
+use super::{Bound, FITS, Feel, Give, Laden, Soft};
 use crate::Surface;
+use crate::puts;
 use crate::shape::{at_most, finite_or, held_in, unit};
 use crate::world::number;
 use glam::{Mat3, Quat, Vec2, Vec3};
@@ -364,8 +365,7 @@ impl Soft {
         for slice in &mut line.slices {
             slice.at -= origin;
         }
-        let across = at_most(across, 1.0);
-        let (mut row, places) = Row::new(&line, across, links.clamp(1, MOST));
+        let (mut row, places) = Row::new(&line, at_most(across, 1.0), links.clamp(1, MOST));
         row.lay_rails(&line, &places);
         let density = finite_or(density, 500.0).clamp(LIGHTEST, HEAVIEST);
         let half = 0.5 / f32::from(links.clamp(1, MOST));
@@ -412,9 +412,10 @@ impl Soft {
             still: 0.0,
             asleep: None,
             put: true,
-            puts: 0,
+            puts: puts::NONE,
             felt: Feel::default(),
             borne: Vec3::ZERO,
+            laden: Laden::default(),
             give: Give::default(),
             lies: None,
         }

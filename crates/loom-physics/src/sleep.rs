@@ -126,6 +126,11 @@ pub fn settle(
     }
 }
 
+/// Puts to sleep something soft in a slot that is found to lie still by what it lies on.
+pub fn lay(soft: &mut Soft, slot: usize) {
+    soft.rest(named(slot, 0));
+}
+
 fn named(group: usize, hard: usize) -> u32 {
     let own = |at: usize| u32::try_from(at).unwrap_or(0);
     let soft = group.checked_sub(hard);

@@ -1,4 +1,7 @@
 use glam::{DQuat, DVec3, Quat, Vec3};
+use std::f32::consts::TAU;
+
+const LITTLE: f32 = 1e-3;
 
 /// How a hard piece goes from one place to another in a tick, at one speed and turning evenly.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8,16 +11,30 @@ pub struct Motion {
     turns: Vec3,
 }
 
+fn whole(by: Vec3, about: Vec3) -> Vec3 {
+    let ways = [about * LITTLE, by].into_iter();
+    let way = ways.max_by(|a, b| a.length().total_cmp(&b.length()));
+    let way = way.unwrap_or(by).normalize_or_zero();
+    by + way * (((about - by).dot(way) / TAU).round() * TAU)
+}
+
 impl Motion {
-    /// None if it stays where it is.
-    pub fn new(from: (Vec3, Quat), to: (Vec3, Quat)) -> Option<Self> {
+    /// None if it stays where it is. It turned by `about` as much as that says: the two ends alone do not tell how often it went round, nor which way.
+    pub fn new(from: (Vec3, Quat), to: (Vec3, Quat), about: Vec3) -> Option<Self> {
         let by = to.1 * from.1.inverse();
         let by = if by.w < 0.0 { -by } else { by };
-        (from != to).then(|| Self {
+        let by = by.normalize().to_scaled_axis();
+        let turns = whole(by, about);
+        (from != to || turns != by).then(|| Self {
             from: (from.0.as_dvec3(), from.1),
             to: (to.0.as_dvec3(), to.1),
-            turns: by.normalize().to_scaled_axis(),
+            turns,
         })
+    }
+
+    /// How far round it goes in the whole tick, about an axis that is as long.
+    pub const fn turns(&self) -> Vec3 {
+        self.turns
     }
 
     /// Where its middle is and how it is turned after a share of the tick: just where it was told to be at either end.
@@ -37,6 +54,11 @@ impl Motion {
     pub fn speed(&self, at: DVec3, when: f32) -> Vec3 {
         let off = (at - self.at(when).0).as_vec3();
         (self.to.0 - self.from.0).as_vec3() + self.turns.cross(off)
+    }
+
+    /// How far any place of it goes in the whole tick at the most, if none is further than `reach` from its middle.
+    pub fn most(&self, reach: f32) -> f32 {
+        (self.to.0 - self.from.0).as_vec3().length() + self.turns.length() * reach
     }
 
     /// How much its speed changes in the whole tick at a place of it that is at `at` then, by turning alone.

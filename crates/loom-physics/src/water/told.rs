@@ -274,14 +274,7 @@ impl Stream<'_> {
         by: usize,
         told: &mut Telling,
     ) {
-        let rest = match (grip, on) {
-            (Some(grip), _) => goers.at_rest(grip, self.world),
-            (None, Some(Thing::Piece(id))) => self.world.piece(id).map(|own| {
-                let (from, turn) = own.place();
-                turn.inverse() * (place - from.as_dvec3()).as_vec3()
-            }),
-            (None, _) => Some(place.as_vec3()),
-        };
+        let rest = goers.rests((on, grip), place, self.world);
         if let Some(rest) = rest {
             told.touches(on, rest, by);
         }

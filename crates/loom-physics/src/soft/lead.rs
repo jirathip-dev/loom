@@ -1,5 +1,6 @@
 use super::bind::pick;
 use super::{Bound, Soft};
+use crate::puts;
 use crate::shape::{FURTHEST, at_most, held_in};
 use crate::solve::FASTEST;
 use glam::{Quat, Vec3};
@@ -57,7 +58,7 @@ impl Soft {
             self.forget_gone();
             self.speeds.fill(Vec3::ZERO);
             self.put = true;
-            self.puts = self.puts.wrapping_add(1);
+            self.puts = puts::NONE;
         }
         for cell in &mut self.cells {
             cell.turn = Quat::IDENTITY;

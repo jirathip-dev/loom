@@ -341,7 +341,7 @@ impl Body for Bent<'_> {
         self.dull(1.0 / (1.0 + f64::from(self.soft.damping) * h));
         let slowed = 1.0 / (1.0 + f64::from(self.soft.drag) * h);
         let gravity = if self.soft.free() {
-            wide(step.gravity)
+            wide(step.gravity + self.soft.borne)
         } else {
             DVec3::ZERO
         };

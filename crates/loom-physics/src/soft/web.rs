@@ -1,7 +1,8 @@
 use super::panel::{Mesh, Panel, mesh};
-use super::{Bound, Feel, Give, Soft};
+use super::{Bound, Feel, Give, Laden, Soft};
 use crate::Surface;
 use crate::meet::along;
+use crate::puts;
 use crate::shape::finite_or;
 use crate::world::{index, number};
 use glam::{Mat3, Quat, Vec3};
@@ -466,9 +467,10 @@ impl Soft {
             still: 0.0,
             asleep: None,
             put: true,
-            puts: 0,
+            puts: puts::NONE,
             felt: Feel::default(),
             borne: Vec3::ZERO,
+            laden: Laden::default(),
             give: Give::default(),
             lies: None,
         }

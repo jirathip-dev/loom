@@ -194,7 +194,7 @@ impl<'a> Woven<'a> {
     /// None if the soft piece is no cloth.
     pub fn new(soft: &'a mut Soft, step: &Step) -> Option<Self> {
         let web = soft.web()?;
-        let each = soft.masses().iter().zip(&web.held);
+        let each = soft.whole_masses().zip(&web.held);
         let light = each.map(|(mass, held)| if *held { 0.0 } else { 1.0 / mass });
         let light: Vec<f32> = light.collect();
         let ties = web.ties.iter();
@@ -316,7 +316,7 @@ impl Body for Woven<'_> {
     fn fall(&mut self, step: &Step, part: f32) {
         let parts = f32::from(step.count);
         self.ahead = [part / parts, 1.0 / parts];
-        self.gravity = step.gravity;
+        self.gravity = step.gravity + self.soft.borne;
         self.drift(step.h);
         self.follow();
     }

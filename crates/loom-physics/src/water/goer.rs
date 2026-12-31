@@ -4,7 +4,7 @@ use crate::shape::{Placed, at_most};
 use crate::soft::Bound;
 use crate::solve::{Both, Six};
 use crate::{Piece, PieceId, Soft, SoftId, Thing, World};
-use glam::{DMat3, DVec3, Quat, Vec3};
+use glam::{DMat3, DVec3, Quat, Vec3, Vec4};
 
 /// How many grains what stands weighs against what is pushed into it.
 pub const STANDS: f32 = 50.0;
@@ -12,6 +12,7 @@ pub const STANDS: f32 = 50.0;
 const SPINS: f32 = 2.0;
 const GIVES: f32 = 0.5;
 const MARKS: usize = 16;
+const TIGHT: f32 = 1e-3;
 
 enum Way {
     Hard((Vec3, Quat), Option<Motion>),
@@ -42,14 +43,21 @@ pub struct Mark {
     pub own: DVec3,
 }
 
+struct Leash {
+    to: Vec<Vec3>,
+    gives: f32,
+}
+
 /// A thing that moves or may be pushed, on its way through a tick. What is kept of it is by how much it goes another way than it did without the water: twice for a hard one, how far and how far round, and for each place of a soft one.
 pub struct Goer {
     pub on: Thing,
     way: Way,
+    leash: Option<Leash>,
     pub weight: Weight,
-    off: Vec<Vec3>,
+    pub off: Vec<Vec3>,
     pub fast: Vec<Vec3>,
     pulls: Vec<Vec3>,
+    pub leans: Vec<Vec3>,
     pub pushed: Vec<Vec3>,
     sum: Six,
     lacks: [Vec3; 2],
@@ -59,6 +67,11 @@ pub struct Goer {
     /// Where the middle of a hard one was at the start of the step and where it is at its end, and how it was turned.
     pub middle: [DVec3; 2],
     pub turned: Quat,
+    pub turns: Quat,
+    /// Where each place of a soft one is by now.
+    pub now: Vec<Vec3>,
+    /// The same with how fast each goes, as `draws` noted it.
+    pub drawn: Vec<[Vec4; 2]>,
     pub marks: Vec<Mark>,
     /// How fast the world has it go in the tick, and each of its places if it is soft.
     pub goes: Vec<Vec3>,
@@ -122,10 +135,12 @@ impl Goer {
         Self {
             on,
             way,
+            leash: None,
             weight,
             off: none(),
             fast: none(),
             pulls: none(),
+            leans: Vec::new(),
             pushed: none(),
             sum: Six::ZERO,
             lacks: [Vec3::ZERO; 2],
@@ -133,6 +148,9 @@ impl Goer {
             more: none(),
             middle: [DVec3::ZERO; 2],
             turned: Quat::IDENTITY,
+            turns: Quat::IDENTITY,
+            now: Vec::new(),
+            drawn: Vec::new(),
             marks: Vec::new(),
             goes: none(),
             seen: 0.0,
@@ -150,12 +168,13 @@ impl Goer {
         } else {
             Weight::None
         };
-        let goes = motion.map_or(Vec3::ZERO, |goes| {
-            (goes.at(1.0).0 - goes.at(0.0).0).as_vec3() / dt
+        let goes = motion.map_or([Vec3::ZERO; 2], |goes| {
+            let by = goes.at(1.0).0 - goes.at(0.0).0;
+            [by.as_vec3() / dt, piece.spin]
         });
         let way = Way::Hard((piece.at, piece.turn), motion);
         let mut own = Self::new(id.into(), way, weight, 2);
-        own.goes = vec![goes, piece.spin];
+        own.goes = goes.to_vec();
         if !matches!(own.weight, Weight::None) {
             let each = piece.parts.iter().flat_map(|part| {
                 let all = Placed::new(part.shape, part.at, part.turn).points();
@@ -168,16 +187,21 @@ impl Goer {
         own
     }
 
-    pub fn soft(id: SoftId, soft: &Soft, before: &Before, [dt, mass, grain]: [f32; 3]) -> Self {
+    pub fn soft(
+        id: SoftId,
+        soft: &Soft,
+        before: &Before,
+        [dt, mass, grain, bonds]: [f32; 4],
+    ) -> Self {
         let was = before.was(id, soft, dt);
         let count = was.len();
-        let masses = soft.masses().iter().enumerate();
-        let masses = masses.map(|(node, mass)| (!soft.is_fast(node)).then_some(*mass));
+        let masses = soft.whole_masses().enumerate();
+        let masses = masses.map(|(node, mass)| (!soft.is_fast(node)).then_some(mass));
         let masses: Vec<Option<f32>> = masses.collect();
         let weight = if soft.asleep() {
             Weight::None
         } else {
-            let knit = Knit::new(&masses, &soft.bonds(), [mass, grain, dt]);
+            let knit = Knit::new(&masses, &soft.bonds(), [mass, grain, bonds]);
             Weight::Soft(masses, knit)
         };
         let ends = was.iter().zip(&soft.at);
@@ -185,6 +209,13 @@ impl Goer {
         let way = Way::Soft([was, soft.at.clone()]);
         let mut own = Self::new(id.into(), way, weight, count);
         own.goes = goes;
+        own.leash = soft.led.as_ref().map(|led| {
+            let to = led.to.iter().zip(&soft.at);
+            Leash {
+                to: to.map(|(to, at)| *to - *at).collect(),
+                gives: led.gives,
+            }
+        });
         own.holds = STANDS * mass;
         if !matches!(own.weight, Weight::None) {
             let marks = soft.marks().into_iter();
@@ -215,6 +246,40 @@ impl Goer {
                     *pulls = mass.map_or(zero, |mass| -*was / mass);
                 }
             }
+        }
+    }
+
+    /// Lets it go faster and faster through the tick, as the world had it, to be as fast in the end as that `left` it, and not all through as fast as it went on the whole. What is more than is told with that came from a hit and all at once. What went nowhere in the tick, as it was put there after it, leans nowhere. The world did so in so many `parts`, in each at the speed it had by the end of that.
+    pub fn leans(&mut self, left: [(Vec3, f32); 2], dt: f32, parts: f32) {
+        let (Some(spin), [_, own]) = (self.spins(dt), self.goes.as_mut_slice()) else {
+            return;
+        };
+        *own = spin;
+        let each = left.into_iter().zip(&self.goes);
+        self.leans = each
+            .map(|((left, eases), goes)| at_most(left - *goes, eases))
+            .collect();
+        let by = if parts > 1.0 {
+            2.0 * parts / (parts - 1.0)
+        } else {
+            2.0
+        };
+        let each = self.fast.iter_mut().zip(&mut self.pulls);
+        for ((fast, pulls), lean) in each.zip(&self.leans) {
+            *fast -= *lean * (by - 1.0);
+            *pulls += *lean * (by / dt);
+        }
+    }
+
+    /// Has it be as fast by the end of the tick as the world left it, but for what was done to it since: nothing of that if nothing touched it.
+    pub fn settles(&mut self) {
+        self.tugs();
+        let touched = self.pushed.iter().any(|own| *own != Vec3::ZERO);
+        for (fast, lean) in self.fast.iter_mut().zip(&self.leans) {
+            *fast = if touched { *fast - *lean } else { Vec3::ZERO };
+        }
+        if !touched && !self.leans.is_empty() {
+            self.off.fill(Vec3::ZERO);
         }
     }
 
@@ -285,6 +350,14 @@ impl Goer {
         twice * 0.5
     }
 
+    /// How fast a hard one turned in the tick as the world has it.
+    pub fn spins(&self, dt: f32) -> Option<Vec3> {
+        match &self.way {
+            Way::Hard(_, Some(goes)) => Some(goes.turns() / dt),
+            _ => None,
+        }
+    }
+
     pub const fn is_soft(&self) -> bool {
         matches!(self.weight, Weight::Soft(..))
     }
@@ -306,13 +379,18 @@ impl Goer {
             *fast -= over;
             *off -= over * h;
         }
-        if let ([_, spin], true) = (self.fast.as_mut_slice(), hard) {
+        if let ([_, spin], [_, goes], true) = (self.fast.as_mut_slice(), self.goes.as_slice(), hard)
+        {
             let far = self.marks.iter().map(|mark| match mark.hold {
                 Hold::Hard(arm) => arm.length() + mark.radius,
                 Hold::Soft(_) => 0.0,
             });
             let far = far.fold(0.0, f32::max).max(f32::MIN_POSITIVE);
-            *spin = at_most(*spin, SPINS * most / far);
+            let most = (SPINS * most / far).max(goes.length());
+            let whole = *goes + *spin;
+            if whole.length() > most {
+                *spin = at_most(whole, most) - *goes;
+            }
         }
     }
 
@@ -376,6 +454,21 @@ impl Goer {
         (at + off.as_dvec3(), turn.normalize())
     }
 
+    fn tugs(&mut self) {
+        let (Some(leash), Weight::Soft(_, knit)) = (&self.leash, &mut self.weight) else {
+            return;
+        };
+        let each = self.off.iter_mut().zip(&mut self.fast).zip(&leash.to);
+        for (node, ((off, fast), to)) in each.enumerate() {
+            let by = *off - *to;
+            if by.length() > leash.gives - TIGHT {
+                *off = *to + by.clamp_length_max(leash.gives);
+                *fast -= by.normalize_or_zero() * fast.dot(by.normalize_or_zero()).max(0.0);
+                knit.stop(node);
+            }
+        }
+    }
+
     /// Lets it go on from one share of the tick to another as fast as it is by now.
     pub fn goes_on(&mut self, [from, to]: [f32; 2], h: f32) {
         let was = self.stands(from);
@@ -384,10 +477,38 @@ impl Goer {
             *fast += *pulls * h;
             *off += *fast * h;
         }
+        self.tugs();
         self.moves = self.energy();
-        self.middle = [was.0, self.stands(to).0];
-        self.turned = was.1;
+        let now = self.stands(to);
+        self.middle = [was.0, now.0];
+        (self.turned, self.turns) = (was.1, now.1);
         self.mark([from, to]);
+    }
+
+    /// Notes how far what holds it together is drawn by how it goes in a step.
+    pub fn strains(&mut self, grain: f32, h: f32) {
+        if let Weight::Soft(_, knit) = &mut self.weight {
+            knit.goes(&self.fast, h / grain);
+        }
+    }
+
+    /// Notes where each place of a soft one is by now and how fast it goes there.
+    pub fn draws(&mut self) {
+        let each = self.now.iter().zip(self.goes.iter().zip(&self.fast));
+        let each = each.map(|(at, (goes, fast))| [*at, *goes + *fast].map(|own| own.extend(0.0)));
+        self.drawn.clear();
+        self.drawn.extend(each);
+    }
+
+    /// Takes where it is after a share of the tick for where it is now.
+    pub fn set(&mut self, share: f32) {
+        (self.middle[1], self.turns) = self.stands(share);
+        if let Way::Soft([was, to]) = &self.way {
+            let ends = was.iter().zip(to).zip(&self.off);
+            let now = ends.map(|((was, to), off)| was.lerp(*to, share) + *off);
+            self.now.clear();
+            self.now.extend(now);
+        }
     }
 
     fn mark(&mut self, [from, to]: [f32; 2]) {

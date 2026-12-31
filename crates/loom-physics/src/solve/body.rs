@@ -353,8 +353,9 @@ impl Body for Stuffed<'_> {
             let winds = self.soft.wind().unwrap_or(&[]).iter();
             let winds: Vec<Vec3> = winds.map(|wind| *wind * drag).collect();
             let winds = winds.into_iter().chain(std::iter::repeat(Vec3::ZERO));
+            let falls = step.gravity + self.soft.borne;
             for (speed, wind) in self.soft.speeds.iter_mut().zip(winds) {
-                *speed = (*speed + (step.gravity + wind) * h) * slowed;
+                *speed = (*speed + (falls + wind) * h) * slowed;
             }
         }
         let (ahead, _) = self.gone(h);

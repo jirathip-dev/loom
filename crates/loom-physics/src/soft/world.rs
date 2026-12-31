@@ -3,9 +3,10 @@ use super::near::Who;
 use super::press::Pair;
 use super::{Dabs, Press, Seam, Soft, SoftId, Thing};
 use crate::world::{index, number};
-use crate::{PieceId, World, sleep};
+use crate::{Kind, PieceId, World, sleep};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Every soft piece of a world and what they touch.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -68,8 +69,6 @@ impl World {
     /// Adds a soft piece, awake, and gives its name.
     pub fn add_soft(&mut self, mut soft: Soft) -> SoftId {
         soft.sane();
-        soft.wake();
-        soft.put = true;
         let softs = &mut self.softs;
         let empty = softs.each.iter().position(Option::is_none);
         let slot = empty.unwrap_or(softs.each.len());
@@ -79,10 +78,12 @@ impl World {
             softs.each.push(Some(soft));
             softs.born.push(0);
         }
-        SoftId {
+        let id = SoftId {
             slot: number(slot),
             born: softs.born.get(slot).copied().unwrap_or(0),
-        }
+        };
+        self.number(&BTreeSet::from([id.into()]));
+        id
     }
 
     /// Takes a soft piece out, with its seams, waking what leant on it.
@@ -114,9 +115,13 @@ impl World {
 
     /// The soft piece to change, awake from now on.
     pub fn soft_mut(&mut self, id: SoftId) -> Option<&mut Soft> {
-        self.soft(id)?;
+        self.lend(id.into());
+        self.woken_soft(id)
+    }
+
+    pub(crate) fn woken_soft(&mut self, id: SoftId) -> Option<&mut Soft> {
         self.rouse_thing(id.into());
-        self.softs.each.get_mut(index(id.slot))?.as_mut()
+        self.own_soft(id)
     }
 
     pub(crate) fn own_soft(&mut self, id: SoftId) -> Option<&mut Soft> {
@@ -132,7 +137,7 @@ impl World {
 
     /// Leads a soft piece through the next step to where `pose` puts each place of its own space, and lets no place of it give more than `gives` metres from there. Call it each tick; one that is led no more goes free as it is. Nothing pushes a pose aside, and gravity does not pull on what is led, but for a cloth: what of it is not held falls, hangs and rests on things as if it were free, though no further than `gives` from its pose.
     pub fn lead(&mut self, id: SoftId, pose: &dyn Fn(Vec3) -> Vec3, gives: f32) {
-        if let Some(soft) = self.soft_mut(id) {
+        if let Some(soft) = self.woken_soft(id) {
             soft.lead(pose, gives);
         }
     }
@@ -238,11 +243,11 @@ impl World {
         }
     }
 
-    pub(crate) fn bear_softs(&mut self, dt: f32) {
+    pub(crate) fn unbear_softs(&mut self) {
         for soft in self.softs.each.iter_mut().flatten() {
-            let by = std::mem::take(&mut soft.borne) * dt;
-            if by != Vec3::ZERO {
-                soft.speeds.iter_mut().for_each(|speed| *speed += by);
+            soft.borne = Vec3::ZERO;
+            if !std::mem::take(&mut soft.laden.told) {
+                soft.laden.each.clear();
             }
         }
     }
@@ -311,6 +316,30 @@ impl World {
         let softs = (after..).zip(&self.softs.each);
         let held = softs.filter(|(_, soft)| soft.as_ref().is_some_and(Soft::is_held));
         let held = held.map(|(slot, _)| ([usize::MAX, slot], true));
-        touching.chain(seams).chain(held).collect()
+        let bedded = self.bedded.iter().filter(|own| self.is_bedded(own.0));
+        let bedded = bedded.map(|(on, _)| ([usize::MAX, slot(*on)], true));
+        let all = touching.chain(seams).chain(held);
+        all.chain(bedded).collect()
+    }
+
+    pub(crate) fn lay(&mut self, id: SoftId) {
+        if self.is_bedded(id.into())
+            && let Some(own) = self.own_soft(id).filter(|own| own.free() && !own.asleep())
+        {
+            sleep::lay(own, index(id.slot));
+        }
+    }
+
+    pub(crate) fn lies(&self, thing: Thing) -> bool {
+        match thing {
+            Thing::Piece(id) => {
+                let own = self.piece(id);
+                own.is_none_or(|own| own.asleep() || own.kind != Kind::Free)
+            }
+            Thing::Soft(id) => {
+                let own = self.soft(id);
+                own.is_none_or(|own| own.asleep() || !own.free())
+            }
+        }
     }
 }

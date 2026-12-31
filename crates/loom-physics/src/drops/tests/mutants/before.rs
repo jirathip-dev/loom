@@ -1,6 +1,6 @@
 use crate::drops::before::Before;
 use crate::drops::one::Bed;
-use crate::{Cloth, Kind, Panel, Piece, Quat, Shape, Soft, SoftId, World};
+use crate::{Cloth, Kind, Panel, Piece, Quat, Shape, Soft, SoftId, Thing, World};
 use glam::{DVec3, Vec3};
 use std::collections::BTreeSet;
 
@@ -57,6 +57,30 @@ fn what_was_not_seen_before_came_at_the_speed_it_has() {
     before.follow(&thrown().0, DT);
     like(ends(&before), [-2.0 * DT, 0.0]);
     assert!(before.stirred());
+}
+
+#[test]
+fn how_often_it_went_round_is_as_the_step_had_it_or_as_it_spins_if_it_was_not_seen() {
+    let mut piece = Piece::new(Kind::Moved, [Shape::Ball { radius: 1.0 }]);
+    piece.spin = Vec3::Y * 160.0;
+    let mut world = World::default();
+    let id = world.add(piece);
+    let mut before = Before::default();
+    before.note(&world);
+    let turns = |before: &Before, world: &World| {
+        let own = world.piece(id).unwrap();
+        before.motion(id, own, DT).unwrap().turns()
+    };
+    for _ in 0..2 {
+        world.step(DT, &|_| f32::NAN);
+        world.piece_mut(id).unwrap().spin = Vec3::ZERO;
+        let own = turns(&before, &world);
+        assert!(own.distance(Vec3::Y * 5.0) < 1e-3, "{own}");
+        before.note(&world);
+        world.piece_mut(id).unwrap().spin = Vec3::Y * 160.0;
+    }
+    let own = turns(&Before::default(), &world);
+    assert!(own.distance(Vec3::Y * 5.0) < 1e-3, "{own}");
 }
 
 #[test]
@@ -159,4 +183,74 @@ fn only_those_that_count_are_followed_and_kept() {
     before.note_those(&world, &BTreeSet::from([hard.into()]));
     assert!(from(&before, hard).is_none_or(|y| y > f64::from(DT)));
     assert!(from(&before, last).unwrap().abs() < 1e-6);
+}
+
+#[test]
+fn what_is_met_came_from_where_it_was_seen_and_if_it_was_put_from_where_that_was() {
+    let (mut world, soft) = thrown();
+    let mut ball = ball_of(0.1).placed(Vec3::X * 30.0, Quat::IDENTITY);
+    ball.velocity = Vec3::Y * 2.0;
+    let hard = world.add(ball);
+    world.gravity = Vec3::ZERO;
+    let mut before = Before::default();
+    before.note(&world);
+    let step = |world: &mut World, before: &mut Before| {
+        world.step(DT, &|_| f32::NAN);
+        before.meet(world);
+        world.piece_mut(hard).unwrap().velocity = Vec3::Y * 0.5;
+        world.soft_mut(soft).unwrap().speeds.fill(Vec3::Y * 0.5);
+        let own = world.piece(hard).unwrap();
+        let own = before.motion(hard, own, DT).unwrap().at(0.0).0;
+        let was = before.was(soft, world.soft(soft).unwrap(), DT)[0].y;
+        [own.as_vec3().y, was]
+    };
+    for _ in 0..2 {
+        like(step(&mut world, &mut before), [0.0, 0.0]);
+    }
+    let up = Vec3::Y * 3.0;
+    let own = world.piece_mut(hard).unwrap();
+    own.put(up + Vec3::X * 30.0, Quat::IDENTITY);
+    own.velocity = Vec3::Y * 2.0;
+    let own = world.soft_mut(soft).unwrap();
+    own.put(up, Quat::IDENTITY);
+    own.speeds.fill(Vec3::Y * 2.0);
+    like(step(&mut world, &mut before), [3.0, 3.0]);
+}
+
+#[test]
+fn of_what_stays_it_goes_on_knowing_where_that_was() {
+    let mut world = World::default();
+    world.gravity = Vec3::ZERO;
+    let adds = |world: &mut World, x: f32| {
+        let ball = ball_of(0.1).placed(Vec3::X * x, Quat::IDENTITY);
+        let soft = sheet().placed(Vec3::X * -x, Quat::IDENTITY);
+        (world.add(ball), world.add_soft(soft))
+    };
+    let (stays, goes) = (adds(&mut world, 10.0), adds(&mut world, 20.0));
+    let mut before = Before::default();
+    before.note(&world);
+    let new = adds(&mut world, 30.0);
+    let rises = |world: &mut World| {
+        for (hard, soft) in [stays, goes, new] {
+            world.own(hard).unwrap().at.y += 1.0;
+            let own = world.own_soft(soft).unwrap();
+            own.at.iter_mut().for_each(|at| at.y += 1.0);
+        }
+    };
+    let went = |world: &World, before: &Before, (hard, soft)| {
+        let own = before.motion(hard, world.piece(hard).unwrap(), DT);
+        let own = own.map_or(0.0, |own| own.most(0.0));
+        let own_soft = world.soft(soft).unwrap();
+        let was = before.was(soft, own_soft, DT)[0].y;
+        [own, own_soft.at[0].y - was]
+    };
+    let all = |on: Thing| on == stays.0.into() || on == stays.1.into() || on == new.0.into();
+    rises(&mut world);
+    before.note_but(&world, &all);
+    rises(&mut world);
+    like(went(&world, &before, stays), [2.0, 2.0]);
+    like(went(&world, &before, goes), [1.0, 1.0]);
+    like(went(&world, &before, new), [1.0, 1.0]);
+    before.note(&world);
+    like(went(&world, &before, stays), [0.0, 0.0]);
 }
