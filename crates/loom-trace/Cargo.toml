@@ -16,7 +16,11 @@ loom-render = { path = "../loom-render", version = "0.0.0" }
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl"] }
 
 [dev-dependencies]
+loom-app = { path = "../loom-app", version = "0.0.0" }
+loom-audio = { path = "../loom-audio", version = "0.0.0" }
 loom-film = { path = "../loom-film", version = "0.0.0" }
+loom-physics = { path = "../loom-physics", version = "0.0.0" }
+loom-procgen = { path = "../loom-procgen", version = "0.0.0" }
 loom-streams = { path = "../loom-streams", version = "0.0.0" }
 
 [[example]]

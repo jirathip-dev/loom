@@ -7,6 +7,7 @@ mod limit;
 mod machine;
 mod number;
 mod picture;
+mod proof;
 mod range;
 mod shelf;
 mod shot;
@@ -44,7 +45,20 @@ frames finish <the folder of pictures> <another folder>
     drawn by one GPU model and driver, or do not say by which, are an error, and so
     is a folder that already holds a master
 frames check <a film's folder> <the finished folder> [first] [last]
-    draws and finishes frames again and holds them to the master";
+    draws and finishes frames again and holds them to the master
+frames proof stills <film> <a folder> [second ..]
+    pictures of the draft of the proof scene at those seconds of each shot, on any GPU; its films
+    are round and long, the scene with one or the other cast, and round-moving and long-moving,
+    a slow camera and a moving toy to judge the grain by; they are 1920x1080, or as told, as 960x540
+frames proof draw <film> <a folder> [first] [last] [samples] [grain]
+    draws final frames of it as draw does, each before and after its cleanup, exposed as the film is
+frames proof finish <the folder of those> <another folder>
+    a master, its record, its sound, beside.mp4 with the uncleaned frames beside the cleaned, and,
+    if all frames are there, the film
+frames proof check <the finished folder> [first] [last]
+    plays the scene again, draws and finishes its frames again and holds them and the sound to the master
+frames proof live <round | long> [seconds]
+    the same scene played in a window, on rougher settings";
 
 fn balls(words: &[String]) -> Result<(), Box<dyn Error>> {
     let [fibres, folder] = words else {
@@ -198,6 +212,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         Some((verb, rest)) if verb == "shot" => shot::shot(rest),
         Some((verb, rest)) if verb == "finish" => shot::finish(rest),
         Some((verb, rest)) if verb == "check" => shot::check(rest),
+        Some((verb, rest)) if verb == "proof" => proof::work::proof(rest),
         _ => Err(HOW.into()),
     }
 }

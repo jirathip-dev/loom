@@ -1552,7 +1552,11 @@ dependencies = [
 name = "loom-trace"
 version = "0.0.0"
 dependencies = [
+ "loom-app",
+ "loom-audio",
  "loom-film",
+ "loom-physics",
+ "loom-procgen",
  "loom-render",
  "loom-streams",
  "wgpu",

@@ -220,6 +220,58 @@ of the film and stands in its record; no frame asks how long it took. A film is 
 On an Apple M6 the two balls, 800,000 fibres at 1920x1080 and 320 samples, took 5.9 s to build and 82.6 s to draw, with 9.6 GB of
 memory at the most. It has not been run on Vulkan yet.
 
+## The proof scene
+
+One scene that uses the whole toolbox at once, `examples/wool/proof`. Two soft toys built in code stand on moss. A hard thing rolls up to
+one, they lean on each other and squash, one holds a bendy leaf, a cloth rests on the other, and drops and a small splash wet
+their fibres. Their eyes, lids and mouths move.
+
+```console
+$ cargo run --release -p loom-trace --example frames proof stills round target/stills 1.2 4.8     # pictures of the draft at those seconds, on any GPU
+$ cargo run --release -p loom-trace --example frames proof draw round-moving target/drawn         # its final frames, before and after the cleanup
+$ cargo run --release -p loom-trace --example frames proof draw round target/drawn 0 47 160 0.2   # frames 0 to 47, with the most samples and the grain level; a size such as 960x540 may stand anywhere after the folder
+$ cargo run --release -p loom-trace --example frames proof finish target/drawn target/finished    # master, record, sound, a pair of cleaned and uncleaned, the film
+$ cargo run --release -p loom-trace --example frames proof check target/finished 10 20            # plays the scene again, draws frames 10 to 20 again and holds them to the master
+$ cargo run --release -p loom-trace --example frames proof live round                             # the same scene played in a window
+```
+
+**Four films.** `round` and `long` are the whole scene, 8 s, with two very different casts: two round woolly ones with a ball and a
+broad leaf, and two long-limbed ones of short fur with long bendy ears, a drum and a narrow leaf. `round-moving` and `long-moving` are 5 s to judge the grain
+by: a slow camera past still toys, then a toy that moves before a still camera. A cast is plain data (`cast.rs`): lumps, strips, coats, colours. No other file knows which cast it plays.
+
+**What does what.** `script.rs` says where the toys wish to be and what their faces do; `stage.rs` lets `loom-physics` answer. A
+toy is a stuffed body led to its pose, so it still gives where it is pressed. The leaf, the ears and the cloth are held at one end or edge and
+free at the other. Every touch between them is looked for by `loom_render::touch` on the bent skins, not told by the script. It presses the
+fibres there, and `loom_audio::Touches` makes it heard. `dress.rs` gives a `Scene` of one step, and that same scene goes to the draft, the tracer and the window.
+
+**How a soft thing is drawn.** One mesh at rest is bent by joints that stand at the corners of a grid through the toy (`bones.rs`). A place goes with four
+corners of its cell, whose weights always make 1, so none starts or stops with a jump. What is worn on a face or held in a hand is moved
+and turned with the skin and keeps its own form; the three parts of an eye go as one, so no pupil comes through its lid. An open mouth is a row of small dark pieces from lip to lip.
+A leaf and an ear are a smooth curve through their cuts, and each corner has the normal of the curled face there: with one normal for a whole row the sun stops face by face, in steps. A cloth is met 7 mm thick, so that it lies on the fibres and not on the skin.
+`Wardrobe::scene` frees the water of the scene before it, so each scene is taken before the next is asked for.
+
+**It repeats.** The whole scene is played before the first frame, in steps of 1/96 s, by nothing but the script and one seed. A
+frame takes its bones and drops between two steps by its time. A `World` is made for each final frame alone, so a frame
+does not know which others were drawn. `finish` writes a `Record` with the seed, the limits and the prints of each frame and the sound.
+`check` needs nothing but that folder: `sound.wav` must be the one of the record, and the scene played again must give every sample of it. It
+gives no frame a second try.
+
+**The window** plays the same script and casts with rougher settings (`Detail::LIVE`, `Finery::LIVE`): 60 steps a second, `Level::LIVE`,
+larger cells, fewer joints and three tenths of the fibres, each thicker. It is close to the film and not the same to the bit. It prints what a frame and a step took.
+
+**`beside.mp4`** has the frames before their cleanup on the left and after it on the right. `draw` notes the prints of both pictures and of their light in
+`frame-000010.pair`. `finish` holds every picture to that before it starts, hands them to `ffmpeg` one by one itself (`pair.rs`), and counts the frames of the
+film, so a picture that is missing, cut short or another is an error and never a side that stands still. The most samples and the grain level of a real
+film are chosen by it and by the time a frame takes, so neither is settled until both were seen on the GPU that draws the film.
+
+**Limits.** The bendy ears of two toys pass through each other: a touch between two thin strips made a step about ten times slower.
+Ears still meet the toys. A frame draws at most 1,024 clear things, water first and then the largest drops, and a toy at most 256 wet and pressed spots, the wettest first.
+
+`proof/tests.rs` plays each cast twice on the live settings and holds both runs to every value and every sample. It looks for all that is promised above:
+each touch that should be, the sound of each and of the splash among all others (`heard.rs`; a toy that only sits on the moss makes none), the squash, the lean, the leaf in the hand, the cloth at rest and off the eyes (that also as finely as a film is played), the roll, the wet fibres, the lids over the pupils, and how far one thing goes into another. `bones.rs` holds every soft thing of both casts at rest to the form it was made in, `stage.rs` a splash
+without rain to wetting fibres, `form.rs` each strip to normals that follow its faces, and `face.rs` an open mouth to being dark between its lips and nowhere else.
+A drawn frame needs ray hardware, so that test is skipped without it; that `Reel` lacks nothing of these scenes is held on any GPU.
+
 ## The wool example
 
 ```console
