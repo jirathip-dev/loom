@@ -1,4 +1,5 @@
 mod props;
+mod room;
 mod text;
 
 use crate::taffy::TraversePartialTree;

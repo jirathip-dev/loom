@@ -1,4 +1,4 @@
-use crate::{Fonts, Look, NodeId, Rgba, Ui, UiError, WidgetId, float};
+use crate::{Fonts, Look, NodeId, Rgba, TextStyle, Ui, UiError, WidgetId, float};
 use glyphon::Buffer;
 use taffy::TraversePartialTree;
 use taffy::prelude::{AvailableSpace, Position, Size};
@@ -126,12 +126,29 @@ impl Laid {
     }
 }
 
-fn space(n: Option<f32>, available: AvailableSpace) -> Option<f32> {
-    n.or(match available {
-        AvailableSpace::Definite(w) => Some(w),
+const ROUND_OFF: f32 = 0.01;
+
+fn measured(
+    fonts: &mut Fonts,
+    (text, look): &(String, TextStyle),
+    scale: f32,
+    available: AvailableSpace,
+) -> Size<f32> {
+    let room = match available {
+        AvailableSpace::Definite(wide) => Some(wide),
         AvailableSpace::MinContent => Some(0.0),
         AvailableSpace::MaxContent => None,
-    })
+    };
+    let wrap = room.map(|wide| wide + ROUND_OFF);
+    let [wide, height] = fonts.measure_at(scale, text, *look, wrap);
+    let fits = wrap.is_some_and(|wrap| wide <= wrap);
+    let width = room.filter(|_| fits).map_or(wide, |room| wide.min(room));
+    Size { width, height }
+}
+
+fn room(layout: &taffy::Layout) -> f32 {
+    let edge = layout.padding + layout.border;
+    layout.size.width - (edge.left + (edge.right + layout.scrollbar_size.width))
 }
 
 /// Lays `ui` out on `screen` with `taffy`, measuring and shaping its text with `fonts`.
@@ -140,13 +157,11 @@ pub fn layout(mut ui: Ui, fonts: &mut Fonts, screen: Screen) -> Result<Laid, UiE
     let root = ui.root.at;
     ui.nodes
         .compute_layout_with_measure(root, Size { width, height }, |input, _, node, style| {
-            let measure = |known: Size<Option<f32>>, available: Size<AvailableSpace>| {
-                let Some((text, look)) = node.and_then(|node| node.text.as_ref()) else {
-                    return Size::ZERO;
-                };
-                let wrap = space(known.width, available.width);
-                let [width, height] = fonts.measure(text, *look, wrap);
-                known.unwrap_or(Size { width, height })
+            let measure = |_, available: Size<AvailableSpace>| {
+                let text = node.and_then(|node| node.text.as_ref());
+                text.map_or(Size::ZERO, |text| {
+                    measured(fonts, text, screen.scale(), available.width)
+                })
             };
             taffy::compute_leaf_layout(input, style, |_, _| 0.0, measure)
         })
@@ -198,7 +213,7 @@ fn place(
         && let Some((text, style)) = &node.text
     {
         let own = ui.wrap_at.get(&at.into()).copied();
-        let width = own.unwrap_or_else(|| Some(layout.content_box_width() + 0.5));
+        let width = own.unwrap_or_else(|| Some(room(ui.nodes.unrounded_layout(at)) + ROUND_OFF));
         let shaped = fonts.shape(text, *style, laid.screen.scale(), width);
         laid.texts.extend(shaped.map(|(buffer, _)| Shaped {
             buffer,
