@@ -10,12 +10,14 @@ use proptest::prelude::*;
 use serde::Serialize;
 
 use crate::log_laws::written;
-use crate::shared::{cheapest, step_price};
+use crate::search_laws::{model_reach, model_route, same_reach};
+use crate::shared::{apart, cheapest, step_price};
 use crate::{layers, steer};
 
 const SIDE: i32 = 5;
 
 type Costs = BTreeMap<LayerCell, u32>;
+type Edge = (LayerCell, LayerCell, u32);
 
 #[derive(Clone, Copy, Debug)]
 enum Call {
@@ -62,7 +64,7 @@ fn call() -> impl Strategy<Value = Call> {
     ]
 }
 
-fn edges(costs: &Costs, links: &[NavLink]) -> Vec<(LayerCell, LayerCell, u32)> {
+fn edges(costs: &Costs, links: &[NavLink]) -> Vec<Edge> {
     let mut edges = Vec::new();
     for &a in costs.keys() {
         let cost = |at| costs[&LayerCell::new(a.layer, at)];
@@ -81,12 +83,30 @@ fn edges(costs: &Costs, links: &[NavLink]) -> Vec<(LayerCell, LayerCell, u32)> {
     edges
 }
 
-fn price(edges: &[(LayerCell, LayerCell, u32)], path: &[LayerCell]) -> Option<u32> {
+fn price(edges: &[Edge], path: &[LayerCell]) -> Option<u32> {
     let step = |pair: &[LayerCell]| {
         let between = edges.iter().filter(|e| [e.0, e.1] == *pair);
         between.map(|e| e.2).min()
     };
     path.windows(2).map(step).sum()
+}
+
+fn leaving(edges: &[Edge], at: LayerCell) -> impl Iterator<Item = (LayerCell, u32)> {
+    let edges = edges.iter().filter(move |edge| edge.0 == at);
+    edges.map(|edge| (edge.1, edge.2))
+}
+
+fn old_route(costs: &Costs, edges: &[Edge], ends: [LayerCell; 2]) -> Option<Vec<LayerCell>> {
+    if ends.iter().any(|end| costs[end] == 0) {
+        return None;
+    }
+    let floor = *costs.values().filter(|&&cost| cost > 0).min()?;
+    let guided = edges
+        .iter()
+        .all(|(a, b, price)| *price >= apart(floor, a.cell, b.cell));
+    let guess = |at: LayerCell| u32::from(guided) * apart(floor, at.cell, ends[1].cell);
+    let route = model_route(ends, usize::MAX, guess, |at| leaving(edges, at));
+    Some(route.unwrap()?.0)
 }
 
 fn costs(layers: u16, cost: impl Fn(LayerCell) -> u32) -> Costs {
@@ -208,6 +228,7 @@ proptest! {
         let route = grid.find_path(start.cell, goal.cell);
         let lift = |cell: &CellPos| LayerCell::new(start.layer, *cell);
         let route: Option<Vec<_>> = route.map(|cells| cells.iter().map(lift).collect());
+        prop_assert_eq!(&route, &old_route(&costs, &edges, [start, goal]));
         if let Some(cells) = &route {
             prop_assert_eq!((cells.first(), cells.last()), (Some(&start), Some(&goal)));
         }
@@ -255,10 +276,15 @@ proptest! {
             let mut best = cheapest(&edges, start);
             best.retain(|_, _| costs[&start] > 0);
             let route = nav.find_path(start, goal);
+            prop_assert_eq!(&route, &old_route(&costs, &edges, [start, goal]));
             let paid = route.map(|cells| price(&edges, &cells));
             prop_assert_eq!(paid, best.get(&goal).map(|&cost| Some(cost)));
             best.retain(|_, cost| *cost <= budget);
             let reach = nav.reachable(start, budget);
+            if costs[&start] > 0 {
+                let old = model_reach(start, budget, usize::MAX, |at| leaving(&edges, at));
+                same_reach(&reach, &old.unwrap(), &costs.keys().copied().collect::<Vec<_>>());
+            }
             for (&at, &cost) in &best {
                 let path = reach.path_to(at).unwrap();
                 prop_assert_eq!((path[0], path[path.len() - 1]), (start, at));

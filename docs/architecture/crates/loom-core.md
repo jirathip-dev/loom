@@ -163,6 +163,21 @@ answer is `LimitReached`, never a partial one, so "no route" and "gave up" stay 
 once. A route does not open its goal, and may open a node again if the estimate drops by more than the price of a step.
 `usize::MAX` is no limit: on a graph with no end, a search for a goal it cannot reach then never returns.
 
+A search keeps each node once, its cost beside the node before it, and finds it by one walk down a sorted tree for each
+step. A cheaper way leaves the node's old entry in the heap of open nodes; when that entry's turn comes it is passed over
+and does not count against `limit`. A goal that is shut in costs the most: everything else within reach is opened before
+the answer is `None`. A `Reach` is the search's own tree and list, kept as they are, so a reach of a few cells pays for
+no conversion.
+
+Nodes that are equal by `Ord` are one node, also when they carry more than that, such as the door a room was entered by. A
+path ends with the node that was asked for, and each node before it is the one whose steps were taken. `Reach::cells`
+gives each node as it was first found.
+
+Run `cargo run --release --locked -p loom-core --example route_timing` for local times of short, winding and shut-in
+routes on a flat grid, on layers and over a caller's own blocks, and of a reach from 1 cell up, with the number of nodes
+each opens. The nightly `bench`
+gate prints them too, with no limit.
+
 Both take `start` as given: a caller whose start can be blocked checks it first. Ties go by estimated total, then
 estimate, then node order, so the order of a node's steps does not matter. `steps` and `estimate` must answer the same for the
 same node throughout a search. A grid described by its own steps and estimate gives `NavGrid`'s own routes.
@@ -232,7 +247,7 @@ The `*_laws.rs` files in `crates/loom-core/tests/core/` hold a part to a second,
 seeded cases: `Inventory`, `ReservationLedger`, `Workstation` and `DispatchQueue` to a model checked after every call,
 `TransportNetwork::route` to relaxation over every link, `canonical` to bytes written out by hand for each serde type,
 `Registry::unregistered` to every mix of present and registered parts, and `World` to one map of whole entities. `NavGrid` routes and reach are held to relaxation
-over every step and their ties to a plain best-first search, the same grid described to `search` to both, sight to whole-number geometry, `area` to a scan of the
+over every step, they, layered and transport routes and random graphs, these at every limit, to the search as it was before issue 367, the same grid described to `search` to both, sight to whole-number geometry, `area` to a scan of the
 whole grid, `Explored` to the cells in sight of each viewer, `Arc::first_hit` to the flight solved cell by cell, and
 `step_crowd` to an `f64` account of its pushes. A `Body` in the open is held to an `f64` account of its gait, on the
 ground, in the air and in water, and `Solid::gap` to the nearest side of a rounded box. `src/steer/tests.rs` holds the

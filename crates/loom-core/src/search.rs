@@ -1,7 +1,10 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap};
 use std::fmt;
 
 use crate::nav::CellPos;
+
+const ROOM: usize = 16;
 
 /// The search had more nodes to open than its limit allows, so its answer is not known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,31 +18,62 @@ impl fmt::Display for LimitReached {
 
 impl std::error::Error for LimitReached {}
 
+#[derive(Clone, Copy, Debug)]
+struct Way<N> {
+    cost: u32,
+    from: usize,
+    parent: N,
+}
+
 /// A bounded cost field and one shortest path to each cell, frozen at query time.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct Reach<N: Ord = CellPos> {
-    costs: BTreeMap<N, u32>,
-    parents: BTreeMap<N, N>,
+    slots: BTreeMap<N, usize>,
+    ways: Vec<Way<N>>,
+}
+
+impl<N: Ord> PartialEq for Reach<N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.told().eq(other.told())
+    }
+}
+
+impl<N: Ord> Eq for Reach<N> {}
+
+impl<N: Ord> Reach<N> {
+    fn told(&self) -> impl Iterator<Item = (&N, Option<(u32, &N)>)> {
+        let way = |slot: usize| self.ways.get(slot).map(|way| (way.cost, &way.parent));
+        self.slots
+            .iter()
+            .map(move |(cell, &slot)| (cell, way(slot)))
+    }
 }
 
 impl<N: Copy + Ord> Reach<N> {
     /// Minimum movement cost, including the destination and excluding the start.
     #[must_use]
     pub fn cost(&self, cell: N) -> Option<u32> {
-        self.costs.get(&cell).copied()
+        Some(self.ways.get(*self.slots.get(&cell)?)?.cost)
     }
 
     /// All reachable cells in coordinate order, including the start at cost zero.
     pub fn cells(&self) -> impl ExactSizeIterator<Item = (N, u32)> + '_ {
-        self.costs.iter().map(|(&cell, &cost)| (cell, cost))
+        let cost = |slot: usize| self.ways.get(slot).map_or(u32::MAX, |way| way.cost);
+        self.slots
+            .iter()
+            .map(move |(&cell, &slot)| (cell, cost(slot)))
     }
 
     /// A cheapest route including both endpoints, with ties settled by cost then cell.
     #[must_use]
     pub fn path_to(&self, cell: N) -> Option<Vec<N>> {
-        self.cost(cell)?;
-        let parent = |at: &N| self.parents.get(at).copied();
-        let mut path: Vec<N> = std::iter::successors(Some(cell), parent).collect();
+        let slot = *self.slots.get(&cell)?;
+        let before = |&(_, slot): &(N, usize)| {
+            let way = self.ways.get(slot).filter(|way| way.from != slot)?;
+            Some((way.parent, way.from))
+        };
+        let back = std::iter::successors(Some((cell, slot)), before);
+        let mut path: Vec<N> = back.map(|(cell, _)| cell).collect();
         path.reverse();
         Some(path)
     }
@@ -53,34 +87,43 @@ impl<N: Copy + Ord> Reach<N> {
         steps: impl Fn(N) -> S,
     ) -> Result<Self, LimitReached> {
         let mut reach = Self {
-            costs: BTreeMap::from([(start, 0)]),
-            parents: BTreeMap::new(),
+            slots: BTreeMap::new(),
+            ways: Vec::with_capacity(ROOM),
         };
-        let mut open = BTreeSet::from([(0, 0, start)]);
-        while let Some((_, _, at)) = open.pop_first() {
+        reach.improve(start, 0, 0, start);
+        let mut first = Some(Reverse((0, start, 0, 0)));
+        let mut open = BinaryHeap::new();
+        while let Some(Reverse((_, at, base, from))) = first.take().or_else(|| open.pop()) {
+            if reach.ways.get(from).is_some_and(|way| way.cost < base) {
+                continue;
+            }
             if goal == Some(at) {
                 break;
             }
             limit = limit.checked_sub(1).ok_or(LimitReached)?;
-            let base = reach.cost(at).unwrap_or(u32::MAX);
-            for (next, step) in steps(at) {
+            for (cell, step) in steps(at) {
                 let Some(cost) = add(base, step) else {
                     continue;
                 };
-                let seen = reach.cost(next);
-                if seen.is_none_or(|seen| cost < seen) {
-                    reach.costs.insert(next, cost);
-                    reach.parents.insert(next, at);
-                    let left = estimate(next);
-                    let entry = |cost: u32| (cost.saturating_add(left), left, next);
-                    if let Some(seen) = seen {
-                        open.remove(&entry(seen));
-                    }
-                    open.insert(entry(cost));
+                if let Some(slot) = reach.improve(cell, cost, from, at) {
+                    let left = estimate(cell);
+                    let rank = (u64::from(cost.saturating_add(left)) << 32) + u64::from(left);
+                    open.push(Reverse((rank, cell, cost, slot)));
                 }
             }
         }
         Ok(reach)
+    }
+
+    fn improve(&mut self, cell: N, cost: u32, from: usize, parent: N) -> Option<usize> {
+        let way = Way { cost, from, parent };
+        let slot = *self.slots.entry(cell).or_insert(self.ways.len());
+        match self.ways.get_mut(slot) {
+            None => self.ways.push(way),
+            Some(known) if cost < known.cost => *known = way,
+            Some(_) => return None,
+        }
+        Some(slot)
     }
 }
 

@@ -35,6 +35,12 @@ pub fn step_price(price: impl Fn(CellPos) -> u32, a: CellPos, b: CellPos) -> Opt
     clear.then(|| (price(b) * tenths / 10).max(1))
 }
 
+/// The least that a way between two cells can cost when no cell is cheaper than `floor`.
+pub fn apart(floor: u32, a: CellPos, b: CellPos) -> u32 {
+    let (dx, dz) = (a.x.abs_diff(b.x), a.z.abs_diff(b.z));
+    dx.min(dz) * (floor * 14 / 10).max(1) + dx.abs_diff(dz) * floor
+}
+
 /// The least cost of every node that the edges reach, found by relaxing them until nothing changes.
 pub fn cheapest<N: Copy + Ord>(edges: &[(N, N, u32)], start: N) -> BTreeMap<N, u32> {
     let mut best = BTreeMap::from([(start, 0)]);

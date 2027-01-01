@@ -8,6 +8,7 @@ use loom_core::{
 use proptest::prelude::*;
 
 use crate::cases::Cases;
+use crate::search_laws::model_route;
 use crate::shared::{cheapest, issue};
 
 const KINDS: [LinkKind; 2] = [LinkKind(0), LinkKind(3)];
@@ -88,6 +89,17 @@ fn routes_are_cheapest(seed: u64) -> usize {
             };
             assert_eq!(Some(&route.total_cost), best.get(&goal), "seed {seed}");
             assert_eq!(route.nodes, first_way(&map, &best, goal, allowed));
+            let old = model_route(
+                [start, goal],
+                usize::MAX,
+                |_| 0,
+                |at| {
+                    let links = map.links.iter().filter(move |link| link.0 == at);
+                    let links = links.filter(|link| allowed.contains(&link.2));
+                    links.map(|link| (link.1, link.3))
+                },
+            );
+            assert_eq!(old, Ok(Some((route.nodes.clone(), route.total_cost))));
             let place = |node| Vec2::new(f32::from(map.at[node]), 2.0);
             let places: Vec<Vec2> = route.nodes.iter().map(place).collect();
             assert_eq!(map.net.waypoints(&route), places);

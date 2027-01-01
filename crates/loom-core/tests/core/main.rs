@@ -19,6 +19,7 @@ mod props;
 mod registry_laws;
 mod schedule;
 mod search;
+mod search_laws;
 mod shared;
 mod steer;
 mod steer_laws;

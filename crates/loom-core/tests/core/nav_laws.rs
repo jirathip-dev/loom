@@ -8,7 +8,8 @@ use loom_core::{
 
 use crate::cases::Cases;
 use crate::cell;
-use crate::shared::{cheapest, step_price};
+use crate::search_laws::{model_reach, model_route, same_reach};
+use crate::shared::{apart, cheapest, step_price};
 
 const PRICES: [u16; 9] = [0, 0, 1, 3, 7, 10, 10, 16, u16::MAX];
 
@@ -62,33 +63,7 @@ impl Plan {
 
     fn guess(&self, at: CellPos, goal: CellPos) -> u32 {
         let floor = self.cells.values().filter(|&&price| price > 0).min();
-        let floor = u32::from(*floor.unwrap());
-        let (dx, dz) = (at.x.abs_diff(goal.x), at.z.abs_diff(goal.z));
-        dx.min(dz) * (floor * 14 / 10).max(1) + dx.abs_diff(dz) * floor
-    }
-
-    fn best_first(&self, start: CellPos, goal: CellPos) -> Vec<CellPos> {
-        let mut routes = BTreeMap::from([(start, (0, vec![start]))]);
-        let mut open = vec![(0, 0, start)];
-        loop {
-            let next = *open.iter().min().unwrap();
-            open.retain(|&entry| entry != next);
-            let (cost, route) = routes[&next.2].clone();
-            if next.2 == goal {
-                return route;
-            }
-            for &to in self.cells.keys() {
-                let Some(step) = self.step(next.2, to) else {
-                    continue;
-                };
-                if routes.get(&to).is_none_or(|&(seen, _)| cost + step < seen) {
-                    let route = route.iter().copied().chain([to]).collect();
-                    routes.insert(to, (cost + step, route));
-                    let guess = self.guess(to, goal);
-                    open.push((cost + step + guess, guess, to));
-                }
-            }
-        }
+        apart(u32::from(*floor.unwrap()), at, goal)
     }
 
     fn walked(&self, path: &[CellPos]) -> u32 {
@@ -137,6 +112,10 @@ fn routes_and_reach_cost_what_relaxing_every_step_costs() {
             assert_eq!(described(opened), Ok(near.clone()));
             assert_eq!(described(opened - 1), Err(LimitReached));
         }
+        if plan.price(start) > 0 {
+            let model = model_reach(start, budget, usize::MAX, |at| plan.steps(at));
+            same_reach(&near, &model.unwrap(), &around);
+        }
         for (at, cost) in near.cells() {
             let path = near.path_to(at).unwrap();
             assert_eq!((path[0], path[path.len() - 1]), (start, at));
@@ -167,10 +146,11 @@ fn equal_routes_are_settled_by_the_guess_and_then_by_cell_order() {
         let cells: Vec<_> = plan.cells.keys().copied().collect();
         let (start, goal) = (cases.pick(&cells), cases.pick(&cells));
         if let Some(path) = plan.grid.find_path(start, goal) {
-            assert_eq!(path, plan.best_first(start, goal), "{:?}", plan.cells);
             routed += u32::from(path.len() > 3);
             let guess = |at| plan.guess(at, goal);
             let described = cheapest_route(start, goal, usize::MAX, guess, |at| plan.steps(at));
+            let model = model_route([start, goal], usize::MAX, guess, |at| plan.steps(at));
+            assert_eq!(described, model, "{:?}", plan.cells);
             let cost = plan.walked(&path);
             assert_eq!(described, Ok(Some((path, cost))));
         }
