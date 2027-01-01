@@ -13,8 +13,7 @@ the reverse.
 
 ## Layout
 
-- A gate of our own is one file in `.gatekeeper/gates/`. `.github/workflows/` holds only `nightly.yml` and
-  `release.yml`, dispatched by drover on the GitHub mirror, each calling gatekeeper.
+- A gate of our own is one file in `.gatekeeper/gates/`. The PR workflow runs the Rust and local packs on a hosted Linux runner. The core pack runs privately. The existing nightly and release workflows remain separate.
 - gatekeeper's pin (`.gatekeeper/config.toml`, `.gatekeeper/run`) changes only through
   `./.gatekeeper/run pin <version>`.
 - `.drover/arch.toml` holds the frozen and generated files, the one-file-an-entry folders, the bans and the

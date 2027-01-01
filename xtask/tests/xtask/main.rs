@@ -16,6 +16,7 @@ mod mutant_room;
 mod mutants;
 mod nightly;
 mod path_attribute;
+mod pr_linux;
 #[path = "../../src/room.rs"]
 mod room;
 #[path = "../../src/token.rs"]
