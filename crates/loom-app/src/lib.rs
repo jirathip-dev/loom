@@ -39,7 +39,7 @@ pub use run::run;
 pub use web::run_on_canvas;
 pub use winit::event::{MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 pub use winit::keyboard::KeyCode;
-pub use winit::window::Window;
+pub use winit::window::{Fullscreen, Icon, Window};
 
 /// A game's side of the loop: one call a displayed frame, and `closing` once, the last before the program ends, however it was asked to: by the app, its window or the desktop.
 pub trait App {

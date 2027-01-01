@@ -82,6 +82,13 @@ impl Pacer {
   exports the `MouseScrollDelta` and the `TouchPhase` in it. On macOS a notched wheel is a `LineDelta` and a trackpad a
   `PixelDelta`, whose phase says when a gesture starts and ends. Windows and X11 give lines for both and only ever
   `TouchPhase::Moved`; a browser also gives only `Moved`, and may give pixels for a wheel too.
+- `window_event` hands the app its `Window`, and `loom_app` exports the `Fullscreen` and the `Icon` that two of its calls take.
+  - `window.set_fullscreen(Some(Fullscreen::Borderless(None)))` fills the screen the window is on and `None` goes back. The
+    player can leave it too, so ask `window.fullscreen()` and keep no flag. A browser takes it only right after a click or a
+    key (see [In a browser](#in-a-browser)); on iOS the app always has the whole screen.
+  - `window.set_window_icon(Icon::from_rgba(rgba, width, height).ok())` takes four bytes a pixel, 32 by 32 or so, and shows on
+    Windows and X11. It does nothing on macOS and iOS, whose icon comes from the app's bundle, nor in a browser, whose icon
+    is the page's.
 - A window that loses the focus hears no key-up, so the loop calls `Actions::release` then: every key, mouse button and
   finger is let go, and its next press is a new one, `pressed` also on the very next frame. A pad is polled all the
   same and keeps its values.
@@ -247,6 +254,8 @@ python3 -m http.server -d target/page    # any static server; WebGPU needs https
 - A browser gives the mouse away only on a click and takes it back on Escape, so under `Pointer::Held` each click asks
   again, unless the app has let go by then. Until the browser has given it, and again after an Escape, the cursor shows
   and `Source::Look` stays at rest.
+- `set_fullscreen` gives the canvas the whole screen, and only from a click or a key a moment ago; a refusal is not told.
+  Escape leaves it. `set_window_icon` does nothing: the page names its icon with `<link rel="icon">`.
 - A hidden tab draws nothing. There are no gamepads, and `loom-audio` opens no device.
 
 ## Usage

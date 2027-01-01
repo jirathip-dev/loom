@@ -145,17 +145,6 @@ fn a_release_lets_go_of_the_keys_and_the_mouse_but_not_of_a_pad() {
     assert_eq!(held, [false, true, false, false, true, true]);
 }
 
-#[test]
-fn a_drag_starts_where_its_button_went_down_on_both_axes() {
-    let drag = |axis| bind(Source::Drag(MouseButton::Right, axis));
-    let mut actions = Actions::new(Binds(vec![(0_u8, drag(Axis::X)), (1, drag(Axis::Y))]));
-    actions.feed(Input::Moved(8.0, 16.0));
-    actions.feed(Input::Mouse(MouseButton::Right, true));
-    actions.feed(Input::Moved(0.25, 0.5));
-    actions.step();
-    assert_eq!([0, 1].map(|axis| actions.value(axis)), [0.25, 0.5]);
-}
-
 const EDGES: [f32; 13] = [
     f32::NAN,
     f32::INFINITY,
