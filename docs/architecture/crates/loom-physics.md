@@ -296,6 +296,51 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - `cargo run --release -p loom-physics --example cloth -- <folder>` hangs a cape on a figure that walks, turns and stands in a gust, drops a blanket over a crate, a ball and a pillow, says how far each was
   stretched, and draws them in the folder.
 
+## Tearing
+
+Give a soft thing a `Tearing` rule to let a strong pull open it. Its strength is in newtons per metre
+for cloth, per square metre for a filled shape or stem. Pulls are averaged over time and over what hangs
+together nearby. Once started, the tip runs at up to the chosen metres per second at half strength. It
+follows existing edges, so coarse meshes can leave a jagged edge.
+
+A line lowers the strength within one `grain` of it and no further. A cushion several cubes thick keeps
+its full strength on the far side of a line along its surface, so give it a line on each side and one
+between.
+
+- **Where it goes:** along the edges nearest to a plane through the pull, from the tip until the surface
+  there ends. Another limb that the same plane passes is left alone. A corner belongs to both sides until
+  the tip reaches it. Then each side takes the mass of its own triangles or cubes and keeps the same speed.
+- **What comes off:** in the step in which a part no longer hangs together with the rest, it becomes a
+  piece. A ring cut once is still one. Parts that never hung together become pieces at the first opening.
+- **How fast:** a step opens no more than `speed * dt` and one edge. A tear that cannot go on saves up
+  nothing for later.
+- **One at a time:** in each thing one tear runs at a time. Once it stops, another may begin wherever the
+  pull passes the full strength, and the slit stays. If the hardest pulled place would leave too little,
+  the next one is tried.
+
+The least piece comes from the original size, even after a second split, and holds for every part that a
+tear makes. Round a quarter up and cap it at twelve triangles, eight cells or eight points. A panel that
+was made apart from the rest comes away whole at the first opening elsewhere, however small it is, and is
+not torn itself if that would leave less. A stem
+also needs at least two points, and breaks in the middle of a link. A cut too close to a pin to leave that
+much is not made. See [decision 023](../../decisions/023-tearing.md).
+
+Read `World::tears` each step. The heaviest part keeps its name. A slit still has a single part.
+`World::presses` tells of the hit that tore it, by the piece it was on.
+Use `Tear::bind` with the original centre of a triangle or root of a fibre to attach it again.
+The two lips of a tear do not press each other as long as they lie in each other; everything else meets
+as before. Once a place of a lip is clear of the other side, it meets it from then on like any other
+cloth: a half that falls on the other lands on it, and so does one side of a slit.
+No cloth is known by its form. What is added or put anywhere counts as another, torn here or in another
+world, unless its lips lie in those of a part that is there. So halves taken out and put back where they
+were lie still, and halves put back a little beside that press each other apart like any two cloths.
+The saved world includes the slits, rule and average pull. The fixture `before_tear.json` was made
+with the physics crate at 576f830e and opens with tearing off.
+
+Run `cargo run -p loom-physics --release --locked --example tear_timing` to measure the falling
+weight and the cushion. The figures separate ticks with an opening from ordinary ticks. They
+include simulation only. Keep the finest sheet for film.
+
 ## Drops
 
 - **`Drops`** is kept by the caller beside its `World` and saved with it. Call `step` each tick after `World::step`, with the same `dt` and the same ground. `step` changes nothing in the world.

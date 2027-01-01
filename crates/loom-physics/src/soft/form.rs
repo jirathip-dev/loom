@@ -109,7 +109,8 @@ fn lattice([low, high]: [Vec3; 2], by: f32) -> impl Iterator<Item = Vec3> {
     })
 }
 
-fn weigh(parts: &[Part], corner: Vec3, grain: f32) -> Option<(f32, f32)> {
+/// How full the cube at `corner` is of what `parts` hold, and what it weighs; none if they are not near it.
+pub fn weigh(parts: &[Part], corner: Vec3, grain: f32) -> Option<(f32, f32)> {
     let fine = grain / f32::from(LOOKS);
     let middle = corner + Vec3::splat(fine * 0.5);
     let core = corner + Vec3::splat(grain * 0.5);

@@ -305,7 +305,9 @@ impl World {
     pub fn step(&mut self, dt: f32, ground: &dyn Fn(Vec2) -> f32) {
         let dt = finite_or(dt, 0.0).clamp(0.0, LONGEST);
         self.knocks.clear();
+        self.softs.tears.clear();
         self.number_all();
+        self.match_lips();
         self.sane();
         self.unburden();
         if dt < SHORTEST {
@@ -326,6 +328,7 @@ impl World {
         for piece in self.pieces.iter_mut().flatten() {
             piece.turned /= dt;
         }
+        self.open_tears(dt);
         self.unbear_softs();
         self.bedded.clear();
         for (id, at, turn) in stood {

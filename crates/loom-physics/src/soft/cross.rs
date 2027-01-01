@@ -69,6 +69,16 @@ impl Lines<'_, '_> {
         self.sheet.web.held.len()
     }
 
+    fn was_one(&self, bead: u32, other: &Self, beside: u32) -> bool {
+        let ends = |lines: &Self, bead: u32| {
+            let tie = index(bead).checked_sub(lines.first());
+            let tie = tie.and_then(|tie| lines.sheet.web.ties.get(tie));
+            tie.map_or([u32::MAX; 2], |tie| tie.ends)
+        };
+        let [own, those] = [ends(self, bead), ends(other, beside)];
+        self.sheet.was_one(&own, other.sheet, &those)
+    }
+
     fn bare(&self, bead: u32, out: Vec3) -> bool {
         let tie = index(bead).checked_sub(self.first());
         let Some(tie) = tie.and_then(|tie| self.sheet.web.ties.get(tie)) else {
@@ -154,6 +164,9 @@ fn on_ties(
         let bounds = [low - LAYER, high + LAYER];
         let near = second.sheet.balls_near(&second.view.balls, bounds);
         for (bead, to) in near.filter(|(bead, _)| index(*bead) >= second.first()) {
+            if first.was_one(beside, &second, bead) {
+                continue;
+            }
             let spot = meets([from, to], radius, known(bead, beside));
             let spot = spot.filter(|(spot, _)| {
                 first.bare(beside, spot.normal) && second.bare(bead, -spot.normal)

@@ -19,7 +19,7 @@ fn tip() -> Soft {
     Soft::cloth([corners.map(|(x, z)| Vec3::new(x, 0.0, z))], grained(0.1))
 }
 
-fn crosses(one: &Soft, other: &Soft) -> bool {
+pub(crate) fn crosses(one: &Soft, other: &Soft) -> bool {
     let goes_through = |one: &Soft, other: &Soft| {
         let mut sides = one.faces().iter().flat_map(|[a, b, c]| {
             let at = |node: u32| one.places()[usize::try_from(node).unwrap()];

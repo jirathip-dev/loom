@@ -25,6 +25,7 @@ mod stretch;
 mod strip;
 mod sweep;
 mod tap;
+mod tear;
 #[cfg(test)]
 mod tests;
 mod tile;
@@ -45,6 +46,7 @@ pub use press::Press;
 pub use row::{POINTS, Row, Sail, Slice};
 pub use sew::{Seam, SeamId, Thing};
 pub use strip::{SWIFT, Strip};
+pub use tear::{Tear, Tearing};
 pub use web::{Cloth, Fold, Tie, Web, nearest, shares};
 pub use world::Softs;
 
@@ -99,6 +101,8 @@ pub struct Soft {
     /// For many at once in a live frame. Two that are rough do not meet each other, and a bendy one that nothing touches is solved once a step and not in each part of it, so it is slowed a little more than by its `damping`. A world saved before there were any has none.
     #[serde(default)]
     pub rough: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tearing: Option<Box<tear::Opening>>,
     grain: f32,
     thin: f32,
     wide: f32,
@@ -161,6 +165,7 @@ impl Soft {
             damping: 6.0,
             drag: 0.1,
             rough: false,
+            tearing: None,
             grain: form.grain,
             thin: thin.fold(f32::MAX, f32::min),
             wide: wide.fold(0.0, f32::max).sqrt(),

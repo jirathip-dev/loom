@@ -139,6 +139,10 @@ impl Shelf {
 pub struct Sheet<'a> {
     pub web: &'a Web,
     pub rest: &'a [Vec3],
+    /// For each of its places that still lies in what it was torn from, where that was; none at all if none does.
+    pub lips: Vec<Option<Vec3>>,
+    /// The number it shares with what its lips lie in, and with nothing else; none if it was never torn.
+    pub kin: Option<u32>,
     pub tiles: Vec<Tile>,
     balls: OnceCell<Shelf>,
     faces: OnceCell<Shelf>,
@@ -196,12 +200,24 @@ impl<'a> Sheet<'a> {
         Self {
             web,
             rest,
+            lips: Vec::new(),
+            kin: None,
             tiles: tiles.collect(),
             balls: OnceCell::new(),
             faces: OnceCell::new(),
             beside: OnceCell::new(),
             round: OnceCell::new(),
         }
+    }
+
+    /// Whether one of these places was the same as one of those of this sheet, or of another with its number, until it was torn there, and still lies in it. Two such lips are each on both sides of the other, and nothing tells which way they would push.
+    pub fn was_one(&self, own: &[u32], other: &Self, those: &[u32]) -> bool {
+        if self.kin.is_none() || self.kin != other.kin {
+            return false;
+        }
+        let lip = |sheet: &Self, node: &u32| sheet.lips.get(index(*node)).copied().flatten();
+        let mut own = own.iter().filter_map(|node| lip(self, node));
+        own.any(|at| those.iter().any(|node| lip(other, node) == Some(at)))
     }
 
     /// Whether `at` is no further than `off` from the outside of one of its triangles.

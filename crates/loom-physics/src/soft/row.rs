@@ -403,6 +403,7 @@ impl Soft {
             damping: 3.0,
             drag: 0.1,
             rough: false,
+            tearing: None,
             grain: line.long / f32::from(links.clamp(1, MOST)),
             thin: 1.0,
             wide: 1.0,

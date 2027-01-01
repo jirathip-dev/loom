@@ -292,7 +292,10 @@ impl<'a> View<'a> {
         let sheet = soft.web().map(|web| {
             let goes = goes(soft, web, ahead);
             balls = tile::balls(soft, web, &goes);
-            Sheet::new(web, (&soft.rest, &soft.at), &goes)
+            let mut sheet = Sheet::new(web, (&soft.rest, &soft.at), &goes);
+            sheet.lips = soft.lips();
+            sheet.kin = soft.kin();
+            sheet
         });
         let whole = soft.velocity() * dt;
         let stir = balls.iter().flat_map(Ball::ways);

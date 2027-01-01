@@ -2,7 +2,7 @@ mod hulls;
 mod lines;
 mod round;
 
-pub use lines::{along, nearest_on};
+pub use lines::{along, nearest_on, nearest_two};
 pub use round::rods_apart;
 
 use crate::shape::Placed;

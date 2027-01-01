@@ -155,6 +155,7 @@ impl World {
                         (own.puts, own.put) = (last, true);
                         own.wake();
                         own.unladen();
+                        own.leaves_kin();
                     }
                 }
             }

@@ -24,6 +24,11 @@ pub struct Softs {
     h: f32,
     #[serde(skip)]
     pub presses: Vec<Press>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tears: Vec<super::Tear>,
+    /// The last number that torn cloths got here, if any did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub torn: Option<u32>,
 }
 
 impl Softs {

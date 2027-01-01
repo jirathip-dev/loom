@@ -13,6 +13,7 @@ const EDGE: f32 = -0.05;
 
 struct Layer<'a, 'b> {
     sheet: &'b Sheet<'a>,
+    from: &'b Sheet<'a>,
     radius: f32,
     own: bool,
 }
@@ -76,6 +77,9 @@ impl Layer<'_, '_> {
             if self.own && tile.nodes.contains(&node) {
                 continue;
             }
+            if self.from.was_one(&[node], self.sheet, &tile.nodes) {
+                continue;
+            }
             let way = tile.way;
             let above = (ball.at - tile.corners[0]).dot(way) >= 0.0;
             let out = if above { -way } else { way };
@@ -97,10 +101,15 @@ impl Layer<'_, '_> {
     }
 }
 
-fn laid(places: (&View, &Sheet), sheet: &Sheet, (own, turned): (bool, bool)) -> Vec<Met> {
+fn laid<'a>(
+    places: (&View<'a>, &Sheet<'a>),
+    sheet: &Sheet<'a>,
+    (own, turned): (bool, bool),
+) -> Vec<Met> {
     let (view, own_sheet) = places;
     let layer = Layer {
         sheet,
+        from: own_sheet,
         radius: own_sheet.web.radius + sheet.web.radius,
         own,
     };

@@ -89,7 +89,7 @@ pub struct Web {
     #[serde(default)]
     left: Vec<Vec3>,
     #[serde(default)]
-    turned: Vec<bool>,
+    pub(super) turned: Vec<bool>,
     #[serde(default)]
     torn: Vec<u32>,
 }
@@ -237,7 +237,7 @@ fn torn(faces: &[[u32; 3]], turned: &[bool]) -> Vec<u32> {
 }
 
 impl Web {
-    fn new(
+    pub(super) fn new(
         Mesh {
             nodes,
             faces,
@@ -445,6 +445,7 @@ impl Soft {
             damping: 2.0,
             drag: 0.0,
             rough: false,
+            tearing: None,
             grain: web.ties.iter().map(|tie| tie.long).fold(0.0, f32::max),
             thin: cloth.thick,
             wide: wide.fold(0.0, f32::max),

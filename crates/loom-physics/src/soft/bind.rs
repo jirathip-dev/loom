@@ -47,6 +47,22 @@ impl Soft {
         }
     }
 
+    pub(super) fn bead_in(&self, cell: &Cell, place: form::Place) -> Bead {
+        let rest = place.core + place.out * place.radius;
+        Bead {
+            on: self.bound_in(cell, rest),
+            core: self.bound_in(cell, place.core),
+            rest,
+            radius: place.radius,
+        }
+    }
+
+    pub(super) fn bound_in(&self, cell: &Cell, at: Vec3) -> Bound {
+        let from = cell.nodes.first();
+        let from = from.map_or(Vec3::ZERO, |node| pick(&self.rest, *node));
+        shared(cell, (at - from) / self.grain)
+    }
+
     /// Finds the place `at` of its own space, at rest, in it. Do it once for each corner of a mesh; one a little outside is bound to what is nearest.
     #[must_use]
     pub fn bind(&self, at: Vec3) -> Bound {
@@ -73,13 +89,7 @@ impl Soft {
             .cells
             .iter()
             .min_by(|one, other| near(one).total_cmp(&near(other)));
-        nearest.map_or_else(Bound::default, |cell| {
-            let from = cell
-                .nodes
-                .first()
-                .map_or(Vec3::ZERO, |n| pick(&self.rest, *n));
-            shared(cell, (at - from) / self.grain)
-        })
+        nearest.map_or_else(Bound::default, |cell| self.bound_in(cell, at))
     }
 
     /// Where a bound place is now.

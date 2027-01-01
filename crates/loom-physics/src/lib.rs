@@ -32,7 +32,7 @@ pub use piece::{Kind, Piece, PieceId, Surface};
 pub use ray::Strike;
 pub use rope::Rope;
 pub use shape::{Part, Shape};
-pub use soft::{Bound, Cloth, Panel, Press, SeamId, Slice, Soft, SoftId, Thing};
+pub use soft::{Bound, Cloth, Panel, Press, SeamId, Slice, Soft, SoftId, Tear, Tearing, Thing};
 pub use thick::{Load, Matter, Mould, Thick};
 pub use water::{Flow, Skin, Splash, Tap, Touch, Water};
 pub use wet::{Damp, Soak, Stain, Stains, Wetness};

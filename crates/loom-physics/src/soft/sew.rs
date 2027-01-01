@@ -208,6 +208,22 @@ impl World {
     }
 }
 
+impl Seam {
+    pub(super) fn rebind(&mut self, tear: &super::Tear, world: &World, origin: Vec3, old: &[Vec3]) {
+        for end in &mut self.held {
+            let Held::Soft(id, bound) = end else { continue };
+            if *id == tear.original
+                && let Some((new, on)) = tear.bind(world, origin + bound.blend(old))
+            {
+                *end = Held::Soft(new, on);
+                self.pulled = Vec3::ZERO;
+                self.bore = None;
+                self.taut = [Load::default(); 2];
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::soft::Ahead;
