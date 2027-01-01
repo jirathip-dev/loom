@@ -155,6 +155,10 @@ asks for while it rests reaches `App::window_event` and starts its frame when th
 on each try, with the time since the last in `dt`, so a game's simulation goes on as it decides; `Pacer::add` still
 gives at most 8 ticks a call. An app that does not draw while it rests stays at that pace until it draws again.
 
+A game that asks the GPU to hold 30 or 60 frames a second (`Gpu::keep_pace`, `loom-render.md`) needs nothing more here: the
+loop tells it how long each `App::frame` worked and how often the window's screen shows a picture, again when the window
+moves or changes its size. At 30 on a 60 Hz screen `App::frame` is then called every second refresh.
+
 `App::closing` is the one place to save at the end: Cmd-Q on a Mac ends the program with no `CloseRequested`. An app that
 never came up does not hear it. Nor does one that is killed, by a signal, by the loss of its X server, by a phone while it
 is suspended or by Windows when the user signs out, since `winit` reports none of these: what must outlive them is saved in

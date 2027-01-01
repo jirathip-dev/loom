@@ -4,7 +4,7 @@ use loom_render::{FRAMES_IN_FLIGHT, Frame, FrameStats, Gpu, GpuError, Module, Sc
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-type Render = fn(&mut Gpu, &Scene) -> Result<FrameStats, GpuError>;
+pub type Render = fn(&mut Gpu, &Scene) -> Result<FrameStats, GpuError>;
 type Submit = fn(Frame<'_>) -> Result<FrameStats, GpuError>;
 
 const LARGE: (u32, u32) = (1920, 1080);

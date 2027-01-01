@@ -1,7 +1,7 @@
 use crate::actions::By;
 use crate::pads::Pads;
 use crate::rest::Rest;
-use crate::screen::{canvas, covered};
+use crate::screen::{canvas, covered, refreshes};
 use crate::touch::{Felt, Touches};
 use crate::{Actions, App, Binds, Gpu, Handled, Input, Next, Pointer, Turn};
 use glam::Vec2;
@@ -283,7 +283,8 @@ const fn held(focused: bool, asked: Pointer) -> Pointer {
 }
 
 impl<G: App> Live<G> {
-    pub fn new(window: Arc<Window>, gpu: Gpu, app: G, binds: Binds<G::Action>) -> Self {
+    pub fn new(window: Arc<Window>, mut gpu: Gpu, app: G, binds: Binds<G::Action>) -> Self {
+        gpu.refresh_rate(refreshes(&window));
         Self {
             focused: window.has_focus(),
             window,
@@ -360,6 +361,7 @@ impl<G: App> Live<G> {
     }
 
     fn frame(&mut self, pads: &mut Pads) -> Next {
+        self.gpu.turn_begins();
         self.hold(false);
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f32();
@@ -377,6 +379,7 @@ impl<G: App> Live<G> {
             covered: covered(&self.window),
         };
         let next = self.app.frame(&turn, &mut self.gpu);
+        self.gpu.turn_ends();
         self.rest = Rest::after(self.gpu.missed(), self.start.elapsed());
         next
     }
@@ -420,7 +423,11 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> App
         live.mouse.hear(&mut live.actions, handled, &event);
         match event {
             WindowEvent::CloseRequested => events.exit(),
-            WindowEvent::Resized(_) => live.gpu.resize(canvas(&live.window)),
+            WindowEvent::Resized(_) => {
+                live.gpu.resize(canvas(&live.window));
+                live.gpu.refresh_rate(refreshes(&live.window));
+            }
+            WindowEvent::Moved(_) => live.gpu.refresh_rate(refreshes(&live.window)),
             WindowEvent::Occluded(occluded) => live.away.occluded = occluded,
             WindowEvent::Focused(focused) => {
                 live.focused = focused;

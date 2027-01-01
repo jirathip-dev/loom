@@ -119,6 +119,10 @@ impl FullscreenPass {
         self.pipelines.entry(targets).or_insert_with(make).clone()
     }
 
+    pub(super) fn ready(&mut self, device: &crate::Device, targets: usize) {
+        self.pipeline(device, targets);
+    }
+
     /// Draws `targets`, in the order of the texture bindings, into `to`.
     pub fn record(&mut self, frame: &mut Frame<'_>, to: Attach, targets: &[Target]) {
         self.draw(frame, &[to], targets, [0.0; 4], 1.0);

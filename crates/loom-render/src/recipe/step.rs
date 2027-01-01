@@ -1,5 +1,5 @@
 use super::FullscreenPass;
-use crate::{Attach, Features, Frame, Target};
+use crate::{Attach, Device, Features, Frame, Target};
 
 /// A target a step reads, or one texel of zeros in its place while what it waits for does not hold.
 #[derive(Clone, Copy)]
@@ -73,6 +73,13 @@ impl Step {
         };
         self.draws = draws.into_iter().map(draw).collect();
         self
+    }
+
+    /// Makes the step's pipelines now, so that the first frame that needs them is no longer than the others.
+    pub fn ready(&mut self, device: &Device) {
+        for (_, writes) in &self.draws {
+            self.pass.ready(device, writes.len());
+        }
     }
 
     pub fn record(&mut self, frame: &mut Frame<'_>) {

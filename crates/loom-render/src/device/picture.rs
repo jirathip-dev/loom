@@ -1,5 +1,6 @@
 use super::{Device, open};
 use crate::GpuError;
+use crate::clock::Instant;
 use wgpu::CurrentSurfaceTexture;
 
 /// What a frame draws into: the window's next image and its view, or none for the device's own.
@@ -12,6 +13,7 @@ impl Device {
     }
 
     pub(super) fn picture(&mut self) -> Result<Option<Picture>, GpuError> {
+        let asked = Instant::now();
         let picture = self.acquired();
         if matches!(picture, Ok(Some(_))) {
             self.missed = 0;
@@ -19,10 +21,13 @@ impl Device {
             self.missed = self.missed.saturating_add(1);
             self.send()?;
         }
+        if let Some(meter) = &mut self.meter {
+            meter.waited(asked.elapsed());
+        }
         picture
     }
 
-    fn acquired(&mut self) -> Result<Option<Picture>, GpuError> {
+    pub(super) fn acquired(&mut self) -> Result<Option<Picture>, GpuError> {
         let Some(answer) = self.answer() else {
             return Ok(Some(Picture(None)));
         };

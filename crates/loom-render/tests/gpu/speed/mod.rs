@@ -257,7 +257,8 @@ fn timed_passes_are_the_recorded_ones_in_order() {
     let drawn = gpu.recorded().iter().filter(|line| line.draws > 0);
     assert_eq!(timed, drawn.map(|line| line.pass).collect::<Vec<_>>());
     assert!(gpu.pass_times().iter().all(|time| time.ms >= 0.0));
-    assert!(gpu.pass_times().iter().any(|time| time.ms > 0.0));
+    let last = gpu.pass_times().last().unwrap();
+    assert!(last.ms > 0.0, "the end of an older frame: {last:?}");
 }
 
 #[test]

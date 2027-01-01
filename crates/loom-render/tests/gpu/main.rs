@@ -8,6 +8,7 @@ mod linear;
 mod modules;
 mod moving;
 mod night;
+mod pace;
 mod perf;
 mod post;
 mod props;

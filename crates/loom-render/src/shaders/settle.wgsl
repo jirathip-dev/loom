@@ -127,7 +127,11 @@ fn fs_main(@builtin(position) at: vec4<f32>) -> Shares {
         textureSampleLevel(sky_history, linear, uv, 0.0),
         textureSampleLevel(front_history, linear, uv, 0.0),
     );
-    let at_history = taps(uv, vec2<f32>(size));
+    // Two calls that say the same: of the frame's own `size` the compiler makes the sums it always made, to the last bit.
+    var at_history = taps(uv, vec2<f32>(size));
+    if any(textureDimensions(history) != size) {
+        at_history = taps(uv, vec2<f32>(textureDimensions(history)));
+    }
     let sharp = Shares(
         crisp(history, at_history),
         crisp(sky_history, at_history),

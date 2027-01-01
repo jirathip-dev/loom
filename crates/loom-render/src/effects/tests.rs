@@ -2,7 +2,7 @@ use glam::{Mat4, Vec3};
 
 use super::{Cutaway, Decal, LampShadows, MAX_CUTAWAY_POINTS, MAX_DECALS, MAX_EMITTERS};
 use crate::cases::Cases;
-use crate::{Emitter, Eye, Fibres, Light, Root, Scene, TextureId, Worn};
+use crate::{Device, Emitter, Eye, Fibres, Light, Root, Scene, TextureId, Worn};
 
 pub(crate) fn scene() -> Scene {
     let eye = Eye {
@@ -14,6 +14,16 @@ pub(crate) fn scene() -> Scene {
         colour: [1.0; 3],
     };
     Scene::new(eye, sun, [0.0; 3], [0.0; 3])
+}
+
+pub(crate) fn drawing(size: (u32, u32)) -> Option<Device> {
+    match Device::offscreen(size) {
+        Err(why) if std::env::var("LOOM_GPU").as_deref() != Ok("required") => {
+            eprintln!("GPU test skipped: {why}");
+            None
+        }
+        opened => Some(opened.unwrap()),
+    }
 }
 
 pub(crate) fn some(cases: &mut Cases, reach: f32) -> Vec3 {

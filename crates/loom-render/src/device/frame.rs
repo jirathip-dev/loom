@@ -3,6 +3,7 @@ mod submit;
 
 pub use submit::FRAMES_IN_FLIGHT;
 
+use super::clock::Stamps;
 use super::cut::{Opening, Parted};
 use super::effects::{EffectsUniform, Features, JITTERS, jitter};
 use super::face::{Ball, Bound, Eyed, whole};
@@ -132,6 +133,8 @@ pub struct Frame<'d> {
     wrote: Vec<Target>,
     kept: Vec<[Target; 2]>,
     timed: Vec<&'static str>,
+    stamps: Option<Stamps>,
+    again: u32,
     sun: Option<[Mat4; CASCADES]>,
 }
 
@@ -171,7 +174,7 @@ fn shares(draws: &[Span]) -> impl Iterator<Item = Range<u32>> {
 impl Device {
     /// Opens a frame of `scene`, or none while the window has no picture to draw into: covered, its screen locked or asleep, its surface lost or to be fitted again. On `None` a caller may skip the frame and ask again, at once or later and however often: what was written until then, its own uploads too, has been sent, so memory stays level. But no picture then paces its loop: it should rest between tries once `missed` is past 1.
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
-        let start = Instant::now();
+        let start = self.measured()?;
         self.hand_over();
         let mut encoder = self
             .wgpu
@@ -195,9 +198,7 @@ impl Device {
         let parted = Opening::new(&uniform, &effects).part(&stood.balls, &seen);
         let rows = bytemuck::cast_slice(&stood.placed);
         let instances = filled(&self.wgpu, "instances", rows, wgpu::BufferUsages::VERTEX);
-        let last = (past.is_some() && smooth).then_some(&self.last.stood);
-        let reach = Reach::new(&scene.eye, self.drawn().1);
-        let moves = last.map(|last| Moves::new(self, last, &stood, &seen, reach));
+        let moves = self.moves(past.is_some() && smooth, scene, &stood, &seen);
         let content = Content {
             scene: uniform,
             eyed,
@@ -205,7 +206,7 @@ impl Device {
             sunlit: OnceLock::new(),
             parted,
             stood,
-            moves: moves.unwrap_or_default(),
+            moves,
             instances,
             features: effects.features(!sheer.runs.is_empty(), scene.look),
             effects,
@@ -217,6 +218,8 @@ impl Device {
             return Ok(None);
         };
         Ok(Some(Frame {
+            stamps: self.stamps(),
+            again: shown.as_ref().map_or(0, |_| self.refreshes() - 1),
             device: self,
             start,
             content,
@@ -255,6 +258,14 @@ impl Device {
             bones: cast.bones,
         };
         Ok((stood, clear, cast.log))
+    }
+
+    fn moves(&self, known: bool, scene: &Scene, stood: &Stood, seen: &Runs) -> Moves {
+        if !known {
+            return Moves::default();
+        }
+        let reach = Reach::new(&scene.eye, self.drawn().1);
+        Moves::new(self, &self.last.stood, stood, seen, reach)
     }
 
     fn step_aside(&self, scene: &Scene) -> (u16, SceneUniform) {
@@ -397,11 +408,11 @@ impl Frame<'_> {
             .unwrap_or(&self.white)
     }
 
-    /// The view of `target` this frame: the window's image for the output on a window.
+    /// The view of `target` this frame: the window's image for the output on a window, unless the picture is shown more than once.
     #[must_use]
     pub fn view(&self, target: Target) -> &wgpu::TextureView {
-        match &self.shown {
-            Some((_, view)) if target == self.output => view,
+        match (&self.shown, self.again) {
+            (Some((_, view)), 0) if target == self.output => view,
             _ => self.targets.view(target),
         }
     }
@@ -460,6 +471,7 @@ impl Frame<'_> {
         colours: &[Attach],
         depth: Option<Attach>,
     ) -> Pass<'_> {
+        let shows = colours.iter().any(|to| to.target == self.output);
         for to in colours {
             self.save(to.target);
         }
@@ -488,8 +500,11 @@ impl Frame<'_> {
                 stencil_ops: None,
             }
         });
-        let clock = self.device.clock.as_ref();
-        let stamps = clock.and_then(|clock| clock.stamps(self.timed.len()));
+        let stamps = match (&self.device.clock, &mut self.stamps) {
+            (Some(clock), _) => clock.stamps(self.timed.len()),
+            (None, Some(stamps)) => stamps.next(shows),
+            (None, None) => None,
+        };
         self.timed.push(label);
         Pass {
             inner: self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -513,12 +528,12 @@ impl Frame<'_> {
         (0..CASCADES).filter(move |at| fresh.get(*at) == Some(&true))
     }
 
-    /// Lends the encoder and the output's view this frame: the window's image on a window.
+    /// Lends the encoder and the output's view this frame, as `view` has it.
     pub fn output(&mut self) -> FrameTarget<'_> {
         let device = &*self.device;
-        let view = match &self.shown {
-            Some((_, view)) => view,
-            None => device.targets.view(device.output),
+        let view = match (&self.shown, self.again) {
+            (Some((_, view)), 0) => view,
+            _ => device.targets.view(device.output),
         };
         FrameTarget {
             gpu: &device.wgpu,

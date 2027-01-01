@@ -74,6 +74,10 @@ impl Tone {
 impl Module for Tone {
     fn record(&mut self, frame: &mut Frame<'_>) {
         self.step.record(frame);
+        if frame.pace().is_some() {
+            self.smoothed.ready(frame);
+            self.enlarge.ready(frame);
+        }
         if frame.drawn() == frame.shown() {
             return self.edges.record(frame);
         }

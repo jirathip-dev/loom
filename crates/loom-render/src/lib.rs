@@ -21,6 +21,7 @@ mod kani_proofs;
 mod look;
 mod material;
 mod modules;
+mod pace;
 #[cfg(kani)]
 mod pbr_proofs;
 mod pick;
@@ -44,6 +45,7 @@ pub use gpu::*;
 pub use look::*;
 pub use material::*;
 pub use modules::*;
+pub use pace::*;
 pub use pick::*;
 pub use scene::*;
 pub use sdf::*;

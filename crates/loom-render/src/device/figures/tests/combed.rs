@@ -4,6 +4,7 @@ use std::ops::{Deref, DerefMut};
 
 use super::{ROWS, seen_from, vertex};
 use crate::device::skinning::Skinning;
+use crate::effects::tests::drawing;
 use crate::effects::tests::root;
 use crate::recipe::{COAT, buffer, compute, group, readback, wgsl};
 use crate::{
@@ -128,17 +129,11 @@ impl Lab {
 }
 
 pub fn opened() -> Option<Lab> {
-    match Device::offscreen((600, ROWS)) {
-        Err(why) if std::env::var("LOOM_GPU").as_deref() != Ok("required") => {
-            eprintln!("GPU test skipped: {why}");
-            None
-        }
-        opened => Some(Lab {
-            device: opened.unwrap(),
-            skinning: RefCell::default(),
-            kernels: RefCell::default(),
-        }),
-    }
+    drawing((600, ROWS)).map(|device| Lab {
+        device,
+        skinning: RefCell::default(),
+        kernels: RefCell::default(),
+    })
 }
 
 pub fn measured<T: bytemuck::Pod>(

@@ -16,14 +16,20 @@ pub struct Settle {
 }
 
 impl Settle {
+    const SOURCE: &str = include_str!("../shaders/settle.wgsl");
+
     /// Settles `hdr`, whose pixels are still all sky or all surface, and leaves in `share` how much of each is sky.
     pub fn new(device: &mut Device, hdr: Target, depth: Target, share: Target) -> Self {
-        let recipe = Recipe::screen("settle", include_str!("../shaders/settle.wgsl"), HDR);
+        Self::of(device, Self::SOURCE, [hdr, share, depth])
+    }
+
+    fn of(device: &mut Device, source: &str, reads: [Target; 3]) -> Self {
+        let recipe = Recipe::screen("settle", source, HDR);
         let pass = FullscreenPass::on_use(device, &READS, Shared::Effects, recipe);
         let none = device.blank();
         let mut kept = |label| device.target(TargetSpec::screen(label, HDR));
         let made = Self {
-            reads: [hdr, share, depth],
+            reads,
             kept: [
                 ["history", "settled"].map(&mut kept),
                 ["sky history", "settled sky"].map(&mut kept),

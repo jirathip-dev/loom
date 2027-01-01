@@ -1,9 +1,12 @@
 use super::{Content, Frame, Last, Span};
 use crate::clock::Instant;
 use crate::device::Device;
+use crate::device::clock::Stamps;
 use crate::device::figures::Coated;
+use crate::device::meter::GpuTime;
 use crate::device::moves::Stood;
-use crate::recipe::failed;
+use crate::device::picture::Picture;
+use crate::recipe::{CAN_WAIT, failed};
 use crate::{FrameStats, GpuError, milliseconds};
 
 /// The most frames the GPU may still be drawing when `Frame::submit_ahead` returns, its own among them.
@@ -30,6 +33,33 @@ impl Device {
         self.in_flight.push_back(sent);
         self.catch_up(FRAMES_IN_FLIGHT)
     }
+
+    fn show(&mut self, encoder: &mut wgpu::CommandEncoder, on: &wgpu::TextureView) {
+        let format = self.format(self.output);
+        let new = || wgpu::util::TextureBlitter::new(&self.wgpu, format);
+        let shower = self.shower.get_or_insert_with(new);
+        shower.copy(&self.wgpu, encoder, self.targets.view(self.output), on);
+    }
+
+    fn show_again(&mut self, times: u32, unfinished: usize) -> Result<(), GpuError> {
+        for _ in 0..times {
+            let Some(Picture(Some((image, view)))) = self.acquired()? else {
+                break;
+            };
+            let mut encoder = self
+                .wgpu
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            self.show(&mut encoder, &view);
+            let index = self.queue.submit([encoder.finish()]);
+            self.queue.present(image);
+            self.in_flight.pop_back();
+            self.in_flight.push_back(index);
+        }
+        if times > 0 {
+            self.catch_up(unfinished)?;
+        }
+        Ok(())
+    }
 }
 
 impl Frame<'_> {
@@ -43,22 +73,30 @@ impl Frame<'_> {
         self.leave(FRAMES_IN_FLIGHT)
     }
 
-    fn leave(mut self, unfinished: usize) -> Result<FrameStats, GpuError> {
-        let device = self.device;
-        if let Some(clock) = &device.clock {
-            clock.close(&mut self.encoder, self.timed.len());
+    fn close(&mut self) {
+        if let Some((_, view)) = self.shown.as_ref().filter(|_| self.again > 0) {
+            self.device.show(&mut self.encoder, view);
         }
+    }
+
+    fn leave(mut self, unfinished: usize) -> Result<FrameStats, GpuError> {
+        self.close();
+        let device = self.device;
         let submitted = Instant::now();
         let index = device.queue.submit([self.encoder.finish()]);
+        let sent = Instant::now();
         if let Some((frame, _)) = self.shown {
             device.queue.present(frame);
         }
         device.in_flight.push_back(index);
+        let stamps = self.stamps.filter(Stamps::told);
+        let asked = stamps.map(|stamps| GpuTime::ask(stamps, &device.queue));
         let timed = device.clock.is_some();
-        device.catch_up(if timed { 0 } else { unfinished })?;
+        let unfinished = if timed { 0 } else { unfinished };
+        device.catch_up(unfinished)?;
         let done = Instant::now();
         if let Some(clock) = &device.clock {
-            device.times = clock.times(&device.wgpu, &self.timed)?;
+            device.times = clock.times(&device.wgpu, &device.queue, &self.timed)?;
         }
         device.skinning.submitted(self.smooth);
         device.targets.submitted(&self.wrote);
@@ -87,6 +125,13 @@ impl Frame<'_> {
             kept: self.kept,
             stood,
         };
-        Ok(stats)
+        let asked_again = Instant::now();
+        let again = device.show_again(self.again, unfinished);
+        let waited = done.duration_since(sent) + asked_again.elapsed();
+        let passes = timed.then(|| device.times.iter().map(|time| time.ms).sum());
+        let known = passes.or((CAN_WAIT && unfinished == 0).then_some(stats.gpu_ms));
+        let gpu = asked.unwrap_or(GpuTime::Known(known));
+        device.spend(self.start, waited, gpu, unfinished == 0);
+        again.map(|()| stats)
     }
 }

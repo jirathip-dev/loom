@@ -29,6 +29,11 @@ pub fn canvas(window: &Window) -> (u32, u32) {
     }
 }
 
+/// How often the window's screen shows a picture, in thousandths of a hertz, where the system tells.
+pub fn refreshes(window: &Window) -> Option<u32> {
+    window.current_monitor()?.refresh_rate_millihertz()
+}
+
 pub fn covered(window: &Window) -> Edges {
     if !cfg!(target_os = "ios") {
         return Edges::default();

@@ -46,6 +46,11 @@ impl Device {
     pub fn resize(&mut self, size: (u32, u32));
     pub fn cut(&mut self);                               // the next frame is drawn as a new device's first
     pub fn render_scale(&mut self, share: f32);          // 0.5 to 1 of each side; the output keeps its size
+    pub fn keep_pace(&mut self, pace: Option<Pace>);     // holds 30 or 60 by that share; off until asked for
+    pub fn pace(&self) -> Option<&Pace>;                 // the share now, why it changed, what holds frames up
+    pub fn cost(&self) -> Option<Cost>;                  // what the last frame that is known cost
+    pub fn refresh_rate(&mut self, millihertz: Option<u32>);      // of the window's screen; loom-app tells it
+    pub fn turn_begins(&mut self) / turn_ends(&mut self);         // around a game's own work; loom-app calls them
     pub fn shadows_in_turn(&mut self, on: bool);         // the far cascades every other frame, by turns
     pub fn drawn(&self) -> (u32, u32);                   // what the scene is drawn at
     pub fn shown(&self) -> (u32, u32);                   // the output's size
@@ -188,6 +193,18 @@ impl Scene {
 pub struct Light { pub towards: Vec3, pub colour: [f32; 3] }
 pub struct PointLight { pub position: Vec3, pub colour: [f32; 3], pub radius: f32 }
 pub struct Atmosphere { pub horizon: [f32; 3], pub fog_density: f32, pub fog_start: f32, pub fog_height_falloff: f32, pub sun_glow: f32, pub cloud_cover: f32 }
+pub struct Cost { pub lasted_ms: f32, pub cpu_ms: f32, pub gpu_ms: Option<f32>, pub in_turn: bool, pub share: f32 }
+pub enum Rate { Thirty, Sixty }
+pub enum Change { None, Long, Room }
+pub enum Verdict { Unknown, InTime, Pixels, Processor }
+impl Pace {                                              // no clock and no GPU: the same costs give the same shares
+    pub fn new(rate: Rate, lowest: f32) -> Self;
+    pub fn after(&mut self, cost: Cost) -> f32;          // the share for the next frame
+    pub fn share(&self) -> f32;
+    pub fn last_change(&self) -> Change;
+    pub fn verdict(&self) -> Verdict;
+    pub fn start_over(&mut self);
+}
 pub struct FrameStats { pub cpu_ms: f32, pub gpu_ms: f32, pub draws: u32, pub triangles: u32 }
 ```
 
@@ -756,6 +773,51 @@ takes no turn.
 
 `render_scale` draws the scene at a share of the output, and `Tone` enlarges it with a Catmull-Rom filter held within the
 four pixels around. Whatever a module draws into `Device::output` afterwards, a HUD first of all, stays sharp.
+
+A new share makes the scene's targets again, and the next frame still reads what the last one left: the exposure, the
+smoothed edges and what water mirrors go on from there, so the picture does not flash.
+
+### Holding a frame rate
+
+A game turns it on once, and the scene is drawn smaller while frames run long:
+
+```rust
+gpu.keep_pace(Some(Pace::new(Rate::Sixty, 0.7)));        // 30 or 60, and the lowest share it allows
+
+if let Some(pace) = gpu.pace() {                         // for a debug line
+    println!("{} {:?} {:?}", pace.share(), pace.last_change(), pace.verdict());
+}
+```
+
+It is off until then, and a game that never asks has the picture and the time it had. While it is on it sets
+`render_scale` itself. The shares are `SHARES`: 100, 85 and 70 % of each side.
+
+- **Down** a step once three seconds in a row had a quarter of their frames or more over 95 % of the frame's time. A
+  frame counts for a tenth of a second at most, so a hitch or a long load is one frame among many. A quarter of a second in
+  which neither the processor nor the GPU worked is a pause, such as a hidden window: what came before it is forgotten.
+- **Up** a step after ten seconds in which the next step would have taken under 85 % of the time, reckoned as if all the
+  GPU's work grew with the pixels. Each step up that had to be taken back makes the next wait twice as long, up to 160
+  seconds, so a laptop that cools at the lower share and warms at the higher one does not swing.
+- **Only when it helps**: fewer pixels must bring the frame in time, or the GPU must be the longer part and one step save a
+  tenth of the frame. If not, the share stays and `verdict` is `Processor`.
+- **Another size or a cut** starts the count over.
+
+`Cost` is what each did, not what it waited. The processor's time leaves out the wait for the window's image, for
+presenting and for the GPU; under `loom-app` it holds all of `App::frame`, else a host calls `turn_begins` and
+`turn_ends`, or only the time from `Device::frame` to the submit counts. The GPU's time comes from two timestamps, where
+the first pass begins and where the last into the output ends, read a few frames later without waiting: compute passes
+before and a caller's own passes after are not in it. Once the GPU has told that the frame ended, the next frame copies its
+stamps in a small submit of their own; in the frame's own commands Metal copies them before the last pass has written. `time_passes` stamps every pass and waits for each frame, so then
+the frames are no longer drawn ahead; a pace uses its times while it is on. Where a GPU has no timestamps, only a frame
+that is waited for has a known cost: with `render_ahead` the `verdict` is `Unknown` and the share stays.
+
+On a window each picture stands for as many refreshes as `Rate::refreshes` says: two for 30 on a 60 Hz screen, four on a
+120 Hz one. The frame is then drawn into an image of the device's own and copied to the window's that often, so the
+screen's own refresh keeps the time and no clock does. Where no whole number of refreshes comes within a twentieth of the
+rate (30 on 50 or 75 Hz), where the system tells no refresh rate, and on a page, a picture comes at each refresh as before.
+
+`Pace` is plain arithmetic over costs handed in. A host with a loop or a clock of its own calls `after` and hands the share
+to `render_scale`; anything else whose quality has steps can follow the same share.
 
 `time_passes` turns on GPU timestamps for each render pass, and `recorded` counts the triangles of each: together
 they say where a frame goes. A tiled GPU overlaps passes, so a time counts from when the pass before ended.

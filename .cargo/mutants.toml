@@ -91,6 +91,7 @@ exclude_re = [
   '^crates/loom-app/src/run\.rs:.* (replace|in) scale( |$)',
   '^crates/loom-app/src/screen\.rs:.* (replace|in) canvas( |$)',
   '^crates/loom-app/src/screen\.rs:.* (replace|in) covered( |$)',
+  '^crates/loom-app/src/screen\.rs:.* (replace|in) refreshes( |$)',
   # `Pointer::Free`, which it already returns, is the default.
   '^crates/loom-app/src/lib\.rs:.* replace App::pointer -> Pointer with Default::default\(\)$',
   # winit lets nobody else make a `KeyEvent`; `key` holds what the arm does.
@@ -109,6 +110,8 @@ exclude_re = [
   # The surface of a window, which only a display has.
   '^crates/loom-render/src/device/mod\.rs:.* (replace|in) configure( |$)',
   '^crates/loom-render/src/device/picture\.rs:.* (replace|in) Device::fit( |$)',
+  '^crates/loom-render/src/device/frame/submit\.rs:.* (replace|in) Device::show( |$)',
+  '^crates/loom-render/src/device/frame/submit\.rs:.* (replace|in) Device::show_again( |$)',
   '^crates/loom-render/src/device/mod\.rs:.* (replace|in) Device::on_window( |$)',
   '^crates/loom-render/src/gpu\.rs:.* (replace|in) Gpu::on_window( |$)',
   '''^crates/loom-render/src/device/frame\.rs:.* replace match guard target == self\.output with true in Frame<'_>::view$''',

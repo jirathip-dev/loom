@@ -32,6 +32,7 @@
 "device/handout.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
 "device/handout/around.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
 "device/handout/falling.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/meter.rs" = "it only reads clocks and GPU stamps and hands them on; the tests in its own `tests.rs` hold what it counts, and `pace/tests.rs` what comes of it"
 "device/mod.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
 "device/moves.rs" = "no law yet; the examples in its own `tests.rs` hold it"
 "device/open.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"

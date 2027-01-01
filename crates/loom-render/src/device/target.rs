@@ -35,6 +35,13 @@ impl TargetSpec {
         }
     }
 
+    pub(super) fn shown(label: &'static str, format: TextureFormat) -> Self {
+        Self {
+            extent: Extent::Shown,
+            ..Self::screen(label, format)
+        }
+    }
+
     /// A size of its own, that a resize leaves alone.
     #[must_use]
     pub fn fixed(
@@ -77,6 +84,7 @@ struct Entry {
     spec: TargetSpec,
     made: OnceLock<(wgpu::Texture, wgpu::TextureView)>,
     written: u64,
+    keeps: bool,
 }
 
 pub(super) struct Table {
@@ -87,12 +95,8 @@ pub(super) struct Table {
     submitted: u64,
 }
 
-fn make(
-    device: &wgpu::Device,
-    (shown, size): ((u32, u32), (u32, u32)),
-    spec: TargetSpec,
-) -> (wgpu::Texture, wgpu::TextureView) {
-    let size = match spec.extent {
+fn size_of(spec: TargetSpec, (shown, size): ((u32, u32), (u32, u32))) -> wgpu::Extent3d {
+    match spec.extent {
         Extent::Shown => extent(shown),
         Extent::Screen => extent(size),
         Extent::Halved(times) => extent((
@@ -107,7 +111,14 @@ fn make(
             depth_or_array_layers: layers.max(1),
             ..extent((width, height))
         },
-    };
+    }
+}
+
+fn make(
+    device: &wgpu::Device,
+    size: wgpu::Extent3d,
+    spec: TargetSpec,
+) -> (wgpu::Texture, wgpu::TextureView) {
     let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT
         .union(wgpu::TextureUsages::TEXTURE_BINDING)
         .union(wgpu::TextureUsages::COPY_SRC);
@@ -144,6 +155,7 @@ impl Table {
             spec,
             made: OnceLock::new(),
             written: 0,
+            keeps: false,
         });
         Target(self.entries.len() - 1)
     }
@@ -158,7 +170,38 @@ impl Table {
         for entry in &mut self.entries {
             if !matches!(entry.spec.extent, Extent::Fixed { .. }) {
                 entry.made = OnceLock::new();
+                entry.keeps = false;
             }
+        }
+    }
+
+    /// Draws the scene at `scale` from now on. A history that the last frame left keeps its image and the size it had, for the next frame to read.
+    pub(super) fn rescale(&mut self, scale: f32) {
+        self.scale = scale;
+        for entry in &mut self.entries {
+            let drawn = matches!(entry.spec.extent, Extent::Screen | Extent::Halved(_));
+            if drawn && !entry.keeps {
+                entry.made = OnceLock::new();
+            }
+        }
+    }
+
+    /// Makes `target` again if it still has the size of another scale, before it is drawn into.
+    pub(super) fn fit(&mut self, target: Target) {
+        let sizes = (self.shown, self.drawn());
+        if let Some(entry) = self.entries.get_mut(target.0) {
+            let size = size_of(entry.spec, sizes);
+            let fits = |(texture, _): &(wgpu::Texture, _)| texture.size() == size;
+            if !entry.made.get().is_none_or(fits) {
+                entry.made = OnceLock::new();
+            }
+        }
+    }
+
+    /// Says that `history` holds an image for the next frame to read.
+    pub(super) fn keeps(&mut self, history: Target) {
+        if let Some(entry) = self.entries.get_mut(history.0) {
+            entry.keeps = true;
         }
     }
 
@@ -181,11 +224,14 @@ impl Table {
         for pair in pairs {
             self.swap(*pair);
         }
-        for [image, _] in pairs {
-            let given = pairs.iter().any(|[_, history]| history == image);
-            let entry = self.entries.get_mut(image.0).filter(|_| !given);
-            if let Some(entry) = entry {
-                entry.written = 0;
+        for [image, history] in pairs {
+            self.keeps(*history);
+            if pairs.iter().any(|[_, history]| history == image) {
+                continue;
+            }
+            self.fit(*image);
+            if let Some(entry) = self.entries.get_mut(image.0) {
+                (entry.written, entry.keeps) = (0, false);
             }
         }
     }
@@ -199,9 +245,10 @@ impl Table {
 
     fn made(&self, target: Target) -> &(wgpu::Texture, wgpu::TextureView) {
         let entry = self.entry(target);
-        entry
-            .made
-            .get_or_init(|| make(&self.device, (self.shown, self.drawn()), entry.spec))
+        entry.made.get_or_init(|| {
+            let size = size_of(entry.spec, (self.shown, self.drawn()));
+            make(&self.device, size, entry.spec)
+        })
     }
 
     /// Leaves every target as if no frame had written it.

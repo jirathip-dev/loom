@@ -1,11 +1,14 @@
 use super::Device;
-use crate::GpuError;
 use crate::recipe::{CAN_WAIT, buffer, readback};
+use crate::{GpuError, milliseconds};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use wgpu::BufferUsages;
 
 const PASSES: u32 = 64;
 const STAMP: u64 = 8;
+
+pub(super) type Told = Arc<OnceLock<bool>>;
 
 pub(super) struct Clock {
     set: wgpu::QuerySet,
@@ -41,20 +44,25 @@ impl Clock {
         })
     }
 
-    pub(super) fn close(&self, encoder: &mut wgpu::CommandEncoder, passes: usize) {
-        let count = u32::try_from(passes).unwrap_or(PASSES).min(PASSES) * 2;
-        if count > 0 {
-            encoder.resolve_query_set(&self.set, 0..count, &self.kept, 0);
-            let size = u64::from(count) * STAMP;
-            encoder.copy_buffer_to_buffer(&self.kept, 0, &self.read, 0, size);
-        }
+    fn copy(&self, gpu: &wgpu::Device, queue: &wgpu::Queue, count: u32) {
+        let mut encoder = gpu.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.resolve_query_set(&self.set, 0..count, &self.kept, 0);
+        let size = u64::from(count) * STAMP;
+        encoder.copy_buffer_to_buffer(&self.kept, 0, &self.read, 0, size);
+        queue.submit([encoder.finish()]);
     }
 
     pub(super) fn times(
         &self,
         gpu: &wgpu::Device,
+        queue: &wgpu::Queue,
         passes: &[&'static str],
     ) -> Result<Vec<PassTime>, GpuError> {
+        let count = u32::try_from(passes.len()).unwrap_or(PASSES).min(PASSES) * 2;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        self.copy(gpu, queue, count);
         let stamps = readback::<u64>(gpu, &self.read)?;
         self.read.unmap();
         let (pairs, _) = stamps.as_chunks::<2>();
@@ -62,11 +70,80 @@ impl Clock {
         let times = passes.iter().zip(pairs).map(|(&pass, &[from, to])| {
             let ticks = to.saturating_sub(from.max(done));
             done = done.max(to);
-            let ms = Duration::from_nanos(ticks).as_secs_f32() * 1.0e3 * self.period;
+            let ms = self.ms(ticks);
             PassTime { pass, ms }
         });
         Ok(times.collect())
     }
+
+    fn ms(&self, ticks: u64) -> f32 {
+        milliseconds(Duration::from_nanos(ticks)) * self.period
+    }
+}
+
+pub(super) struct Stamps {
+    clock: Clock,
+    begun: bool,
+    ends: u32,
+}
+
+impl Stamps {
+    pub(super) fn new(gpu: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        Self {
+            clock: Clock::new(gpu, queue),
+            begun: false,
+            ends: 0,
+        }
+    }
+
+    pub(super) fn next(&mut self, shows: bool) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        let first = !std::mem::replace(&mut self.begun, true);
+        let ends = shows && self.ends + 1 < PASSES * 2;
+        self.ends += u32::from(ends);
+        (first || ends).then_some(wgpu::RenderPassTimestampWrites {
+            query_set: &self.clock.set,
+            beginning_of_pass_write_index: first.then_some(0),
+            end_of_pass_write_index: ends.then_some(self.ends),
+        })
+    }
+
+    pub(super) fn told(&self) -> bool {
+        self.ends > 0
+    }
+
+    pub(super) fn fetch(&self, gpu: &wgpu::Device, queue: &wgpu::Queue) -> Told {
+        self.clock.copy(gpu, queue, self.ends + 1);
+        let told = Told::default();
+        let tell = Arc::clone(&told);
+        let read = &self.clock.read;
+        read.map_async(wgpu::MapMode::Read, .., move |mapped| {
+            tell.get_or_init(|| mapped.is_ok());
+        });
+        told
+    }
+
+    pub(super) fn read(&mut self, done: &mut u64) -> Option<f32> {
+        let ends = usize::try_from(std::mem::take(&mut self.ends)).unwrap_or(0);
+        self.begun = false;
+        let read = &self.clock.read;
+        let ticks = read.get_mapped_range(..).ok().and_then(|stamps| {
+            let stamps = bytemuck::cast_slice::<u8, u64>(&stamps);
+            let (first, after) = stamps.split_first()?;
+            spanned(*first, after.get(..ends)?, done)
+        });
+        read.unmap();
+        ticks.map(|ticks| self.clock.ms(ticks))
+    }
+}
+
+fn spanned(from: u64, ends: &[u64], done: &mut u64) -> Option<u64> {
+    let to = ends.iter().copied().max()?;
+    if from == 0 || to < from {
+        return None;
+    }
+    let before = std::mem::replace(done, to);
+    let own = if before > to { from } else { from.max(before) };
+    Some(to - own)
 }
 
 /// The GPU time one render pass added to the frame: a tiled GPU overlaps passes, so each counts from when the one before it ended.
@@ -93,5 +170,47 @@ impl Device {
     #[must_use]
     pub fn pass_times(&self) -> &[PassTime] {
         &self.times
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Stamps, spanned};
+    use crate::effects::tests::drawing;
+
+    #[test]
+    fn a_frame_takes_from_its_first_pass_to_its_last_but_not_what_the_one_before_took() {
+        let mut done = 0;
+        for (from, ends, want, ended) in [
+            (100, &[140, 180][..], Some(80), 180),
+            (150, &[260], Some(80), 260),
+            (300, &[350, 0], Some(50), 350),
+            (0, &[400], None, 350),
+            (400, &[390], None, 350),
+            (400, &[], None, 350),
+            (40, &[70], Some(30), 70),
+            (60, &[90], Some(20), 90),
+        ] {
+            assert_eq!(spanned(from, ends, &mut done), want, "{from} {ends:?}");
+            assert_eq!(done, ended, "{from} {ends:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_pass_stamps_its_beginning_and_each_into_the_output_its_end() {
+        let Some(mut gpu) = drawing((8, 8)) else {
+            return;
+        };
+        if !gpu.time_passes() {
+            return;
+        }
+        let mut stamps = Stamps::new(&gpu.wgpu, &gpu.queue);
+        let mut next = |shows| {
+            let of = stamps.next(shows)?;
+            Some([of.beginning_of_pass_write_index, of.end_of_pass_write_index])
+        };
+        assert_eq!([false; 2].map(&mut next), [Some([Some(0), None]), None]);
+        assert_eq!(next(true), Some([None, Some(1)]));
+        assert_eq!(next(true), Some([None, Some(2)]));
     }
 }

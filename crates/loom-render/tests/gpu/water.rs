@@ -7,13 +7,13 @@ use loom_render::{
 const FROM: Vec3 = Vec3::new(0.0, 3.0, 8.0);
 const POST: Vec3 = Vec3::new(0.0, 1.0, -2.0);
 
-struct Pond {
-    gpu: Gpu,
+pub struct Pond {
+    pub gpu: Gpu,
     meshes: [MeshId; 2],
     made: [MaterialId; 2],
 }
 
-fn pond() -> Option<Pond> {
+pub fn pond() -> Option<Pond> {
     let mut gpu = stage::gpu(SIZE)?;
     let meshes = stage::meshes(&mut gpu);
     let water = gpu.water(&Water {
@@ -28,7 +28,7 @@ fn pond() -> Option<Pond> {
     })
 }
 
-fn over_the_water() -> Eye {
+pub fn over_the_water() -> Eye {
     eye(FROM, Vec3::ZERO, SIZE)
 }
 
@@ -48,7 +48,7 @@ impl Pond {
         stage::shot(&mut self.gpu, &scene)
     }
 
-    fn scene(&self, eye: Eye, look: Look, wet: bool) -> Scene {
+    pub fn scene(&self, eye: Eye, look: Look, wet: bool) -> Scene {
         let mut scene = self.open(eye, look, wet.then_some(Mat4::IDENTITY));
         self.ball(&mut scene, POST);
         scene

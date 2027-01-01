@@ -5,7 +5,7 @@ use crate::recipe::{copied, failed, filled, rows_in};
 use wgpu::BufferUsages;
 
 impl Device {
-    pub(super) fn hand_over(&mut self) {
+    pub(in crate::device) fn hand_over(&mut self) {
         self.targets.give(&std::mem::take(&mut self.last.kept));
     }
 
@@ -74,17 +74,23 @@ impl Frame<'_> {
     /// Leaves in `history` for the next frame what `image` holds now, a target of its size and format. Nothing is copied unless a later pass of this frame draws into either, or `image` is kept already.
     pub fn keep(&mut self, image: Target, history: Target) {
         if self.kept.as_flattened().contains(&image) {
-            return self.copy("keep", image, history);
+            return self.leave_in(image, history);
         }
         self.wrote.push(history);
         self.kept.retain(|[_, own]| *own != history);
         self.kept.push([image, history]);
     }
 
+    fn leave_in(&mut self, image: Target, history: Target) {
+        self.copy("keep", image, history);
+        self.device.targets.keeps(history);
+    }
+
     pub(super) fn save(&mut self, drawn: Target) {
         while let Some(at) = self.kept.iter().position(|pair| pair.contains(&drawn)) {
             let [image, history] = self.kept.remove(at);
-            self.copy("keep", image, history);
+            self.leave_in(image, history);
         }
+        self.device.targets.fit(drawn);
     }
 }

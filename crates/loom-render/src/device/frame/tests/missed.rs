@@ -2,10 +2,10 @@ use glam::Vec2;
 use wgpu::CurrentSurfaceTexture::{self as Answer, Lost, Occluded, Outdated, Timeout, Validation};
 
 use super::{Stage, staged, triangles};
+use crate::effects::tests;
 use crate::recipe::{image, write};
 use crate::{
-    DefaultModules, Device, FRAMES_IN_FLIGHT, Frame, FrameStats, GpuError, Module, SmoothEdges,
-    Visibility,
+    DefaultModules, FRAMES_IN_FLIGHT, Frame, FrameStats, GpuError, Module, SmoothEdges, Visibility,
 };
 
 type Told = fn() -> Answer;
@@ -13,13 +13,7 @@ const NONE: [Told; 4] = [|| Timeout, || Occluded, || Outdated, || Lost];
 const FAILED: Told = || Validation;
 
 fn drawing() -> Option<Stage> {
-    match Device::offscreen((64, 32)) {
-        Err(why) if std::env::var("LOOM_GPU").as_deref() != Ok("required") => {
-            eprintln!("GPU test skipped: {why}");
-            None
-        }
-        opened => Some(staged(opened.unwrap())),
-    }
+    tests::drawing((64, 32)).map(staged)
 }
 
 fn miss(stage: &mut Stage, told: Told) -> Result<(), GpuError> {

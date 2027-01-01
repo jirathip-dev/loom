@@ -4,8 +4,8 @@ use crate::stage::{self, gpu, mask};
 use loom_core::Seed;
 use loom_procgen::fibre_map;
 use loom_render::{
-    Decal, Emitter, Gpu, LampShadows, Look, Mat4, Material, MaterialId, Scene, Stylised, Triplanar,
-    Vec2, Vec3, Vertex, Visibility,
+    Decal, Emitter, Gpu, LampShadows, Look, Mat4, Material, MaterialId, Pace, Rate, Scene,
+    Stylised, Triplanar, Vec2, Vec3, Vertex, Visibility,
 };
 
 const SIZE: (u32, u32) = (1920, 1080);
@@ -196,12 +196,7 @@ fn smooth_edges_cost_this_much_on_what_moves_at_1080p() {
                 let all = gpu.pass_times().iter().map(|time| time.ms).sum();
                 [spent("settle"), spent("motion"), all, cpu]
             };
-            let runs: Vec<_> = (0..330).map(&mut frame).skip(WARM).collect();
-            let [settle, motion, all, cpu] = [0, 1, 2, 3].map(|part| {
-                let mut times: Vec<f32> = runs.iter().map(|run| run[part]).collect();
-                times.sort_by(f32::total_cmp);
-                times[times.len() / 2]
-            });
+            let [settle, motion, all, cpu] = middles((0..330).map(&mut frame).skip(WARM));
             eprintln!(
                 "{what} {how}: settle {settle:.3} ms, motion {motion:.3} ms, every pass {all:.2} ms; CPU {cpu:.2} ms"
             );
@@ -251,4 +246,53 @@ fn a_coat_costs_this_much_at_1440_by_900() {
         );
         assert!(coated.gpu_ms <= BUDGET_MS, "{name}: {coated:?}");
     }
+}
+
+fn middles<const N: usize>(runs: impl Iterator<Item = [f32; N]>) -> [f32; N] {
+    let runs: Vec<_> = runs.collect();
+    std::array::from_fn(|part| {
+        let mut times: Vec<f32> = runs.iter().map(|run| run[part]).collect();
+        times.sort_by(f32::total_cmp);
+        times[times.len() / 2]
+    })
+}
+
+fn shares_cost(size: (u32, u32)) {
+    let Some(mut gpu) = gpu(size) else { return };
+    let mut scene = crowd(&mut gpu)(0.0);
+    fires(&mut scene);
+    lamps(&mut scene);
+    scene.look(look::whole());
+    gpu.keep_pace(Some(Pace::new(Rate::Thirty, 1.0)));
+    timed(&mut gpu, &scene, 1);
+    gpu.keep_pace(None);
+    for share in [1.0, 0.85, 0.7, 0.85, 1.0] {
+        gpu.render_scale(share);
+        let mut took = |_| {
+            let stats = gpu.render(&scene).unwrap();
+            [stats.gpu_ms, stats.cpu_ms]
+        };
+        let [first, rest] = [took(0), middles((0..200).map(took))];
+        let more = [first[0] - rest[0], first[1] - rest[1]];
+        eprintln!("{size:?} at {share}: GPU and CPU {rest:.2?} ms, the first frame {more:+.2?} ms");
+    }
+    for how in ["not measured", "for a pace", "by time_passes"] {
+        gpu.keep_pace((how == "for a pace").then(|| Pace::new(Rate::Thirty, 1.0)));
+        if how == "by time_passes" && !gpu.time_passes() {
+            return;
+        }
+        let took = |_| {
+            let stats = gpu.render_ahead(&scene).unwrap();
+            [stats.cpu_ms + stats.gpu_ms, stats.cpu_ms]
+        };
+        let rest = middles((0..WARM + 200).map(took).skip(WARM));
+        eprintln!("{size:?} {how}: frames drawn ahead and their CPU {rest:.3?} ms");
+    }
+}
+
+#[test]
+#[ignore = "a timing for the Mini: cargo test -p loom-render --test gpu -- --ignored perf:: --nocapture"]
+fn each_share_and_knowing_a_frame_s_cost_take_this_much() {
+    shares_cost(DESK);
+    shares_cost((2560, 1600));
 }

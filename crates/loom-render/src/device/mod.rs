@@ -5,6 +5,7 @@ mod face;
 mod figures;
 mod frame;
 mod handout;
+mod meter;
 mod moves;
 mod open;
 mod pass;
@@ -97,6 +98,9 @@ pub struct Device {
     turns: turns::Turns,
     clock: Option<clock::Clock>,
     times: Vec<PassTime>,
+    meter: Option<meter::Meter>,
+    refresh: Option<u32>,
+    shower: Option<wgpu::util::TextureBlitter>,
 }
 
 fn upload(
@@ -152,10 +156,7 @@ impl Device {
     /// `offscreen` with an image in linear light, 16-bit floats that `linear` reads and `pixels` does not: for the frames of a film's master.
     pub fn offscreen_linear(size: (u32, u32)) -> Result<Self, GpuError> {
         let mut device = Self::offscreen(size)?;
-        device.output = device.targets.add(TargetSpec {
-            extent: Extent::Shown,
-            ..TargetSpec::screen("output", HDR)
-        });
+        device.output = device.targets.add(TargetSpec::shown("output", HDR));
         Ok(device)
     }
 
@@ -198,11 +199,8 @@ impl Device {
         let scene = uniform::<SceneUniform>(&gpu, "scene");
         let mut targets = Table::new(gpu.clone(), size);
         let output = targets.add(match &window {
-            Some((_, config)) => TargetSpec::fixed("output", open::seen(config.format), (1, 1), 1),
-            None => TargetSpec {
-                extent: Extent::Shown,
-                ..TargetSpec::screen("output", SHOWN)
-            },
+            Some((_, config)) => TargetSpec::shown("output", open::seen(config.format)),
+            None => TargetSpec::shown("output", SHOWN),
         });
         let blank = targets.add(TargetSpec::blank());
         let white = upload(&gpu, &queue, &[255; 4], (1, 1));
@@ -234,6 +232,9 @@ impl Device {
             turns: turns::Turns::default(),
             clock: None,
             times: Vec::new(),
+            meter: None,
+            refresh: None,
+            shower: None,
             wgpu: gpu,
             queue,
         })
@@ -300,9 +301,8 @@ impl Device {
         if share.to_bits() == self.targets.scale.to_bits() {
             return;
         }
-        self.last.past = None;
-        self.targets.scale = share;
-        self.targets.remake();
+        self.hand_over();
+        self.targets.rescale(share);
     }
 
     /// Draws the sun's cascades past the nearest every other frame, by turns, while the eye and the sun move little: a shadow that far off lags what casts it by a frame.
@@ -323,6 +323,9 @@ impl Device {
     /// Resizes every screen-sized target, and the window's surface on a window.
     pub fn resize(&mut self, size: (u32, u32)) {
         self.last.past = None;
+        if size != self.shown() {
+            self.measure_anew();
+        }
         self.targets.shown = size;
         self.targets.remake();
         if let Some((_, config)) = &mut self.window {
@@ -335,6 +338,7 @@ impl Device {
     /// Forgets the frames before, so the next is drawn as a new device's first: smoothed edges, the exposure and reflections begin again.
     pub fn cut(&mut self) {
         self.last = frame::Last::default();
+        self.measure_anew();
         self.turns.forget();
         self.targets.forget();
     }
