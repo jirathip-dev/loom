@@ -12,9 +12,9 @@ private = { ignore = true }
 multiple-versions = "deny"
 wildcards = "deny"
 skip = [
-    { crate = "hashbrown@0.16.1", reason = "bevy_platform 0.20 pins hashbrown 0.16; indexmap is on 0.17 (decision 001)" },
-    { crate = "syn@2.0.119", reason = "bevy's derive macros are on syn 2; serde_derive and thiserror moved to syn 3 (decision 001)" },
-    { crate = "rustc-hash@1.1.0", reason = "naga 30 is on rustc-hash 1; bevy_ecs reaches 2 through variadics_please (decision 002)" },
+    { crate = "hashbrown@0.16.1", reason = "gpu-allocator 0.28 under wgpu 30's DX12 is on hashbrown 0.16; indexmap is on 0.17 (decision 025)" },
+    { crate = "syn@2.0.119", reason = "thiserror 1 and the Android crates under winit 0.30, and cpal's num-derive, are on syn 2; serde_derive and thiserror 2 are on syn 3 (decision 025)" },
+    { crate = "rustc-hash@1.1.0", reason = "naga 30 is on rustc-hash 1; cosmic-text and taffy are on 2 (decision 025)" },
     { crate = "objc2@0.5.3", reason = "winit 0.30 is on objc2 0.5; wgpu 30 is on 0.6 (decision 003)" },
     { crate = "block2@0.5.1", reason = "winit 0.30's objc2 0.5 family; wgpu 30 is on 0.6 (decision 003)" },
     { crate = "objc2-foundation@0.2.2", reason = "winit 0.30's objc2 0.5 family; wgpu 30 is on 0.3 (decision 003)" },

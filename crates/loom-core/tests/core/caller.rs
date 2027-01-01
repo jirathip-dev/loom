@@ -1,11 +1,8 @@
-use bevy_ecs::resource::Resource;
-use bevy_ecs::system::ResMut;
-use bevy_ecs::world::World;
 use glam::Vec2;
 use loom_core::{
     CellPos, DispatchQueue, HaulOrderId, HaulState, Inventory, NavGrid, Recipe, Registry,
     ReservationId, ReservationLedger, ResourceId, Runner, SiteId, StateHash, SteerAgent,
-    SteerParams, Tick, TileCost, Workstation, step_crowd,
+    SteerParams, Tick, TileCost, Workstation, World, step_crowd,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +33,7 @@ struct Carrier {
     job: Option<Job>,
 }
 
-#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Yard {
     grid: NavGrid,
     ledger: ReservationLedger,
@@ -103,8 +100,8 @@ fn site_pos(site: SiteId) -> Vec2 {
     }
 }
 
-fn dispatch(mut yard: ResMut<Yard>) {
-    let yard = &mut *yard;
+fn dispatch(world: &mut World) {
+    let yard = world.resource_mut::<Yard>();
     for c in yard.carriers.iter_mut().filter(|c| c.job.is_none()) {
         let holder = c.agent.id;
         let Some(order) = yard.queue.claim_next(holder) else {
@@ -134,7 +131,8 @@ fn dispatch(mut yard: ResMut<Yard>) {
     }
 }
 
-fn steer(mut yard: ResMut<Yard>) {
+fn steer(world: &mut World) {
+    let yard = world.resource_mut::<Yard>();
     for c in &mut yard.carriers {
         c.agent.goal = c.path.first().copied().unwrap_or(c.agent.pos);
     }
@@ -149,8 +147,8 @@ fn steer(mut yard: ResMut<Yard>) {
     }
 }
 
-fn arrive(mut yard: ResMut<Yard>) {
-    let yard = &mut *yard;
+fn arrive(world: &mut World) {
+    let yard = world.resource_mut::<Yard>();
     for c in yard.carriers.iter_mut().filter(|c| c.path.is_empty()) {
         let Some(job) = c.job.as_mut() else { continue };
         if job.loaded {
@@ -168,8 +166,8 @@ fn arrive(mut yard: ResMut<Yard>) {
     }
 }
 
-fn produce(mut yard: ResMut<Yard>) {
-    let yard = &mut *yard;
+fn produce(world: &mut World) {
+    let yard = world.resource_mut::<Yard>();
     let _ = yard.station.step(&yard.recipe, 1);
 }
 
@@ -184,10 +182,10 @@ fn world() -> World {
 }
 
 fn runner() -> Runner {
-    Runner::new((dispatch, steer, arrive, produce))
+    Runner::new(&[dispatch, steer, arrive, produce])
 }
 
-fn hash(world: &mut World) -> Result<StateHash, Box<dyn std::error::Error>> {
+fn hash(world: &World) -> Result<StateHash, Box<dyn std::error::Error>> {
     Ok(registry().capture(world)?.hash()?.total)
 }
 
@@ -230,14 +228,14 @@ fn the_same_setup_and_steps_give_the_same_hash_straight_or_resumed()
     for _ in 0..120 {
         first.step(&mut again);
     }
-    let saved = serde_json::to_string(&registry().capture(&mut again)?)?;
+    let saved = serde_json::to_string(&registry().capture(&again)?)?;
     let mut resumed = registry().restore(&serde_json::from_str(&saved)?)?;
     let mut second = runner();
     for _ in 120..300 {
         second.step(&mut resumed);
     }
 
-    let a = hash(&mut straight)?;
-    assert_eq!(a, hash(&mut resumed)?);
+    let a = hash(&straight)?;
+    assert_eq!(a, hash(&resumed)?);
     Ok(())
 }

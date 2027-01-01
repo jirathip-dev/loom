@@ -10,6 +10,7 @@ const R5_LIFTED: &[(&str, &str)] = &[
     ("loom-trace", "#![deny(unsafe_code)]"),
 ];
 const TRACE: &str = "loom-trace";
+const ECS: &str = "bevy_ecs";
 const TRACE_UNSAFE: &str = "unsafe { wgpu::ExperimentalFeatures::enabled() }";
 
 fn r5_root_attribute(name: &str) -> &'static str {
@@ -89,9 +90,10 @@ struct Graph {
 }
 
 impl Graph {
-    fn of(dir: &Path) -> Self {
+    fn of(dir: &Path, features: &[&str]) -> Self {
         let out = Command::new(env!("CARGO"))
             .args(["metadata", "--locked", "--format-version", "1"])
+            .args(features)
             .current_dir(dir)
             .output()
             .unwrap();
@@ -129,6 +131,9 @@ impl Graph {
             if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == TRACE) {
                 found.push(format!("R11: {name} depends on {TRACE}"));
             }
+            if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == ECS) {
+                found.push(format!("R6: {name} depends on {ECS}"));
+            }
             if name == TRACE {
                 let manifest = Path::new(self.packages[id]["manifest_path"].as_str().unwrap());
                 let dir = manifest.parent().unwrap();
@@ -148,9 +153,7 @@ impl Graph {
         for id in self.nodes.keys() {
             let features: Vec<&str> = strings(&self.nodes[id]["features"]).collect();
             match self.name(id) {
-                "bevy_ecs" if features.contains(&"multi_threaded") => {
-                    found.push("R6: bevy_ecs is built with multi_threaded".to_owned());
-                }
+                ECS => found.push(format!("R6: {ECS} is in the build")),
                 "glam" if !features.contains(&"libm") => {
                     found.push("R6: glam is built without libm".to_owned());
                 }
@@ -168,9 +171,15 @@ impl Graph {
     }
 }
 
-fn fixture(name: &str) -> Vec<String> {
+fn violations(dir: &Path) -> BTreeSet<String> {
+    let builds: [&[&str]; 2] = [&[], &["--all-features"]];
+    let graphs = builds.map(|features| Graph::of(dir, features));
+    graphs.iter().flat_map(Graph::violations).collect()
+}
+
+fn fixture(name: &str) -> BTreeSet<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/crate-rules");
-    Graph::of(&dir.join(name)).violations()
+    violations(&dir.join(name))
 }
 
 fn assert_refused(name: &str, rule: &str) {
@@ -184,7 +193,7 @@ fn assert_refused(name: &str, rule: &str) {
 #[test]
 fn the_workspace_keeps_the_crate_rules() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    assert_eq!(Graph::of(root).violations(), Vec::<String>::new());
+    assert_eq!(violations(root), BTreeSet::new());
 }
 
 #[test]
@@ -204,12 +213,13 @@ fn the_r5_lifted_crates_are_gatekeepers_unsafe_crates() {
 
 #[test]
 fn the_clean_fixture_passes() {
-    assert_eq!(fixture("clean"), Vec::<String>::new());
+    assert_eq!(fixture("clean"), BTreeSet::new());
 }
 
 #[test]
 fn loom_core_or_loom_streams_depending_on_more_is_refused_by_r4() {
     assert_refused("core-uses-procgen", "R4");
+    assert_refused("core-may-use-procgen", "R4");
     assert_refused("streams-uses-core", "R4");
 }
 
@@ -251,11 +261,20 @@ fn a_crate_that_depends_on_loom_trace_always_or_by_a_feature_is_refused_by_r11()
 }
 
 #[test]
-fn bevy_ecs_with_multi_threaded_is_refused_by_r6() {
-    assert_refused("ecs-multi-threaded", "R6");
+fn a_crate_with_bevy_ecs_always_by_a_feature_or_through_another_is_refused_by_r6() {
+    let named = "R6: loom-core depends on bevy_ecs".to_owned();
+    let built = "R6: bevy_ecs is in the build".to_owned();
+    let direct = BTreeSet::from([named, built.clone()]);
+    assert_eq!(fixture("core-uses-ecs"), direct);
+    assert_eq!(fixture("core-may-use-ecs"), direct);
+    let through_another = BTreeSet::from([built]);
+    assert_eq!(fixture("ecs-through-another"), through_another);
+    assert_eq!(fixture("ecs-may-come-through-another"), through_another);
 }
 
 #[test]
 fn glam_without_libm_is_refused_by_r6() {
     assert_refused("glam-without-libm", "R6");
+    assert_refused("glam-may-come-without-libm", "R6");
+    assert_refused("glam-with-libm-by-a-feature", "R6");
 }

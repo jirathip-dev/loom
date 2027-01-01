@@ -1,7 +1,7 @@
 # loom-core
 
-The engine's deterministic core: ticks and ids, the canonical state hash, the state registry, the input log and save
-header, and the single-threaded schedule runner. Beside them, five sets of neutral simulation primitives: a body that
+The engine's deterministic core: the world with its ticks and ids, the canonical state hash, the state registry, the input
+log and save header, and the single-threaded schedule runner. Beside them, five sets of neutral simulation primitives: a body that
 walks, jumps and swims, a cost grid and its paths with the search behind them, local crowd steering, a transport graph with a
 queue of haul orders, and inventories with reservations and a workstation. It knows no game and depends on no
 other loom crate but `loom-streams` (R4), whose `Seed` and streams it re-exports. Its rules are in `../determinism.md`.
@@ -14,7 +14,7 @@ no timer, no thread, no world loop. Each is a value the caller keeps in its own 
 
 | The caller owns | What loom-core gives it |
 |---|---|
-| The loop: when a step runs and in what order (D5) | `Runner`, which steps the systems the caller lists |
+| The loop: when a step runs and in what order (D5) | `Runner`, which calls the functions the caller lists, each on the whole `World` |
 | The clock: how much time or work a step is worth | `step_crowd` takes `dt`; `Workstation::step` takes the work units granted |
 | The rules: who claims what, when a trip starts, what happens on arrival or failure | `DispatchQueue`, `ReservationLedger`: claims and states, moved only by the caller's calls |
 | The data: what a cell costs, which modes exist, what a resource is, what a recipe makes | `TileCost(u16)`, `LinkKind(u16)`, `ResourceId(u16)`, `SiteId(u32)`, `Recipe`: numbers and lists with no names |
@@ -22,6 +22,44 @@ no timer, no thread, no world loop. Each is a value the caller keeps in its own 
 A minimal caller is `crates/loom-core/tests/core/caller.rs`: a `Runner` of four caller systems that route,
 steer, haul and produce, checked for unit conservation every tick and for the same hash straight through
 and after a save and resume.
+
+## The world: `world`
+
+`World` keeps the simulation's shared values, one of each type, and its entities. An entity is a `SimId` with parts, at most
+one of each type. Any type that is `Send + Sync + 'static` will do for either, with no trait to derive, but for `SimId` as a part. It is loom's own
+(`../../decisions/025-own-world.md`): a sorted table a type, in safe Rust, with no outside package.
+
+| To | Call |
+|---|---|
+| read or change a shared value that must be there | `resource::<T>()`, `resource_mut::<T>()`; without one they stop and name the type |
+| ask for one that may be missing | `get_resource::<T>()`, `get_resource_mut::<T>()` |
+| put one in, or in place of the old one | `insert_resource(value)` |
+| use one beside the rest of the world | `resource_scope(\|world, value: &mut T\| ..)` |
+| add an entity, or take it away with all its parts | `spawn(id, (a, b))`, `despawn(id)` |
+| give it parts, or take one | `insert(id, (a, b))`, `remove::<T>(id)` |
+| read, change or look for one part | `get::<T>(id)`, `get_mut::<T>(id)`, `has::<T>(id)` |
+| search | `query::<D>()`, `query_filtered::<D, F>()`; `query_mut` and `query_filtered_mut` if `D` changes a part |
+
+- **A search** gives `(SimId, what D asks for)`, always in `SimId` order. `D` is `&T`, `&mut T`, `Option` of either, or a tuple
+  of up to 12 of these; `()` asks for the ids alone. `F` is `With<T>`, `Without<T>`, `Or<(With<A>, With<B>)>`, or a tuple
+  that must all hold. It starts from the shortest table it needs, so a part that few entities have makes it short.
+- **A search that changes parts** names each type once, or it stops and names the type. The world is lent to it until it
+  ends, so what it finds to spawn or despawn is collected first.
+- **Nothing is dropped unseen.** `spawn` gives `false` and changes nothing if the id is taken, `insert` if there is no such
+  entity; the compiler warns when the answer is not looked at. The ids come from `NextId`.
+- **`SimId` is no part.** Each search gives it as the first of its pair, and `spawn` and `insert` take it as their first argument. To name it
+  as a part, in a search, a filter, a call, a tuple or `Registry::component`, stops at once and says so, also in an empty world.
+- **While a value is lent out** by `resource_scope` the world is without it. It comes back when the work ends, and when the work
+  panics. Work that leaves a second value of that type in the world stops with the type's name, and the lent one stays.
+- **A search, a filter or a tuple of parts is one of those above.** `Fetch` and `Parts` can be named in a bound, but no other crate can
+  implement them, so none can give out ids in another order or give a part to an id that is not there.
+- **What is not registered is counted** by `Registry::unregistered`, parts and shared values apart: a type that is both has to be
+  registered as both, and `derived` and loom's own types are known as shared values alone.
+- **How it is kept.** A table is a list of ids that ascend and, beside it, a list of parts: the nth part is that of the nth id. The nth id is at least
+  the first plus n, so a search for an id looks no further than its distance from the first. A type keeps its table when its last part goes, so that
+  `Registry::unregistered` still counts it.
+- **What it costs.** A part is found at once while no id below it is missing, and by halving otherwise. An entity that goes moves all that
+  stand behind it in its tables: near nothing among 1,000 entities, about 6 µs each among 10,000.
 
 ## A walking body: `body`
 
@@ -193,7 +231,7 @@ tests alone: Kani does not finish on `BTreeMap`, and glam's `sqrt` is inline ass
 The `*_laws.rs` files in `crates/loom-core/tests/core/` hold a part to a second, plainer account of itself over
 seeded cases: `Inventory`, `ReservationLedger`, `Workstation` and `DispatchQueue` to a model checked after every call,
 `TransportNetwork::route` to relaxation over every link, `canonical` to bytes written out by hand for each serde type,
-`Registry::unregistered` to every mix of present and registered parts. `NavGrid` routes and reach are held to relaxation
+`Registry::unregistered` to every mix of present and registered parts, and `World` to one map of whole entities. `NavGrid` routes and reach are held to relaxation
 over every step and their ties to a plain best-first search, the same grid described to `search` to both, sight to whole-number geometry, `area` to a scan of the
 whole grid, `Explored` to the cells in sight of each viewer, `Arc::first_hit` to the flight solved cell by cell, and
 `step_crowd` to an `f64` account of its pushes. A `Body` in the open is held to an `f64` account of its gait, on the
@@ -204,7 +242,7 @@ broken `Stream` cannot hide itself.
 Tests named `prop_`, and all of `props.rs`, hold a law over cases `proptest` makes up, and print the shortest one that
 breaks it: grid and layered routes against relaxation over every step, `DispatchQueue` and `TransportNetwork::route`
 against the models above, a binned crowd against a full scan, `step_crowd` to finite, capped results under any
-`SteerParams`, a log of any text, `canonical` to different bytes for different values, a world saved at any tick to the one that
+`SteerParams`, a log of any text, `canonical` to different bytes for different values, every search of a `World` after any history of calls to its model, a world saved at any tick to the one that
 went on, `cheapest_route` to every way there is, and a `Body` under any orders to its ground. `rust/proptest` runs every test with `prop` in its name on a fixed seed when
 loom-core changes, and `rust/proptest-nightly` runs 10,000 cases. A failure is saved in
 `crates/loom-core/tests/proptest-regressions/`: commit it with the fix, and every run replays it.

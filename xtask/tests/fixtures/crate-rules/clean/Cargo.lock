@@ -3,10 +3,6 @@
 version = 4
 
 [[package]]
-name = "bevy_ecs"
-version = "0.0.0"
-
-[[package]]
 name = "glam"
 version = "0.0.0"
 
@@ -14,6 +10,5 @@ version = "0.0.0"
 name = "loom-core"
 version = "0.0.0"
 dependencies = [
- "bevy_ecs",
  "glam",
 ]

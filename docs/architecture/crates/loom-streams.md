@@ -8,7 +8,7 @@ It is a crate of its own so that `loom-procgen` and `loom-audio`, which need not
 beside it and not after it. It depends on no other loom crate (R4, `../crate-rules.md`): anything added here is waited
 for by all three, so only what each of them needs belongs in it.
 
-May use: `rand_pcg`, `xxhash-rust`, `serde`, `serde_json`, and `bevy_ecs`, since `Streams` is a resource of the world.
+May use: `rand_pcg`, `xxhash-rust`, `serde`, `serde_json`.
 Never: another generator (D1, `../determinism.md`), threads, a clock, files.
 
 ## Laws under test

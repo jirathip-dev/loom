@@ -25,3 +25,8 @@
   "prop_a_dispatch_queue_agrees_with_its_model_after_every_call",
   "prop_a_route_is_a_cheapest_one_and_ties_go_to_the_nearest_then_lowest_node",
 ]
+"world.rs" = ["prop_a_world_agrees_with_its_model_after_every_call"]
+"world/query.rs" = [
+  "prop_a_world_agrees_with_its_model_after_every_call",
+  "prop_a_part_that_few_or_many_have_is_found_wherever_it_is",
+]

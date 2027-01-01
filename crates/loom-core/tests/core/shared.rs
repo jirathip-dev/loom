@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
-use bevy_ecs::world::World;
-use loom_core::{CellPos, NextId, Seed, SimId, Streams, Tick, canonical};
+use loom_core::{CellPos, NextId, Seed, SimId, Streams, Tick, World, canonical};
 use serde::Serialize;
 
 use crate::cell;

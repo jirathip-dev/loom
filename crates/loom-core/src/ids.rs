@@ -1,11 +1,7 @@
-use bevy_ecs::component::Component;
-use bevy_ecs::resource::Resource;
 use serde::{Deserialize, Serialize};
 
-#[derive(
-    Resource, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
-)]
-/// One step of sim time; the world's current tick is a resource.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+/// One step of sim time; the world's current tick is a shared value.
 pub struct Tick(pub u64);
 
 macro_rules! id_type {
@@ -20,14 +16,13 @@ pub(crate) use id_type;
 
 id_type! {
     /// A sim entity's stable id, kept across save and load.
-    #[derive(Component)]
     pub struct SimId(pub u64);
     /// An XXH3-128 hash of canonical state bytes.
     pub struct StateHash(pub u128);
 }
 
 /// The counter that hands out `SimId`s; part of the saved state.
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NextId(pub SimId);
 
 impl Tick {

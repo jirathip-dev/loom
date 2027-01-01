@@ -2,19 +2,14 @@ use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use bevy_ecs::component::{Component, ComponentInfo};
-use bevy_ecs::entity::Entity;
-use bevy_ecs::entity_disabling::DefaultQueryFilters;
-use bevy_ecs::resource::Resource;
-use bevy_ecs::schedule::Schedules;
-use bevy_ecs::world::World;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::canonical::stream;
-use crate::{CanonicalError, NextId, SimId, StateHash, Streams, Tick};
+use crate::world::table_of;
+use crate::{CanonicalError, Held, NextId, SimId, StateHash, Streams, Tick, World};
 
 /// The name a component or resource is saved and hashed under.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -44,7 +39,6 @@ pub struct HashReport {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RegistryError {
     Missing(&'static str),
-    DuplicateId(SimId),
     Unknown(SectionName),
     Value {
         section: SectionName,
@@ -56,7 +50,6 @@ impl fmt::Display for RegistryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing(name) => write!(f, "the world has no {name} resource"),
-            Self::DuplicateId(id) => write!(f, "two entities share SimId {}", id.0),
             Self::Unknown(name) => write!(f, "no registered section is named {}", name.0),
             Self::Value { section, message } => write!(f, "section {}: {message}", section.0),
         }
@@ -79,7 +72,7 @@ struct Entry<K> {
 /// Every component and resource that is sim state, each by name with typed read and write.
 #[derive(Default)]
 pub struct Registry {
-    components: Entries<Entity>,
+    components: Entries<SimId>,
     resources: Entries<()>,
     derived: BTreeMap<&'static str, TypeId>,
 }
@@ -87,19 +80,15 @@ pub struct Registry {
 impl Registry {
     /// Registers component `T` under `name`.
     #[must_use]
-    pub fn component<T: Component + Serialize + DeserializeOwned>(
-        mut self,
-        name: &'static str,
-    ) -> Self {
+    #[track_caller]
+    pub fn component<T: Held + Serialize + DeserializeOwned>(mut self, name: &'static str) -> Self {
         self.components.insert(
             name,
             Entry {
-                type_id: TypeId::of::<T>(),
-                read: |world, entity| world.get::<T>(entity).map(serde_json::to_value),
-                write: |world, entity, value| {
-                    world
-                        .entity_mut(entity)
-                        .insert(serde_json::from_value::<T>(value)?);
+                type_id: table_of::<T>(),
+                read: |world, id| world.get::<T>(id).map(serde_json::to_value),
+                write: |world, id, value| {
+                    world.put(id, serde_json::from_value::<T>(value)?);
                     Ok(())
                 },
             },
@@ -109,10 +98,7 @@ impl Registry {
 
     /// Registers resource `T` under `name`.
     #[must_use]
-    pub fn resource<T: Resource + Serialize + DeserializeOwned>(
-        mut self,
-        name: &'static str,
-    ) -> Self {
+    pub fn resource<T: Held + Serialize + DeserializeOwned>(mut self, name: &'static str) -> Self {
         self.resources.insert(
             name,
             Entry {
@@ -129,7 +115,7 @@ impl Registry {
 
     /// Registers resource `T` under `name` as derived: made again from the state, never saved or hashed.
     #[must_use]
-    pub fn derived<T: Resource>(mut self, name: &'static str) -> Self {
+    pub fn derived<T: Held>(mut self, name: &'static str) -> Self {
         self.derived.insert(name, TypeId::of::<T>());
         self
     }
@@ -140,59 +126,29 @@ impl Registry {
         self.derived.contains_key(name)
     }
 
-    /// How many component or resource types in the world's sim state are neither registered nor core.
+    /// How many component and resource types in the world's sim state are neither registered as what they are nor core.
     #[must_use]
     pub fn unregistered(&self, world: &World) -> usize {
-        let known: BTreeSet<TypeId> = self
-            .components
-            .values()
-            .map(|entry| entry.type_id)
-            .chain(self.resources.values().map(|entry| entry.type_id))
-            .chain(self.derived.values().copied())
-            .chain([
-                TypeId::of::<SimId>(),
-                TypeId::of::<Tick>(),
-                TypeId::of::<NextId>(),
-                TypeId::of::<Streams>(),
-                TypeId::of::<DefaultQueryFilters>(),
-                TypeId::of::<Schedules>(),
-            ])
-            .collect();
-        let components = world.components();
-        let sim_id = components.get_id(TypeId::of::<SimId>());
-        let parts: BTreeSet<_> = world
-            .archetypes()
-            .iter()
-            .filter(|archetype| sim_id.is_some_and(|id| archetype.contains(id)))
-            .flat_map(|archetype| archetype.components().iter().copied())
-            .chain(world.iter_resources().map(|(id, _, _)| id))
-            .collect();
-        parts
-            .into_iter()
-            .filter(|id| {
-                components
-                    .get_info(*id)
-                    .and_then(ComponentInfo::type_id)
-                    .is_some_and(|type_id| !known.contains(&type_id))
-            })
-            .count()
+        let core = [
+            TypeId::of::<Tick>(),
+            TypeId::of::<NextId>(),
+            TypeId::of::<Streams>(),
+        ];
+        let resources = types(&self.resources).chain(self.derived.values().copied());
+        let resources = resources.chain(core).collect();
+        let components = types(&self.components).collect();
+        hidden(world.shared_types(), &resources) + hidden(world.part_types_ever_held(), &components)
     }
 
     /// Reads the world's state through the registry, entities in `SimId` order.
-    pub fn capture(&self, world: &mut World) -> Result<State, RegistryError> {
+    pub fn capture(&self, world: &World) -> Result<State, RegistryError> {
         let tick = core::<Tick>(world, "Tick")?;
         let next_id = core::<NextId>(world, "NextId")?.0;
         let streams = core::<Streams>(world, "Streams")?;
         let resources = read_map(&self.resources, world, ())?;
-        let mut ids = BTreeMap::new();
-        for (entity, id) in world.query::<(Entity, &SimId)>().iter(world) {
-            if ids.insert(*id, entity).is_some() {
-                return Err(RegistryError::DuplicateId(*id));
-            }
-        }
-        let entities = ids
-            .into_iter()
-            .map(|(id, entity)| Ok((id, read_map(&self.components, world, entity)?)))
+        let entities = world
+            .query::<()>()
+            .map(|(id, ())| Ok((id, read_map(&self.components, world, id)?)))
             .collect::<Result<_, _>>()?;
         Ok(State {
             tick,
@@ -211,8 +167,9 @@ impl Registry {
         world.insert_resource(state.streams.clone());
         write_map(&self.resources, &mut world, (), &state.resources)?;
         for (id, parts) in &state.entities {
-            let entity = world.spawn(*id).id();
-            write_map(&self.components, &mut world, entity, parts)?;
+            if world.spawn(*id, ()) {
+                write_map(&self.components, &mut world, *id, parts)?;
+            }
         }
         Ok(world)
     }
@@ -245,11 +202,19 @@ impl State {
     }
 }
 
+fn types<K>(entries: &Entries<K>) -> impl Iterator<Item = TypeId> {
+    entries.values().map(|entry| entry.type_id)
+}
+
+fn hidden<'w>(held: impl Iterator<Item = &'w TypeId>, known: &BTreeSet<TypeId>) -> usize {
+    held.filter(|held| !known.contains(held)).count()
+}
+
 fn digest<T: Serialize>(value: &T, hasher: &mut Xxh3) -> Result<(), CanonicalError> {
     stream(value, &mut |bytes| hasher.update(bytes))
 }
 
-fn core<T: Resource + Clone>(world: &World, name: &'static str) -> Result<T, RegistryError> {
+fn core<T: Held + Clone>(world: &World, name: &'static str) -> Result<T, RegistryError> {
     let part = world.get_resource::<T>().cloned();
     part.ok_or(RegistryError::Missing(name))
 }

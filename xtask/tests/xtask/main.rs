@@ -21,3 +21,4 @@ mod room;
 #[path = "../../src/token.rs"]
 mod token;
 mod verbs;
+mod world_seal;

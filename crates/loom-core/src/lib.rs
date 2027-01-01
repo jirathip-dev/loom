@@ -23,6 +23,7 @@ pub mod search;
 mod small_map;
 pub mod steer;
 pub mod transport;
+mod world;
 
 pub use body::{Around, Body, Footing, Gait, Solid, Wish};
 pub use canonical::{CanonicalError, canonical};
@@ -38,13 +39,14 @@ pub use nav::{
     NavLink, Reach, Seen, Struck, TileCost, Viewer,
 };
 pub use registry::{HashReport, Registry, RegistryError, SectionName, State};
-pub use schedule::{Runner, in_order};
+pub use schedule::Runner;
 pub use search::{LimitReached, cheapest_route, reach_within};
 pub use steer::{Obstacle, SteerAgent, SteerParams, step_crowd};
 pub use transport::{
     DispatchQueue, HaulOrder, HaulOrderId, HaulState, LinkKind, NodeId, Route, TransportLink,
     TransportNetwork,
 };
+pub use world::{Fetch, Held, Or, Parts, With, Without, World};
 
 fn positive_or(value: f32, other: f32) -> f32 {
     if value.is_finite() && value > 0.0 {

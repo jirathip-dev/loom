@@ -7,9 +7,9 @@ The rules this record sets, each with its enforcer, are in `docs/architecture/`:
 
 ## The stack
 
-- loom is a Rust engine on libraries: `winit` for the window, `wgpu` for the GPU, `bevy_ecs` standalone for
-  the world, `glam` for maths, `serde` for every saved or hashed value. It is not built on a full engine.
-- The ECS is `bevy_ecs`, default features off, pinned to one version and upgraded only through a decision.
+- loom is a Rust engine on libraries: `winit` for the window, `wgpu` for the GPU, `glam` for maths,
+  `serde` for every saved or hashed value. It is not built on a full engine.
+- The world that holds the entities is loom's own ([025](025-own-world.md), which replaced `bevy_ecs` here).
 - A dependency over about 50,000 lines needs a decision of its own first.
 - No engine feature is built before a game needs it.
 - loom never depends on a game: its `deny.toml` allows no git source and no registry but crates.io.
@@ -20,7 +20,7 @@ The rules this record sets, each with its enforcer, are in `docs/architecture/`:
   platforms is not promised, and no hash is stored in the repo.
 - One PCG stream per system, selected by name, so a new stream never moves another's numbers.
 - Entities are visited in `SimId` order. No unordered maps, wall clock, environment, files, threads or std
-  transcendentals in simulation code; `glam` is built on `libm`; `bevy_ecs` without its parallel executor.
+  transcendentals in simulation code; `glam` is built on `libm`.
 - One schedule, run on one thread, in the order the caller lists its systems.
 - The state hash is XXH3-128 over the canonical bytes of the saved state, per section and in total.
 - An input log is JSON lines: commands stamped with a tick and a sequence number. A save is the state plus a
@@ -41,15 +41,13 @@ for workspace crates, `3` for dependencies; `cargo test` builds loom-physics at 
 
 | Crate | Used by | Why | Pinned |
 |---|---|---|---|
-| `bevy_ecs` | loom-core | the world, queries, the single-threaded schedule; default features off | 0.20.1 |
 | `glam` | loom-core | vectors, on `libm` | 0.33.12 |
 | `serde` | loom-core | state, logs and headers derive it; the canonical writer is a serializer | 1.0.229 |
 | `serde_json` | loom-core, xtask tests | state values, the input log; the graph test reads `cargo metadata` | 1.0.154 |
 | `rand_pcg` | loom-core | the streams | 0.10.3 |
 | `xxhash-rust` | loom-core | the state hash and the stream selector | 0.8.21 |
 
-`deny.toml` denies two versions of one crate, with two exceptions named there: `hashbrown` 0.16, which
-`bevy_platform` pins, and `syn` 2, which `bevy`'s derive macros use. `winit` and `wgpu` are pinned by the
+`deny.toml` denies two versions of one crate, with the exceptions and their reasons named there. `winit` and `wgpu` are pinned by the
 change that creates `loom-app` and `loom-render`.
 
 ## The licence

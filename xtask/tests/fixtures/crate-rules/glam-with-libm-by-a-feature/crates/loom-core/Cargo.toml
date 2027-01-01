@@ -4,4 +4,7 @@ version = "0.0.0"
 edition = "2024"
 
 [dependencies]
-bevy_ecs = { path = "../../vendor/bevy_ecs", features = ["multi_threaded"] }
+glam = { path = "../../vendor/glam" }
+
+[features]
+exact = ["glam/libm"]

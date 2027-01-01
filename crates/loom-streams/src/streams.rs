@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use bevy_ecs::resource::Resource;
 use rand_pcg::Pcg64;
 use rand_pcg::rand_core::Rng;
 use serde::de::Error as _;
@@ -16,7 +15,7 @@ pub struct Seed(pub u64);
 pub struct StreamName(pub &'static str);
 
 /// Every random stream of a run, one per name, created from the seed on first use.
-#[derive(Resource, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Streams {
     seed: Seed,
     streams: BTreeMap<String, Stream>,

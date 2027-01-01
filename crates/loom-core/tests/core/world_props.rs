@@ -1,11 +1,7 @@
-use bevy_ecs::component::Component;
-use bevy_ecs::resource::Resource;
-use bevy_ecs::system::{Query, ResMut};
-use bevy_ecs::world::World;
 use glam::{Vec2, Vec3};
 use loom_core::{
-    Around, Body, Footing, Gait, LimitReached, Registry, Runner, SimId, Solid, Wish,
-    cheapest_route, in_order, reach_within,
+    Around, Body, Footing, Gait, LimitReached, Registry, Runner, SimId, Solid, Wish, World,
+    cheapest_route, reach_within,
 };
 use proptest::collection::{btree_map, vec};
 use proptest::prelude::*;
@@ -13,28 +9,32 @@ use serde::{Deserialize, Serialize};
 
 use crate::shared;
 
-#[derive(Component, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Mass(u32);
 
-#[derive(Component, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Pull(i32);
 
-#[derive(Resource, Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Sum(u64);
 
-fn drag(mut all: Query<(&SimId, (&mut Mass, Option<&Pull>))>, mut sum: ResMut<Sum>) {
-    for (id, (mut mass, pull)) in in_order(&mut all) {
-        let own = u64::from(mass.0) ^ id.0;
-        sum.0 = sum.0.rotate_left(7) ^ own;
-        mass.0 = mass.0.wrapping_add_signed(pull.map_or(1, |pull| pull.0));
-    }
+fn drag(world: &mut World) {
+    world.resource_scope(|world, sum: &mut Sum| {
+        for (id, (mass, pull)) in world.query_mut::<(&mut Mass, Option<&Pull>)>() {
+            let own = u64::from(mass.0) ^ id.0;
+            sum.0 = sum.0.rotate_left(7) ^ own;
+            mass.0 = mass.0.wrapping_add_signed(pull.map_or(1, |pull| pull.0));
+        }
+    });
 }
 
-fn settle(mut all: Query<(&SimId, &mut Mass)>, mut sum: ResMut<Sum>) {
-    for (_, mut mass) in in_order(&mut all) {
-        mass.0 ^= u32::from(sum.0.to_le_bytes()[0]);
-        sum.0 += 1;
-    }
+fn settle(world: &mut World) {
+    world.resource_scope(|world, sum: &mut Sum| {
+        for (_, mass) in world.query_mut::<&mut Mass>() {
+            mass.0 ^= u32::from(sum.0.to_le_bytes()[0]);
+            sum.0 += 1;
+        }
+    });
 }
 
 fn registry() -> Registry {
@@ -50,9 +50,9 @@ fn world(things: &Things) -> World {
     let mut world = shared::core_world(0, 100, 7);
     world.insert_resource(Sum(1));
     for &(id, (mass, pull)) in things {
-        let mut one = world.spawn((SimId(id), Mass(mass)));
+        assert!(world.spawn(SimId(id), (Mass(mass),)));
         if let Some(pull) = pull {
-            one.insert(Pull(pull));
+            assert!(world.insert(SimId(id), (Pull(pull),)));
         }
     }
     world
@@ -89,24 +89,24 @@ proptest! {
         things.rotate_left(turned % whole);
         let mut other = world(&things);
         let run = |world: &mut World, ticks| {
-            let mut runner = Runner::new((drag, settle));
+            let mut runner = Runner::new(&[drag, settle]);
             for _ in 0..ticks {
                 runner.step(world);
             }
         };
-        let hash = |world: &mut World| registry().capture(world).unwrap().hash().unwrap();
+        let hash = |world: &World| registry().capture(world).unwrap().hash().unwrap();
         run(&mut one, before);
         run(&mut other, before);
-        prop_assert_eq!(hash(&mut one), hash(&mut other), "the order of spawning shows");
+        prop_assert_eq!(hash(&one), hash(&other), "the order of spawning shows");
 
-        let saved = registry().capture(&mut one).unwrap();
+        let saved = registry().capture(&one).unwrap();
         let text = serde_json::to_string(&saved).unwrap();
         let mut again = registry().restore(&serde_json::from_str(&text).unwrap()).unwrap();
         prop_assert_eq!(registry().unregistered(&again), 0);
         run(&mut one, after);
         run(&mut again, after);
-        prop_assert_eq!(hash(&mut one), hash(&mut again));
-        prop_assert_eq!(hash(&mut one).tick.0, u64::from(before + after));
+        prop_assert_eq!(hash(&one), hash(&again));
+        prop_assert_eq!(hash(&one).tick.0, u64::from(before + after));
     }
 
     #[test]
