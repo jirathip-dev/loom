@@ -8,6 +8,7 @@ mod handout;
 mod moves;
 mod open;
 mod pass;
+mod picture;
 mod runs;
 mod sheer;
 mod skinning;
@@ -89,8 +90,10 @@ pub struct Device {
     materials: Vec<(wgpu::BindGroup, Finish)>,
     window: Option<Window>,
     in_flight: VecDeque<wgpu::SubmissionIndex>,
+    missed: u32,
+    #[cfg(test)]
+    answers: VecDeque<wgpu::CurrentSurfaceTexture>,
     last: frame::Last,
-    phase: u16,
     turns: turns::Turns,
     clock: Option<clock::Clock>,
     times: Vec<PassTime>,
@@ -137,35 +140,6 @@ fn configure(
     };
     surface.configure(device, &config);
     Ok((surface, config))
-}
-
-fn acquire(
-    window: Option<&Window>,
-    device: &wgpu::Device,
-) -> Result<Option<(wgpu::SurfaceTexture, wgpu::TextureView)>, GpuError> {
-    let Some((surface, config)) = window else {
-        return Ok(None);
-    };
-    match surface.get_current_texture() {
-        wgpu::CurrentSurfaceTexture::Success(frame) => {
-            let view = wgpu::TextureViewDescriptor {
-                format: Some(open::seen(config.format)),
-                ..wgpu::TextureViewDescriptor::default()
-            };
-            let view = frame.texture.create_view(&view);
-            Ok(Some((frame, view)))
-        }
-        wgpu::CurrentSurfaceTexture::Suboptimal(_)
-        | wgpu::CurrentSurfaceTexture::Outdated
-        | wgpu::CurrentSurfaceTexture::Lost => {
-            surface.configure(device, config);
-            Ok(None)
-        }
-        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => Ok(None),
-        wgpu::CurrentSurfaceTexture::Validation => {
-            Err(GpuError::NoSurface("acquiring a frame failed".into()))
-        }
-    }
 }
 
 impl Device {
@@ -253,8 +227,10 @@ impl Device {
             materials: Vec::new(),
             window,
             in_flight: VecDeque::new(),
+            missed: 0,
+            #[cfg(test)]
+            answers: VecDeque::new(),
             last: frame::Last::default(),
-            phase: 0,
             turns: turns::Turns::default(),
             clock: None,
             times: Vec::new(),
@@ -349,17 +325,16 @@ impl Device {
         self.last.past = None;
         self.targets.shown = size;
         self.targets.remake();
-        if let Some((surface, config)) = &mut self.window {
+        if let Some((_, config)) = &mut self.window {
             config.width = size.0.max(1);
             config.height = size.1.max(1);
-            surface.configure(&self.wgpu, config);
         }
+        self.fit();
     }
 
     /// Forgets the frames before, so the next is drawn as a new device's first: smoothed edges, the exposure and reflections begin again.
     pub fn cut(&mut self) {
         self.last = frame::Last::default();
-        self.phase = 0;
         self.turns.forget();
         self.targets.forget();
     }

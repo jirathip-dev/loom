@@ -24,6 +24,12 @@ impl Device {
             Err(why) => Err(failed(why)),
         }
     }
+
+    pub(in crate::device) fn send(&mut self) -> Result<(), GpuError> {
+        let sent = self.queue.submit([]);
+        self.in_flight.push_back(sent);
+        self.catch_up(FRAMES_IN_FLIGHT)
+    }
 }
 
 impl Frame<'_> {
@@ -77,6 +83,7 @@ impl Frame<'_> {
             recorded: self.log,
             past: Some(self.steady),
             smooth: self.smooth,
+            phase: self.phase,
             kept: self.kept,
             stood,
         };

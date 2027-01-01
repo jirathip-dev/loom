@@ -138,12 +138,22 @@ stateDiagram-v2
     }
     Live --> Live: next display refresh
     Live --> Live: resized or surface lost [configure again, skip this frame]
+    Live --> Resting: a second frame in a row without a picture [the screen is locked or asleep]
+    Resting --> Live: a tenth of a second is over, or the window is resized, shown or gets the focus
     Live --> Hidden: minimised or covered
     Hidden --> Live: shown [time owed is dropped, no burst of ticks]
     Live --> Away: the player leaves the app [keys let go, app.pause(), no frame until resumed]
     Away --> Live: resumed, not only visible again [time owed is dropped]
     Live --> [*]: close asked, frame returned Quit, or the desktop ends the program [app.closing()]
 ```
+
+A system may not tell that a screen is locked, so the window then counts as shown but has no picture. From the second
+frame in a row without one (`Device::missed`) the loop rests a tenth of a second before each next, and goes on at full
+pace with the first picture. One alone is tried again at once: a resize often costs one. The rest is a time `winit`
+waits until, never a sleep, so every event is still answered at once, but for a redraw: one that the app or the system
+asks for while it rests reaches `App::window_event` and starts its frame when the rest is over. `App::frame` is called
+on each try, with the time since the last in `dt`, so a game's simulation goes on as it decides; `Pacer::add` still
+gives at most 8 ticks a call. An app that does not draw while it rests stays at that pace until it draws again.
 
 `App::closing` is the one place to save at the end: Cmd-Q on a Mac ends the program with no `CloseRequested`. An app that
 never came up does not hear it. Nor does one that is killed, by a signal, by the loss of its X server, by a phone while it

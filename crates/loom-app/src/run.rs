@@ -1,5 +1,6 @@
 use crate::actions::By;
 use crate::pads::Pads;
+use crate::rest::Rest;
 use crate::screen::{canvas, covered};
 use crate::touch::{Felt, Touches};
 use crate::{Actions, App, Binds, Gpu, Handled, Input, Next, Pointer, Turn};
@@ -12,7 +13,7 @@ use winit::event::{
     DeviceEvent, DeviceId, ElementState, MouseButton, MouseScrollDelta, Touch, TouchPhase,
     WindowEvent,
 };
-use winit::event_loop::ActiveEventLoop;
+use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::PhysicalKey;
 use winit::window::{CursorGrabMode, Window, WindowId};
 
@@ -57,6 +58,7 @@ pub struct Live<G: App> {
     last: Instant,
     mouse: Mouse,
     away: Away,
+    rest: Rest,
     focused: bool,
     pointer: Pointer,
     hidden: bool,
@@ -292,6 +294,7 @@ impl<G: App> Live<G> {
             last: Instant::now(),
             mouse: Mouse::default(),
             away: Away::default(),
+            rest: Rest::default(),
             pointer: Pointer::Free,
             hidden: false,
             touches: Touches::default(),
@@ -373,7 +376,9 @@ impl<G: App> Live<G> {
             scale: scale(&self.window),
             covered: covered(&self.window),
         };
-        self.app.frame(&turn, &mut self.gpu)
+        let next = self.app.frame(&turn, &mut self.gpu);
+        self.rest = Rest::after(self.gpu.missed(), self.start.elapsed());
+        next
     }
 }
 
@@ -392,6 +397,7 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> App
         if let Some(live) = &mut self.live {
             live.mouse.x11 = x11(events);
             live.away.suspended = false;
+            live.rest = Rest::default();
             live.last = Instant::now();
         }
     }
@@ -406,6 +412,9 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> App
 
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(live) = &mut self.live else { return };
+        if !live.rest.hear(&event, live.start.elapsed()) {
+            return;
+        }
         let was_shown = live.shown();
         let handled = live.app.window_event(&live.window, &event);
         live.mouse.hear(&mut live.actions, handled, &event);
@@ -453,8 +462,13 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> App
         );
     }
 
-    fn about_to_wait(&mut self, _: &ActiveEventLoop) {
-        if let Some(live) = self.live.as_ref().filter(|live| live.shown()) {
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        let live = self.live.as_ref().filter(|live| live.shown());
+        let left = live.and_then(|live| live.rest.left(live.start.elapsed()));
+        events.set_control_flow(left.map_or(ControlFlow::Wait, ControlFlow::wait_duration));
+        if let Some(live) = live
+            && left.is_none()
+        {
             live.window.request_redraw();
         }
     }

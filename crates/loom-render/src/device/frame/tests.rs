@@ -1,3 +1,5 @@
+mod missed;
+
 use glam::{Mat4, Vec3};
 
 use super::{Attach, Pass};
@@ -6,8 +8,8 @@ use crate::device::{Device, TargetSpec};
 use crate::effects::tests::scene;
 use crate::recipe::{HDR, Recipe, pipeline_into, wgsl};
 use crate::{
-    Eye, Figure, GpuError, Instance, Look, MaterialId, MeshId, Scene, SmoothEdges, Translucent,
-    Vertex, Water,
+    Eye, Figure, GpuError, Instance, MaterialId, MeshId, Scene, SmoothEdges, Translucent, Vertex,
+    Water,
 };
 
 fn triangles(device: &mut Device, count: u32) -> MeshId {
@@ -30,10 +32,14 @@ struct Stage {
     meshes: [MeshId; 2],
     cloth: MaterialId,
     glass: MaterialId,
+    edges: Option<SmoothEdges>,
 }
 
 fn stage() -> Stage {
-    let mut device = Device::recording((64, 32)).unwrap();
+    staged(Device::recording((64, 32)).unwrap())
+}
+
+fn staged(mut device: Device) -> Stage {
     Stage {
         meshes: [2, 5].map(|count| triangles(&mut device, count)),
         cloth: device.water(&Water::default()),
@@ -42,6 +48,7 @@ fn stage() -> Stage {
             glow: [0.0; 3],
             edge: 1.0,
         }),
+        edges: None,
         device,
     }
 }
@@ -50,6 +57,7 @@ impl Stage {
     fn scene(&self) -> Scene {
         let mut scene = scene();
         scene.eye.proj = Mat4::from_scale(Vec3::splat(0.1));
+        scene.look.edges = self.edges;
         let [small, large] = self.meshes;
         scene.draw(small, self.cloth, &[at(1.0), at(2.0)]);
         scene.draw(large, self.cloth, &[]);
@@ -94,10 +102,7 @@ fn smoothed(mesh: MeshId, stage: &Stage, places: &[f32]) -> Scene {
     let all: Vec<_> = places.iter().map(|x| at(*x)).collect();
     scene.draw(stage.meshes[0], stage.cloth, &[at(1.0)]);
     scene.draw(mesh, stage.cloth, &all);
-    scene.look(Look {
-        edges: Some(SmoothEdges::default()),
-        ..Look::default()
-    });
+    scene.look.edges = Some(SmoothEdges::default());
     scene
 }
 
@@ -253,13 +258,14 @@ fn smooth_edges_step_each_frame_through_sixteen_places_and_remember_the_eye() {
             proj: Mat4::IDENTITY,
         };
         scene.eye = eye;
-        scene.look(Look {
-            edges: Some(SmoothEdges::default()),
-            ..Look::default()
-        });
+        scene.look.edges = Some(SmoothEdges::default());
         scene
     };
+    let plain = scene();
     let step = |device: &mut Device, scene: &Scene| {
+        for dropped in [&plain, scene] {
+            drop(device.frame(dropped).unwrap());
+        }
         let frame = device.frame(scene).unwrap().unwrap();
         let (effects, seen) = (*frame.effects(), *frame.scene());
         frame.submit().unwrap();

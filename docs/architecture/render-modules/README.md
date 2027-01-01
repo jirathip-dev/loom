@@ -47,7 +47,7 @@ fn draw(&mut self, gpu: &mut Gpu, scene: &Scene) -> Result<FrameStats, GpuError>
 }
 ```
 
-`frame` is `None` while a window's surface is lost or covered, as `render` skips that frame today.
+`frame` is `None` while a window has no picture to draw into, and `render` skips that frame; what was written is sent all the same.
 `gpu.render(&scene)` is those lines with `gpu.modules.record(&mut frame)` in the middle.
 
 A module is a struct and one method. This is ambient occlusion, whole; a game's module reads the same:

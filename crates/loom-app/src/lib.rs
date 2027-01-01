@@ -21,6 +21,7 @@ mod pads;
 )))]
 #[path = "no_pads.rs"]
 mod pads;
+mod rest;
 mod run;
 mod screen;
 mod touch;

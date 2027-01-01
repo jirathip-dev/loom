@@ -575,7 +575,8 @@ pub struct WaterReflections { pub strength: f32, pub reach: f32 }
   `light` are sharpened by one factor, the largest that leaves no part of the light below 0. Multisampling
   would make every target and pipeline multisampled, a game's own modules too; a filter as SMAA needs lookup
   images and sees one frame only. This also averages the noise of the dithered passes. It takes some frames to
-  settle. FXAA still runs after it. A pixel
+  settle. Only a submitted frame takes its place in turn: one without a picture, or dropped, leaves it to the next.
+  FXAA still runs after it. A pixel
   that is not a finite number is left out, in the frame and in the history, so a shader's mistake lasts one frame.
 - **A cut** to another view starts with `Device::cut`: the last frames are forgotten, so nothing of them shows in the
   next, the exposure is there at once, and the frames after it are those a new device would draw.
@@ -680,8 +681,16 @@ shelter nothing. Snow hides the polish, metal and sheen of what it lies on. The 
 a dimmer, greyer `Light`. Bent meshes and fibres take less snow and fewer puddles. Water does not freeze. A frame
 without weather takes the same shaders as before; full rain or snow adds about 2 ms on a busy M4 at 1080p.
 
-On a window, `device.frame` is `None` while the surface is lost or covered, and `render` skips
-that frame; `pixels` reads offscreen images only.
+On a window, `device.frame` is `None` while there is no picture to draw into: the window is covered, its screen is
+locked or asleep, or its surface was lost or had to be fitted again. `render` skips that frame; `pixels` reads
+offscreen images only. What was written until then, the caller's own meshes and textures too, is sent all the same, or
+`wgpu` would keep it until the next submit and grow by gigabytes on a locked screen. So a caller may ask again as often
+as it likes. Nothing paces a loop without a picture, though: one of its own should rest when `device.missed()`, the
+frames in a row that had none, is more than 1, as `loom-app` does.
+
+The frame is written before the picture is asked for, and not after: that wait, which is long when the display holds the
+program back, then stays where it was in `cpu_ms`, a window's image is held no longer than it takes to record, and
+uploads outside the frame are sent as well.
 
 ### What is drawn, and how large
 

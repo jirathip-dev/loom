@@ -36,6 +36,7 @@
 "device/moves.rs" = "no law yet; the examples in its own `tests.rs` hold it"
 "device/open.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
 "device/pass.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/picture.rs" = "it only asks the window and sends GPU work; `device/frame/tests/missed.rs` holds what each answer does"
 "device/skinning.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
 "device/target.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
 "device/uniform.rs" = "no law yet; the tests in its own `tests.rs` hold it over seeded cases"

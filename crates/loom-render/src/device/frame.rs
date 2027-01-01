@@ -9,16 +9,17 @@ use super::face::{Ball, Bound, Eyed, whole};
 use super::figures::Bent;
 use super::moves::{Moves, Reach, Stood};
 use super::pass::Pass;
+use super::picture::Picture;
 use super::runs::{Bits, Runs};
 use super::sheer::Sheer;
 use super::uniform::{CASCADES, SceneUniform};
-use super::{Device, Mesh, Target, acquire};
+use super::{Device, Mesh, Target};
 use crate::clock::Instant;
 use crate::recipe::{filled, write};
 use crate::scene::Draw;
 use crate::wind::Air;
 use crate::{Decal, GpuError, Instance, MaterialId, MeshId, Particle, Scene, TextureId};
-use glam::{Mat4, Vec2, Vec4};
+use glam::{Mat4, Vec4};
 use std::ops::{Deref, Range};
 use std::sync::OnceLock;
 
@@ -124,6 +125,7 @@ pub struct Frame<'d> {
     content: Content,
     steady: Mat4,
     smooth: bool,
+    phase: u16,
     shown: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
     encoder: wgpu::CommandEncoder,
     log: Vec<Recorded>,
@@ -138,6 +140,7 @@ pub(super) struct Last {
     pub(super) recorded: Vec<Recorded>,
     pub(super) past: Option<Mat4>,
     smooth: bool,
+    phase: u16,
     kept: Vec<[Target; 2]>,
     stood: Stood,
 }
@@ -166,7 +169,7 @@ fn shares(draws: &[Span]) -> impl Iterator<Item = Range<u32>> {
 }
 
 impl Device {
-    /// Opens a frame of `scene`, or none while the window's surface is lost or covered.
+    /// Opens a frame of `scene`, or none while the window has no picture to draw into: covered, its screen locked or asleep, its surface lost or to be fitted again. On `None` a caller may skip the frame and ask again, at once or later and however often: what was written until then, its own uploads too, has been sent, so memory stays level. But no picture then paces its loop: it should rest between tries once `missed` is past 1.
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
         let start = Instant::now();
         self.hand_over();
@@ -175,7 +178,7 @@ impl Device {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         let (stood, clear, bent) = self.stand(scene, &mut encoder)?;
         let edges = scene.look.edges.is_some();
-        let mut uniform = SceneUniform::new(scene, self.step_aside(edges));
+        let (phase, mut uniform) = self.step_aside(scene);
         let fresh = self.turns.next(&mut uniform.cascades);
         let steady = scene.eye.proj * scene.eye.view;
         self.queue
@@ -184,7 +187,7 @@ impl Device {
         let sheer = Sheer::new(scene, &clear, &stood.placed, eye);
         let past = self.last.past.map(|past| past * steady.inverse());
         let smooth = edges && self.last.smooth;
-        let effects = EffectsUniform::new(scene, &uniform).settled(self.phase, past, smooth);
+        let effects = EffectsUniform::new(scene, &uniform).settled(phase, past, smooth);
         let mask = scene.effects.visibility.as_ref();
         self.effects.write(&self.wgpu, &self.queue, &effects, mask);
         let eyed = Eyed::new(&uniform, &stood.balls);
@@ -210,16 +213,16 @@ impl Device {
             sheer,
             fresh,
         };
-        let shown = acquire(self.window.as_ref(), &self.wgpu)?;
-        if self.window.is_some() && shown.is_none() {
+        let Some(Picture(shown)) = self.picture()? else {
             return Ok(None);
-        }
+        };
         Ok(Some(Frame {
             device: self,
             start,
             content,
             steady,
             smooth: edges,
+            phase,
             shown,
             encoder,
             log: bent.into_iter().collect(),
@@ -254,9 +257,13 @@ impl Device {
         Ok((stood, clear, cast.log))
     }
 
-    fn step_aside(&mut self, edges: bool) -> Option<Vec2> {
-        self.phase = if edges { self.phase % JITTERS + 1 } else { 0 };
-        edges.then(|| jitter(self.phase, self.drawn()))
+    fn step_aside(&self, scene: &Scene) -> (u16, SceneUniform) {
+        if scene.look.edges.is_none() {
+            return (0, SceneUniform::new(scene, None));
+        }
+        let phase = self.last.phase % JITTERS + 1;
+        let aside = jitter(phase, self.drawn());
+        (phase, SceneUniform::new(scene, Some(aside)))
     }
 
     fn spans(
