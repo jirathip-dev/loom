@@ -1,5 +1,6 @@
 use super::ahead::{Ahead, goes};
 use super::sheet::{Broad, LAID};
+use super::strip::Strip;
 use super::tile::{self, Sheet};
 use super::{Bead, Bound, Row, Soft};
 use crate::meet::{STEPS, Spot, nearest_on, rods_apart};
@@ -47,8 +48,6 @@ pub struct Ball {
     pub asks: [bool; 2],
     /// Whether either end is an end of the whole thing, round which another may go.
     pub tips: [bool; 2],
-    /// How many lines on the one that goes on from this is.
-    pub next: u32,
 }
 
 impl Ball {
@@ -286,7 +285,6 @@ impl<'a> View<'a> {
                 out,
                 asks: [true, false],
                 tips: [false; 2],
-                next: 0,
             }
         };
         let rails = soft.row().into_iter().flat_map(|row| lines(soft, row, dt));
@@ -330,6 +328,22 @@ impl<'a> View<'a> {
             let row = self.soft.row().into_iter();
             let each = row.flat_map(|row| broads(self.soft, row, self.dt));
             each.collect()
+        })
+    }
+
+    pub fn bends(&self) -> bool {
+        self.soft.row().is_some()
+    }
+
+    /// The strip that it is to another bendy thing, going the first or the second of the ways it may go.
+    pub fn strip(&self, way: usize) -> Strip {
+        let own = self.soft.row();
+        own.map_or_else(Strip::default, |row| {
+            let goes = |on: &Bound, held: bool| {
+                let [own, posed] = self.soft.ways((on, held), self.dt);
+                if way > 0 { posed } else { own }
+            };
+            Strip::of(self.soft, row, &goes)
         })
     }
 
@@ -417,7 +431,6 @@ fn line(soft: &Soft, [from, to]: [&Bound; 2], thick: [f32; 2], (cut, dt): (usize
         out: Vec3::ZERO,
         asks: [!held[0], last && !held[1]],
         tips: [cut == 0, last],
-        next: 0,
     }
 }
 
@@ -426,7 +439,6 @@ fn lines(soft: &Soft, row: &Row, dt: f32) -> impl Iterator<Item = Ball> {
         let cut = index(at / row.rails.max(1));
         let ends = row.rail(at)?;
         Some(Ball {
-            next: row.rails,
             ..line(
                 soft,
                 ends.map(|end| &end.core),

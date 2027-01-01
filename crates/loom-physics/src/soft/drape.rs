@@ -263,7 +263,7 @@ pub fn on_soft((view, sheet): (&View, &Sheet), other: &View, side: Sides) -> Vec
     }
     let mut best: BTreeMap<(bool, u32), (f32, Vec<Met>)> = BTreeMap::new();
     let mut add = |(bead, to): (u32, &Ball), (beside, from): (u32, &Ball)| {
-        let known = side([bead, 1], [beside, 1]);
+        let known = side(bead, beside);
         let met = each_met([bead, beside], faced([from, to], known));
         let (off, on): (Vec<Met>, Vec<Met>) = met.partition(|met| brink(to, met.spot.ends()[1]));
         for (key, met) in [((false, bead), on), ((true, bead), off)] {

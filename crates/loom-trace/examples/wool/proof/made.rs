@@ -10,10 +10,12 @@ use super::feel::{Feel, Thing, touchable};
 use super::form::{self, Form, sheet, strip, stuffed};
 use super::script::{BEFORE, pose};
 use super::stage::Detail;
+use crate::number::real;
 
 const PILE: f32 = 0.007;
 const SUNK: f32 = 0.007;
 const FACING: f32 = 0.16;
+const SMOOTH: u32 = 10;
 
 pub(crate) struct Soften {
     pub thing: Thing,
@@ -109,6 +111,17 @@ pub(crate) fn mirrored(own: &Strip) -> Strip {
     }
 }
 
+fn smooth(own: &Strip) -> Strip {
+    let cuts = (0..=SMOOTH).map(|nth| {
+        let (at, wide, thick) = form::along(own, real(nth) / real(SMOOTH));
+        Cut { at, wide, thick }
+    });
+    Strip {
+        cuts: cuts.collect(),
+        ..own.clone()
+    }
+}
+
 pub(crate) struct Made {
     pub world: World,
     pub softs: Vec<Soften>,
@@ -132,8 +145,8 @@ impl Made {
             let Some(ear) = &toy.ear else { continue };
             for (side, own) in [ear.clone(), mirrored(ear)].iter().enumerate() {
                 let root = own.cuts.first().map_or(Vec3::ZERO, |cut| cut.at);
-                let mut soft = bendy(own, detail.live).held(root);
-                soft.rough = true;
+                let mut soft = bendy(&smooth(own), detail.live).held(root);
+                soft.rough = false;
                 let cells = if detail.live { [12, 4] } else { [28, 8] };
                 let form = strip(own, Bones::down(own, &soft, 12), cells);
                 self.add(Thing::Ear(side * 2 + who), soft, form);

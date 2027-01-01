@@ -1,4 +1,4 @@
-use super::knit::{Knit, Push};
+use super::knit::{Knit, Push, even};
 use crate::drops::{Before, Motion, short};
 use crate::shape::{Placed, at_most};
 use crate::soft::Bound;
@@ -10,7 +10,6 @@ use glam::{DMat3, DVec3, Quat, Vec3, Vec4};
 pub const STANDS: f32 = 50.0;
 
 const SPINS: f32 = 2.0;
-const GIVES: f32 = 0.5;
 const MARKS: usize = 16;
 const TIGHT: f32 = 1e-3;
 
@@ -82,39 +81,6 @@ pub struct Goer {
     holds: f32,
     /// What is left of that by the end of the step, with what the water gave it.
     pub left: f32,
-}
-
-fn even(at: &[Vec3], masses: &[Option<f32>], of: &mut [Vec3]) {
-    let each = || {
-        let own = at.iter().zip(masses);
-        own.map(|(at, mass)| (*at, mass.unwrap_or(0.0)))
-    };
-    let all: f32 = each().map(|own| own.1).sum();
-    if all <= 0.0 {
-        return;
-    }
-    let mean = |by: &mut dyn Iterator<Item = Vec3>| by.sum::<Vec3>() / all;
-    let middle = mean(&mut each().map(|(at, mass)| at * mass));
-    let goes = mean(&mut each().zip(&*of).map(|((_, mass), of)| *of * mass));
-    let (mut turns, mut lies) = (DVec3::ZERO, DMat3::ZERO);
-    for ((at, mass), of) in each().zip(&*of) {
-        let arm = (at - middle).as_dvec3();
-        let mass = f64::from(mass);
-        turns += arm.cross((*of - goes).as_dvec3()) * mass;
-        let round = DMat3::from_cols(arm * arm.x, arm * arm.y, arm * arm.z);
-        lies += (DMat3::from_diagonal(DVec3::splat(arm.length_squared())) - round) * mass;
-    }
-    let turn = if lies.determinant() > 0.0 {
-        (lies.inverse() * turns).as_vec3()
-    } else {
-        Vec3::ZERO
-    };
-    for ((at, mass), of) in at.iter().zip(masses).zip(of) {
-        if mass.is_some() && turn.is_finite() {
-            let whole = goes + turn.cross(*at - middle);
-            *of = whole + (*of - whole) * GIVES;
-        }
-    }
 }
 
 impl Mark {
@@ -281,6 +247,14 @@ impl Goer {
         if !touched && !self.leans.is_empty() {
             self.off.fill(Vec3::ZERO);
         }
+    }
+
+    /// Where each place of a soft one is at the end of the step but for the water, and how far that moves it.
+    pub fn shifts(&self) -> Option<(u32, [Vec<Vec3>; 2])> {
+        let (Way::Soft([_, to]), Thing::Soft(id)) = (&self.way, self.on) else {
+            return None;
+        };
+        Some((id.slot, [to.clone(), self.off.clone()]))
     }
 
     /// Where it is after a share of the tick.

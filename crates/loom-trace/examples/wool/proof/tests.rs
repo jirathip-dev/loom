@@ -97,6 +97,37 @@ fn sees(run: &Run, tick: &Tick) -> bool {
     })
 }
 
+fn middle(form: &Form, body: &[Vec3]) -> Vec<[Vec3; 3]> {
+    let (one, other) = body.split_at(body.len() / 2);
+    let flat = one
+        .iter()
+        .zip(other)
+        .map(|(one, other)| (*one + *other) * 0.5);
+    let flat: Vec<Vec3> = flat.collect();
+    let each = form.indices.as_chunks::<3>().0.iter();
+    let each = each.take(form.indices.len() / 6);
+    each.map(|own| own.map(|at| flat[usize::try_from(at).unwrap()]))
+        .collect()
+}
+
+fn pierced([a, b, c]: [Vec3; 3], other: [Vec3; 3]) -> bool {
+    let up = (b - a).cross(c - a);
+    let edges = [[0, 1], [1, 2], [2, 0]].map(|edge| edge.map(|at| other[at]));
+    edges.into_iter().any(|[from, to]| {
+        let [high, low] = [from, to].map(|at| (at - a).dot(up));
+        let at = from.lerp(to, high / (high - low));
+        let within = |[one, next]: [Vec3; 2]| (next - one).cross(at - one).dot(up) >= 0.0;
+        (high > 0.0) != (low > 0.0) && [[a, b], [b, c], [c, a]].into_iter().all(within)
+    })
+}
+
+fn crossed(one: &[[Vec3; 3]], other: &[[Vec3; 3]]) -> bool {
+    one.iter().any(|own| {
+        let mut others = other.iter();
+        others.any(|next| pierced(*own, *next) || pierced(*next, *own))
+    })
+}
+
 struct Seen<'a> {
     run: &'a Run,
     ears: usize,
@@ -180,6 +211,23 @@ impl Seen<'_> {
                 assert!(low > -0.03, "toy {which} is {low} m in the ground at {at}");
             }
         }
+    }
+
+    fn no_ear_goes_through_an_ear_of_the_other(&self) {
+        let ears = |who: usize| (2..2 + self.ears).filter(move |own| (own - 2) / 2 == who);
+        for (nth, tick) in self.run.ticks.iter().enumerate() {
+            let bodies = bodies(self.run, tick);
+            let flat = |own: usize| middle(&self.run.forms[own], &bodies[own]);
+            for (one, other) in ears(0).flat_map(|one| ears(1).map(move |other| (one, other))) {
+                let through = crossed(&flat(one), &flat(other));
+                assert!(!through, "{one} goes through {other} in step {nth}");
+            }
+        }
+        let inner = (Thing::Ear(0), Thing::Ear(3));
+        assert!(
+            self.ears == 0 || self.run.met.contains(&inner),
+            "the inner ears meet"
+        );
     }
 
     fn drops_and_a_splash_wet_the_fibres(&self) {
@@ -355,6 +403,7 @@ fn plays_the_same_twice_and_all_of_it_happens(show: Show, ears: usize) {
     seen.the_toys_lean_and_squash();
     seen.one_holds_the_leaf_and_the_cloth_rests_on_the_other();
     seen.nothing_goes_through_another();
+    seen.no_ear_goes_through_an_ear_of_the_other();
     seen.drops_and_a_splash_wet_the_fibres();
     seen.the_hard_thing_rolls();
     seen.the_faces_stay_on_and_move();

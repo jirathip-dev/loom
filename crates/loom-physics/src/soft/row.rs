@@ -283,6 +283,19 @@ impl Row {
         on
     }
 
+    /// A point of which so much, so far off, goes along with each of two places.
+    pub fn borne(&self, parts: [(usize, f32, Vec3); 2]) -> Bound {
+        let mut on = Bound::default();
+        let own = on.nodes.iter_mut().zip(&mut on.shares);
+        let each = parts.into_iter().flat_map(|(place, share, off)| {
+            corners(place).map(move |(node, way)| (node, 0.25 * (share + way.dot(off) / self.size)))
+        });
+        for ((node, own), (at, share)) in own.zip(each) {
+            (*node, *own) = (at, share);
+        }
+        on
+    }
+
     pub fn points(&self, at: Vec3, turn: Quat) -> impl Iterator<Item = Vec3> {
         let size = self.size;
         CORNERS

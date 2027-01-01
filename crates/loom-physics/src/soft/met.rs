@@ -1,5 +1,6 @@
 use super::drape;
 use super::sheet::{Broad, Corner};
+use super::strip::on_strip;
 use super::view::{Ball, Going, NEAR, View};
 use super::{Grip, Soft};
 use crate::ground::{Height, Over, on_ground};
@@ -240,20 +241,13 @@ fn on_sheets(one: &View, other: &View) -> Vec<[Line; 2]> {
         let first = each.min_by(|([gap, share], _), ([other, later], _)| {
             gap.total_cmp(other).then(share.total_cmp(later))
         });
-        let under = |(_, at): (u32, Vec3)| {
-            let each = near.iter().map(|broad| (broad.off(at), *broad));
-            each.min_by(|(a, _), (b, _)| a.total_cmp(b))
-        };
-        let tips: Vec<&Broad> = ball
-            .ends()
-            .filter_map(under)
-            .map(|(_, broad)| broad)
-            .collect();
-        let each = first.map(|(_, broad)| broad).into_iter().chain(tips);
-        let lines = each.filter_map(|broad| Some([line, beside_it(other, broad, &ball)?]));
-        lines.collect::<Vec<_>>()
+        let (_, broad) = first?;
+        Some([line, beside_it(other, broad, &ball)?])
     };
-    one.outline().flat_map(on).collect()
+    (0_u32..)
+        .zip(one.balls.iter().copied())
+        .filter_map(on)
+        .collect()
 }
 
 fn beside_it(view: &View, broad: &Broad, ball: &Ball) -> Option<Line> {
@@ -299,24 +293,8 @@ fn nearest(one: &View, other: &View) -> Vec<(u32, u32)> {
     pairs
 }
 
-pub type Sides<'a> = &'a dyn Fn([u32; 2], [u32; 2]) -> Option<Vec3>;
-
-/// The side that one of two lines was on of the other, or that those next to them were: where one lies across another may move on from link to link.
-pub fn beside(
-    [bead, next]: [u32; 2],
-    [over, after]: [u32; 2],
-    known: &dyn Fn(u32, u32) -> Option<Vec3>,
-) -> Option<Vec3> {
-    if next == 0 || after == 0 {
-        return None;
-    }
-    let near = |at: u32, by: u32| [Some(at), at.checked_sub(by), at.checked_add(by)];
-    let mut each = near(bead, next)
-        .into_iter()
-        .flatten()
-        .flat_map(|bead| near(over, after).map(|over| Some((bead, over?))));
-    each.find_map(|pair| pair.and_then(|(bead, over)| known(bead, over)))
-}
+/// Which way one of the beads or lines of a thing was from one of another when they were last looked at.
+pub type Sides<'a> = &'a dyn Fn(u32, u32) -> Option<Vec3>;
 
 struct Pair {
     beads: [u32; 2],
@@ -407,7 +385,11 @@ fn covered([one, other]: [&View; 2], pair: &Pair, normal: Vec3) -> bool {
     on(other, bead, from, -normal) || on(one, beside, to, normal)
 }
 
+/// Where two soft things meet of which neither is a cloth.
 pub fn on_soft(one: &View, other: &View, side: Sides) -> Vec<Met> {
+    if one.bends() && other.bends() {
+        return on_strip([one, other], side);
+    }
     let mut pairs: BTreeMap<[u32; 2], Pair> = BTreeMap::new();
     let over = looks(one, other).into_iter();
     let over = over.map(|pair| (pair, [true, false]));
@@ -422,12 +404,7 @@ pub fn on_soft(one: &View, other: &View, side: Sides) -> Vec<Met> {
         });
         pair.looked = [pair.looked[0] || own, pair.looked[1] || on];
     }
-    let meets = |pair: &Pair| {
-        let [bead, beside] = pair.beads;
-        let [from, to] = &pair.balls;
-        let side = side([bead, to.next], [beside, from.next]);
-        each_met(pair.beads, pair.spots(side))
-    };
+    let meets = |pair: &Pair| each_met(pair.beads, pair.spots(None));
     let mut met = Vec::new();
     let mut seen = BTreeSet::new();
     for pair in pairs.into_values() {

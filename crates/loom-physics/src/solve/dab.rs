@@ -4,8 +4,8 @@ use super::{Soft as Springy, Step, over};
 use crate::soft::{Dab, Dabs, Load};
 use glam::Vec3;
 
-const SLOP: f32 = 0.001;
-const PUSH_OUT: f32 = 3.0;
+pub const SLOP: f32 = 0.001;
+pub const PUSH_OUT: f32 = 3.0;
 const DAMPING: f32 = 10.0;
 const DRAWN: f32 = 0.1;
 pub const HERTZ: f32 = 60.0;

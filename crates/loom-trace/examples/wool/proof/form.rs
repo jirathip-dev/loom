@@ -205,7 +205,7 @@ pub(crate) fn strip(strip: &Strip, bones: Bones, cells: [u32; 2]) -> Form {
         let rib = 1.0 - side.abs() * 0.55;
         let vein = 1.0 - eased(0.0, 0.12, side.abs());
         let paint = mixed(strip.paint, [255; 3], vein * 0.25);
-        let rise = out * (side * side * wide * 0.12);
+        let rise = out * (side * side * wide * strip.cup);
         (
             middle + across * (side * wide * 0.5) + rise,
             out,

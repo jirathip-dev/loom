@@ -207,7 +207,7 @@ impl<'a> Picture<'a> {
                 many += 1.0;
             }
         }
-        (many > 0.0).then(|| (sum / many, all / (many * many)))
+        (many > 0.0).then_some((sum / many, all / (many * many)))
     }
 
     fn plain(&self, at: usize) -> Line {

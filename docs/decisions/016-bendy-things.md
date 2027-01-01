@@ -34,8 +34,7 @@ So the solver's side of a soft thing is now a trait, `Body`, with two kinds behi
 - **Too fast is slowed as a whole**: were each place slowed by itself, they would be pulled apart. What moves the whole is slowed only if that alone
   is too fast. That is done after the last push of each part as well, so nothing leaves a step too fast.
 - **Damping takes from the wobble only**, not from how the whole goes and turns, so what is thrown flies on as it was.
-- **It is met by lines, not balls**: capsules from place to place, side by side where it is broad. Few links leave no holes, and one lies across
-  another wherever they cross. A line knows on which side of another it was, and tells those next to it, since what is a hair thin is
+- **It is met by lines, not balls**: capsules from place to place, side by side where it is broad. Few links leave no holes. A line knows on which side of another it was, and tells those next to it, since what is a hair thin is
   soon past the middle of what it meets and where they cross moves along.
 - **Where it is broad it has no holes between its lines.** For each thing that comes, one more line is laid just where that thing first gets to it, found by
   going no further at a time than the gap allows. The corners of what is flat or tumbles are held off the sheet between the edges as well. More lines
@@ -54,9 +53,7 @@ So the solver's side of a soft thing is now a trait, `Body`, with two kinds behi
   same shape as before, so links change nothing. The nearest place of two shapes is found by halving, as how far off the balls are bends one way only. What is as thick all along is met by the same sums as ever.
 - **Its rails lie along the longer side of its cut**, whichever of `wide` and `thick` that is. The ground and what lies on it meet its two edges as well, also
   where few links leave it one rail in the middle.
-- **Another bendy thing looks for the sheet, not for its rails**: for the one that it comes to first on its way, and for those under its two tips. A thin rod
-  between two rails is near neither. One line under each tip keeps a long one level; more on each link between would only make the pushes slower to settle.
-  Two bendy things are solved until nothing changes by more than a millimetre a second, as a push at one end of a long one tips the other.
+- **Two bendy things meet as strips**, not by their lines: see 024.
 - **What rolls on it is pushed where it touches**, and that place does not turn along with it, as between hard pieces. Else a ball would roll through by its own spin.
 - **Close to where it is held it is as good as held.** By a push there the rest would fly off as from a lever. What does not give way does
   not push it there at all, as it may stand in that very thing. Nor does anything, hard or soft, where a `rough` one is held: a post would stand there.

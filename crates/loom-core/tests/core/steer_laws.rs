@@ -40,7 +40,7 @@ fn out_of(centre: V, at: V, reach: f64, on_top: V) -> Option<(V, f64)> {
     } else {
         [gap[0] / far, gap[1] / far]
     };
-    (far < reach).then(|| (way, 1.0 - far / reach))
+    (far < reach).then_some((way, 1.0 - far / reach))
 }
 
 fn model(

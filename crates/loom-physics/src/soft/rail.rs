@@ -10,6 +10,7 @@ use std::f32::consts::FRAC_1_SQRT_2;
 use std::ops::RangeInclusive;
 
 const NARROW: f32 = 0.25;
+const HALF: f32 = 0.5;
 const ROUND: f32 = 0.02;
 const ROUGH: usize = 4;
 const RAILS: u8 = 5;
@@ -83,7 +84,7 @@ fn off([from, to]: [Told; 2], own: Told) -> f32 {
 
 fn round_between(one: &Slice, next: &Slice) -> Option<f32> {
     let [before, after] = [one, next].map(|slice| slice.wide - slice.thick);
-    (before * after < 0.0).then(|| before / (before - after))
+    (before * after < 0.0).then_some(before / (before - after))
 }
 
 fn needed(ends: [Told; 2], inner: &[Told], least: f32) -> Vec<Told> {
@@ -255,10 +256,43 @@ impl Row {
         own.is_some_and(|cut| cut.places().all(holds))
     }
 
-    fn between(&self, cut: usize, share: f32) -> Option<(usize, f32)> {
+    /// Whether what is so far on from one of its places to the next is nearer to one that is held than to any that is free.
+    pub fn is_by_held((place, share): (usize, f32), holds: &dyn Fn(usize) -> bool) -> bool {
+        (share > HALF || holds(place)) && (share < HALF || holds(place + 1))
+    }
+
+    /// How far on from one cut to the next the middle of a link is, if that lies between them and only one end of the link is held.
+    pub fn border(&self, cut: usize, holds: &dyn Fn(usize) -> bool) -> Option<f32> {
+        let ((place, from), (_, to)) = (self.between(cut, 0.0)?, self.between(cut, 1.0)?);
+        let one = holds(place) != holds(place + 1);
+        (one && from < HALF && to > HALF).then_some((HALF - from) / (to - from))
+    }
+
+    /// Between which of its places a place is that is so far on from one cut to the next, and how far on there.
+    pub fn between(&self, cut: usize, share: f32) -> Option<(usize, f32)> {
         let [from, to] = [self.cuts.get(cut)?, self.cuts.get(cut + 1)?];
         let end = if to.place > from.place { 1.0 } else { to.share };
         Some((from.place, from.share + (end - from.share) * share))
+    }
+
+    /// The two ends of a cut, less how thick it is, and that: both are its middle if it is about as wide as it is thick all along.
+    pub fn rim(&self, cut: usize) -> Option<([&Bound; 2], f32)> {
+        let mark = self.marks.get(cut * index(self.rails))?;
+        let ends = self.edges.get(cut).map(|[one, other]| [one, other]);
+        Some((ends.unwrap_or([&mark.core; 2]), mark.radius))
+    }
+
+    /// What holds the two ends of a cut that is no cut of its own, but so far on from one to the next, `rest` being where its points are at rest.
+    pub fn between_rims(&self, cut: usize, share: f32, rest: &[Vec3]) -> Option<[Bound; 2]> {
+        let (place, on) = self.between(cut, share)?;
+        let ends = (place, place + 1);
+        let middles = [ends.0, ends.1].map(|place| Self::middles(rest).nth(place));
+        let [one, next] = [self.rim(cut)?.0, self.rim(cut + 1)?.0];
+        let [here, there] = [[one[0], next[0]], [one[1], next[1]]].map(|[from, to]| {
+            let at = from.blend(rest).lerp(to.blend(rest), share);
+            self.shared(ends, on, middles.map(|middle| at - middle.unwrap_or(at)))
+        });
+        Some([here, there])
     }
 
     /// The two marks that a line it is met by goes between.

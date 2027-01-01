@@ -1,10 +1,45 @@
 use crate::soft::Bond;
-use glam::Vec3;
+use glam::{DMat3, DVec3, Vec3};
 use std::ops::Range;
 
 const FIRMEST: f32 = 4000.0;
 const TURNS: u8 = 10;
 const NEAR: f32 = 1e-4;
+const GIVES: f32 = 0.5;
+
+/// Lets what is soft give by half as much as its places are moved apart, and go the rest as a whole; what is held stays.
+pub fn even(at: &[Vec3], masses: &[Option<f32>], of: &mut [Vec3]) {
+    let each = || {
+        let own = at.iter().zip(masses);
+        own.map(|(at, mass)| (*at, mass.unwrap_or(0.0)))
+    };
+    let all: f32 = each().map(|own| own.1).sum();
+    if all <= 0.0 {
+        return;
+    }
+    let mean = |by: &mut dyn Iterator<Item = Vec3>| by.sum::<Vec3>() / all;
+    let middle = mean(&mut each().map(|(at, mass)| at * mass));
+    let goes = mean(&mut each().zip(&*of).map(|((_, mass), of)| *of * mass));
+    let (mut turns, mut lies) = (DVec3::ZERO, DMat3::ZERO);
+    for ((at, mass), of) in each().zip(&*of) {
+        let arm = (at - middle).as_dvec3();
+        let mass = f64::from(mass);
+        turns += arm.cross((*of - goes).as_dvec3()) * mass;
+        let round = DMat3::from_cols(arm * arm.x, arm * arm.y, arm * arm.z);
+        lies += (DMat3::from_diagonal(DVec3::splat(arm.length_squared())) - round) * mass;
+    }
+    let turn = if lies.determinant() > 0.0 {
+        (lies.inverse() * turns).as_vec3()
+    } else {
+        Vec3::ZERO
+    };
+    for ((at, mass), of) in at.iter().zip(masses).zip(of) {
+        if mass.is_some() && turn.is_finite() {
+            let whole = goes + turn.cross(*at - middle);
+            *of = whole + (*of - whole) * GIVES;
+        }
+    }
+}
 
 /// A push on a soft thing: on which of its places, which way, and how far what pushes there is to go, in grains.
 #[derive(Clone, Debug)]

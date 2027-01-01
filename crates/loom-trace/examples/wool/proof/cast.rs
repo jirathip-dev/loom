@@ -19,6 +19,8 @@ pub(crate) struct Cut {
 #[derive(Clone, Debug)]
 pub(crate) struct Strip {
     pub cuts: Vec<Cut>,
+    /// How far its edges stand up from its middle, as a share of its width.
+    pub cup: f32,
     pub firmness: f32,
     pub density: f32,
     pub paint: [u8; 3],
@@ -301,6 +303,7 @@ fn lanky(paint: [u8; 3], pale: [u8; 3]) -> Toy {
                 cut(v(0.046, 0.421, 0.006), 0.032, 0.005),
                 cut(v(0.05, 0.427, 0.028), 0.012, 0.005),
             ],
+            cup: 0.035,
             firmness: 1.5e6,
             density: 90.0,
             paint,
@@ -342,6 +345,7 @@ pub(crate) fn round() -> Cast {
                 cut(v(-0.028, 0.152, 0.014), 0.056, 0.0011),
                 cut(v(-0.034, 0.17, 0.038), 0.008, 0.001),
             ],
+            cup: 0.12,
             firmness: 1.5e8,
             density: 250.0,
             paint: [104, 142, 48],
@@ -393,6 +397,7 @@ pub(crate) fn long_limbed() -> Cast {
                 cut(v(-0.034, 0.195, 0.008), 0.02, 0.0011),
                 cut(v(-0.044, 0.225, 0.042), 0.004, 0.001),
             ],
+            cup: 0.12,
             firmness: 7e8,
             density: 250.0,
             paint: [92, 128, 66],

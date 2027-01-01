@@ -1,10 +1,15 @@
+mod alone;
 mod bent;
 mod body;
 mod dab;
 mod ends;
+mod hold;
 mod join;
+mod knot;
+mod lean;
 mod link;
 mod pace;
+mod side;
 mod six;
 mod stitch;
 mod touch;
@@ -18,10 +23,12 @@ pub use pace::Pace;
 pub use six::{Both, Six};
 pub use touch::{Touching, over};
 
+use alone::Alone;
 use bent::Bent;
 use body::{Body, Stuffed};
 use dab::springy;
 use ends::Field;
+use knot::Knot;
 use touch::Spent;
 use woven::Woven;
 use yielding::Yielding;
@@ -133,6 +140,14 @@ pub struct Step {
 }
 
 impl Step {
+    fn cut(&self, parts: u8) -> Self {
+        Self {
+            h: self.h / f32::from(parts),
+            count: self.count * parts,
+            gravity: self.gravity,
+        }
+    }
+
     fn dt(&self) -> f32 {
         self.h * f32::from(self.count)
     }

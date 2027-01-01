@@ -6,6 +6,8 @@ use crate::world::number;
 use glam::{DMat3, DQuat, DVec3, Vec3};
 
 const TRIES: u8 = 8;
+const SPINS: f64 = 2.0;
+const HALVES: u16 = 12;
 
 fn at_most(of: DVec3, most: f64) -> DVec3 {
     if of.is_finite() {
@@ -20,18 +22,30 @@ fn outward(speed: DVec3, off: DVec3) -> DVec3 {
     way * speed.dot(way).max(0.0)
 }
 
+/// How much further one place may go off its pose, and from its middle to the corners of what goes along with it, of which none may go further.
+pub struct Leash {
+    pub left: f64,
+    pub arms: [DVec3; 8],
+}
+
+const CORNERS: [DVec3; 8] = [
+    DVec3::new(-1.0, -1.0, -1.0),
+    DVec3::new(-1.0, -1.0, 1.0),
+    DVec3::new(-1.0, 1.0, -1.0),
+    DVec3::new(-1.0, 1.0, 1.0),
+    DVec3::new(1.0, -1.0, -1.0),
+    DVec3::new(1.0, -1.0, 1.0),
+    DVec3::new(1.0, 1.0, -1.0),
+    DVec3::new(1.0, 1.0, 1.0),
+];
+
 fn furthest(off: Both<DVec3>, room: &DVec3, lies: DQuat) -> f64 {
     let turn = turn_by(off.turns);
-    let sides = [-1.0, 1.0];
-    let corners = sides.into_iter().flat_map(|x| {
-        let along = sides.into_iter().map(move |y| (x, y));
-        along.flat_map(|(x, y)| sides.map(|z| DVec3::new(x, y, z)))
-    });
-    let each = corners.map(|corner| {
+    let each = CORNERS.map(|corner| {
         let arm = lies * (corner * *room);
         (off.goes + turn * arm - arm).length()
     });
-    each.fold(0.0, f64::max)
+    each.into_iter().fold(0.0, f64::max)
 }
 
 fn keeps(off: Both<DVec3>, room: &DVec3, lies: DQuat, gives: f64) -> f64 {
@@ -53,11 +67,28 @@ fn keeps(off: Both<DVec3>, room: &DVec3, lies: DQuat, gives: f64) -> f64 {
     kept
 }
 
+fn unturned(off: Both<DVec3>, room: &DVec3, lies: DQuat, gives: f64) -> [f64; 2] {
+    let goes = (gives / off.goes.length().max(f64::MIN_POSITIVE)).min(1.0);
+    let turns = (1..=HALVES).fold(0.0, |kept, half| {
+        let more = kept + f64::from(1_u16 << half).recip();
+        let off = Both {
+            goes: off.goes * goes,
+            turns: off.turns * more,
+        };
+        if furthest(off, room, lies) <= gives {
+            more
+        } else {
+            kept
+        }
+    });
+    [goes, turns]
+}
+
 fn nearer(
     own: &Place,
     goal: &Place,
     (sail, room): (&Sail, &Vec3),
-    gives: f64,
+    (gives, leans): (f64, bool),
 ) -> Option<(Place, Both<DVec3>)> {
     let lies = goal.turn * sail.lies.as_dquat();
     let off = Both {
@@ -65,12 +96,20 @@ fn nearer(
         turns: between(goal.turn, own.turn),
     };
     let kept = keeps(off, &room.as_dvec3(), lies, gives);
+    if kept >= 1.0 {
+        return None;
+    }
+    let [goes, turns] = if leans {
+        unturned(off, &room.as_dvec3(), lies, gives)
+    } else {
+        [kept; 2]
+    };
     let to = Place {
-        at: goal.at + off.goes * kept,
-        turn: (turn_by(off.turns * kept) * goal.turn).normalize(),
+        at: goal.at + off.goes * goes,
+        turn: (turn_by(off.turns * turns) * goal.turn).normalize(),
         speed: own.speed,
     };
-    (kept < 1.0).then_some((to, off))
+    Some((to, off))
 }
 
 impl Bent<'_> {
@@ -117,7 +156,8 @@ impl Bent<'_> {
     }
 
     pub(super) fn hold_back(&mut self, h: f64) {
-        let most = [f64::from(FASTEST), f64::from(FASTEST_TURN) / h];
+        let turns = f64::from(FASTEST_TURN) * if self.struck { SPINS } else { 1.0 };
+        let most = [f64::from(FASTEST), turns / h];
         let share = |calm: &Both<DVec3>, own: &Both<DVec3>| {
             let by = *own - *calm;
             let each = [(calm.goes, by.goes), (calm.turns, by.turns)];
@@ -156,7 +196,22 @@ impl Bent<'_> {
         }
     }
 
-    pub(super) fn lay(&mut self, h: f64) {
+    pub(super) fn onward(&mut self, h: f64) {
+        self.passed = self.ahead;
+        self.hold_back(h);
+        self.lay(h);
+        for ((own, goal), held) in self.places.iter_mut().zip(&self.goals).zip(&self.held) {
+            if *held {
+                *own = goal.at(self.passed);
+            }
+        }
+        self.loose.clone_from(&self.places);
+        if !self.goals.is_empty() {
+            self.stop();
+        }
+    }
+
+    fn lay(&mut self, h: f64) {
         let on: Vec<Place> = self.places.iter().map(|own| own.on(h)).collect();
         let pairs = self.places.iter().zip(self.places.iter().skip(1));
         let turned = on.iter().zip(on.iter().skip(1));
@@ -201,7 +256,7 @@ impl Bent<'_> {
     }
 
     pub(super) fn keep_near(&mut self, h: f64, ahead: f64) {
-        let gives = self.gives();
+        let gives = (self.gives(), self.leans);
         let Some(row) = self.soft.row() else {
             return;
         };
@@ -218,26 +273,138 @@ impl Bent<'_> {
         }
     }
 
+    pub(super) fn leashed(&self) -> Vec<Leash> {
+        let gives = self.gives();
+        let row = self.soft.row();
+        let rooms = row
+            .into_iter()
+            .flat_map(|row| row.sails.iter().zip(&row.rooms));
+        let each = self.places.iter().zip(&self.goals).zip(rooms);
+        let each = each.map(|((own, goal), (sail, room))| {
+            let goal = goal.at(self.passed);
+            let (lies, room) = (goal.turn * sail.lies.as_dquat(), room.as_dvec3());
+            let off = Both {
+                goes: own.at - goal.at,
+                turns: between(goal.turn, own.turn),
+            };
+            if self.leans {
+                return Leash {
+                    left: (gives - off.goes.length()).max(0.0),
+                    arms: [DVec3::ZERO; 8],
+                };
+            }
+            let turn = turn_by(off.turns);
+            Leash {
+                left: (gives - furthest(off, &room, lies)).max(0.0),
+                arms: CORNERS.map(|corner| turn * (lies * (corner * room))),
+            }
+        });
+        each.collect()
+    }
+
     fn gives(&self) -> f64 {
         f64::from(self.soft.led.as_ref().map_or(0.0, |led| led.gives))
     }
 
-    pub(super) fn stop(&mut self) {
-        let gives = self.gives();
+    fn stop(&mut self) {
+        let gives = (self.gives(), self.leans);
         let Some(row) = self.soft.row() else {
             return;
         };
         let rooms = row.sails.iter().zip(&row.rooms);
+        self.stopped = vec![false; self.places.len()];
         let each = self.places.iter_mut().zip(&self.goals).zip(rooms);
-        for ((own, goal), room) in each {
+        let each = each.zip(&self.held).zip(&mut self.stopped);
+        for ((((own, goal), room), held), stopped) in each {
             let goal = goal.at(self.passed);
-            let Some((to, off)) = nearer(own, &goal, room, gives) else {
+            let to = nearer(own, &goal, room, gives).filter(|_| !held);
+            let Some((to, off)) = to else {
                 continue;
             };
+            *stopped = true;
             let past = own.speed - goal.speed;
             (own.at, own.turn) = (to.at, to.turn);
             own.speed.goes -= outward(past.goes, off.goes);
             own.speed.turns -= outward(past.turns, off.turns);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{furthest, keeps, nearer, unturned};
+    use crate::soft::Sail;
+    use crate::solve::link::{Place, between, turn_by};
+    use crate::solve::six::{Both, NONE};
+    use glam::{DQuat, DVec3, Quat, Vec3};
+
+    const ROOM: DVec3 = DVec3::new(0.03, 0.02, 0.01);
+    const GIVES: f64 = 0.06;
+
+    fn off(goes: f64, turns: f64) -> Both<DVec3> {
+        Both {
+            goes: DVec3::Z * goes,
+            turns: DVec3::X * turns,
+        }
+    }
+
+    #[test]
+    fn what_leans_turns_back_before_it_goes_back_and_goes_no_further_than_it_may() {
+        for (far, turned, goes) in [
+            (0.045, 1.5, 1.0),
+            (0.059, 1.5, 1.0),
+            (0.03, 3.0, 1.0),
+            (0.12, 0.5, 0.5),
+            (0.0, 9.0, 1.0),
+        ] {
+            let off = off(far, turned);
+            let kept = unturned(off, &ROOM, DQuat::IDENTITY, GIVES);
+            assert!((kept[0] - goes).abs() < 1e-12, "{far} {turned}: {kept:?}");
+            let at = |turns: f64| {
+                let own = Both {
+                    goes: off.goes * kept[0],
+                    turns: off.turns * turns,
+                };
+                furthest(own, &ROOM, DQuat::IDENTITY)
+            };
+            assert!(at(kept[1]) <= GIVES + 1e-12, "{far} {turned}: {kept:?}");
+            let more = kept[1] + 1.0 / 2048.0;
+            assert!(more > 1.0 || at(more) > GIVES, "{far} {turned}: {kept:?}");
+        }
+    }
+
+    #[test]
+    fn only_what_leans_stays_as_far_off_its_pose_as_it_was() {
+        let sail = Sail {
+            lies: Quat::IDENTITY,
+            broad: 0.0,
+            edge: 0.0,
+        };
+        let goal = Place {
+            at: DVec3::ONE,
+            turn: DQuat::IDENTITY,
+            speed: NONE,
+        };
+        let off = off(0.05, 1.0);
+        let own = Place {
+            at: goal.at + off.goes,
+            turn: turn_by(off.turns),
+            speed: NONE,
+        };
+        let room = ROOM.as_vec3();
+        let to = |leans: bool| {
+            nearer(&own, &goal, (&sail, &room), (GIVES, leans))
+                .unwrap()
+                .0
+        };
+        let kept = keeps(off, &ROOM, DQuat::IDENTITY, GIVES);
+        assert!(kept < 0.99);
+        let [even, leant] = [false, true].map(to);
+        assert!((even.at - goal.at).distance(off.goes * kept) < 1e-9);
+        assert!(between(goal.turn, even.turn).distance(off.turns * kept) < 1e-6);
+        assert!(leant.at.distance(own.at) < 1e-12);
+        assert!(between(goal.turn, leant.turn).length() < kept);
+        let near = (GIVES * 2.0, true);
+        assert!(nearer(&own, &goal, (&sail, &Vec3::ZERO), near).is_none());
     }
 }

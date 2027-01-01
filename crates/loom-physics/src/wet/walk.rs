@@ -226,7 +226,7 @@ impl Net<'_> {
                 let [on, _, across] = self.sides(face, side)?;
                 let fast = way.dot(across);
                 let gap = (on - at).dot(across).max(0.0);
-                (fast > LEAST).then(|| (side, gap / fast))
+                (fast > LEAST).then_some((side, gap / fast))
             });
             let (side, far) = ends.min_by(|a, b| a.1.total_cmp(&b.1))?;
             if far >= left {

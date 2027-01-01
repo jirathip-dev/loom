@@ -1,8 +1,12 @@
 mod bendy;
+mod bendy_beside;
+mod bendy_crossed;
 mod bendy_gaps;
 mod bendy_knocked;
 mod bendy_led;
 mod bendy_meets;
+mod bendy_mixed;
+mod bendy_near;
 mod bendy_round;
 mod bendy_sizes;
 mod bendy_strict;

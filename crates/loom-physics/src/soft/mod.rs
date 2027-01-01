@@ -1,4 +1,5 @@
 mod ahead;
+mod apart;
 mod bind;
 mod blow;
 mod bond;
@@ -21,6 +22,7 @@ mod row;
 mod sew;
 mod sheet;
 mod stretch;
+mod strip;
 mod sweep;
 mod tap;
 #[cfg(test)]
@@ -31,6 +33,7 @@ mod web;
 mod world;
 
 pub use ahead::{Ahead, Gust};
+pub use apart::{Cross, On, crosses};
 pub use bind::{Bound, Grip};
 pub use bond::Bond;
 pub use cover::{Cover, Mould};
@@ -41,6 +44,7 @@ pub use panel::Panel;
 pub use press::Press;
 pub use row::{POINTS, Row, Sail, Slice};
 pub use sew::{Seam, SeamId, Thing};
+pub use strip::{SWIFT, Strip};
 pub use web::{Cloth, Fold, Tie, Web, nearest, shares};
 pub use world::Softs;
 

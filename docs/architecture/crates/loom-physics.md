@@ -265,6 +265,8 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - **Wind** is `blow`, each tick before `step`, with how fast the air goes at each place of the world. It catches the broad side most. One that is
   given none is in still air, which slows it as it slows a leaf that falls. In a steady wind it leans and falls asleep; a change of more than 0.1 m/s wakes it. A stuffed thing goes along with a
   wind by its `drag`.
+- **Two of them meet each other** as the thin sheets they are: ears that lean together, straps that cross, blades that slide along each other. Each stays on its side, also where they are led.
+  They rub half as much as other things do, so that they slide and do not snap.
 - **For many at once in a live frame** set `rough`, and few `links`. Two rough ones do not meet each other, but all else is met. Its swing dies down a little
   sooner; where it comes to rest is the same.
 - `cargo run -p loom-physics --example bendy -- <folder>` shakes a head with two ears that are led, rolls a ball through a meadow in gusts, says how far each went,
@@ -408,6 +410,10 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
   leaves behind that grows evenly as it goes, or a row of such balls side by side where it is broad. So it is round beyond its ends, and a little wider than told where its thickness
   changes fast: by 1 % where its radius grows by 15 cm a metre, by 5 % at 30 cm a metre. Two slices at one place count as one, as wide and as thick as the greater of them.
 - A rod or strip 2 to 4 mm thick does not go through a broad one either, at up to 1 m/s, and lies still on it wherever it is laid.
+- Two bendy things that cross, lean, slide along each other and part again stay each on its side, at 24, 60, 96 and 144 steps a second, alike or not: a strap, a blade, a tapered ear, a stem, one of a single link and one of 32.
+  So they do if one is led at up to 4 m/s, or at 1 m/s and turned, `rough` or not. The held end of one that is moved into another wakes that. Two alike that are held against each other come to rest within seconds and move by less than 0.2 mm a second from then on, and any two by less than 2 mm in half a second.
+  Dropped across each other they fall asleep. Water, thick matter and drops that push two that lean on each other do not press them through each other, and a copy or a save made while they touch goes on to the same bit.
+  What is far off, and what touches one that is only near another, goes to the same bit as if that were not there.
 - A soft piece let go from a pose that only turned it, by however much, stays at rest. A ball thrown at a wall at up to 60 m/s keeps its volume within 20 %
   from 10,000 of `firmness` up, in steps of up to a twentieth of a second; tried with a radius of 5 cm to 1 m, a `grain` of a quarter of that to all of it and a
   `density` of 40 to 500. What is softer may be squashed flat for a moment. The harder it hits, the less it bounces.
@@ -472,6 +478,8 @@ off, since a limb and its body, or a door and its frame, overlap where they are 
 - A cloth may slip down over a tip thinner than 1 cm, and a `rough` one over one of 1 cm if it is thrown at it and not only falls.
 - Two layers that are made in one and the same place do not keep off each other: neither is the upper one.
 - How far a cloth bends depends on how its triangles lie; a finer `grain` brings it nearer to a strip of its stiffness.
+- Two bendy things go through each other if poses lead them further into each other than they can give, and may if one is led more than 16 cm in a single step,
+  or is hit hard by what weighs several times as much: a ball at 2 m/s or more with the other close behind, or a lump of mud.
 - A bendy thing does not break or stay bent, does not meet itself, and is not pushed within half a link of where it is held by what does not give way. A `rough` one is
   pushed there by nothing, hard or soft.
 - A box, a rod or a stuffed thing that is fast and comes aslant may still get past a leaf that weighs next to nothing beside it.

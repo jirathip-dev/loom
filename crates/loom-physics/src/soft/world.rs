@@ -1,12 +1,16 @@
+use super::apart::crosses;
 use super::find::Against;
 use super::near::Who;
 use super::press::Pair;
-use super::{Dabs, Press, Seam, Soft, SoftId, Thing};
+use super::strip::Strip;
+use super::{Bound, Dabs, Press, Seam, Soft, SoftId, Thing};
 use crate::world::{index, number};
 use crate::{Kind, PieceId, World, sleep};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+const TOUCHES: f64 = 1e-4;
 
 /// Every soft piece of a world and what they touch.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -43,6 +47,74 @@ impl Softs {
             slot: number(slot),
             born: self.born.get(slot).copied()?,
         })
+    }
+
+    fn bends(&self, slot: u32) -> bool {
+        let own = self.each.get(index(slot)).and_then(Option::as_ref);
+        own.is_some_and(|own| own.row().is_some())
+    }
+
+    /// Every bendy thing that bears on its like, or would come to on the way that `goes` has each of its places go, from where to how far. What stays where it is for that is no longer thought to go, so that nothing goes into it either.
+    pub fn leaning(&self, goes: &BTreeMap<u32, [Vec<Vec3>; 2]>) -> BTreeSet<u32> {
+        let strip = |slot: u32, stays: bool| {
+            let mut own = self.each.get(index(slot))?.clone()?;
+            let far = goes.get(&slot).map(|[at, far]| {
+                own.at.clone_from(at);
+                far
+            });
+            let far = far.filter(|_| !stays);
+            let way = |on: &Bound, _: bool| far.map_or(Vec3::ZERO, |far| on.blend(far));
+            Some(Strip::of(&own, own.row()?, &way))
+        };
+        let still = |slot: u32| {
+            let far = goes.get(&slot).map(|[_, far]| far);
+            far.is_none_or(|far| far.iter().all(|by| *by == Vec3::ZERO))
+        };
+        let pairs = self.touching.iter().filter_map(|dabs| match dabs.other {
+            Against::Soft(slot) => Some(([slot, dabs.soft], dabs)),
+            Against::Ground | Against::Piece(..) => None,
+        });
+        let pairs = pairs.filter(|(pair, _)| pair.iter().all(|slot| self.bends(*slot)));
+        let pairs = pairs.filter(|(pair, _)| !pair.iter().all(|slot| still(*slot)));
+        let mut left: Vec<([u32; 2], &Dabs)> = pairs.collect();
+        let mut stays = BTreeSet::new();
+        loop {
+            let leans = |(pair, dabs): &([u32; 2], &Dabs)| {
+                let mut loads = dabs.each.iter().flat_map(|dab| dab.loads);
+                let [one, other] = pair.map(|slot| strip(slot, stays.contains(&slot)));
+                let met = one.zip(other);
+                loads.any(|load| load.pushed > 0.0)
+                    || met.is_some_and(|(one, other)| {
+                        !crosses([&one, &other], TOUCHES, &|_| None).is_empty()
+                    })
+            };
+            let (lean, others): (Vec<_>, Vec<_>) = left.into_iter().partition(leans);
+            if lean.is_empty() {
+                return stays;
+            }
+            stays.extend(lean.into_iter().flat_map(|(pair, _)| pair));
+            left = others;
+        }
+    }
+
+    /// How the two of each pair of bendy things that are near each other lie, in the order in which they are kept.
+    pub fn strips(&self, dt: f32) -> Vec<[Strip; 2]> {
+        let strip = |slot: u32, far: f64| {
+            let soft = self.each.get(index(slot)).and_then(Option::as_ref);
+            let row = soft.and_then(|soft| Some((soft, soft.row()?)));
+            row.map_or_else(Strip::default, |(soft, row)| {
+                Strip::struck(soft, row, (&|_, _| Vec3::ZERO, far))
+            })
+        };
+        let near = self.touching.iter().filter(|dabs| !dabs.idle && dabs.care);
+        let each = near.map(|dabs| match dabs.other {
+            Against::Soft(slot) => {
+                let far = f64::from(dabs.coming * dt);
+                [strip(slot, far), strip(dabs.soft, far)]
+            }
+            Against::Ground | Against::Piece(..) => [Strip::default(), Strip::default()],
+        });
+        each.collect()
     }
 
     /// Fits what is kept from the last step to one with parts of `h`, and gives how much of its wobble each soft piece keeps: its look ahead makes it heavier in a longer step, so at the same speed it would gain energy.

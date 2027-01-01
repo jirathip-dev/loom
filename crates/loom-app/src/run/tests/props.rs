@@ -38,7 +38,7 @@ proptest! {
                     (cursor(at.into(), 0.0), taken)
                 }
                 Told::Button(down, taken) => {
-                    is_down = if down { is_down || !taken } else { false };
+                    is_down = down && (is_down || !taken);
                     (left(down), taken)
                 }
                 Told::Frame => (WindowEvent::RedrawRequested, false),

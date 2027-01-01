@@ -1,7 +1,7 @@
 use super::cross;
 use super::drape;
 use super::layer;
-use super::met::{Met, SPOTS, arrives, beside, grip, on_firm, on_height, on_soft, on_solid};
+use super::met::{Met, SPOTS, arrives, grip, on_firm, on_height, on_soft, on_solid};
 use super::near::{Reach, Who, near};
 use super::press::Pair;
 use super::view::{NEAR, View};
@@ -33,7 +33,7 @@ pub struct Load {
 }
 
 /// Where one bead of a soft piece is met, the way that pushes it, and the loads there: its own, and those borne by the poses of either side.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Dab {
     pub bead: u32,
     pub over: u32,
@@ -152,6 +152,10 @@ impl<'a> Search<'a> {
         self.soft(slot).is_some_and(|soft| soft.web().is_some())
     }
 
+    fn bends(&self, slot: usize) -> bool {
+        self.soft(slot).is_some_and(|soft| soft.row().is_some())
+    }
+
     fn state(&self, who: Who) -> (bool, Option<u32>) {
         let state = match who {
             Who::Piece(slot) => self.piece(slot).map(|own| (own.stirs(), own.asleep)),
@@ -189,18 +193,13 @@ impl<'a> Search<'a> {
         match (&first.sheet, &second.sheet) {
             (Some(_), Some(own)) if one == other => layer::on_itself((second, own)),
             (Some(beside), Some(own)) => cross::on_cloth((first, beside), (second, own), &known),
-            (None, Some(own)) => {
-                let side = |[bead, _]: [u32; 2], [over, _]: [u32; 2]| known(bead, over);
-                drape::on_soft((second, own), first, &side)
-            }
+            (None, Some(own)) => drape::on_soft((second, own), first, &known),
             (Some(own), None) => {
-                let side = |[bead, _]: [u32; 2], [over, _]: [u32; 2]| {
-                    known(over, bead).map(|side: Vec3| -side)
-                };
+                let side = |bead, over| known(over, bead).map(|side: Vec3| -side);
                 let met = drape::on_soft((first, own), second, &side).into_iter();
                 met.map(Met::turned).collect()
             }
-            (None, None) => on_soft(first, second, &|bead, over| beside(bead, over, &known)),
+            (None, None) => on_soft(first, second, &known),
         }
     }
 
@@ -315,10 +314,7 @@ impl Found {
                 loads: before.map_or([Load::default(); 3], |dab| dab.loads),
                 on,
                 roll: spot.rolls[0],
-                strides: false,
-                firm: [false; 2],
-                led: false,
-                live: Live::default(),
+                ..Dab::default()
             }
         };
         self.new.push(Dabs {
@@ -506,7 +502,11 @@ impl World {
                     let friction = rub(first.surface, soft.surface);
                     let met = search.between(one, slot);
                     let sewn = self.stitches(slot, Who::Soft(one));
+                    let bends = search.bends(one) && search.bends(slot);
                     let grasp = |met: &Met| {
+                        if bends {
+                            return Some([Grip::default(); 2]);
+                        }
                         let [at, own] = met.spot.ends();
                         let out = met.spot.normal;
                         let at = grip(first, met.beside, (at, out), false)?;
@@ -535,10 +535,7 @@ impl World {
                 found.add((slot, Against::Soft(number(slot))), friction, met, &grasp);
             }
         }
-        let bends = |slot: u32| {
-            let soft = search.soft(index(slot));
-            soft.is_some_and(|soft| soft.row().is_some())
-        };
+        let bends = |slot: u32| search.bends(index(slot));
         let stays = |slot: u32| {
             let piece = search.piece(index(slot));
             piece.is_some_and(|piece| piece.kind != Kind::Free)

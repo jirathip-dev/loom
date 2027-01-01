@@ -1,3 +1,4 @@
+use super::bent::Bends;
 use super::ends::Stood;
 use super::{FASTEST, FASTEST_TURN, Step, over};
 use crate::Soft;
@@ -35,6 +36,14 @@ pub trait Body {
 
     fn driven(&self, hook: usize) -> Vec3 {
         self.posed(hook).1
+    }
+
+    fn bends(&self) -> Option<&dyn Bends> {
+        None
+    }
+
+    fn bends_mut(&mut self) -> Option<&mut dyn Bends> {
+        None
     }
 
     fn led(&self) -> bool {

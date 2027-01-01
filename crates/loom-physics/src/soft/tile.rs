@@ -166,7 +166,6 @@ pub fn balls(soft: &Soft, web: &Web, goes: &[Vec3]) -> Vec<Ball> {
             out: Vec3::ZERO,
             asks: [asks, false],
             tips: [false; 2],
-            next: 0,
         }
     };
     let nodes = (0..number(soft.at.len())).map(|node| line([node; 2], true));

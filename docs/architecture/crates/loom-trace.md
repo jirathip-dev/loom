@@ -264,8 +264,10 @@ larger cells, fewer joints and three tenths of the fibres, each thicker. It is c
 film, so a picture that is missing, cut short or another is an error and never a side that stands still. The most samples and the grain level of a real
 film are chosen by it and by the time a frame takes, so neither is settled until both were seen on the GPU that draws the film.
 
-**Limits.** The bendy ears of two toys pass through each other: a touch between two thin strips made a step about ten times slower.
-Ears still meet the toys. A frame draws at most 1,024 clear things, water first and then the largest drops, and a toy at most 256 wet and pressed spots, the wettest first.
+**The ears** of the long toys meet each other too. They are drawn as flat as they are met, cupped by 0.035 of their width (`cup`), and in as many slices as their curve needs, or else
+two that only touch would be drawn one in the other.
+
+**Limits.** The fibres of two ears that touch may still go into each other, and so may their skins by about half a millimetre in the film. A frame draws at most 1,024 clear things, water first and then the largest drops, and a toy at most 256 wet and pressed spots, the wettest first.
 
 `proof/tests.rs` plays each cast twice on the live settings and holds both runs to every value and every sample. It looks for all that is promised above:
 each touch that should be, the sound of each and of the splash among all others (`heard.rs`; a toy that only sits on the moss makes none), the squash, the lean, the leaf in the hand, the cloth at rest and off the eyes (that also as finely as a film is played), the roll, the wet fibres, the lids over the pupils, and how far one thing goes into another. `bones.rs` holds every soft thing of both casts at rest to the form it was made in, `stage.rs` a splash

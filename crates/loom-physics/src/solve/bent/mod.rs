@@ -1,7 +1,10 @@
 mod goal;
 mod going;
+mod held;
 
 pub use goal::Path;
+pub use going::Leash;
+pub use held::Bends;
 
 use super::body::Body;
 use super::ends::Stood;
@@ -17,21 +20,30 @@ use goal::{Goal, goals};
 const AIR: f64 = 0.72;
 const LOOKS: u8 = 2;
 const SURE: f64 = 0.01;
+const FIXED: f64 = 1e6;
 
 const STILL: Both<DMat3> = Both {
     goes: DMat3::ZERO,
     turns: DMat3::ZERO,
 };
 
-#[derive(Clone, Copy)]
-struct Part {
-    place: usize,
-    share: f64,
-    off: DVec3,
-    arm: DVec3,
+/// What of a place goes into a point that is held: how much of it, how far off its middle, and that as it lies now.
+#[derive(Clone, Copy, Debug)]
+pub struct Part {
+    pub place: usize,
+    pub share: f64,
+    pub off: DVec3,
+    pub arm: DVec3,
 }
 
 impl Part {
+    pub const NONE: Self = Self {
+        place: 0,
+        share: 0.0,
+        off: DVec3::ZERO,
+        arm: DVec3::ZERO,
+    };
+
     fn arm_of(&self, places: &[Place], roll: DVec3) -> DVec3 {
         let own = places.get(self.place);
         own.map_or(DVec3::ZERO, |own| own.turn * self.off + roll * self.share)
@@ -60,6 +72,14 @@ pub struct Bent<'a> {
     ahead: f64,
     stride: f64,
     within: f64,
+    tied: bool,
+    struck: bool,
+    leans: bool,
+    before: Option<(Vec<Place>, f64)>,
+    loose: Vec<Place>,
+    rows: Vec<(Six, Six)>,
+    stopped: Vec<bool>,
+    fixed: Vec<bool>,
 }
 
 fn wide(of: Vec3) -> DVec3 {
@@ -133,6 +153,14 @@ impl<'a> Bent<'a> {
             ahead: 0.0,
             stride: 0.0,
             within: f64::from(step.h),
+            tied: false,
+            struck: false,
+            leans: false,
+            before: None,
+            loose: Vec::new(),
+            rows: Vec::new(),
+            stopped: Vec::new(),
+            fixed: Vec::new(),
             soft,
         };
         for (own, held) in bent.places.iter_mut().zip(&bent.held) {
@@ -236,7 +264,8 @@ impl<'a> Bent<'a> {
                     (*row, *push) = ((Six::ONE, Six::ZERO), NONE);
                 }
             }
-            self.chain = Chain::new(rows.into_iter());
+            self.rows = rows;
+            self.link_up();
             self.chain.solve(&mut pushes, NONE);
             let mut most = 0.0_f64;
             for (own, by) in self.places.iter_mut().zip(pushes) {
@@ -247,6 +276,18 @@ impl<'a> Bent<'a> {
                 break;
             }
         }
+    }
+
+    fn link_up(&mut self) {
+        let fixed = self.fixed.iter().copied().chain(std::iter::repeat(false));
+        let each = self.rows.iter().zip(&self.weights).zip(fixed);
+        self.chain = Chain::new(each.map(|((row, weight), fixed)| {
+            let (mut own, tie) = *row;
+            if fixed {
+                own.turns[1] += even(weight.turns * FIXED);
+            }
+            (own, tie)
+        }));
     }
 
     fn listen(&mut self) {
@@ -272,22 +313,7 @@ impl<'a> Bent<'a> {
         self.hooks = hooks;
     }
 
-    fn at_hook(&self, hook: usize, of: impl Fn(&Place, &Part) -> DVec3) -> DVec3 {
-        let parts = self.hooks.get(hook).map(|hook| hook.parts);
-        let each = parts.into_iter().flatten().filter_map(|part| {
-            let own = self.places.get(part.place)?;
-            Some(of(own, &part))
-        });
-        each.sum()
-    }
-}
-
-impl Body for Bent<'_> {
-    fn hooks(&self) -> usize {
-        self.hooks.len()
-    }
-
-    fn hook(&mut self, Grip { on, roll }: Grip) -> usize {
+    fn parts(&self, on: &Bound) -> [Part; 2] {
         let size = self.soft.row().map_or(1.0, |row| row.size);
         let corners = self.soft.row().into_iter();
         let corners = corners.flat_map(|row| row.points(Vec3::ZERO, Quat::IDENTITY));
@@ -304,10 +330,37 @@ impl Body for Bent<'_> {
             }
         };
         let (nodes, shares) = (on.nodes.split_at(POINTS), on.shares.split_at(POINTS));
+        [part(nodes.0, shares.0), part(nodes.1, shares.1)]
+    }
+
+    fn at_hook(&self, hook: usize, of: impl Fn(&Place, &Part) -> DVec3) -> DVec3 {
+        let parts = self.hooks.get(hook).map(|hook| hook.parts);
+        let each = parts.into_iter().flatten().filter_map(|part| {
+            let own = self.places.get(part.place)?;
+            Some(of(own, &part))
+        });
+        each.sum()
+    }
+}
+
+impl Body for Bent<'_> {
+    fn bends(&self) -> Option<&dyn Bends> {
+        Some(self)
+    }
+
+    fn bends_mut(&mut self) -> Option<&mut dyn Bends> {
+        Some(self)
+    }
+
+    fn hooks(&self) -> usize {
+        self.hooks.len()
+    }
+
+    fn hook(&mut self, Grip { on, roll }: Grip) -> usize {
         self.hooks.push(Hook {
             on,
             roll: wide(roll),
-            parts: [part(nodes.0, shares.0), part(nodes.1, shares.1)],
+            parts: self.parts(&on),
             gives: Vec::new(),
             own: DMat3::ZERO,
         });
@@ -323,7 +376,7 @@ impl Body for Bent<'_> {
     }
 
     fn fall(&mut self, step: &Step, part: f32) {
-        let at_once = self.soft.rough && self.hooks.is_empty();
+        let at_once = self.soft.rough && self.hooks.is_empty() && !self.tied;
         let (h, parts) = if at_once {
             (step.dt(), 1.0)
         } else {
@@ -371,17 +424,7 @@ impl Body for Bent<'_> {
         if h <= 0.0 {
             return;
         }
-        self.passed = self.ahead;
-        self.hold_back(h);
-        self.lay(h);
-        if !self.goals.is_empty() {
-            self.stop();
-        }
-        for ((own, goal), held) in self.places.iter_mut().zip(&self.goals).zip(&self.held) {
-            if *held {
-                *own = goal.at(self.passed);
-            }
-        }
+        self.onward(h);
     }
 
     fn flush(&mut self) {

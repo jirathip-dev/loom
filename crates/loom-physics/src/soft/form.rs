@@ -129,7 +129,7 @@ fn weigh(parts: &[Part], corner: Vec3, grain: f32) -> Option<(f32, f32)> {
         heavy += share * density;
     }
     let looks = f32::from(LOOKS) * f32::from(LOOKS) * f32::from(LOOKS);
-    (full > 0.0).then(|| (full / looks, heavy * fine * fine * fine))
+    (full > 0.0).then_some((full / looks, heavy * fine * fine * fine))
 }
 
 fn cut(parts: &[Part], grain: f32) -> Option<Form> {

@@ -227,9 +227,18 @@ impl Goers {
     pub fn end(self, steps: f32, dt: f32, world: &mut World, forces: &mut Forces) {
         let of = self.mass * self.grain / (self.h * self.h * steps);
         let was = std::mem::take(forces);
-        for mut goer in self.each {
-            goer.settles();
+        let mut each = self.each;
+        each.iter_mut().for_each(Goer::settles);
+        let leaning = world
+            .softs
+            .leaning(&each.iter().filter_map(Goer::shifts).collect());
+        for mut goer in each {
+            let shifts = goer.off.clone();
+            if matches!(goer.on, Thing::Soft(id) if leaning.contains(&id.slot)) {
+                goer.off.fill(Vec3::ZERO);
+            }
             goer.stand(1.0, world);
+            goer.off = shifts;
             let push = goer.pushed.iter().map(|push| *push * of);
             let pushed = Pushed {
                 was: force_on(&was, goer.on),
