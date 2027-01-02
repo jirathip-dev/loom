@@ -1,4 +1,6 @@
-use loom_render::recipe::{COAT, PLACE, buffer, compute, filled, wgsl};
+use crate::stages::Stages;
+use crate::times::SHAPED;
+use loom_render::recipe::{PLACE, buffer, compute, filled, wgsl};
 use loom_render::wgpu::{
     self, AccelerationStructureFlags as Flags, AccelerationStructureUpdateMode, BindingResource,
     Blas, Buffer, BufferUsages, CommandEncoder, ComputePipeline,
@@ -23,11 +25,11 @@ pub fn floats(matrix: Mat4) -> [u32; 16] {
     matrix.to_cols_array().map(f32::to_bits)
 }
 
-/// One dispatch: which of the four shaders, its settings, what it reads and what it writes, by their bindings.
+/// One dispatch: which of the three shaders, its settings, what it reads and what it writes, by their bindings.
 pub struct Job<'a> {
     pub kind: Kind,
     pub place: Mat4,
-    /// An instance's wobble, sway and blink, or how many times wider a ribbon is.
+    /// An instance's wobble, sway and blink, and how far over its skin a shell stands.
     pub life: [f32; 4],
     pub span: [u32; 4],
     pub binds: Vec<(u32, &'a Buffer)>,
@@ -36,30 +38,30 @@ pub struct Job<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Body,
-    Ribbons,
-    Order,
+    Shell,
     Probe,
 }
 
 /// The compute shaders that write what shapes are built from.
-pub struct Bakery([ComputePipeline; 4]);
+pub struct Bakery([ComputePipeline; 3]);
 
 impl Bakery {
     pub fn new(gpu: &wgpu::Device) -> Self {
         let made = |label, parts: &[&str]| compute(gpu, wgsl(label, parts), "cs_main");
         Self([
             made("bodies", &[JOB, PLACE, include_str!("shaders/body.wgsl")]),
-            made(
-                "ribbons",
-                &[JOB, COAT, include_str!("shaders/ribbons.wgsl")],
-            ),
-            made("order", &[JOB, include_str!("shaders/order.wgsl")]),
+            made("shells", &[JOB, PLACE, include_str!("shaders/shell.wgsl")]),
             made("probes", &[JOB, MOST, include_str!("shaders/probe.wgsl")]),
         ])
     }
 
     /// Runs `jobs` one after another.
-    pub fn run(&self, gpu: &wgpu::Device, encoder: &mut CommandEncoder, jobs: &[Job<'_>]) {
+    pub fn run(
+        &self,
+        (gpu, encoder): (&wgpu::Device, &mut CommandEncoder),
+        jobs: &[Job<'_>],
+        stages: &mut Stages,
+    ) {
         if jobs.is_empty() {
             return;
         }
@@ -76,14 +78,13 @@ impl Bakery {
         let rows = filled(gpu, "shapes", &rows, BufferUsages::UNIFORM);
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("shapes"),
-            timestamp_writes: None,
+            timestamp_writes: stages.stamps(SHAPED.map(Some)),
         });
-        let [bodies, ribbons, order, probes] = &self.0;
+        let [bodies, shells, probes] = &self.0;
         for (job, offset) in jobs.iter().zip((0..).step_by(JOB_BYTES)) {
             let (pipeline, groups) = match job.kind {
                 Kind::Body => (bodies, job.span[1].div_ceil(LANES)),
-                Kind::Ribbons => (ribbons, job.span[1].div_ceil(LANES)),
-                Kind::Order => (order, job.span[1].div_ceil(LANES)),
+                Kind::Shell => (shells, job.span[1].div_ceil(LANES)),
                 Kind::Probe => (probes, 1),
             };
             let own = BindingResource::Buffer(wgpu::BufferBinding {
@@ -118,6 +119,8 @@ pub struct Faces<'a> {
     pub many: u32,
     pub order: &'a Buffer,
     pub count: u32,
+    /// Whether light gets through, and a ray is told of each side it meets.
+    pub sheer: bool,
 }
 
 impl<'a> Faces<'a> {
@@ -130,25 +133,42 @@ impl<'a> Faces<'a> {
             many: caster.rows.end - caster.rows.start,
             order: &caster.indices,
             count: caster.count / 3 * 3,
+            sheer: false,
+        }
+    }
+
+    pub fn room(&self) -> Room {
+        Room {
+            corners: self.many,
+            count: self.count,
+            sheer: self.sheer,
         }
     }
 }
 
-/// How many corners and how many of their numbers a shape is made for.
-pub type Room = [u32; 2];
+/// What a shape is made for: how many corners, how many of their numbers, and whether light gets through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    pub corners: u32,
+    pub count: u32,
+    pub sheer: bool,
+}
 
-fn size([corners, count]: Room) -> wgpu::BlasTriangleGeometrySizeDescriptor {
+fn size(room: Room) -> wgpu::BlasTriangleGeometrySizeDescriptor {
+    let once = wgpu::AccelerationStructureGeometryFlags::NO_DUPLICATE_ANY_HIT_INVOCATION;
+    let opaque = wgpu::AccelerationStructureGeometryFlags::OPAQUE;
     wgpu::BlasTriangleGeometrySizeDescriptor {
         vertex_format: wgpu::VertexFormat::Float32x3,
-        vertex_count: corners,
+        vertex_count: room.corners,
         index_format: Some(wgpu::IndexFormat::Uint32),
-        index_count: Some(count),
-        flags: wgpu::AccelerationStructureGeometryFlags::OPAQUE,
+        index_count: Some(room.count),
+        flags: if room.sheer { once } else { opaque },
     }
 }
 
 /// Whether the GPU takes a shape of that size.
-pub fn takes(limits: &wgpu::Limits, [corners, count]: Room) -> bool {
+pub fn takes(limits: &wgpu::Limits, room: Room) -> bool {
+    let Room { corners, count, .. } = room;
     let most = limits.max_blas_primitive_count;
     corners.div_ceil(LANES) <= MOST_GROUPS && corners <= most && count / 3 <= most
 }
@@ -168,10 +188,7 @@ pub fn empty(gpu: &wgpu::Device, room: Room, flags: Flags) -> Blas {
 
 /// Builds each shape from its faces, which an earlier pass of the encoder may write.
 pub fn build(encoder: &mut CommandEncoder, shapes: &[(&Blas, Faces<'_>)]) {
-    let sizes: Vec<_> = shapes
-        .iter()
-        .map(|(_, faces)| size([faces.many, faces.count]))
-        .collect();
+    let sizes: Vec<_> = shapes.iter().map(|(_, faces)| size(faces.room())).collect();
     let entries: Vec<_> = shapes
         .iter()
         .zip(&sizes)
@@ -251,7 +268,7 @@ impl Probes {
 
 #[cfg(test)]
 mod tests {
-    use super::{Faces, PROBE_BYTES, Probes, takes};
+    use super::{Faces, PROBE_BYTES, Probes, Room};
     use crate::tests::stage;
     use loom_render::wgpu::{CommandEncoderDescriptor, Limits};
 
@@ -260,6 +277,17 @@ mod tests {
         let limits = Limits {
             max_blas_primitive_count: 100,
             ..Limits::unlimited()
+        };
+        let takes = |limits: &Limits, [corners, count]: [u32; 2]| {
+            let sheer = false;
+            super::takes(
+                limits,
+                Room {
+                    corners,
+                    count,
+                    sheer,
+                },
+            )
         };
         assert!(takes(&limits, [100, 300]));
         assert!(!takes(&limits, [101, 300]) && !takes(&limits, [100, 303]));
@@ -288,6 +316,7 @@ mod tests {
             many: 9,
             order: &probes.buffer,
             count: 21,
+            sheer: false,
         };
         assert_eq!(probes.job(3, &faces).span, [4, 7, 3, 9]);
         probes.give(7);

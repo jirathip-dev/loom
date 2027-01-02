@@ -23,6 +23,8 @@ pub struct Turn<'a, A> { pub actions: &'a Actions<A>, pub dt: f32, pub size: (u3
 pub struct Edges { pub left: u32, pub top: u32, pub right: u32, pub bottom: u32 }
 pub enum Next { Go, Quit }
 pub fn run<G: App>(window: WindowSpec, binds: Binds<G::Action>, start: impl FnOnce(&mut Gpu) -> G) -> ExitCode;
+// run, on a device that the caller opens for the window
+pub fn run_on<G: App>(window: WindowSpec, binds: Binds<G::Action>, open: impl FnOnce(Arc<Window>, (u32, u32)) -> Result<Device, GpuError>, start: impl FnOnce(&mut Gpu) -> G) -> ExitCode;
 // in a browser, in place of run
 pub async fn run_on_canvas<G: App + 'static>(canvas: HtmlCanvasElement, binds: Binds<G::Action>, start: impl FnOnce(&mut Gpu) -> G) -> Result<(), Box<dyn Error>>;
 
@@ -82,6 +84,8 @@ impl Pacer {
   exports the `MouseScrollDelta` and the `TouchPhase` in it. On macOS a notched wheel is a `LineDelta` and a trackpad a
   `PixelDelta`, whose phase says when a gesture starts and ends. Windows and X11 give lines for both and only ever
   `TouchPhase::Moved`; a browser also gives only `Moved`, and may give pixels for a wheel too.
+- `run_on` is for a crate that asks a GPU for more than `Device::on_window` does, as [`loom-rays`](loom-rays.md) does for ray queries. The game hands
+  in the call that opens the device, so this crate names none that does. An error from it ends the program as one from `run` does.
 - `window_event` hands the app its `Window`, and `loom_app` exports the `Fullscreen` and the `Icon` that two of its calls take.
   - `window.set_fullscreen(Some(Fullscreen::Borderless(None)))` fills the screen the window is on and `None` goes back. The
     player can leave it too, so ask `window.fullscreen()` and keep no flag. A browser takes it only right after a click or a

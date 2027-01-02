@@ -227,3 +227,27 @@ The steps were kept from the run of 05:06, the calm one of these:
 What does not hang on the clock is held: in each finished run the shadow was there in the last frame, and no shape was lost in the 328 frames that were searched.
 
 **Not measured:** a PC with ray hardware, for which none was at hand; an M3, M4 or M5; many things that sway at once; a window in place of an image; and the trial since the newest `staging` was merged in, skin among it.
+
+## Since the trial
+
+#304 made the trial's crate into what every traced effect shares (`../architecture/crates/loom-rays.md`). The rules above are as they were. What changed:
+
+- **No fibre is traced.** In the trial, building the ribbons of a figure close to the eye took about half of what the rays cost. Now a shell over the skin stands in for the coat and takes light by the length of the way through it.
+- **One setting**, `Quality`, and a switch for each effect. Off is the frame of a `Gpu` to the last bit, also on a device with rays.
+- **One cleanup, over time as well as space.** The trial had the mean of 16 pixels alone.
+- **A time for each stage**, stamped between passes, or by the passes themselves on a GPU that stamps those alone. On an Apple M6 a pass with nothing in it stamped nothing, and a frame that copied its own stamps got those of an older one. The trial still times the ray scene by the clock too.
+- **A game that runs through `loom-app` can use it.** `loom_app::run_on` takes the call that opens the device from the game. It names no other crate, so R13 stands as it is.
+
+**Nothing of this was timed on ray hardware.** No such machine was at hand, so whether the ray scene stays under its 2 ms there is open. What was timed is lavapipe, which traces on the processor, on 4 cores at 640x360: the trial's code and
+this one on the same scenes, by turns, three times each. It tells what got cheaper, and not what a GPU takes. The lowest and the highest of the three medians, in ms:
+
+| | The trial's code | Now, `Medium` | Now, `Low` |
+|---|---|---|---|
+| figure, shapes that bend | 18.6 to 23.1 | 7.9 to 15.5 | 9.3 to 12.5 |
+| figure, tracing | 28.8 to 36.8 | 18.6 to 29.6 | 10.7 to 20.7 |
+| figure, cleanup | 7.4 to 10.4 | 11.2 to 18.8 | 12.0 to 21.2 |
+| figure, whole frame | 136 to 187 | 128 to 233 | 129 to 229 |
+| 200 shapes, whole frame | 275 to 294 | 290 to 347 | not compared |
+
+**What got dearer:** the cleanup, which now looks back, and `Motion`, which is drawn in every frame with the rays on, so that what moves finds its past. No stage of `Times` holds it. By `../architecture/crates/loom-render.md` it takes 0.2 to 0.3 ms on an M6 while
+200 shapes move; on the processor it eats up what the figure's frame saved.

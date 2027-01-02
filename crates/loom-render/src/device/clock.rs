@@ -176,7 +176,56 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::{Stamps, spanned};
-    use crate::effects::tests::drawing;
+    use crate::effects::tests::{drawing, scene};
+    use crate::recipe::{buffer, readback};
+    use crate::{Attach, Device, TargetSpec};
+    use wgpu::BufferUsages;
+
+    fn stamped(gpu: &mut Device) -> Vec<u64> {
+        let to = gpu.target(TargetSpec::screen("stamped", wgpu::TextureFormat::R8Unorm));
+        let set = gpu.wgpu.create_query_set(&wgpu::QuerySetDescriptor {
+            label: None,
+            ty: wgpu::QueryType::Timestamp,
+            count: 4,
+        });
+        let mut frame = gpu.frame(&scene()).unwrap().unwrap();
+        drop(frame.pass("before", Some(Attach::clear(to)), None));
+        frame.stamp_next(&set, [Some(1), Some(2)]);
+        drop(frame.pass("stamped", Some(Attach::clear(to)), None));
+        drop(frame.pass("after", Some(Attach::clear(to)), None));
+        frame.submit().unwrap();
+        let kept = BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC;
+        let kept = buffer(&gpu.wgpu, "kept", 32, kept);
+        let read = BufferUsages::MAP_READ | BufferUsages::COPY_DST;
+        let read = buffer(&gpu.wgpu, "read", 32, read);
+        let mut encoder = gpu
+            .wgpu
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.resolve_query_set(&set, 0..4, &kept, 0);
+        encoder.copy_buffer_to_buffer(&kept, 0, &read, 0, 32);
+        gpu.queue.submit([encoder.finish()]);
+        readback(&gpu.wgpu, &read).unwrap()
+    }
+
+    #[test]
+    fn a_pass_stamps_for_a_module_that_asked_and_for_none_while_the_device_times_it() {
+        let Some(mut gpu) = drawing((8, 8)) else {
+            return;
+        };
+        if !gpu
+            .wgpu
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            return;
+        }
+        let stamps = stamped(&mut gpu);
+        assert!(0 < stamps[1] && stamps[1] <= stamps[2], "{stamps:?}");
+        assert_eq!([stamps[0], stamps[3]], [0; 2]);
+        assert!(gpu.time_passes());
+        assert_eq!(stamped(&mut gpu), [0; 4]);
+        assert!(gpu.pass_times().iter().any(|own| own.pass == "stamped"));
+    }
 
     #[test]
     fn a_frame_takes_from_its_first_pass_to_its_last_but_not_what_the_one_before_took() {

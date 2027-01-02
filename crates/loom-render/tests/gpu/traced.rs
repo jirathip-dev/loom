@@ -1,11 +1,11 @@
-use crate::modules::{DEFAULT_LIST, ran, recorded};
+use crate::modules::{DEFAULT_LIST, ran, recorded, two_draws};
 use crate::stage::plush::{Plush, plush};
 use crate::stage::{self, SIZE, assert_alike, once, total_apart};
 use glam::Quat;
 use loom_render::recipe::{DEPTH, FullscreenPass, Recipe, Shared};
 use loom_render::{
-    Attach, CASCADES, ContactShadows, Decal, Flesh, Gpu, Hair, Instance, Mat4, MaterialId, MeshId,
-    Scene, Target, TargetSpec, Vec2, Vec3, Water, Weather, wgpu,
+    Attach, CASCADES, ContactShadows, Decal, Device, Flesh, Gpu, Hair, Instance, Look, Mat4,
+    MaterialId, MeshId, Scene, SmoothEdges, Target, TargetSpec, Vec2, Vec3, Water, Weather, wgpu,
 };
 use std::f32::consts::FRAC_PI_2;
 
@@ -324,4 +324,41 @@ fn a_module_recorded_around_the_list_runs_just_before_its_lit_pass() {
     let lit = want.iter().position(|line| line.0 == "lit").unwrap();
     want.insert(lit, ("more", Some("hdr"), None, 0));
     assert_eq!(ran(&gpu.device), want);
+}
+
+#[test]
+fn what_moved_is_drawn_once_and_before_what_is_recorded_around_the_list() {
+    for (follows, edges) in [(true, false), (true, true), (false, true), (false, false)] {
+        let mut gpu = Gpu::recording(SIZE).unwrap();
+        gpu.follow_moves(follows);
+        let plush = plush(&mut gpu);
+        let moved = gpu.modules.motion.moved;
+        for (at, goes) in [(0.0, false), (0.2, true), (0.2, false)] {
+            let figure = plush.ball(Vec3::new(at, 0.7, 0.0), true);
+            let mut scene = plush.scene(Vec3::new(0.0, 2.0, 5.0), Vec3::ZERO, SIZE, [figure]);
+            scene.look(Look {
+                edges: edges.then(SmoothEdges::default),
+                ..Look::default()
+            });
+            let known = goes && (follows || edges);
+            let mut told = None;
+            let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
+            (gpu.modules).record_around(&mut frame, |frame| told = Some(frame.wrote(moved)));
+            frame.submit().unwrap();
+            assert_eq!(told, Some(known), "{follows} {edges} {at} {goes}");
+            let drawn = ran(&gpu.device)
+                .iter()
+                .filter(|line| line.1 == Some("moved"))
+                .count();
+            assert_eq!(drawn, usize::from(known), "{follows} {edges} {at} {goes}");
+        }
+    }
+}
+
+#[test]
+fn a_gpu_from_a_device_of_the_callers_draws_the_default_list() {
+    let mut gpu = Gpu::from(Device::recording(SIZE).unwrap());
+    let scene = two_draws(&mut gpu);
+    gpu.render(&scene).unwrap();
+    assert_eq!(ran(&gpu.device), DEFAULT_LIST);
 }

@@ -1,7 +1,10 @@
 [open]
 "live.rs" = "it makes and runs GPU work; the tests of the crate hold what it draws, on a GPU that traces rays alone"
+"later.rs" = "no law yet; the tests of `times.rs` and `scene.rs` hold what comes of its answers, and its own hold when they come"
 "lost.rs" = "it makes and runs GPU work; the tests of the crate hold what it draws, on a GPU that traces rays alone"
 "open.rs" = "no law yet; the tests in its own `tests.rs` hold it to made-up GPUs"
+"quality.rs" = "no law yet; the tests in the file hold what each step casts"
 "scene.rs" = "no law yet; the tests in its own `tests.rs` hold which shapes are built, traced and told as lost"
-"shadows.rs" = "it makes and runs GPU work; the tests of the crate hold what it draws, on a GPU that traces rays alone"
 "shapes.rs" = "it makes and runs GPU work; the tests of the crate hold what it draws, on a GPU that traces rays alone"
+"stages.rs" = "it makes and runs GPU work; the tests of `times.rs` hold what its stamps come to, and those of `setting.rs` that they are written"
+"traced.rs" = "it makes and runs GPU work; the tests of the crate hold what it draws, on a GPU that traces rays alone"

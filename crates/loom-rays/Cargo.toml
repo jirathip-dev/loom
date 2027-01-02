@@ -15,6 +15,7 @@ doctest = false
 loom-render = { path = "../loom-render", version = "0.0.0" }
 
 [dev-dependencies]
+loom-app = { path = "../loom-app", version = "0.0.0" }
 loom-core = { path = "../loom-core", version = "0.0.0" }
 loom-procgen = { path = "../loom-procgen", version = "0.0.0" }
 proptest = { version = "1.12.0", default-features = false, features = ["std"] }

@@ -1,8 +1,9 @@
 #![forbid(unsafe_code)]
 
 mod scenes;
+mod window;
 
-use loom_rays::{Live, Rays};
+use loom_rays::{Live, Quality, Rays, Times};
 use loom_render::{GpuError, Module};
 use scenes::{SIZE, Stage, stages};
 use std::fmt::{Display, Formatter};
@@ -13,9 +14,11 @@ use std::time::Instant;
 const WARM: u16 = 30;
 const FRAMES: u16 = 300;
 const BUDGET_MS: f32 = 16.6;
+const KEPT_MS: f32 = 2.0;
 const TRACING: [&str; 2] = ["sun", "sun cleaned"];
 
 type Told<T> = Result<T, Box<dyn std::error::Error>>;
+type Stamped = (&'static str, fn(&Times) -> f32);
 
 struct Share {
     p50: f32,
@@ -63,10 +66,10 @@ fn fault(live: &mut Live, stage: &dyn Stage, n: u16) -> Told<Option<String>> {
     if dark * 3 >= light * 2 {
         return Ok(Some(format!("{dark} in the shadow, {light} in the sun")));
     }
-    let Some(shadows) = &live.shadows else {
+    if live.rays.quality() == Quality::Off {
         return Ok(None);
-    };
-    let (searched, (_, lost)) = (shadows.searched(), shadows.lost());
+    }
+    let (searched, (_, lost)) = (live.rays.searched(), live.rays.lost());
     let mut passes = live.recorded().iter().map(|one| one.pass);
     Ok(if lost > 0 || searched + 3 < u64::from(WARM + FRAMES) {
         Some(format!("{lost} shapes lost in {searched} frames"))
@@ -77,101 +80,112 @@ fn fault(live: &mut Live, stage: &dyn Stage, n: u16) -> Told<Option<String>> {
     })
 }
 
-fn whole(live: &mut Live, stage: &dyn Stage) -> Told<Share> {
-    let mut times = Vec::new();
+fn whole(live: &mut Live, stage: &dyn Stage) -> Told<(Share, Vec<Times>)> {
+    let (mut frames, mut stages) = (Vec::new(), Vec::new());
     for n in 0..WARM + FRAMES {
         let scene = stage.frame(n);
         let start = Instant::now();
         live.render(&scene)?;
         if n >= WARM {
-            times.push(milliseconds(start));
+            frames.push(milliseconds(start));
+            stages.extend(live.rays.times());
         }
     }
     match fault(live, stage, WARM + FRAMES - 1)? {
-        None => Ok(Share::of(times)),
+        None => Ok((Share::of(frames), stages)),
         Some(why) => Err(why.into()),
     }
 }
 
-fn steps(live: &mut Live, stage: &dyn Stage, traced: bool) -> Told<[Share; 3]> {
-    let mut times = [Vec::new(), Vec::new(), Vec::new()];
+fn clocked(live: &mut Live, stage: &dyn Stage, traced: bool) -> Told<Share> {
+    let mut times = Vec::new();
     for n in 0..WARM + FRAMES {
         let scene = stage.frame(n);
-        let Some(mut frame) = live.device.frame(&scene)? else {
+        live.rays.ready(&mut live.gpu.device);
+        let Some(mut frame) = live.gpu.device.frame(&scene)? else {
             continue;
         };
         let start = Instant::now();
-        live.modules.prepass.record(&mut frame);
-        if let Some(shadows) = live.shadows.as_mut().filter(|_| traced) {
-            shadows.record(&mut frame);
+        live.gpu.modules.prepass.record(&mut frame);
+        if traced {
+            live.rays.record(&mut frame);
         }
         frame.submit()?;
         let all = milliseconds(start);
-        let passes = live.pass_times();
-        let [sun, clean] = TRACING.map(|name| {
-            let own = passes.iter().filter(|own| own.pass == name);
-            own.map(|own| own.ms).sum::<f32>()
-        });
+        let passes = live.pass_times().iter();
+        let effects = passes.filter(|own| TRACING.contains(&own.pass));
         if n >= WARM {
-            for (times, took) in times.iter_mut().zip([all - sun - clean, sun, clean]) {
-                times.push(took);
-            }
+            times.push(all - effects.map(|own| own.ms).sum::<f32>());
         }
     }
-    Ok(times.map(Share::of))
+    Ok(Share::of(times))
 }
 
-fn told_steps(out: &mut impl Write, live: &mut Live, stage: &dyn Stage) -> Told<()> {
-    if !live.time_passes() {
-        writeln!(out, "  this GPU times no pass")?;
-        return Ok(());
+fn told_stages(out: &mut impl Write, all: &[Times]) -> Told<Option<Share>> {
+    let share = |of: fn(&Times) -> f32| Share::of(all.iter().map(of).collect());
+    let stages: [Stamped; 5] = [
+        ("scene", |own| own.scene),
+        ("search", |own| own.search),
+        ("rays", |own| own.rays),
+        ("cleanup", |own| own.cleanup),
+        ("shapes", |own| own.shapes),
+    ];
+    if all.is_empty() {
+        writeln!(out, "  this GPU stamps no stage")?;
+        return Ok(None);
     }
-    let [bare, ..] = steps(live, stage, false)?;
-    let most = |live: &mut Live, most| {
-        let cast = live.shadows.as_mut().map(|own| &mut own.cast);
-        cast.map(|cast| std::mem::replace(&mut cast.most, most))
+    for (name, of) in stages {
+        writeln!(out, "  {name:8} {}", share(of))?;
+    }
+    Ok(Some(share(Times::kept)))
+}
+
+fn step(out: &mut impl Write, at: usize, quality: Quality) -> Told<bool> {
+    let mut live = open(Rays::Wanted)?;
+    if !live.rays.able() {
+        return Err("this GPU has no ray hardware we know".into());
+    }
+    live.rays.set_quality(quality);
+    let Some((name, stage)) = stages(&mut live)?.into_iter().nth(at) else {
+        return Ok(true);
     };
-    let usual = most(live, 0);
-    let [scene, ..] = steps(live, stage, true)?;
-    usual.and_then(|usual| most(live, usual));
-    let [all, sun, clean] = steps(live, stage, true)?;
-    let shapes = all.less(scene.p50);
-    writeln!(out, "  shapes that bend  {shapes}")?;
-    writeln!(out, "  scene and search  {}", scene.less(bare.p50))?;
-    writeln!(
-        out,
-        "  tracing           {sun}\n  cleanup           {clean}"
-    )?;
-    Ok(())
+    let (frame, times) = whole(&mut live, &*stage)?;
+    writeln!(out, "{name}, {quality:?}: {frame}")?;
+    let mut fits = frame.p99 <= BUDGET_MS;
+    if quality == Quality::Off {
+        return Ok(fits);
+    }
+    if let Some(kept) = told_stages(out, &times)? {
+        writeln!(out, "  kept     {kept}, of the {KEPT_MS} ms it may take")?;
+        fits &= kept.p50 <= KEPT_MS;
+    }
+    if quality == Quality::Medium && live.time_passes() {
+        let bare = clocked(&mut live, &*stage, false)?;
+        let kept = clocked(&mut live, &*stage, true)?.less(bare.p50);
+        writeln!(out, "  kept     {kept}, by the clock")?;
+    }
+    Ok(fits)
 }
 
 fn run(out: &mut impl Write) -> Told<bool> {
     let mut off = open(Rays::Off)?;
     for (name, stage) in stages(&mut off)? {
-        writeln!(out, "{name}, rays off: {}", whole(&mut off, &*stage)?)?;
+        let (frame, _) = whole(&mut off, &*stage)?;
+        writeln!(out, "{name}, without rays: {frame}")?;
     }
     let mut fits = true;
     for at in 0..2 {
-        for fibres in [false, true] {
-            let mut live = open(Rays::Wanted)?;
-            let Some((name, stage)) = stages(&mut live)?.into_iter().nth(at) else {
-                continue;
-            };
-            let Some(shadows) = &mut live.shadows else {
-                return Err("this GPU has no ray hardware we know".into());
-            };
-            shadows.cast.fibres = fibres;
-            let own = whole(&mut live, &*stage)?;
-            let what = if fibres { "with" } else { "without" };
-            writeln!(out, "{name}, rays on {what} fibres: {own}")?;
-            told_steps(out, &mut live, &*stage)?;
-            fits &= own.p99 <= BUDGET_MS;
+        for quality in Quality::ALL {
+            fits &= step(out, at, quality)?;
         }
     }
     Ok(fits)
 }
 
 fn main() -> ExitCode {
+    if std::env::args().any(|own| own == "window") {
+        return window::run();
+    }
     let mut out = io::stdout().lock();
     let (last, code) = match run(&mut out) {
         Ok(true) => ("it fits 60 frames a second".into(), ExitCode::SUCCESS),

@@ -49,8 +49,14 @@ fn asked(
     if !has_ray_hardware(info, features, emulates) {
         return ours;
     }
+    with_rays((features, limits), ours)
+}
+
+/// `ours` with ray queries on, as much room for shapes as a GPU with `limits` has, and stamps between passes where it has those.
+pub fn with_rays((features, limits): (Features, Limits), ours: Wanted) -> Wanted {
+    let stamps = features & Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
     Wanted {
-        required_features: ours.required_features | RAYS,
+        required_features: ours.required_features | RAYS | stamps,
         required_limits: Limits {
             max_blas_primitive_count: limits.max_blas_primitive_count,
             max_blas_geometry_count: limits.max_blas_geometry_count,

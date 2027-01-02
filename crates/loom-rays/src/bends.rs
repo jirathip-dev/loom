@@ -1,17 +1,16 @@
 use crate::shapes::{Bakery, CORNER_BYTES, Faces, Job, Kind, Probes, Room, build, empty, takes};
+use crate::stages::Stages;
 use crate::ticket::Ticket;
 use loom_render::recipe::buffer;
 use loom_render::wgpu::{
     self, AccelerationStructureFlags as Flags, Blas, Buffer, BufferUsages, CommandEncoder,
 };
 use loom_render::{Caster, CasterCoat, Instance, Mat4, MeshId};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
 const GRAIN: u64 = 1 << 20;
-const FIBRE_GRAIN: u32 = 4096;
-const MOST_BODIES: u32 = 256;
-const WIDEST: f32 = 3.0;
+const MOST_THINGS: u32 = 256;
 
 /// A thing that bends, told from one frame to the next by its mesh and its turn among that mesh's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -30,79 +29,48 @@ pub struct Bend<'a> {
 
 pub enum Source<'a> {
     Body(&'a Caster, Instance),
-    Fibres {
-        coat: &'a CasterCoat,
-        many: u32,
-        wider: f32,
-    },
-}
-
-fn pieces(coat: &CasterCoat) -> u32 {
-    coat.segments.div_ceil(2)
+    Shell(&'a CasterCoat, Instance),
 }
 
 impl Bend<'_> {
-    fn room(&self) -> Room {
+    /// The mesh it is made of: a shell has the corners of its body.
+    pub fn caster(&self) -> &Caster {
         match self.source {
-            Source::Body(caster, _) => [caster.rows.end - caster.rows.start, caster.count / 3 * 3],
-            Source::Fibres { coat, many, .. } => ribbons(many, pieces(coat)),
+            Source::Body(caster, _) => caster,
+            Source::Shell(coat, _) => &coat.body,
         }
     }
 
-    fn roomy(&self) -> Room {
-        match self.source {
-            Source::Body(..) => self.room(),
-            Source::Fibres { coat, many, .. } => ribbons(roomy(many), pieces(coat)),
+    fn room(&self) -> Room {
+        let sheer = matches!(self.source, Source::Shell(..));
+        let Faces { many, count, .. } = Faces::of(self.caster());
+        Room {
+            corners: many,
+            count,
+            sheer,
         }
     }
 
     fn triangles(&self) -> u32 {
-        let [_, count] = self.room();
-        count / 3
+        self.room().count / 3
     }
 }
 
-/// Leaves of `bends` what one frame may build: `most` triangles in all. The bodies come first, each whole or not at all, and the coats share what is left, each losing the same part of its fibres.
+/// Leaves of `bends` what one frame may build: `most` triangles in all, each thing whole or not at all. The bodies come first, and then as many coats as there is room for.
 pub fn afford(bends: &mut Vec<Bend<'_>>, most: u32) {
-    let (mut left, mut bodies) = (most, 0);
-    let mut wanted = 0_u64;
-    bends.retain(|bend| {
-        let triangles = bend.triangles();
-        if bend.key.fibres {
-            wanted += u64::from(triangles);
-            return true;
-        }
-        let kept = bodies < MOST_BODIES && triangles <= left;
-        if kept {
-            bodies += 1;
-            left -= triangles;
-        }
-        kept
-    });
-    let wanted = wanted.max(left.into());
-    for bend in bends.iter_mut() {
-        if let Source::Fibres { many, wider, .. } = &mut bend.source {
-            let fair = u64::from(*many) * u64::from(left) / wanted.max(1);
-            let fair = u32::try_from(fair).unwrap_or(0);
-            *wider = (ratio(*many, fair.max(1))).sqrt().min(WIDEST);
-            *many = fair;
-        }
+    let mut left = most;
+    for fibres in [false, true] {
+        let mut things = 0;
+        bends.retain(|bend| {
+            let triangles = bend.triangles();
+            let kept = things < MOST_THINGS && (1..=left).contains(&triangles);
+            if bend.key.fibres == fibres && kept {
+                things += 1;
+                left -= triangles;
+            }
+            bend.key.fibres != fibres || kept
+        });
     }
-    bends.retain(|bend| bend.triangles() > 0);
-}
-
-fn ratio(all: u32, some: u32) -> f32 {
-    let thousandths = u64::from(all) * 1000 / u64::from(some);
-    f32::from(u16::try_from(thousandths).unwrap_or(u16::MAX)) / 1000.0
-}
-
-fn roomy(fibres: u32) -> u32 {
-    (fibres + fibres / 8).next_multiple_of(FIBRE_GRAIN)
-}
-
-fn ribbons(fibres: u32, segments: u32) -> Room {
-    let each = |n: u32| fibres.saturating_mul(n);
-    [each(segments * 2 + 2), each(segments * 6)]
 }
 
 /// One thing's shape, as one frame bent it.
@@ -138,7 +106,6 @@ impl Set {
 #[derive(Default)]
 pub struct Bends {
     sets: Vec<Set>,
-    orders: HashMap<u32, (Buffer, u32)>,
     number: u64,
 }
 
@@ -180,40 +147,15 @@ impl Bends {
         })
     }
 
-    fn order(&mut self, gpu: &wgpu::Device, pieces: u32, fibres: u32) -> bool {
-        let kept = self.orders.get(&pieces);
-        if kept.is_some_and(|(_, room)| *room >= fibres) {
-            return false;
-        }
-        let room = roomy(fibres);
-        let [_, count] = ribbons(room, pieces);
-        let made = storage(gpu, "order", u64::from(count) * 4);
-        self.orders.insert(pieces, (made, room));
-        true
-    }
-
-    fn orders(&mut self, gpu: &wgpu::Device, laid: &[Laid<'_, '_>]) -> BTreeSet<u32> {
-        let mut grown = BTreeSet::new();
-        for (bend, _) in laid {
-            if let Source::Fibres { coat, many, .. } = bend.source
-                && self.order(gpu, pieces(coat), many)
-            {
-                grown.insert(pieces(coat));
-            }
-        }
-        grown
-    }
-
     /// Builds the shapes of `bends` as this frame has them, in a set that no frame on the GPU reads. One that the GPU has no room for is left out.
     pub fn build(
         &mut self,
         (gpu, encoder): (&wgpu::Device, &mut CommandEncoder),
         (bakery, probes): (&Bakery, &mut Probes),
         bends: &[Bend<'_>],
-        ticket: &Ticket,
+        (ticket, stages): (&Ticket, &mut Stages),
     ) {
         let (laid, end) = lay(&gpu.limits(), bends);
-        let grown = self.orders(gpu, &laid);
         let at = self.free();
         self.number += 1;
         let Some(set) = self.sets.get_mut(at) else {
@@ -224,46 +166,33 @@ impl Bends {
         set.fit(gpu, probes, &laid);
         probes.fit(gpu, encoder);
         let corners = set.corners(gpu, end);
-        let order = |segments: &u32| {
-            let (order, room) = self.orders.get(segments)?;
-            Some(Job {
-                kind: Kind::Order,
-                place: Mat4::IDENTITY,
-                life: [0.0; 4],
-                span: [0, *room, 0, *segments],
-                binds: vec![(2, order)],
-            })
-        };
-        let mut jobs: Vec<_> = grown.iter().filter_map(order).collect();
+        let mut jobs = Vec::with_capacity(laid.len() * 2);
         let mut shapes = Vec::with_capacity(laid.len());
         let mut looks = Vec::with_capacity(laid.len());
         for (bend, rows) in &laid {
-            let order = match &bend.source {
-                Source::Body(caster, _) => Some(&caster.indices),
-                Source::Fibres { coat, .. } => {
-                    let kept = self.orders.get(&pieces(coat));
-                    kept.map(|(order, _)| order)
-                }
-            };
-            let Some((order, shape)) = order.zip(set.shapes.get(&bend.key)) else {
+            let Some(shape) = set.shapes.get(&bend.key) else {
                 continue;
             };
             jobs.push(bend.job(&corners, rows));
-            let [many, count] = bend.room();
+            let room = bend.room();
             let faces = Faces {
                 corners: &corners,
                 stride: CORNER_BYTES,
                 first: rows.start,
-                many,
-                order,
-                count,
+                many: room.corners,
+                order: &bend.caster().indices,
+                count: room.count,
+                sheer: room.sheer,
             };
             looks.push(probes.job(shape.probe, &faces));
             shapes.push((&shape.blas, faces));
         }
         jobs.extend(looks);
-        bakery.run(gpu, encoder, &jobs);
+        bakery.run((gpu, encoder), &jobs, stages);
         build(encoder, &shapes);
+        if !shapes.is_empty() {
+            stages.built((gpu, encoder), &corners);
+        }
     }
 }
 
@@ -274,12 +203,9 @@ fn lay<'a, 'b>(limits: &wgpu::Limits, bends: &'a [Bend<'b>]) -> (Vec<Laid<'a, 'b
     let mut end = 0_u32;
     let mut laid = Vec::with_capacity(bends.len());
     for bend in bends {
-        let [corners, count] = bend.room();
-        let last = end.saturating_add(corners);
-        let [_, numbers] = bend.roomy();
-        let numbers = u64::from(numbers) * 4 <= most;
-        let fits = u64::from(last) * u64::from(CORNER_BYTES) <= most;
-        if fits && numbers && takes(limits, [corners, count]) {
+        let room = bend.room();
+        let last = end.saturating_add(room.corners);
+        if u64::from(last) * u64::from(CORNER_BYTES) <= most && takes(limits, room) {
             laid.push((bend, end..last));
             end = last;
         }
@@ -295,17 +221,14 @@ impl Set {
     fn fit(&mut self, gpu: &wgpu::Device, probes: &mut Probes, laid: &[Laid<'_, '_>]) {
         let mut old = std::mem::take(&mut self.shapes);
         for (bend, _) in laid {
-            let needed = bend.room();
-            let fits = |shape: &Shape| {
-                let mut pairs = shape.room.iter().zip(&needed);
-                pairs.all(|(room, needed)| room >= needed && room / 4 <= *needed)
-            };
+            let room = bend.room();
             let was = old.remove(&bend.key);
             let probe = was.as_ref().map(|shape| shape.probe);
-            let own = was.filter(fits).unwrap_or_else(|| Shape {
-                blas: empty(gpu, bend.roomy(), Flags::PREFER_FAST_BUILD),
+            let fits = was.filter(|shape| shape.room == room);
+            let own = fits.unwrap_or_else(|| Shape {
+                blas: empty(gpu, room, Flags::PREFER_FAST_BUILD),
                 probe: probe.unwrap_or_else(|| probes.take()),
-                room: bend.roomy(),
+                room,
             });
             self.shapes.insert(bend.key, own);
         }
@@ -327,21 +250,22 @@ impl Set {
 
 impl Bend<'_> {
     fn job<'a>(&'a self, to: &'a Buffer, rows: &Range<u32>) -> Job<'a> {
-        match &self.source {
-            Source::Body(caster, own) => Job {
-                kind: Kind::Body,
-                place: self.place,
-                life: [own.wobble, own.sway, own.blink, 0.0],
-                span: [caster.rows.start, rows.end - rows.start, rows.start, 0],
-                binds: vec![(1, &caster.corners), (2, to)],
-            },
-            Source::Fibres { coat, many, wider } => Job {
-                kind: Kind::Ribbons,
-                place: self.place,
-                life: [*wider, 0.0, 0.0, 0.0],
-                span: [coat.fibres.start, *many, rows.start, pieces(coat)],
-                binds: vec![(1, &coat.strands), (2, to)],
-            },
+        let caster = self.caster();
+        let (Source::Body(_, own) | Source::Shell(_, own)) = self.source;
+        let mut binds = vec![(1, &caster.corners), (2, to)];
+        let (kind, tall) = match self.source {
+            Source::Body(..) => (Kind::Body, 0.0),
+            Source::Shell(coat, _) => {
+                binds.extend([(3, &coat.grown), (4, &coat.twins)]);
+                (Kind::Shell, coat.tall)
+            }
+        };
+        Job {
+            kind,
+            place: self.place,
+            life: [own.wobble, own.sway, own.blink, tall],
+            span: [caster.rows.start, rows.end - rows.start, rows.start, 0],
+            binds,
         }
     }
 }

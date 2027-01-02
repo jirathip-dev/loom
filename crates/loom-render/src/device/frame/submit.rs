@@ -98,7 +98,7 @@ impl Frame<'_> {
         if let Some(clock) = &device.clock {
             device.times = clock.times(&device.wgpu, &device.queue, &self.timed)?;
         }
-        device.skinning.submitted(self.smooth);
+        device.skinning.submitted(self.follows);
         device.targets.submitted(&self.wrote);
         device.turns.submitted(self.sun);
         let Content { stood, .. } = self.content;
@@ -121,6 +121,7 @@ impl Frame<'_> {
             recorded: self.log,
             past: Some(self.steady),
             smooth: self.smooth,
+            follows: self.follows,
             phase: self.phase,
             kept: self.kept,
             stood,

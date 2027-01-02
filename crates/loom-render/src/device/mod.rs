@@ -13,6 +13,7 @@ mod pass;
 mod picture;
 mod runs;
 mod sheer;
+mod shell;
 mod skinning;
 mod target;
 mod turns;
@@ -57,6 +58,7 @@ struct Mesh {
     corners: u32,
     whole: bool,
     skins: Option<wgpu::Buffer>,
+    twins: Option<wgpu::Buffer>,
     hull: Hull,
 }
 
@@ -101,6 +103,7 @@ pub struct Device {
     answers: VecDeque<wgpu::CurrentSurfaceTexture>,
     last: frame::Last,
     turns: turns::Turns,
+    follows: bool,
     clock: Option<clock::Clock>,
     times: Vec<PassTime>,
     meter: Option<meter::Meter>,
@@ -239,6 +242,7 @@ impl Device {
             answers: VecDeque::new(),
             last: frame::Last::default(),
             turns: turns::Turns::default(),
+            follows: false,
             clock: None,
             times: Vec::new(),
             meter: None,
@@ -319,6 +323,11 @@ impl Device {
         self.turns.on = on;
     }
 
+    /// Tells `Motion` what moved in every frame and not only under smoothed edges, for a pass of the caller's that looks for its own last image: each frame then keeps what it bent for the next.
+    pub fn follow_moves(&mut self, on: bool) {
+        self.follows = on;
+    }
+
     /// The output's size in pixels.
     pub fn shown(&self) -> (u32, u32) {
         self.targets.shown
@@ -380,6 +389,7 @@ impl Device {
             corners: vertices.len().try_into().unwrap_or(u32::MAX),
             whole: casters::whole(vertices.len(), indices),
             skins: skins.map(|skins| kept("skins", bytemuck::cast_slice(skins), read)),
+            twins: shell::lent(&self.wgpu, "twins", || shell::twins(vertices)),
             hull,
         };
         self.meshes.push(Some(mesh));

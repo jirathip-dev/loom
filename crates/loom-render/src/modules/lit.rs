@@ -182,12 +182,17 @@ impl Lit {
     /// Lights the scene by the sun's shadow in `shade`, as large as the screen and 0 where the sun does not reach, in each frame that wrote it before this pass: whatever its `Look`, with the effects it goes with, and in place of the contact shadows. `instead` is a depth target of `CASCADES` layers cleared to 1, which shadows nothing: a frame that wrote it too reads it in place of the shadow map, but for the sunlight that goes round or through skin; any other frame has the shadows of both.
     #[must_use]
     pub fn with_traced(mut self, device: &Device, shade: Target, instead: Target) -> Self {
+        self.trace(device, shade, instead);
+        self
+    }
+
+    /// `with_traced` for a pass that is in a list already.
+    pub fn trace(&mut self, device: &Device, shade: Target, instead: Target) {
         self.traced = Some(Traced {
             shade,
             instead,
             passes: TRACED.map(|surface| SurfacePass::new(device, surface)),
         });
-        self
     }
 }
 

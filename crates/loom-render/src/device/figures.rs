@@ -1,5 +1,6 @@
 use super::face::{longest_stretch, roam};
 use super::frame::Span;
+use super::shell::{self, Shell};
 use super::skinning::{Job, Skinning, Uniform, bytes, stored};
 use super::{Device, Mesh, Recorded};
 use crate::coat::{WIDEST, float, thinned};
@@ -24,6 +25,7 @@ pub struct Fur {
     shape: Fibres,
     dressed: bool,
     roots: wgpu::Buffer,
+    grown: Option<wgpu::Buffer>,
     count: u32,
     corners: u32,
 }
@@ -55,6 +57,7 @@ impl Coated {
 pub struct Cast {
     pub draws: Vec<Span>,
     pub coats: Vec<Coated>,
+    pub shells: Vec<Shell>,
     pub bones: Vec<Mat4>,
     pub log: Option<Recorded>,
 }
@@ -67,6 +70,7 @@ struct Plan<'a> {
     casts: bool,
     skin: Option<Bend<'a>>,
     growth: Option<Growth<'a>>,
+    fur: Option<&'a Fur>,
 }
 
 #[derive(Clone, Copy)]
@@ -170,13 +174,30 @@ impl Fur {
             dressed: shape.dressed(),
             shape,
             roots: filled(gpu, "roots", roots, wgpu::BufferUsages::STORAGE),
+            grown: shell::lent(gpu, "grown", || shell::grown(&kept)),
             count: of(kept.len()),
             corners: last.map_or(0, |last| last.saturating_add(1)),
         }
     }
 
+    fn grows_on(&self, mesh: &Mesh) -> bool {
+        self.count > 0 && self.corners <= mesh.corners
+    }
+
+    fn shell(&self, plan: &Plan, figure: usize) -> Option<Shell> {
+        let grown = self.grown.clone().filter(|_| self.grows_on(plan.mesh))?;
+        let (coat, pose) = (self.shape.coat, pose(&plan.mesh.hull, &plan.figure.palette));
+        let thick = shell::thick(&coat) / pose;
+        (pose > 0.0 && thick.is_finite()).then(|| Shell {
+            figure,
+            grown,
+            tall: coat.tall() * pose,
+            thick,
+        })
+    }
+
     fn growth(&self, plan: &Plan, ball: &Ball, view: &View) -> Option<Growth<'_>> {
-        if self.count == 0 || self.corners > plan.mesh.corners {
+        if !self.grows_on(plan.mesh) {
             return None;
         }
         let pose = pose(&plan.mesh.hull, &plan.figure.palette);
@@ -349,6 +370,7 @@ impl Device {
                 bones: [start, of(bones.len())],
             }
         });
+        let most = self.wgpu.limits().max_storage_buffer_binding_size;
         let mut plan = Plan {
             mesh,
             figure,
@@ -357,6 +379,7 @@ impl Device {
             casts: self.throws(figure.material),
             skin,
             growth: None,
+            fur: coat.filter(|_| mesh.vertices.size() <= most),
         };
         let centre = (bounds.min + bounds.max) * 0.5;
         let stretch = longest_stretch(figure.at.place);
@@ -365,10 +388,7 @@ impl Device {
             radius: bounds.min.distance(centre) * stretch,
             roam: roam(plan.reach, &plan.at) * stretch,
         };
-        let most = self.wgpu.limits().max_storage_buffer_binding_size;
-        plan.growth = coat
-            .filter(|_| mesh.vertices.size() <= most)
-            .and_then(|coat| coat.growth(&plan, &ball, view));
+        plan.growth = plan.fur.and_then(|fur| fur.growth(&plan, &ball, view));
         Ok(Some(plan))
     }
 
@@ -440,6 +460,8 @@ impl Device {
                 });
                 next += growth.count;
             }
+            let shell = plan.fur.and_then(|fur| fur.shell(plan, placed.len()));
+            cast.shells.extend(shell);
             cast.draws.push(plan.span(of(placed.len())));
             placed.push(plan.at);
         }

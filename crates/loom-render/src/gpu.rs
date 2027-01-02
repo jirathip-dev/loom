@@ -67,14 +67,19 @@ default_modules! {
 }
 
 impl DefaultModules {
-    /// Records the list with `more` just before its lit pass, for a pass that `Lit` is to read.
+    /// Records the list with `more` just before its lit pass, for a pass that `Lit` is to read. What moved is drawn before `more`, so that it can look for its own last image by it.
     pub fn record_around(&mut self, frame: &mut Frame<'_>, mut more: impl FnMut(&mut Frame<'_>)) {
-        for (name, module) in self.each() {
-            if name == "lit" {
-                more(frame);
-            }
-            module.record(frame);
-        }
+        let mut all: Vec<_> = self.each().collect();
+        let lit = all.iter().take_while(|(name, _)| *name != "lit").count();
+        let motion = all.iter().position(|(name, _)| *name == "motion");
+        let mut record = |from: usize, many: usize, frame: &mut Frame<'_>| {
+            let own = all.iter_mut().skip(from).take(many);
+            own.for_each(|(_, module)| module.record(frame));
+        };
+        record(0, lit, frame);
+        record(motion.unwrap_or(0), motion.map_or(0, |_| 1), frame);
+        more(frame);
+        record(lit, usize::MAX, frame);
     }
 
     pub fn new(device: &mut Device) -> Self {
@@ -99,9 +104,7 @@ pub struct Gpu {
 
 impl Gpu {
     fn with(device: Result<Device, GpuError>) -> Result<Self, GpuError> {
-        let mut device = device?;
-        let modules = DefaultModules::new(&mut device);
-        Ok(Self { device, modules })
+        device.map(Self::from)
     }
 
     /// A GPU that renders into an image of `size` pixels, with no window.
@@ -158,6 +161,13 @@ impl Gpu {
             self.modules.record(frame);
         }
         Ok(frame)
+    }
+}
+
+impl From<Device> for Gpu {
+    fn from(mut device: Device) -> Self {
+        let modules = DefaultModules::new(&mut device);
+        Self { device, modules }
     }
 }
 

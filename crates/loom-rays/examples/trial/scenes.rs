@@ -12,6 +12,8 @@ const SUN: Vec3 = Vec3::new(-0.9, 0.8, 0.45);
 const TUBE: f32 = 0.35;
 const REACH: f32 = 1.2;
 
+pub type Named = (&'static str, Box<dyn Stage>);
+
 /// One of the trial's two scenes: its frames, and a place on the ground in the shadow and one in the sun.
 pub trait Stage {
     fn frame(&self, n: u16) -> Scene;
@@ -249,9 +251,7 @@ fn shape(device: &mut Device) -> Option<MeshId> {
     Some(device.mesh(&corners, &made.index))
 }
 
-pub(crate) fn stages(
-    device: &mut Device,
-) -> Result<[(&'static str, Box<dyn Stage>); 2], &'static str> {
+pub(crate) fn stages(device: &mut Device) -> Result<[Named; 2], &'static str> {
     let floor = floor(device);
     let (tube, coat) = plush(device);
     let close = Close {

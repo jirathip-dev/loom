@@ -5,6 +5,7 @@ use crate::screen::{canvas, covered, refreshes};
 use crate::touch::{Felt, Touches};
 use crate::{Actions, App, Binds, Gpu, Handled, Input, Next, Pointer, Turn};
 use glam::Vec2;
+use loom_render::{Device, GpuError};
 use std::error::Error;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
@@ -81,16 +82,36 @@ pub fn run<G: App>(
     binds: Binds<G::Action>,
     start: impl FnOnce(&mut Gpu) -> G,
 ) -> ExitCode {
+    run_on(window, binds, Device::on_window, start)
+}
+
+/// `run` on a device that the caller's `open` makes for the window, given its size in pixels: for a crate that asks a GPU for more than `Device::on_window` does.
+#[cfg(not(target_family = "wasm"))]
+pub fn run_on<G: App>(
+    window: WindowSpec,
+    binds: Binds<G::Action>,
+    open: impl FnOnce(Arc<Window>, (u32, u32)) -> Result<Device, GpuError>,
+    start: impl FnOnce(&mut Gpu) -> G,
+) -> ExitCode {
     let mut runner = Runner::new(move |events: &ActiveEventLoop| {
         let window = Arc::new(events.create_window(asked(&window))?);
-        let mut gpu = Gpu::on_window(Arc::clone(&window), canvas(&window))?;
-        let app = start(&mut gpu);
+        let device = open(Arc::clone(&window), canvas(&window));
+        let (gpu, app) = started(device, start)?;
         Ok(Live::new(window, gpu, app, binds))
     });
     if let Err(e) = EventLoop::new().and_then(|events| events.run_app(&mut runner)) {
         runner.fail(&e);
     }
     ExitCode::from(u8::from(runner.failed))
+}
+
+pub fn started<G>(
+    device: Result<Device, GpuError>,
+    start: impl FnOnce(&mut Gpu) -> G,
+) -> Result<(Gpu, G), GpuError> {
+    let mut gpu = Gpu::from(device?);
+    let app = start(&mut gpu);
+    Ok((gpu, app))
 }
 
 impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> Runner<G, B> {

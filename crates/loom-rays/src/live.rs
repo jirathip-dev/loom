@@ -1,30 +1,20 @@
-use crate::{Rays, Shadows, offscreen, on_window};
-use loom_render::{DefaultModules, Device, Frame, FrameStats, GpuError, Module, Scene, wgpu};
+use crate::{Rays, Traced, offscreen, on_window};
+use loom_render::{Device, FrameStats, Gpu, GpuError, Scene, wgpu};
 use std::ops::{Deref, DerefMut};
 
-/// A `Gpu` whose sun casts traced shadows where its player's hardware can, and the shadow map's anywhere else.
+/// A `Gpu` with traced light where its player's hardware can, and just that `Gpu` anywhere else.
 pub struct Live {
-    pub device: Device,
-    pub modules: DefaultModules,
-    /// None where the rays are off or the GPU has no ray hardware we know.
-    pub shadows: Option<Shadows>,
+    pub gpu: Gpu,
+    pub rays: Traced,
 }
 
 impl Live {
-    /// The default list on `device`, which `offscreen` or `on_window` of this crate opened, with the traced shadow before its lit pass.
+    /// The default list on `device`, which `offscreen` or `on_window` of this crate opened, with traced light before its lit pass.
     #[must_use]
-    pub fn new(mut device: Device) -> Self {
-        let mut modules = DefaultModules::new(&mut device);
-        let (depth, normal) = (modules.prepass.depth, modules.prepass.normal);
-        let shadows = Shadows::new(&mut device, depth, normal);
-        if let Some(Shadows { shade, instead, .. }) = &shadows {
-            modules.lit = (modules.lit).with_traced(&device, *shade, *instead);
-        }
-        Self {
-            device,
-            modules,
-            shadows,
-        }
+    pub fn new(device: Device) -> Self {
+        let mut gpu = Gpu::from(device);
+        let rays = Traced::new(&mut gpu);
+        Self { gpu, rays }
     }
 
     pub fn offscreen(size: (u32, u32), rays: Rays) -> Result<Self, GpuError> {
@@ -41,39 +31,25 @@ impl Live {
 
     /// `Gpu::render`.
     pub fn render(&mut self, scene: &Scene) -> Result<FrameStats, GpuError> {
-        self.drawn(scene)?
-            .map_or_else(|| Ok(FrameStats::default()), Frame::submit)
+        self.rays.render(&mut self.gpu, scene)
     }
 
     /// `Gpu::render_ahead`.
     pub fn render_ahead(&mut self, scene: &Scene) -> Result<FrameStats, GpuError> {
-        self.drawn(scene)?
-            .map_or_else(|| Ok(FrameStats::default()), Frame::submit_ahead)
-    }
-
-    fn drawn(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
-        let mut frame = self.device.frame(scene)?;
-        if let Some(frame) = &mut frame {
-            self.modules.record_around(frame, |frame| {
-                if let Some(shadows) = &mut self.shadows {
-                    shadows.record(frame);
-                }
-            });
-        }
-        Ok(frame)
+        self.rays.render_ahead(&mut self.gpu, scene)
     }
 }
 
 impl Deref for Live {
-    type Target = Device;
+    type Target = Gpu;
 
-    fn deref(&self) -> &Device {
-        &self.device
+    fn deref(&self) -> &Gpu {
+        &self.gpu
     }
 }
 
 impl DerefMut for Live {
-    fn deref_mut(&mut self) -> &mut Device {
-        &mut self.device
+    fn deref_mut(&mut self) -> &mut Gpu {
+        &mut self.gpu
     }
 }

@@ -126,6 +126,7 @@ pub struct Frame<'d> {
     content: Content,
     steady: Mat4,
     smooth: bool,
+    follows: bool,
     phase: u16,
     shown: Option<(wgpu::SurfaceTexture, wgpu::TextureView)>,
     encoder: wgpu::CommandEncoder,
@@ -134,6 +135,7 @@ pub struct Frame<'d> {
     kept: Vec<[Target; 2]>,
     timed: Vec<&'static str>,
     stamps: Option<Stamps>,
+    marks: Option<(wgpu::QuerySet, [Option<u32>; 2])>,
     again: u32,
     sun: Option<[Mat4; CASCADES]>,
 }
@@ -143,6 +145,7 @@ pub(super) struct Last {
     pub(super) recorded: Vec<Recorded>,
     pub(super) past: Option<Mat4>,
     smooth: bool,
+    follows: bool,
     phase: u16,
     kept: Vec<[Target; 2]>,
     stood: Stood,
@@ -176,9 +179,7 @@ impl Device {
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError> {
         let start = self.measured()?;
         self.hand_over();
-        let mut encoder = self
-            .wgpu
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut encoder = self.encoder();
         let (stood, clear, bent) = self.stand(scene, &mut encoder)?;
         let edges = scene.look.edges.is_some();
         let (phase, mut uniform) = self.step_aside(scene);
@@ -189,16 +190,15 @@ impl Device {
         let eye = Vec4::from_array(uniform.eye).truncate();
         let sheer = Sheer::new(scene, &clear, &stood.placed, eye);
         let past = self.last.past.map(|past| past * steady.inverse());
-        let smooth = edges && self.last.smooth;
+        let [smooth, follows] = [edges && self.last.smooth, edges || self.follows];
         let effects = EffectsUniform::new(scene, &uniform).settled(phase, past, smooth);
         let mask = scene.effects.visibility.as_ref();
         self.effects.write(&self.wgpu, &self.queue, &effects, mask);
         let eyed = Eyed::new(&uniform, &stood.balls);
         let seen = Runs::of(&eyed.seen, shares(&stood.draws));
         let parted = Opening::new(&uniform, &effects).part(&stood.balls, &seen);
-        let rows = bytemuck::cast_slice(&stood.placed);
-        let instances = filled(&self.wgpu, "instances", rows, wgpu::BufferUsages::VERTEX);
-        let moves = self.moves(past.is_some() && smooth, scene, &stood, &seen);
+        let instances = self.instances(&stood.placed);
+        let moves = self.moves(past.is_some() && follows, scene, &stood, &seen);
         let content = Content {
             scene: uniform,
             features: effects.features(!sheer.runs.is_empty(), stood.painted, scene.look),
@@ -219,12 +219,14 @@ impl Device {
         };
         Ok(Some(Frame {
             stamps: self.stamps(),
+            marks: None,
             again: shown.as_ref().map_or(0, |_| self.refreshes() - 1),
             device: self,
             start,
             content,
             steady,
             smooth: edges,
+            follows,
             phase,
             shown,
             encoder,
@@ -234,6 +236,16 @@ impl Device {
             timed: Vec::new(),
             sun: None,
         }))
+    }
+
+    fn encoder(&self) -> wgpu::CommandEncoder {
+        let plain = wgpu::CommandEncoderDescriptor::default();
+        self.wgpu.create_command_encoder(&plain)
+    }
+
+    fn instances(&self, placed: &[Instance]) -> wgpu::Buffer {
+        let rows = bytemuck::cast_slice(placed);
+        filled(&self.wgpu, "instances", rows, wgpu::BufferUsages::VERTEX)
     }
 
     pub(super) fn stand(
@@ -257,13 +269,14 @@ impl Device {
             placed,
             draws,
             coats: cast.coats,
+            shells: cast.shells,
             bones: cast.bones,
         };
         Ok((stood, clear, cast.log))
     }
 
-    fn moves(&self, known: bool, scene: &Scene, stood: &Stood, seen: &Runs) -> Moves {
-        if !known {
+    fn moves(&self, follows: bool, scene: &Scene, stood: &Stood, seen: &Runs) -> Moves {
+        if !(follows && self.last.follows) {
             return Moves::default();
         }
         let reach = Reach::new(&scene.eye, self.drawn().1);
@@ -356,7 +369,7 @@ impl Frame<'_> {
         (bent, !coats.is_empty())
     }
 
-    /// Under smooth edges, whether something the eye sees has moved since the last frame, and whether a coat has.
+    /// Under smooth edges or `Device::follow_moves`, whether something the eye sees has moved since the last frame, and whether a coat has.
     #[must_use]
     pub fn moved(&self) -> (bool, bool) {
         let Moves { bodies, coats, .. } = &self.content.moves;
@@ -511,13 +524,20 @@ impl Frame<'_> {
             (None, Some(stamps)) => stamps.next(shows),
             (None, None) => None,
         };
+        let marks = self.marks.take();
+        let marks = marks.as_ref().filter(|(_, at)| *at != [None; 2]);
+        let marks = marks.map(|(set, [begins, ends])| wgpu::RenderPassTimestampWrites {
+            query_set: set,
+            beginning_of_pass_write_index: *begins,
+            end_of_pass_write_index: *ends,
+        });
         self.timed.push(label);
         Pass {
             inner: self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
                 color_attachments: &colours,
                 depth_stencil_attachment: depth,
-                timestamp_writes: stamps,
+                timestamp_writes: stamps.or(marks),
                 occlusion_query_set: None,
                 multiview_mask: None,
             }),
@@ -525,6 +545,11 @@ impl Frame<'_> {
             content: &self.content,
             line: self.log.last_mut(),
         }
+    }
+
+    /// Has the next pass stamp where it begins and ends, into those two places of `set`. A pass stamps for one alone, so one that `time_passes` or a `pace` stamps leaves `set` as it was.
+    pub fn stamp_next(&mut self, set: &wgpu::QuerySet, at: [Option<u32>; 2]) {
+        self.marks = Some((set.clone(), at));
     }
 
     /// Which layers of the sun's shadow map this frame draws: all but those that hold another frame's under `shadows_in_turn`.

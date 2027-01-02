@@ -55,7 +55,8 @@ Its examples name `loom-film`, as a film project does, and `loom-streams` for th
 (`../decisions/026-play-testing.md`). Only a game's tests and tools name it, so its playable build does not build it, and no loom crate may
 depend on it, not even in its tests (R12).
 `loom-rays` traces light in a game's live frame (`../decisions/027-live-rays.md`). It names `loom-render` and no other loom crate, and no loom crate
-may ever name it (R13), so a game that does not name it does not build it. Its example also names `loom-core` and `loom-procgen`, for its shapes.
+may ever name it (R13), so a game that does not name it does not build it. Its example also names `loom-core` and `loom-procgen`, for its shapes,
+and `loom-app`, for its window.
 `loom-ui`, the in-game UI, came with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change
 that needs it, and its doc file with it, never before. Its rules below hold from the day it exists.
 

@@ -72,6 +72,7 @@ exclude_re = [
   '^crates/loom-app/src/camera\.rs:.* (replace|in) proofs::',
   # winit's loop, which only a display runs; what it decides is in `close`, `fold`, `key` and `seen`.
   '^crates/loom-app/src/run\.rs:.* (replace|in) run( |$)',
+  '^crates/loom-app/src/run\.rs:.* (replace|in) run_on( |$)',
   '^crates/loom-app/src/run\.rs:.* (replace|in) Runner<G, B>::fail( |$)',
   '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::shown( |$)',
   '^crates/loom-app/src/run\.rs:.* (replace|in) Live<G>::touch( |$)',
@@ -110,14 +111,6 @@ exclude_re = [
   '^crates/loom-render/src/emitter\.rs:.* replace \|\| with && in Emitter::carried$',
   # Only a page can lack WebGPU.
   '^crates/loom-render/src/device/open\.rs:.* (replace|in) supported( |$)',
-  # Only a GPU with ray hardware carries these out, which the weekly runner has not; the tests that open one hold them there.
-  '^crates/loom-rays/src/bends\.rs:.* (replace|in) Bends::clear( |$)',
-  '^crates/loom-rays/src/lost\.rs:.* replace Search::ask with \(\)$',
-  '^crates/loom-rays/src/shadows\.rs:.* (replace|in) Shadows::searched( |$)',
-  '^crates/loom-rays/src/shadows\.rs:.* (replace|in) Shadows::trace( |$)',
-  '^crates/loom-rays/src/shadows\.rs:.* delete ! in <impl Module for Shadows>::record$',
-  '^crates/loom-rays/src/shapes\.rs:.* replace Bakery::run with \(\)$',
-  '^crates/loom-rays/src/shapes\.rs:.* (replace|in) build( |$)',
   # The surface of a window, which only a display has.
   '^crates/loom-rays/src/live\.rs:.* (replace|in) Live::on_window( |$)',
   '^crates/loom-rays/src/open\.rs:.* (replace|in) on_window( |$)',

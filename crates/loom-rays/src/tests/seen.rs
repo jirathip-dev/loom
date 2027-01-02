@@ -5,16 +5,16 @@ use loom_render::{Device, Flesh, Gpu, Instance, Mat4, MaterialId, MeshId, Module
 const SIDEWAYS: Vec3 = Vec3::new(-1.0, 1.0, 0.0);
 const DUSK: u32 = 480;
 
-struct Set {
-    live: Live,
-    ground: MeshId,
-    block: MeshId,
-    grey: MaterialId,
-    plush: Plush,
+pub struct Set {
+    pub live: Live,
+    pub ground: MeshId,
+    pub block: MeshId,
+    pub grey: MaterialId,
+    pub plush: Plush,
 }
 
 impl Set {
-    fn of(mut live: Live) -> Self {
+    pub fn of(mut live: Live) -> Self {
         let (ground, block) = (stage::ground(&mut live, 10.0), stage::block(&mut live));
         let grey = stage::plain(&mut live, [0.5; 3]);
         let plush = stage::plush(&mut live);
@@ -27,38 +27,38 @@ impl Set {
         }
     }
 
-    fn traced() -> Option<Self> {
+    pub fn traced() -> Option<Self> {
         stage::traced(SMALL).map(Self::of)
     }
 
-    fn floor(&self) -> Scene {
+    pub fn floor(&self) -> Scene {
         let mut scene = under(SIDEWAYS);
         scene.draw(self.ground, self.grey, &[stage::at(Vec3::ZERO)]);
         scene
     }
 
-    fn blocks(&self, all: &[Instance]) -> Scene {
+    pub fn blocks(&self, all: &[Instance]) -> Scene {
         let mut scene = self.floor();
         scene.draw(self.block, self.grey, all);
         scene
     }
 
-    fn cast(&mut self) -> &mut Cast {
-        &mut self.live.shadows.as_mut().unwrap().cast
+    pub fn cast(&mut self) -> &mut Cast {
+        &mut self.live.rays.cast
     }
 
-    fn shot(&mut self, scene: &Scene) -> Vec<u8> {
+    pub fn shot(&mut self, scene: &Scene) -> Vec<u8> {
         for _ in 0..4 {
             self.live.render(scene).unwrap();
         }
         self.live.pixels().unwrap()
     }
 
-    fn passes(&self) -> Vec<&'static str> {
+    pub fn passes(&self) -> Vec<&'static str> {
         self.live.recorded().iter().map(|one| one.pass).collect()
     }
 
-    fn reads_the_map(&self) -> bool {
+    pub fn reads_the_map(&self) -> bool {
         !self.passes().contains(&"no shadow map")
     }
 }
@@ -77,13 +77,13 @@ fn count(all: impl Iterator<Item = bool>) -> usize {
     all.filter(|own| *own).count()
 }
 
-fn apart(a: &[u8], b: &[u8]) -> (usize, usize) {
+pub fn apart(a: &[u8], b: &[u8]) -> (usize, usize) {
     let (a, b) = (dark(a), dark(b));
     let unlike = count(a.iter().zip(&b).map(|(a, b)| a != b));
     (count(a.into_iter()), unlike)
 }
 
-fn astray(a: &[u8], b: &[u8]) -> (usize, usize) {
+pub fn astray(a: &[u8], b: &[u8]) -> (usize, usize) {
     let (a, b) = (dark(a), dark(b));
     let wide = usize::try_from(SMALL.0).unwrap();
     let near = |at: usize| {
@@ -95,7 +95,7 @@ fn astray(a: &[u8], b: &[u8]) -> (usize, usize) {
     (count(a.into_iter()), astray)
 }
 
-fn placed(at: Vec3, by: Mat4) -> Instance {
+pub fn placed(at: Vec3, by: Mat4) -> Instance {
     Instance::new(Mat4::from_translation(at) * by, [1.0; 4])
 }
 
@@ -117,8 +117,7 @@ fn a_hard_shape_darkens_the_ground_behind_it_and_not_beside_it() {
         );
         assert_eq!(set.reads_the_map(), frame == 0, "frame {frame}");
     }
-    let shadows = set.live.shadows.as_ref().unwrap();
-    assert_eq!((shadows.lost().1, shadows.searched()), (0, 2));
+    assert_eq!((set.live.rays.lost().1, set.live.rays.searched()), (0, 2));
 }
 
 #[test]
@@ -191,7 +190,7 @@ fn a_coat_darkens_the_ground_that_its_body_alone_does_not() {
     let with = set.shot(&scene);
     set.cast().fibres = false;
     let without = set.shot(&scene);
-    set.live.shadows = None;
+    set.live.rays.effects.shadows = false;
     let mapped = set.shot(&scene);
     let (own, fringe) = apart(&without, &with);
     let (_, unlike) = apart(&without, &mapped);
@@ -253,8 +252,8 @@ fn what_moves_whole_throws_its_shadow_from_where_it_stands_now() {
     }
     let moving = set.live.pixels().unwrap();
     let still = scene(&set, 0.0);
-    let (size, unlike) = apart(&set.shot(&still), &moving);
-    assert!(size > 100 && unlike == 0, "{unlike} of {size}");
+    let (size, far) = astray(&set.shot(&still), &moving);
+    assert!(size > 100 && far == 0, "{far} of {size}");
 }
 
 #[test]
@@ -276,7 +275,7 @@ fn a_thing_that_comes_or_goes_brings_or_takes_its_shadow_in_that_frame() {
     let block = set.block;
     set.live.free(block);
     assert_eq!(apart(&set.shot(&floor), &bare), (0, 0));
-    let world = &set.live.shadows.as_ref().unwrap().world;
+    let world = set.live.rays.world();
     assert_eq!(world.meshes().collect::<Vec<_>>(), [set.ground]);
 }
 
@@ -293,8 +292,8 @@ fn a_body_past_what_a_frame_may_build_is_shadowed_by_the_map() {
     set.cast().most = 0;
     let mapped = set.shot(&scene);
     assert!(set.reads_the_map());
-    let (size, unlike) = apart(&traced, &mapped);
-    assert!(size > 100 && unlike * 10 < size, "{unlike} of {size}");
+    let (size, far) = astray(&traced, &mapped);
+    assert!(size > 100 && far == 0, "{far} of {size}");
 }
 
 #[test]
@@ -328,10 +327,14 @@ fn the_shadow_stays_through_every_way_to_draw_a_frame() {
     };
     let scene = set.blocks(&[stage::at(Vec3::Y * 0.5)]);
     let usual = set.shot(&scene);
+    let alike = |image: &[u8], what: &str| {
+        let (size, unlike) = apart(&usual, image);
+        assert!(unlike * 50 < size, "{what}: {unlike} of {size}");
+    };
     for _ in 0..6 {
         assert_eq!(set.live.render_ahead(&scene).unwrap().draws, 2);
     }
-    assert_eq!(apart(&usual, &set.live.pixels().unwrap()).1, 0, "ahead");
+    alike(&set.live.pixels().unwrap(), "ahead");
     for soft in [f32::NAN, f32::INFINITY, -1.0, 0.0, 9.0] {
         set.cast().soft = soft;
         let (size, unlike) = apart(&usual, &set.shot(&scene));
@@ -344,7 +347,7 @@ fn the_shadow_stays_through_every_way_to_draw_a_frame() {
     }
     *set.cast() = Cast::default();
     drop(set.live.device.frame(&scene).unwrap());
-    assert_eq!(apart(&usual, &set.shot(&scene)).1, 0, "after a lost frame");
+    alike(&set.shot(&scene), "after a lost frame");
     set.live.render_scale(0.6);
     let (size, unlike) = apart(&usual, &set.shot(&scene));
     assert!(unlike * 5 < size, "drawn smaller: {unlike} of {size}");
@@ -353,8 +356,8 @@ fn the_shadow_stays_through_every_way_to_draw_a_frame() {
         set.live.resize(size);
         set.live.render(&scene).unwrap();
     }
-    assert_eq!(apart(&usual, &set.shot(&scene)).1, 0, "sized back");
-    assert_eq!(set.live.shadows.as_ref().unwrap().lost().1, 0);
+    alike(&set.shot(&scene), "sized back");
+    assert_eq!(set.live.rays.lost().1, 0);
 }
 
 #[test]
@@ -363,12 +366,14 @@ fn a_frame_draws_what_casts_and_lets_go_of_a_freed_mesh() {
     let scene = set.blocks(&[stage::at(Vec3::Y)]);
     let (block, ground) = (set.block, set.ground);
     for (scene, drawn) in [(scene, vec![ground, block]), (set.floor(), vec![ground])] {
-        let shadows = set.live.shadows.as_mut().unwrap();
-        let mut frame = set.live.device.frame(&scene).unwrap().unwrap();
-        shadows.record(&mut frame);
-        assert!(frame.wrote(shadows.shade) && !frame.wrote(shadows.instead));
+        let Live { gpu, rays } = &mut set.live;
+        rays.ready(&mut gpu.device);
+        let [shade, instead] = rays.targets().unwrap();
+        let mut frame = gpu.device.frame(&scene).unwrap().unwrap();
+        rays.record(&mut frame);
+        assert!(frame.wrote(shade) && !frame.wrote(instead));
         drop(frame);
-        let kept: Vec<_> = shadows.world.meshes().collect();
+        let kept: Vec<_> = rays.world().meshes().collect();
         assert_eq!(kept.len(), drawn.len());
         assert!(drawn.iter().all(|mesh| kept.contains(mesh)));
         set.live.free(block);
@@ -378,7 +383,7 @@ fn a_frame_draws_what_casts_and_lets_go_of_a_freed_mesh() {
 #[test]
 fn a_live_frame_on_a_gpu_without_rays_has_every_draw() {
     let mut set = Set::of(Live::new(Device::recording(SMALL).unwrap()));
-    assert!(set.live.shadows.is_none());
+    assert!(!set.live.rays.able());
     let scene = set.blocks(&[stage::at(Vec3::Y)]);
     let drawn = [Live::render, Live::render_ahead].map(|draw| draw(&mut set.live, &scene));
     assert_eq!(drawn.map(|stats| stats.unwrap().draws), [2, 2]);
@@ -389,7 +394,7 @@ fn without_rays_a_live_frame_is_that_of_a_gpu_to_the_last_bit() {
     let Some(off) = stage::opened(SMALL, Rays::Off) else {
         return;
     };
-    assert!(off.shadows.is_none());
+    assert!(!off.rays.able());
     let mut off = Set::of(off);
     let mut gpu = Gpu::offscreen(SMALL).unwrap();
     let exposure = &mut gpu.modules.exposure;

@@ -5,6 +5,7 @@ use super::{
 use crate::bends::{Key, Source};
 use crate::shadows::Cast;
 use crate::shapes::floats;
+use crate::stages::Stages;
 use crate::tests::stage::{self, Plush, SMALL};
 use crate::ticket::Ticket;
 use crate::{Live, Lost};
@@ -36,6 +37,10 @@ impl Set {
         Self::of(stage::recorded(SMALL))
     }
 
+    fn stages(&self) -> Stages {
+        Stages::new(self.live.wgpu(), self.live.queue())
+    }
+
     fn world(&self) -> World {
         World::new(self.live.wgpu())
     }
@@ -60,14 +65,14 @@ impl Set {
         let mut encoder = encoder(&self.live);
         let ticket = Ticket::of(&encoder);
         let on = (self.live.wgpu(), &mut encoder);
-        world.stand(on, casters, cast, &ticket).unwrap().1
+        world.stand(on, casters, cast, &ticket) && world.stood().unwrap().whole
     }
 
     fn build(&self, world: &mut World, casters: &Casters, cast: Cast) {
         let mut encoder = encoder(&self.live);
         let ticket = Ticket::of(&encoder);
         let on = (self.live.wgpu(), &mut encoder);
-        world.build(on, casters, cast, &ticket, &[]);
+        world.build(on, casters, cast, (&ticket, &mut self.stages()), &[]);
         finish(&self.live, encoder);
     }
 }
@@ -102,7 +107,7 @@ fn kinds(stands: &[Stand<'_>]) -> Vec<(&'static str, u32)> {
         Stand::Solid(..) => ("solid", 0),
         Stand::Bent(bend, _) => match bend.source {
             Source::Body(..) => ("bent", bend.key.nth),
-            Source::Fibres { .. } => ("fibres", bend.key.nth),
+            Source::Shell(..) => ("fibres", bend.key.nth),
         },
     };
     stands.iter().map(kind).collect()
@@ -147,16 +152,27 @@ fn a_figure_and_its_coat_are_two_shapes_and_the_coat_can_be_left_out() {
     let wanted = [("bent", 0), ("bent", 1), ("fibres", 0), ("fibres", 1)];
     assert_eq!(all, wanted);
     assert_eq!(kinds(&stands(&casters, false)), wanted[..2]);
-    let many = |stand: &Stand<'_>| match stand {
-        Stand::Bent(bend, _) => match bend.source {
-            Source::Fibres { many, .. } => usize::try_from(many).ok(),
-            Source::Body(..) => None,
-        },
-        Stand::Solid(..) => None,
+}
+
+#[test]
+fn a_coat_behind_the_eye_stops_light_as_one_before_it_and_has_its_own_body() {
+    let mut set = Set::recorded();
+    let mut scene = empty();
+    for (z, coated) in [(-500.0, true), (0.0, false), (500.0, true)] {
+        let place = Mat4::from_translation(Vec3::Z * z);
+        scene.figure(set.plush.figure(place, 0.4, coated));
+    }
+    let casters = set.casters(&scene);
+    let [near, far] = &casters.coats[..] else {
+        panic!("two coats, not {}", casters.coats.len());
     };
-    let many: Vec<_> = stands(&casters, true).iter().filter_map(many).collect();
-    let drawn: Vec<_> = casters.coats.iter().map(|own| own.fibres.len()).collect();
-    assert_eq!(many, drawn);
+    for (coat, z) in [(near, -500.0), (far, 500.0)] {
+        assert_eq!(coat.body.mesh, set.plush.bar);
+        assert_eq!(coat.body.places[0].place.w_axis.z, z);
+        assert!(coat.tall > 0.03 && coat.tall < 0.08, "{}", coat.tall);
+        assert!(coat.thick > 1.0 && coat.thick < 60.0, "{}", coat.thick);
+    }
+    assert_eq!(near.grown, far.grown, "made once");
 }
 
 #[test]
@@ -176,14 +192,13 @@ fn a_frame_builds_any_one_mesh_and_more_only_while_they_are_small() {
 #[test]
 fn what_was_lost_is_told_to_the_game() {
     let mut set = Set::recorded();
-    let shadows = set.live.shadows.as_mut().unwrap();
-    assert_eq!(shadows.lost(), (&[][..], 0));
+    assert_eq!(set.live.rays.lost(), (&[][..], 0));
     let lost = Lost {
         mesh: set.block,
         fibres: true,
     };
-    shadows.world.lost = (vec![lost], 3);
-    assert_eq!(shadows.lost(), (&[lost][..], 3));
+    set.live.rays.world().lost = (vec![lost], 3);
+    assert_eq!(set.live.rays.lost(), (&[lost][..], 3));
 }
 
 #[test]
@@ -196,7 +211,7 @@ fn a_shape_is_in_the_scene_only_once_the_gpu_has_finished_it() {
     let mut waits = encoder(&set.live);
     let ticket = Ticket::of(&waits);
     let on = (set.live.wgpu(), &mut waits);
-    world.build(on, &casters, cast, &ticket, &[]);
+    world.build(on, &casters, cast, (&ticket, &mut set.stages()), &[]);
     assert!(!set.whole(&mut world, &casters, cast), "not submitted yet");
     finish(&set.live, waits);
     assert!(set.whole(&mut world, &casters, cast));
@@ -212,7 +227,7 @@ fn what_a_dropped_frame_was_to_build_is_built_by_the_next() {
         let mut dropped = encoder(&set.live);
         let ticket = Ticket::of(&dropped);
         let on = (set.live.wgpu(), &mut dropped);
-        world.build(on, &casters, cast, &ticket, &[]);
+        world.build(on, &casters, cast, (&ticket, &mut set.stages()), &[]);
     }
     assert!(!set.whole(&mut world, &casters, cast));
     set.build(&mut world, &casters, cast);
@@ -253,7 +268,13 @@ fn a_freed_mesh_gives_its_shape_and_its_slot_back() {
     let mut last = encoder(&set.live);
     let ticket = Ticket::of(&last);
     let on = (set.live.wgpu(), &mut last);
-    world.build(on, &nothing, cast, &ticket, &[set.block]);
+    world.build(
+        on,
+        &nothing,
+        cast,
+        (&ticket, &mut set.stages()),
+        &[set.block],
+    );
     assert_eq!(world.meshes().count(), 0);
     assert_eq!(world.probes.take(), 0);
 }
@@ -343,7 +364,13 @@ fn each_shape_that_is_missing_from_a_scene_is_named() {
         }
         encoder.build_acceleration_structures([], [&*tree]);
         let probes = &world.probes.buffer;
-        world.search.ask((gpu, &mut encoder), tree, probes, &sought);
+        world.search.ask(
+            (gpu, &mut encoder),
+            tree,
+            probes,
+            &sought,
+            &mut set.stages(),
+        );
         finish(&set.live, encoder);
         let named = sought.get(gone).map(|one| one.key);
         assert_eq!(world.search.answers(), Some(named.into_iter().collect()));
@@ -368,7 +395,9 @@ fn a_lost_shape_brings_the_map_back_until_it_is_built_anew_and_found() {
     };
     let told = |world: &mut World, fibres, met| {
         let one = [(key(fibres), met), (key(fibres), true)];
-        world.search.hears(set.live.wgpu(), &one);
+        world
+            .search
+            .hears((set.live.wgpu(), set.live.queue()), &one);
         set.whole(world, &casters, cast)
     };
     assert!(told(&mut world, false, true), "each was met");
@@ -443,9 +472,17 @@ fn a_thousand_scenes_lose_no_shape() {
             let mut encoder = encoder(&set.live);
             let ticket = Ticket::of(&encoder);
             let gpu = set.live.wgpu();
-            let stood = world.stand((gpu, &mut encoder), &casters, cast, &ticket);
-            assert_eq!(stood.unwrap().1, n > 0, "scene {n} of {world_of}");
-            world.build((gpu, &mut encoder), &casters, cast, &ticket, &[]);
+            assert!(world.stand((gpu, &mut encoder), &casters, cast, &ticket));
+            let whole = world.stood().unwrap().whole;
+            assert_eq!(whole, n > 0, "scene {n} of {world_of}");
+            world.search((gpu, &mut encoder), &mut set.stages());
+            world.build(
+                (gpu, &mut encoder),
+                &casters,
+                cast,
+                (&ticket, &mut set.stages()),
+                &[],
+            );
             finish(&set.live, encoder);
         }
         world.listen();

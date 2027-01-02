@@ -1259,6 +1259,7 @@ dependencies = [
 name = "loom-rays"
 version = "0.0.0"
 dependencies = [
+ "loom-app",
  "loom-core",
  "loom-procgen",
  "loom-render",

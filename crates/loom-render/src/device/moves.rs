@@ -3,6 +3,7 @@ use super::face::{Ball, longest_stretch, whole};
 use super::figures::{Bent, Coated};
 use super::frame::Span;
 use super::runs::Runs;
+use super::shell::Shell;
 use crate::coat::float;
 use crate::recipe::{STRAND_BYTES, Shift, filled};
 use crate::scene::BLINK_REACH;
@@ -23,6 +24,7 @@ pub struct Stood {
     pub draws: Vec<Span>,
     pub painted: usize,
     pub coats: Vec<Coated>,
+    pub shells: Vec<Shell>,
     pub bones: Vec<Mat4>,
 }
 

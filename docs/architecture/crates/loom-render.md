@@ -54,6 +54,7 @@ impl Device {
     pub fn refresh_rate(&mut self, millihertz: Option<u32>);      // of the window's screen; loom-app tells it
     pub fn turn_begins(&mut self) / turn_ends(&mut self);         // around a game's own work; loom-app calls them
     pub fn shadows_in_turn(&mut self, on: bool);         // the far cascades every other frame, by turns
+    pub fn follow_moves(&mut self, on: bool);            // `Motion` draws without smooth edges too
     pub fn drawn(&self) -> (u32, u32);                   // what the scene is drawn at
     pub fn shown(&self) -> (u32, u32);                   // the output's size
     pub fn time_passes(&mut self) -> bool;               // false: this GPU cannot, or this is a page
@@ -105,9 +106,10 @@ impl Frame<'_> {
     pub fn copy(&mut self, label: &'static str, from: Target, to: Target);
     pub fn swap(&mut self, from: Target, to: Target);    // no copy: each holds what the other did
     pub fn keep(&mut self, image: Target, history: Target); // the next frame finds it there; copied only if drawn over
+    pub fn stamp_next(&mut self, set: &wgpu::QuerySet, at: [Option<u32>; 2]); // where the next pass stamps its two ends
     pub fn sunlit(&mut self) -> impl Iterator<Item = usize>; // the shadow map's layers this frame draws
     pub fn casters(&self) -> Vec<Caster>;                // each mesh of the shadow map, its buffers and its places
-    pub fn caster_coats(&self) -> Vec<CasterCoat>;       // the fibres this frame draws, which are in no map
+    pub fn caster_coats(&self) -> Vec<CasterCoat>;       // for each coat what a shell over its skin needs; only on a device with rays
     pub fn submit(self) -> Result<FrameStats, GpuError>;
     pub fn submit_ahead(self) -> Result<FrameStats, GpuError>;
 }
@@ -363,7 +365,7 @@ scene.figure(Figure { mesh: body, material: cloth, at: Instance::new(place, tint
   ones would need sorting among themselves, and would miss the depth that contact shadows, occlusion, decals, focus and
   smooth edges read. Opaque ones cost one shaded layer a pixel, and each stays about a pixel wide or more, so the edges
   hold without smoothing and grow soft with `look.edges`. They run the lit shader's own fragment entry with their body's material.
-  They take shadows but cast none: the body under them does. With `loom-rays` they cast them too, on hardware that traces.
+  They take shadows but cast none: the body under them does. With `loom-rays` a shell in their place casts them, on hardware that traces.
 - **Levels** follow a fibre's length on the screen: all of them from 14 pixels, fewer and wider below, none under
   1.5 or off the screen. That length is a middling fibre's. Whether a coat is off the screen goes by the furthest that any fibre
   of it may reach: the longest stray, arched, on skin pulled as far as its place and bones stretch it. Only where three bones
@@ -537,7 +539,7 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Shafts` | hdr, depth, the shadow map, the `light` before the sky and the sky's `open` when given | its own, the screen halved | `shafts` twice: march, add into hdr and, before the sky, into `light`; nothing without `look.shafts` |
 | `Transparent` | hdr, depth, the shadow map, the sky's `open` when given | `light`: what stands before the sky or a `Cel`, without what is behind it | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
 | `Reflections` | hdr | `seen`: the image as the frame leaves it here, for the water of the next frame's `Lit` (`Lit::with_reflections`) | no pass: `Frame::keep`; nothing without `look.reflections` |
-| `Motion` | depth | `moved`: how far each pixel went since the last frame beyond what the eye's movement explains, as a part of the image's sides | `motion`, the instances the eye sees that moved, then their fibres, where the depth is equal; nothing without `look.edges`, or in a frame in which nothing moved |
+| `Motion` | depth | `moved`: how far each pixel went since the last frame beyond what the eye's movement explains, as a part of the image's sides | `motion`, the instances the eye sees that moved, then their fibres, where the depth is equal; nothing without `look.edges` or `Device::follow_moves`, or in a frame in which nothing moved |
 | `Settle` | hdr, depth, the sky's `share`, `light` and `moved` when given | a settled image and the history of each | `settle`, one draw into all of them at once, each swapped with its image and kept as the next frame's history, `light` only when the frame has any; nothing without `look.edges` |
 | `Focus` | hdr, depth, the sky's `share`, `light` when given | four images of half the size, a blurred image of each | `focus` twice: the blur gathered at half the size, then joined to the sharp image along the depth, all drawn at once and each swapped with its image, `light` only when the frame has any; nothing without `look.focus` |
 | `Falling` | hdr, depth, the cover map, `light`, the sky's `share` | `open`: how much of each pixel is sky | `falling` twice, after the hdr is settled: `open` from the hdr's alpha, then one draw for drops and one for flakes, into hdr, `light` and, when a pass wrote it, `share` at once; nothing unless it rains or snows |
@@ -564,7 +566,7 @@ lamp shadow, contact shadow, environment light or mask. The effects uniform is w
 the caller's that binds it (`Pass::bind_effects`) reads zero counts when the scene asks for nothing.
 `Lit::with_traced` takes the sun's shadow from a target of the caller's in each frame that wrote it before the lit pass, and from the map in every other
 frame. Nothing in `Look` turns it on or off. It replaces the contact shadows, and the shadow map as well where the frame also cleared the small map it is given for that; otherwise
-a surface has the shadows of both. `DefaultModules::record_around` runs such a pass just before `Lit`. Shafts and translucent things go on reading the map,
+a surface has the shadows of both. `Lit::trace` is the same for a pass that is in a list already. `DefaultModules::record_around` runs such a pass just before `Lit`, and `Motion` before it, so that the pass can look for its own last image. Shafts and translucent things go on reading the map,
 and so does skin for the sunlight that goes round it or through a thin part.
 `Exposure::with_effects` takes the depth, so the exposure measures only what a mask shows in sight;
 `Tone::with_effects` takes `Transparent::light` and `Sky::share`, without which effects before the sky are neither
@@ -725,7 +727,7 @@ passes are not in `recorded()`.
 and pass still validated, and `device.recorded()` the last frame's passes, their targets and draw counts in
 order; its `pixels` is an error.
 `Device::offscreen_with`, `on_window_with` and `recording_with` open a device with what a function makes of the GPU and of what this crate would ask. On one with ray queries a
-mesh's buffers can also build a shape. This crate never turns them on: only `loom-trace` and `loom-rays` can (R5). What both need to know lies here, as one list for both: `has_ray_hardware` and
+mesh's buffers can also build a shape. `Gpu::from` puts the default list on any such device. This crate never turns them on: only `loom-trace` and `loom-rays` can (R5). What both need to know lies here, as one list for both: `has_ray_hardware` and
 `radv_emulates` (`src/rays.rs`) tell a GPU with ray hardware from one that traces in software, by the sign of each maker (decision 011).
 `Gpu::offscreen_linear` tone maps into 16-bit floats and not into eight bits of sRGB, for a film's master: `linear` reads that image, and
 `develop_linear` finishes light into it. Each kind of device reads its own image alone; the other call is an error.
@@ -886,6 +888,9 @@ to `render_scale`; anything else whose quality has steps can follow the same sha
 
 `time_passes` turns on GPU timestamps for each render pass, and `recorded` counts the triangles of each: together
 they say where a frame goes. A tiled GPU overlaps passes, so a time counts from when the pass before ended.
+
+A module that times itself has `Frame::stamp_next` write where its next pass begins and ends into a query set of its own.
+A pass stamps for one alone: one that `time_passes` or a pace stamps leaves the module's set as it was.
 
 ## Handing a scene out
 

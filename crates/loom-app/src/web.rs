@@ -1,5 +1,6 @@
-use crate::run::{Live, Runner};
+use crate::run::{Live, Runner, started};
 use crate::{App, Binds, Gpu};
+use loom_render::Device;
 use loom_render::wgpu::{SurfaceTarget, web_sys};
 use std::error::Error;
 use std::sync::Arc;
@@ -32,8 +33,8 @@ pub async fn run_on_canvas<G: App + 'static>(
 ) -> Result<(), Box<dyn Error>> {
     let events = EventLoop::new()?;
     let surface = SurfaceTarget::Canvas(canvas.clone());
-    let mut gpu = Gpu::on_window_async(surface, pixels(&canvas)).await?;
-    let app = start(&mut gpu);
+    let device = Device::on_window_async(surface, pixels(&canvas)).await;
+    let (gpu, app) = started(device, start)?;
     events.spawn_app(Runner::new(move |events: &ActiveEventLoop| {
         let attributes = Window::default_attributes()
             .with_active(false)

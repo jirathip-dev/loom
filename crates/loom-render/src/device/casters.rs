@@ -1,9 +1,9 @@
-use super::figures::Coated;
 use super::frame::Span;
+use super::shell::{Shell, traces};
 use super::{Device, Frame};
 use crate::{Instance, MeshId, Vertex};
 use std::ops::Range;
-use wgpu::{BufferUsages, Features};
+use wgpu::BufferUsages;
 
 /// A mesh that throws a shadow in this frame, for a module that builds a shape of its own from it.
 #[derive(Clone, Debug)]
@@ -23,20 +23,23 @@ pub struct Caster {
     pub places: Vec<Instance>,
 }
 
-/// A figure's fibres in this frame, as rows of `recipe::STRAND_BYTES` placed in the world, each a ribbon of `recipe::COAT`.
+/// The coat of a figure that throws a shadow, seen by the eye or not, for a module that builds a shell over its skin in place of its fibres.
 #[derive(Clone, Debug)]
 pub struct CasterCoat {
-    /// The mesh they grow on and its place, of which `Frame::casters` has the body.
-    pub mesh: MeshId,
-    pub place: Instance,
-    pub strands: wgpu::Buffer,
-    pub fibres: Range<u32>,
-    /// How many pieces each ribbon has, of two corners an end.
-    pub segments: u32,
+    /// The figure without its coat, as `Frame::casters` has it, with its one place.
+    pub body: Caster,
+    /// For each corner of the body, how long the fibres about it are, as a share of `tall`: an `f32` each, and none for the last corners where no fibre grows on them.
+    pub grown: wgpu::Buffer,
+    /// For each corner of the body the next one at the same place at rest, a `u32` each, the last of them naming the first.
+    pub twins: wgpu::Buffer,
+    /// How far over the skin a middling tip reaches, in metres of the body's own space.
+    pub tall: f32,
+    /// How much light a metre of the way through the coat stops there: `exp(-thick * metres)` is left.
+    pub thick: f32,
 }
 
 pub(super) fn shaped(gpu: &wgpu::Device) -> BufferUsages {
-    if gpu.features().contains(Features::EXPERIMENTAL_RAY_QUERY) {
+    if traces(gpu) {
         BufferUsages::BLAS_INPUT.union(BufferUsages::STORAGE)
     } else {
         BufferUsages::empty()
@@ -84,27 +87,22 @@ impl Frame<'_> {
             .collect()
     }
 
-    /// The fibres this frame draws: a figure out of the eye's sight has none.
+    /// The coats of the figures among `casters`, those out of the eye's sight too: none on a device that was opened without rays.
     #[must_use]
     pub fn caster_coats(&self) -> Vec<CasterCoat> {
         let stood = self.stood();
-        let Some(strands) = &self.skinning.strands else {
-            return Vec::new();
-        };
-        let coat = |coat: &Coated| {
-            let at = u32::try_from(coat.figure).ok()?;
-            let body = stood
-                .draws
-                .iter()
-                .rfind(|span| span.instances.start == at)?;
+        let coat = |shell: &Shell| {
+            let at = u32::try_from(shell.figure).ok()?;
+            let own = |span: &&Span| span.instances.start == at && span.casts;
+            let span = stood.draws.iter().rfind(own)?;
             Some(CasterCoat {
-                mesh: body.mesh,
-                place: *stood.placed.get(coat.figure)?,
-                strands: strands.clone(),
-                fibres: coat.fibres.clone(),
-                segments: coat.corners / 2 - 1,
+                body: self.caster(span, &stood.placed)?,
+                grown: shell.grown.clone(),
+                twins: self.uploaded(span.mesh)?.twins.clone()?,
+                tall: shell.tall,
+                thick: shell.thick,
             })
         };
-        stood.coats.iter().filter_map(coat).collect()
+        stood.shells.iter().filter_map(coat).collect()
     }
 }

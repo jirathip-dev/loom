@@ -17,7 +17,7 @@ const FIBRES: &[&str] = &[
 
 /// How far each pixel of what moves went since the last frame, for smooth edges to find its history.
 pub struct Motion {
-    /// A part of the image's sides, zero where only the eye moved; written only by a frame in which something moves.
+    /// A part of the image's sides, zero where only the eye moved; written only by a frame in which something moves, and once.
     pub moved: Target,
     depth: Target,
     made: [Option<RenderPipeline>; 2],
@@ -51,7 +51,7 @@ impl Motion {
 impl Module for Motion {
     fn record(&mut self, frame: &mut Frame<'_>) {
         let (bodies, coats) = frame.moved();
-        if !bodies {
+        if !bodies || frame.wrote(self.moved) {
             return;
         }
         let [solid, fibres] = &mut self.made;

@@ -1,6 +1,6 @@
-use crate::open::experimental;
+use crate::open::{experimental, with_rays};
 use crate::{Live, Rays};
-use loom_render::wgpu::Limits;
+use loom_render::wgpu::{Adapter, Features, Limits};
 use loom_render::{
     Coat, CoatId, Device, Eye, Figure, GpuError, Instance, Light, Mat4, Material, MaterialId,
     MeshId, RAYS, Scene, Skin, Stylised, Vec3, Vertex, Wanted,
@@ -9,26 +9,53 @@ use std::f32::consts::FRAC_PI_4;
 
 pub const SMALL: (u32, u32) = (320, 180);
 
-/// A GPU that traces, or none where there is none: `LOOM_GPU=required` fails then, unless it is rays that it lacks.
+/// A GPU that traces, in software too, or none where there is none: `LOOM_GPU=required` fails then, unless it is rays that it lacks.
 pub fn traced(size: (u32, u32)) -> Option<Live> {
-    let live = opened(size, Rays::Wanted)?;
-    if live.shadows.is_none() {
-        eprintln!("ray test skipped: no ray hardware we know");
-        return None;
-    }
-    Some(live)
+    traced_by(size, |gpu, ours| forced(gpu, ours, Features::empty()))
 }
 
-pub fn opened(size: (u32, u32), rays: Rays) -> Option<Live> {
+/// `traced` on a GPU that stamps passes and nothing between them, as those of Apple do.
+pub fn traced_by_passes(size: (u32, u32)) -> Option<Live> {
+    traced_by(size, |gpu, ours| {
+        forced(gpu, ours, Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+    })
+}
+
+fn traced_by(size: (u32, u32), with: fn(&Adapter, Wanted) -> Wanted) -> Option<Live> {
+    let live = told(Device::offscreen_with(size, with).map(Live::new))?;
+    if !live.rays.able() {
+        eprintln!("ray test skipped: no ray queries");
+        return None;
+    }
+    Some(still(live))
+}
+
+fn forced(gpu: &Adapter, ours: Wanted, lacks: Features) -> Wanted {
+    let features = gpu.features() - lacks;
+    if features.contains(RAYS) {
+        with_rays((features, gpu.limits()), ours)
+    } else {
+        ours
+    }
+}
+
+pub fn told<T>(opened: Result<T, GpuError>) -> Option<T> {
     let must = std::env::var("LOOM_GPU").is_ok_and(|gpu| gpu == "required");
     let told = |why: &GpuError| {
         assert!(!must, "LOOM_GPU=required, but: {why}");
         eprintln!("GPU test skipped: {why}");
     };
-    let mut live = Live::offscreen(size, rays).inspect_err(told).ok()?;
+    opened.inspect_err(told).ok()
+}
+
+fn still(mut live: Live) -> Live {
     let exposure = &mut live.modules.exposure;
     (exposure.min, exposure.max) = (1.0, 1.0);
-    Some(live)
+    live
+}
+
+pub fn opened(size: (u32, u32), rays: Rays) -> Option<Live> {
+    told(Live::offscreen(size, rays)).map(still)
 }
 
 /// A `Live` with rays on wgpu's noop backend, which checks every shader and every call. It makes no ray scene, so no frame that traces one can be submitted there.

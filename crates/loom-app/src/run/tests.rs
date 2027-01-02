@@ -1,4 +1,4 @@
-use super::{Away, Mouse, close, feel, fold, grab, held, key, left, looked, moved, seen};
+use super::{Away, Mouse, close, feel, fold, grab, held, key, left, looked, moved, seen, started};
 use crate::actions::By;
 use crate::touch::Touches;
 use crate::{
@@ -543,3 +543,13 @@ fn an_end_before_the_app_came_up_is_told_to_nobody() {
 
 #[cfg(not(target_family = "wasm"))]
 mod props;
+
+#[test]
+fn an_app_is_started_on_the_device_that_was_opened_for_it_and_not_without_one() {
+    let device = loom_render::Device::recording((64, 32)).unwrap();
+    let (gpu, shown) = started(Ok(device), |gpu| gpu.shown()).unwrap();
+    assert_eq!((gpu.shown(), shown), ((64, 32), (64, 32)));
+    let none = Err(loom_render::GpuError::NoAdapter(String::new()));
+    let none = started(none, |_| panic!("an app without a GPU"));
+    assert!(none.is_err());
+}

@@ -135,7 +135,9 @@ pub enum Binding {
 }
 
 impl Binding {
-    fn ty(self) -> BindingType {
+    /// As an entry of a layout that `layout` does not make.
+    #[must_use]
+    pub fn ty(self) -> BindingType {
         let buffer = |ty| BindingType::Buffer {
             ty,
             has_dynamic_offset: false,

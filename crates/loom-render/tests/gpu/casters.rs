@@ -37,7 +37,7 @@ fn a_frame_lends_what_casts_a_shadow_and_nothing_else() {
 }
 
 #[test]
-fn a_figure_is_lent_as_its_bones_bend_it_and_its_coat_with_its_place() {
+fn a_figure_is_lent_as_its_bones_bend_it_and_its_coat_only_where_rays_can_be() {
     let (mut gpu, plush) = set();
     let from = Vec3::new(0.0, 2.0, 5.0);
     let places = [-1.0, 1.0].map(Vec3::splat);
@@ -53,32 +53,7 @@ fn a_figure_is_lent_as_its_bones_bend_it_and_its_coat_with_its_place() {
         "each has rows of its own"
     );
     assert_eq!(first.corners, second.corners);
-    let [coat] = &coats[..] else {
-        panic!("one coat, not {coats:?}");
-    };
-    assert_eq!((coat.mesh, coat.place), (plush.tube, once(places[1])[0]));
-    assert!(coat.fibres.len() > 100 && coat.segments >= 1);
-    let drawn = gpu.render(&scene).unwrap().triangles;
-    let fibres = coat.fibres.len() * usize::try_from(coat.segments).unwrap() * 2;
-    assert!(u64::from(drawn) > u64::try_from(fibres).unwrap());
-}
-
-#[test]
-fn a_coat_is_lent_with_its_own_body_and_as_many_pieces_as_are_drawn() {
-    let (mut gpu, plush) = set();
-    let from = Vec3::new(0.0, 2.0, 5.0);
-    let [bald, coated] = [false, true].map(|coat| {
-        let figure = plush.tube(Vec3::ONE, 0.4, coat);
-        plush.scene(from, Vec3::ZERO, SIZE, [figure])
-    });
-    let (_, coats) = lent(&mut gpu, &coated);
-    let [coat] = &coats[..] else {
-        panic!("one coat, not {coats:?}");
-    };
-    assert_eq!(coat.mesh, plush.tube);
-    let [bald, coated] = [bald, coated].map(|scene| gpu.render(&scene).unwrap().triangles);
-    let fibres = u32::try_from(coat.fibres.len()).unwrap();
-    assert_eq!(coated - bald, fibres * coat.segments * 2);
+    assert!(coats.is_empty(), "this device traces none: {coats:?}");
 }
 
 #[test]
