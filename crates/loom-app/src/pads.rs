@@ -1,5 +1,7 @@
 use crate::{Actions, Input, PadAxis, PadButton};
 use gilrs::EventType;
+#[cfg(windows)]
+use gilrs_windows as gilrs;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -118,6 +120,8 @@ mod tests {
     use super::{Held, Part, pad_axis, pad_button};
     use crate::{Actions, Bind, Binds, Input, PadAxis, PadButton, Source};
     use gilrs::{Axis, Button, EventType};
+    #[cfg(windows)]
+    use gilrs_windows as gilrs;
     use proptest::collection::vec;
     use proptest::prelude::*;
 

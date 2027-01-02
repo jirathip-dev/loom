@@ -16,8 +16,11 @@ glam = { version = "0.33.12", default-features = false, features = ["std", "libm
 loom-render = { path = "../loom-render", version = "0.0.0" }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11"] }
 
-[target.'cfg(any(target_os = "macos", target_os = "windows", all(target_os = "linux", linux_devices)))'.dependencies]
+[target.'cfg(any(target_os = "macos", all(target_os = "linux", linux_devices)))'.dependencies]
 gilrs = "0.11.2"
+
+[target.'cfg(windows)'.dependencies]
+gilrs-windows = { package = "gilrs", version = "0.11.2", git = "https://gitlab.com/gilrs-project/gilrs", rev = "6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc" } # one gilrs again with the next release (decision 003)
 
 [target.'cfg(target_family = "wasm")'.dependencies]
 web-time = "1.1.0"

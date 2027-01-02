@@ -94,6 +94,10 @@ impl Pacer {
   same and keeps its values.
 - All pads are one to the actions: of each button and each axis the pad furthest from rest counts. A pad that is unplugged
   lets go of all it held, and what another pad holds stays.
+- On Windows `gilrs` comes from its authors' repository at one commit until their next release, on macOS and Linux from
+  crates.io (`../../decisions/003-app-dependencies.md`). A game whose own `deny.toml` refuses git sources adds
+  `https://gitlab.com/gilrs-project/gilrs` to `allow-git` there, and one that refuses two copies of a crate adds
+  `gilrs@0.11.2` and `gilrs-core@0.6.8` to `skip`.
 - `Pacer::add` returns the whole ticks now due, at most 8 a frame; time beyond that is dropped, so a slow
   frame slows the simulation and never freezes it. `alpha` is how far the clock is into the next tick, 0 to 1,
   for drawing between two ticks.

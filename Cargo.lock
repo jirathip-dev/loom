@@ -760,7 +760,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "902fb00d3f6398e635be22e5c837b303c501835cca7ac11a47bba138f7aafdd8"
 dependencies = [
  "fnv",
- "gilrs-core",
+ "gilrs-core 0.6.8 (registry+https://github.com/rust-lang/crates.io-index)",
+ "log",
+ "uuid",
+ "vec_map",
+]
+
+[[package]]
+name = "gilrs"
+version = "0.11.2"
+source = "git+https://gitlab.com/gilrs-project/gilrs?rev=6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc#6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc"
+dependencies = [
+ "fnv",
+ "gilrs-core 0.6.8 (git+https://gitlab.com/gilrs-project/gilrs?rev=6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc)",
  "log",
  "uuid",
  "vec_map",
@@ -771,6 +783,26 @@ name = "gilrs-core"
 version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dc7f0ce6237abcc0523f2a5502b1e3fe5802daaae47ac14e166fe49551301ea9"
+dependencies = [
+ "inotify",
+ "js-sys",
+ "libc",
+ "libudev-sys",
+ "log",
+ "nix",
+ "objc2-core-foundation",
+ "objc2-io-kit",
+ "uuid",
+ "vec_map",
+ "wasm-bindgen",
+ "web-sys",
+ "windows",
+]
+
+[[package]]
+name = "gilrs-core"
+version = "0.6.8"
+source = "git+https://gitlab.com/gilrs-project/gilrs?rev=6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc#6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc"
 dependencies = [
  "inotify",
  "js-sys",
@@ -1137,7 +1169,8 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "loom-app"
 version = "0.0.0"
 dependencies = [
- "gilrs",
+ "gilrs 0.11.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "gilrs 0.11.2 (git+https://gitlab.com/gilrs-project/gilrs?rev=6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc)",
  "glam",
  "loom-render",
  "proptest",

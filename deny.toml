@@ -32,9 +32,14 @@ skip = [
     { crate = "read-fonts@0.37.0", reason = "cosmic-text 0.19 under glyphon is on read-fonts 0.37; egui 0.38 is on 0.46 (decision 005)" },
     { crate = "skrifa@0.40.0", reason = "cosmic-text 0.19 under glyphon is on skrifa 0.40, and swash is held to it; egui 0.38 is on 0.49 (decision 005)" },
     { crate = "harfrust@0.5.2", reason = "cosmic-text 0.19 under glyphon shapes with harfrust 0.5; egui 0.38 is on 0.15 (decision 005)" },
+    { crate = "gilrs@0.11.2", reason = "Windows takes its authors' repair, macOS and Linux the release; one copy again with the next release (decision 003)" },
+    { crate = "gilrs-core@0.6.8", reason = "under the two copies of gilrs; one copy again with the next release (decision 003)" },
     { crate = "smol_str@0.2.2", reason = "winit 0.30 is on smol_str 0.2; cosmic-text 0.19 is on 0.3 (decision 005)" },
 ]
 
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+required-git-spec = "rev"
+# Until a release of gilrs has the repair of a crash at the first button of a controller added on Windows (decision 003).
+allow-git = ["https://gitlab.com/gilrs-project/gilrs"]

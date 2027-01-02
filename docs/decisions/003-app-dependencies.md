@@ -8,13 +8,26 @@ pins what it links.
 | Crate | Used by | Why | Pinned |
 |---|---|---|---|
 | `winit` | loom-app | the window and its event loop, keys, mouse buttons, the wheel and the cursor | 0.30.13 |
-| `gilrs` | loom-app, macOS and Windows only | gamepad buttons and sticks | 0.11.2 |
+| `gilrs` | loom-app, macOS and Windows only | gamepad buttons and sticks | 0.11.2; on Windows the repair below, commit `6d8c47cc` |
 
 - `winit` is the latest stable release, built with default features off and `rwh_06` and `x11` on. On Linux
   it opens X11 only, and loads Xlib and xkbcommon at run time, so the Linux leg builds with no system package;
   a Wayland desktop runs it through XWayland. `0.31` was in beta.
 - `gilrs` is a dependency on macOS and Windows only: on Linux it needs `libudev`, a system package. There the
   action layer builds with no gamepad behind it.
+- On Windows alone `gilrs` comes from its authors' repository, https://gitlab.com/gilrs-project/gilrs, at commit
+  `6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc`, and not from crates.io (2027-01-02, #402). There 0.11.2 stops the program
+  when a controller that was added while it runs sends a button before its `Connected`; Steam adds such a controller to
+  every game. The authors repaired it with that commit, and no release has it yet. The owner approved this one address
+  and this one commit. `deny.toml` allows no other address, and refuses a git source that names no commit.
+- macOS and Linux stay on 0.11.2 from crates.io. At that commit the Linux part reads on without end, even when told not to
+  wait, while a controller that is gone stays on its list: one unplugged between the first look for controllers and the
+  start of the watch for changes would freeze the game. 0.11.2 looks once and returns.
+- Cargo takes one name from one source only, so the Windows copy is named `gilrs-windows` in `crates/loom-app/Cargo.toml`.
+  `Cargo.lock` holds both copies of `gilrs` and `gilrs-core`, no build links both, and `deny.toml` skips these two.
+  **With the first release that has the repair, and whose Linux part does not freeze, `gilrs` is one line from crates.io
+  again, and these go: `gilrs-windows`, its two lines in `pads.rs`, its line in `.gatekeeper/deps.toml`, and the two
+  skips and the address in `deny.toml`.**
 - The owner approved the 103 packages they add to `Cargo.lock` (#7), 173 to 276.
 - `deny.toml` skips 13 duplicate versions `winit` 0.30 brings: its `objc2` 0.5 family next to `wgpu`'s 0.6 on
   macOS, `windows-sys`, `rustix` and `linux-raw-sys` under `calloop`, `bitflags` 1, `thiserror` 1, and the
