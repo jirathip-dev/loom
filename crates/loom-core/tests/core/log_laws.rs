@@ -1,5 +1,4 @@
 use loom_core::{FORMAT, InputLog, LogHeader, Refused, Stamped, Tick};
-use proptest::prelude::*;
 use serde::Serialize;
 
 use crate::cases::Cases;
@@ -116,7 +115,8 @@ fn a_refusal_says_what_was_found_and_where() {
     );
 }
 
-fn read_back<T: Copy + Serialize + serde::de::DeserializeOwned>(number: T) -> [T; 2] {
+/// A number that went through a log, once as its setup and once as a command.
+pub fn read_back<T: Copy + Serialize + serde::de::DeserializeOwned>(number: T) -> [T; 2] {
     let header = LogHeader {
         format: FORMAT,
         sim: 3,
@@ -129,17 +129,4 @@ fn read_back<T: Copy + Serialize + serde::de::DeserializeOwned>(number: T) -> [T
     };
     let read = InputLog::<T, T>::parse(&written(&header, &[entry]), 3).unwrap();
     [read.header.setup, read.entries[0].cmd]
-}
-
-proptest! {
-    #[test]
-    fn prop_a_float_in_a_log_is_read_to_its_last_bit(
-        wide in prop::num::f64::NORMAL | prop::num::f64::SUBNORMAL | prop::num::f64::ZERO,
-        slim in prop::num::f32::NORMAL | prop::num::f32::SUBNORMAL | prop::num::f32::ZERO,
-    ) {
-        for number in [wide, 7.0 / 60.0] {
-            prop_assert_eq!(read_back(number).map(f64::to_bits), [number.to_bits(); 2]);
-        }
-        prop_assert_eq!(read_back(slim).map(f32::to_bits), [slim.to_bits(); 2]);
-    }
 }

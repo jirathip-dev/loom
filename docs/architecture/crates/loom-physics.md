@@ -397,6 +397,7 @@ include simulation only. Keep the finest sheet for film.
 
 - The same calls give the same bits, and a saved world goes on as if it had not stopped. So does one that was saved before
   there was `Thick`, with its `Water` and `Drops`, whatever is put, swapped or taken out first.
+- Every `f64` that is saved is saved by its bits, as a whole number, so it comes back exactly from any reader. The rest are `f32`.
 - What stands elsewhere than where `piece_mut` or `soft_mut` gave it out was put there, however that came about: also a copy
   from earlier, from another world or from a save, and also if the world is saved before its next step. It sets off
   from there, however fast it goes or spins: nothing is met on the way.

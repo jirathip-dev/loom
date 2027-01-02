@@ -1,0 +1,10 @@
+[package]
+name = "loom-core"
+version = "0.0.0"
+edition = "2024"
+
+[features]
+exact = ["serde_json/float_roundtrip"]
+
+[dependencies]
+serde_json = { path = "../../vendor/serde_json" }

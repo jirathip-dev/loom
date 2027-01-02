@@ -1,0 +1,10 @@
+[package]
+name = "loom-core"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+serde_json = { path = "../../vendor/serde_json" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+serde_json = { path = "../../vendor/serde_json", features = ["float_roundtrip"] }

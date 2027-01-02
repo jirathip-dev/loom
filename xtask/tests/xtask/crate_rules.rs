@@ -13,6 +13,9 @@ const R5_LIFTED: &[(&str, &str)] = &[
 const TRACERS: [(&str, &str); 2] = [("loom-trace", "R11"), ("loom-rays", "R13")];
 const PLAY: &str = "loom-play";
 const ECS: &str = "bevy_ecs";
+const CORE: &str = "loom-core";
+const JSON: &str = "serde_json";
+const EXACT: &str = "float_roundtrip";
 const TRACER_UNSAFE: &str = "unsafe { wgpu::ExperimentalFeatures::enabled() }";
 
 fn r5_root_attribute(name: &str) -> &'static str {
@@ -141,6 +144,11 @@ impl Graph {
             if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == ECS) {
                 found.push(format!("R6: {name} depends on {ECS}"));
             }
+            if name == CORE && !self.reads_floats_exactly_in_every_build(id) {
+                found.push(format!(
+                    "D10: {CORE} may be built with a {JSON} that lacks {EXACT}"
+                ));
+            }
             if TRACERS.iter().any(|(tracer, _)| *tracer == name) {
                 let manifest = Path::new(self.packages[id]["manifest_path"].as_str().unwrap());
                 let dir = manifest.parent().unwrap();
@@ -168,6 +176,19 @@ impl Graph {
             }
         }
         found
+    }
+
+    fn reads_floats_exactly_in_every_build(&self, id: &str) -> bool {
+        let json: Vec<&Value> = items(&self.packages[id]["dependencies"])
+            .filter(|dep| dep["name"] == JSON)
+            .collect();
+        json.is_empty()
+            || json.iter().any(|dep| {
+                dep["kind"].is_null()
+                    && dep["target"].is_null()
+                    && dep["optional"] == false
+                    && strings(&dep["features"]).any(|feature| feature == EXACT)
+            })
     }
 
     fn sources(&self, id: &str, wanted: impl Fn(&str) -> bool) -> Vec<PathBuf> {
@@ -304,4 +325,12 @@ fn glam_without_libm_is_refused_by_r6() {
     assert_refused("glam-without-libm", "R6");
     assert_refused("glam-may-come-without-libm", "R6");
     assert_refused("glam-with-libm-by-a-feature", "R6");
+}
+
+#[test]
+fn a_loom_core_that_may_read_a_float_inexactly_in_a_games_build_is_refused_by_d10() {
+    assert_refused("core-reads-floats-fast", "D10");
+    assert_refused("core-reads-floats-exactly-in-tests", "D10");
+    assert_refused("core-may-read-floats-exactly", "D10");
+    assert_refused("core-reads-floats-exactly-on-one-system", "D10");
 }

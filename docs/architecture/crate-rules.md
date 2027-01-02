@@ -76,7 +76,7 @@ Rule numbers are given once and never reused; a gap is a rule that does not appl
 
 **The graph test** is `xtask/tests/xtask/crate_rules.rs`. It reads `cargo metadata --locked` twice, with the default
 features and with every feature on, so that an optional dependency is seen with all it brings. It walks each resolved
-graph, and for R6, R11, R12 and R13 the declared dependencies, and checks R4, R5, R6, R11, R12 and R13. Each rule is proven by a tiny workspace under
+graph, and for R6, R11, R12, R13 and D10 the declared dependencies, and checks R4, R5, R6, R11, R12 and R13, and D10 of `determinism.md`. Each rule is proven by a tiny workspace under
 `xtask/tests/fixtures/crate-rules/` that must fail it and nothing else, and `clean` must pass. It runs in
 `local/test` on every pull request. A text search cannot see a dependency or a feature that arrives through
 another crate; the resolved graph can.

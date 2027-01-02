@@ -21,6 +21,25 @@ results across platforms are not promised.
 | D7 | An entity has one name, its `SimId`; there is no other handle | types: every call of `World` takes and gives a `SimId` and nothing else for an entity; R6 keeps `bevy_ecs`, whose `Entity` was the other handle, out of the build. Test `an_entity_is_its_id_and_an_id_is_given_once` (`crates/loom-core/tests/core/world.rs`): `spawn` refuses an id that is taken |
 | D8 | Every component and resource in the world is in the state registry, so it is saved and hashed | `Registry::unregistered(&world)` counts the parts that are neither registered nor loom's own; the caller asserts it is 0 after its runs. Test `bug_163_every_part_present_and_not_registered_is_counted_once` (`crates/loom-core/tests/core/registry_laws.rs`) checks the count for every mix of present and registered parts, and `a_part_that_no_entity_has_any_more_is_still_counted`, beside it, that a part which came and went is counted too, and `a_type_that_is_part_and_shared_value_is_known_only_where_it_is_registered` that a type held as both is counted for each |
 | D9 | State holds finite floats only | the save path: `serde_json` writes a non-finite float as `null`, which `Registry::restore` cannot read back into a float, so a saved and resumed run fails loudly. Test `a_float_that_is_not_finite_fails_to_load_instead_of_changing_the_run` (`crates/loom-core/tests/core/registry_laws.rs`) |
+| D10 | A float in a save or a log is read back to its last bit | `loom-core` turns on `float_roundtrip` of `serde_json` in its own dependency, so every build with `loom-core` has it. The graph test (`crate-rules.md`) refuses a `loom-core` that has it only in its tests, behind a feature or on one system; fixtures `core-reads-floats-fast`, `core-reads-floats-exactly-in-tests`, `core-may-read-floats-exactly`, `core-reads-floats-exactly-on-one-system`. Test `prop_a_float_in_a_save_or_a_log_is_read_to_its_last_bit` (`crates/loom-core/tests/core/exact_laws.rs`) |
+
+## What a caller may rely on when it reads a save
+
+`InputLog::parse` reads a log. A `State` and a `SaveHeader` have no reader of their own: the caller reads them with its own
+`serde_json`. Cargo builds one `serde_json` 1 for a program and joins the features that its crates ask for, so the
+caller's is exact as well (D10) and its manifest need not say so. With that:
+
+- Every finite `f32` and `f64` in a component, a resource, a setup or a command comes back with the same bits, -0.0 too.
+- `State::hash` of the state read from a file, before any `restore`, is the hash of the state that was written. So a load
+  can hold it against the `hash` in its `SaveHeader`.
+
+It does not hold by itself in these cases:
+
+- **A program without `loom-core`**, such as a viewer of saves, or a game that takes `loom-physics` alone: it names
+  `serde_json = { version = "1", features = ["float_roundtrip"] }` itself. A build script is such a program too.
+- **Another reader than `serde_json` 1.** It has to read floats exactly on its own.
+- **An `f32` in a setup or a command whose type has `#[serde(tag)]`, `untagged` or `flatten`.** serde keeps it as an `f64`
+  on the way. Of all finite `f32`, only 7.038531e-26 and its negative come back changed, by one bit. In a `State` they do not.
 
 ## sim-lints
 
@@ -44,6 +63,6 @@ one list and it lives here. A new banned call is a new list entry and a fixture 
 | `Runner` | every system once a step, in the listed order, on one thread; then `Tick` advances by one |
 | `canonical` | the canonical bytes of any `Serialize` value: fixed-width little-endian numbers, floats by their bits, lengths before contents |
 | `Registry`, `State`, `HashReport` | the world's state captured by name, entities in `SimId` order; restored into a new world; hashed per section and in total |
-| `InputLog`, `Stamped`, `LogHeader`, `SaveHeader` | commands stamped `(tick, seq)`; a log out of order, a wrong `format` or a wrong `sim` version is `Refused`, also one made in code, by `InputLog::check`; a float is read to its last bit (`float_roundtrip` of `serde_json`) |
+| `InputLog`, `Stamped`, `LogHeader`, `SaveHeader` | commands stamped `(tick, seq)`; a log out of order, a wrong `format` or a wrong `sim` version is `Refused`, also one made in code, by `InputLog::check`; a float is read to its last bit (D10) |
 | `NavGrid`, `LayeredNav`, `Explored`, `step_crowd`, `TransportNetwork`, `DispatchQueue`, `ReservationLedger`, `Workstation` | plain values in the caller's state: ordered collections only, ties broken by id, no clock or randomness of their own; the same inputs and calls give the same bits |
 | `cheapest_route`, `reach_within` | the same answer whatever order a node's steps come in, as long as the caller's steps and estimate are the same for the same node: ties go by cost, estimate and the node's own order |
