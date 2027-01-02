@@ -5,6 +5,7 @@ mod far_water;
 mod figures;
 mod handout;
 mod keep;
+mod levels;
 mod linear;
 mod living;
 mod modules;

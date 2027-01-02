@@ -63,6 +63,7 @@ impl Device {
     pub fn free_coat(&mut self, coat: CoatId);
     pub fn free(&mut self, mesh: MeshId);
     pub fn texture(&mut self, pixels: &[u8], size: (u32, u32)) -> TextureId;
+    pub fn texture_with_levels(&mut self, pixels: &[u8], size: (u32, u32)) -> TextureId;  // even from afar
     pub fn material(&mut self, material: &Material) -> MaterialId;
     pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId;
     pub fn water(&mut self, water: &Water) -> MaterialId;

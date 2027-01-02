@@ -1,4 +1,5 @@
 mod figures;
+mod levels;
 mod moved;
 mod passes;
 mod readback;
@@ -6,6 +7,7 @@ mod step;
 mod surface;
 
 pub use figures::{COAT, STRAND_BYTES, coated, skinned};
+pub use levels::upload_levels;
 pub use moved::{Shift, moved, moved_coat};
 pub use passes::*;
 pub use readback::*;
@@ -233,7 +235,7 @@ fn linear(address: AddressMode, compare: Option<CompareFunction>) -> SamplerDesc
         address_mode_w: address,
         mag_filter: FilterMode::Linear,
         min_filter: FilterMode::Linear,
-        mipmap_filter: MipmapFilterMode::Nearest,
+        mipmap_filter: MipmapFilterMode::Linear,
         lod_min_clamp: 0.0,
         lod_max_clamp: 32.0,
         compare,

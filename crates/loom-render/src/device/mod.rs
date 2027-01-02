@@ -30,7 +30,7 @@ use crate::figure::Hull;
 use crate::half::from_half;
 use crate::recipe::{
     Binding, HDR, extent, filled, group, layout, read_texture, read_texture_async, sampler,
-    uniform, upload_2d,
+    uniform, upload_2d, upload_levels,
 };
 use crate::{
     Flesh, GpuError, Hair, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent,
@@ -385,6 +385,13 @@ impl Device {
     pub fn texture(&mut self, pixels: &[u8], size: (u32, u32)) -> TextureId {
         self.textures
             .push(upload(&self.wgpu, &self.queue, pixels, size));
+        TextureId(self.textures.len() - 1)
+    }
+
+    /// `texture` with smaller copies of itself, which are read where it is seen from afar: a fine pattern, such as a weave, evens out there instead of showing stripes that are not in it. It takes about a third more memory, and up to twice as much where one side is far longer than the other.
+    pub fn texture_with_levels(&mut self, pixels: &[u8], size: (u32, u32)) -> TextureId {
+        let view = upload_levels(&self.wgpu, &self.queue, "texture", (pixels, size));
+        self.textures.push(view);
         TextureId(self.textures.len() - 1)
     }
 
