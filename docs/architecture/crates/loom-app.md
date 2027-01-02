@@ -98,6 +98,8 @@ impl Pacer {
   same and keeps its values.
 - All pads are one to the actions: of each button and each axis the pad furthest from rest counts. A pad that is unplugged
   lets go of all it held, and what another pad holds stays.
+- The first press of a pad's button counts as fully down, and each later one as far as its value says. On Windows `gilrs` tells no
+  value at the first.
 - On Windows `gilrs` comes from its authors' repository at one commit until their next release, on macOS and Linux from
   crates.io (`../../decisions/003-app-dependencies.md`). A game whose own `deny.toml` refuses git sources adds
   `https://gitlab.com/gilrs-project/gilrs` to `allow-git` there, and one that refuses two copies of a crate adds

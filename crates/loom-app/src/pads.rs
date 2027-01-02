@@ -22,11 +22,20 @@ impl Held {
             EventType::AxisChanged(axis, value, _) => {
                 pad_axis(axis).map(|axis| (Part::Stick(axis), value))
             }
+            EventType::ButtonPressed(button, _) => {
+                let told = pad_button(button).and_then(|own| self.press(pad, Part::Button(own)));
+                return told.into_iter().collect();
+            }
             EventType::Disconnected => return self.unplug(pad),
             _ => None,
         };
         let told = turned.map(|(part, value)| self.turn(pad, part, value));
         told.into_iter().collect()
+    }
+
+    fn press(&mut self, pad: usize, part: Part) -> Option<Input> {
+        let new = !self.0.contains_key(&(part, pad));
+        new.then(|| self.turn(pad, part, 1.0))
     }
 
     fn turn(&mut self, pad: usize, part: Part, value: f32) -> Input {
@@ -173,6 +182,25 @@ mod tests {
             held.hear(0, &EventType::Disconnected),
             [south(0.0), stick(0.0)]
         );
+    }
+
+    #[test]
+    fn the_first_press_of_a_button_counts_and_later_ones_are_left_to_their_value() {
+        let trigger = Part::Button(PadButton::LeftTrigger);
+        let pulled = |value| Input::Pad(PadButton::LeftTrigger, value);
+        let mut held = Held::default();
+        assert_eq!(held.press(3, trigger), Some(pulled(1.0)));
+        assert_eq!(held.turn(3, trigger, 0.0), pulled(0.0));
+        assert_eq!(held.press(3, trigger), None, "its value comes next");
+        assert_eq!(held.turn(3, trigger, 0.75), pulled(0.75));
+        assert_eq!(
+            held.press(4, trigger),
+            Some(pulled(1.0)),
+            "another pad's first"
+        );
+        assert_eq!(held.hear(4, &EventType::Disconnected), [pulled(0.75)]);
+        assert_eq!(held.hear(3, &EventType::Disconnected), [pulled(0.0)]);
+        assert_eq!(held.press(3, trigger), Some(pulled(1.0)), "it is back");
     }
 
     #[derive(Clone, Copy, Debug)]
