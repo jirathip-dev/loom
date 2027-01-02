@@ -1,4 +1,4 @@
-use super::{Change, Cost, LEAST_BETWEEN_MS, Pace, Rate, SHARES, Verdict};
+use super::{Change, Cost, FULL, LEAST_BETWEEN_MS, Pace, Rate, SHARES, Verdict, WORTH_A_STEP};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -43,12 +43,84 @@ fn steady(pace: &mut Pace, seconds: f32, work: Work) -> Vec<f32> {
     changes.into_iter().map(|(share, _)| share).collect()
 }
 
+fn noisy(pace: &mut Pace, seconds: f32, work: Work, noise: &[f32]) -> Vec<(f32, f32)> {
+    let mut times = noise.iter().cycle();
+    run(pace, seconds, |share| {
+        at(work, share, *times.next().unwrap())
+    })
+}
+
 fn sixty() -> Pace {
     Pace::new(Rate::Sixty, 0.7)
 }
 
 fn work() -> impl Strategy<Value = Work> {
-    (0.1..50.0_f32, [0.0..20.0_f32, 0.1..80.0], any::<bool>())
+    let fixed = prop_oneof![Just(0.0), 0.0..20.0_f32];
+    (0.125..50.0_f32, (fixed, 0.125..80.0_f32), any::<bool>())
+        .prop_map(|(cpu, (fixed, drawn), in_turn)| (cpu, [fixed, drawn], in_turn))
+}
+
+fn noise() -> impl Strategy<Value = Vec<f32>> {
+    vec((-0.04..0.04_f32).prop_map(|off| 1.0 + off), 97)
+}
+
+fn load() -> impl Strategy<Value = (Rate, Work)> {
+    (select(&RATES[..]), work())
+}
+
+fn load_at_a_limit() -> impl Strategy<Value = (Rate, Work)> {
+    let part = (select(&SHARES[..]), 0.75..1.125_f32);
+    (load(), part).prop_map(|((rate, (cpu, parts, in_turn)), (share, part))| {
+        let cost = at((cpu, parts, in_turn), share, 1.0);
+        let whole = super::whole(cpu, cost.gpu_ms.unwrap(), in_turn);
+        let times = rate.budget_ms() * part / whole;
+        (rate, (cpu * times, parts.map(|ms| ms * times), in_turn))
+    })
+}
+
+fn load_at_a_saving_or_a_tie() -> impl Strategy<Value = (Rate, Work)> {
+    let part = prop_oneof![Just(1.0), 0.0..1.0_f32];
+    let off = prop_oneof![Just(0.0), -0.01..0.01_f32];
+    let kind = (0..2_usize, any::<bool>(), any::<bool>());
+    (select(&RATES[..]), kind, part, off, 0.9375..3.0_f32).prop_map(
+        |(rate, (nth, saving, in_turn), part, off, over)| {
+            let less = super::pixels(SHARES[nth], SHARES[nth + 1]);
+            let rest = (WORTH_A_STEP - less) / (1.0 - WORTH_A_STEP);
+            let (cpu, fixed) = match (saving, in_turn) {
+                (false, _) => (part + 1.0, part),
+                (true, false) => (WORTH_A_STEP * (rest * part + 1.0), rest * part),
+                (true, true) => (part * (rest + 1.0) / 2.0, rest - part * (rest + 1.0) / 2.0),
+            };
+            let whole = super::whole(cpu, fixed + 1.0, in_turn);
+            let times = rate.budget_ms() * over / whole;
+            let drawn = (1.0 + off) / SHARES[nth].powi(2);
+            (rate, (cpu * times, [fixed * times, drawn * times], in_turn))
+        },
+    )
+}
+
+fn any_load() -> impl Strategy<Value = (Rate, Work)> {
+    prop_oneof![load(), load_at_a_limit(), load_at_a_saving_or_a_tie()]
+}
+
+fn clear_of_every_limit((rate, work): (Rate, Work)) -> bool {
+    let limit = rate.budget_ms() * FULL;
+    let clear = |ms: f32, edge: f32, by: f32| (ms / edge - 1.0).abs() > by;
+    SHARES.iter().enumerate().all(|(nth, share)| {
+        let cost = at(work, *share, 1.0);
+        let gpu = cost.gpu_ms.unwrap();
+        let whole = |lower: &f32| {
+            let gpu = gpu * super::pixels(*share, *lower);
+            super::whole(cost.cpu_ms, gpu, work.2)
+        };
+        let worth = whole(share) * WORTH_A_STEP;
+        let next = SHARES.get(nth + 1);
+        SHARES[nth..]
+            .iter()
+            .all(|own| clear(whole(own), limit, 0.05))
+            && next.is_none_or(|own| clear(whole(own), worth, 0.001))
+            && clear(gpu, cost.cpu_ms, 0.001)
+    })
 }
 
 fn ms() -> impl Strategy<Value = f32> {
@@ -85,17 +157,25 @@ proptest! {
     }
 
     #[test]
-    fn prop_a_steady_load_settles_within_seconds_and_stays(
-        rate in select(&RATES[..]),
+    fn prop_a_load_with_noise_only_ever_goes_down_a_step_at_a_time(
+        (rate, work) in any_load(),
         lowest in 0.5..1.0_f32,
-        work in work(),
-        noise in vec(0.96..1.04_f32, 97),
+        noise in noise(),
     ) {
-        let mut pace = Pace::new(rate, lowest);
-        let mut times = noise.iter().cycle();
-        let mut cost = |share| at(work, share, *times.next().unwrap());
-        prop_assert!(run(&mut pace, 30.0, &mut cost).len() < SHARES.len());
-        prop_assert_eq!(run(&mut pace, 400.0, &mut cost), vec![]);
+        let changes = noisy(&mut Pace::new(rate, lowest), 430.0, work, &noise);
+        let shares: Vec<f32> = changes.iter().map(|(share, _)| *share).collect();
+        prop_assert!(SHARES[1..].starts_with(&shares), "{:?}", changes);
+    }
+
+    #[test]
+    fn prop_a_load_clear_of_the_limit_settles_within_seconds_and_stays(
+        (rate, work) in any_load().prop_filter("at a limit", |own| clear_of_every_limit(*own)),
+        lowest in 0.5..1.0_f32,
+        noise in noise(),
+    ) {
+        let changes = noisy(&mut Pace::new(rate, lowest), 430.0, work, &noise);
+        prop_assert!(changes.len() < SHARES.len(), "{:?}", changes);
+        prop_assert!(changes.iter().all(|(_, when)| *when <= 30_000.0), "{:?}", changes);
     }
 
     #[test]
@@ -142,6 +222,64 @@ fn a_load_the_gpu_cannot_bear_goes_down_a_step_at_a_time_to_the_lowest_allowed()
             assert_eq!(pace.last_change() == Change::Long, steps > 0);
         }
     }
+}
+
+#[test]
+fn a_load_at_the_limit_may_go_down_late_and_then_stays_there() {
+    let told = "0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 1.0283202 0.96 0.96 0.99941385 1.0339597 \
+        1.026636 0.96 1.0388484 1.018221 1.0213151 1.0355204 1.0399936 1.0062485 1.0206016 \
+        0.96 0.96 0.96 0.96 0.96 1.031543 1.0062321 0.96 1.0271736 1.0045283 0.96 0.96 0.96 \
+        0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 \
+        0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 \
+        0.96 0.99726385 1.0155313 0.96 0.9899475 0.99267715 1.0269171 1.0159701 1.0048144 \
+        0.9795195 1.0166149 1.0222201 1.0162675 0.96 0.96 0.96 0.96 0.96 0.96 0.96 0.96 \
+        0.9955432 0.97209513 0.96 1.0078663 1.0193199 0.96 0.96";
+    let noise: Vec<f32> = told
+        .split(' ')
+        .map(|times| times.parse().unwrap())
+        .collect();
+    assert_eq!(noise.len(), 97);
+    let work = (27.820_803, [4.088_903_4, 4.126_690_4], true);
+    goes_down_late_and_stays((Rate::Thirty, work), &noise, 2);
+}
+
+#[test]
+fn a_load_where_a_step_is_just_worth_it_may_go_down_late_and_then_stays_there() {
+    for (rate, work, stride, steps) in [
+        (Rate::Sixty, (17.1, [0.0, 19.0], false), 1, 1),
+        (Rate::Thirty, (34.2, [0.0, 38.0], false), 31, 1),
+        (
+            Rate::Thirty,
+            (8.736, [13.416_001, 12.480_000_5], true),
+            5,
+            2,
+        ),
+    ] {
+        goes_down_late_and_stays((rate, work), &spread(1.0, 0.0008, stride), steps);
+    }
+}
+
+#[test]
+fn a_load_the_same_for_both_in_turn_may_go_down_late_and_then_stays_there() {
+    for (rate, work) in [
+        (Rate::Sixty, (15.9952, [0.0, 15.995_201], true)),
+        (Rate::Thirty, (31.9904, [0.0, 31.990_402], true)),
+    ] {
+        goes_down_late_and_stays((rate, work), &spread(1.02, 0.0002, 30), 1);
+    }
+}
+
+fn spread(middle: f32, by: f32, stride: u16) -> Vec<f32> {
+    let off = |nth: u16| f32::from(nth * stride % 97) - 48.0;
+    (0..97).map(|nth| middle + off(nth) * by).collect()
+}
+
+fn goes_down_late_and_stays((rate, work): (Rate, Work), noise: &[f32], steps: usize) {
+    assert!(!clear_of_every_limit((rate, work)), "{work:?}");
+    let changes = noisy(&mut Pace::new(rate, 0.5), 3600.0, work, noise);
+    let shares: Vec<f32> = changes.iter().map(|(share, _)| *share).collect();
+    assert_eq!(shares, SHARES[1..=steps], "{work:?}");
+    assert!(changes[steps - 1].1 > 30_000.0, "{changes:?}");
 }
 
 #[test]
