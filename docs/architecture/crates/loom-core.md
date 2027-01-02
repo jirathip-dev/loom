@@ -293,6 +293,16 @@ owed too, by the path `cargo mutants --list` gives it. What ships from a file th
 `ci/mutants <crate>`, or `ci/mutants <crate>/<part>` for the files whose path under `src` starts so, and `--only <regex>` picks the
 mutants whose name matches.
 
+A mutant may never end, or take memory until the machine has none. `ci/mutants` runs each test program in a process group of
+its own and stops the whole group at a limit of time or of memory. The mutant then "ran away": its name is printed with the reason and the last
+line counts it on its own, as no test failed and nothing outlived every test either, so it does not fail the run. One that
+passes the limit of memory and ends before it is stopped ran away too, by the peak the system kept of it. The
+memory is what macOS calls the footprint, and on Linux what is resident or swapped out, of all the group's processes. One
+program may hold 3,072 MB, or less when many `--jobs` would take more than 24,576 MB together; `--memory` sets another limit. A test that
+passes the limit with no mutant ends the run with an error that names it. A run that is ended from outside, even by a
+signal it cannot catch, leaves no test behind: a second process waits for its end and then ends the groups it left.
+`local/runaway` (`ci/runaway`) holds all of this to a small crate whose mutants grow, hang, leave a child, take much memory for a moment or just fail.
+
 A test written so that a planted mistake is noticed, such as a second, plainer account of what a function makes, goes into a
 folder `mutants` below a `tests` folder of its crate: `src/shape/tests/mutants/solid.rs`, `tests/core/mutants/stride.rs`. A
 test that says what the code promises stays outside. `[tests] exclude` in `.gatekeeper/config.toml` keeps the Rust in

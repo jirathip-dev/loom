@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests every mutant of each crate named, from one build a crate.
 
-ci/mutants [--only REGEX] [--jobs N] <crate>[/<part>]...
+ci/mutants [--only REGEX] [--jobs N] [--memory MB] <crate>[/<part>]...
 
 A part is the start of a path under the crate's `src`: `loom-physics/solve` is that folder, and `loom-physics/s` all that
 begins with an s. A crate whose mutants make too long a build is judged part by part.
@@ -10,11 +10,21 @@ cargo-mutants names the mutants, and `.cargo/mutants.toml` leaves out those no t
 copied once a mutant behind a `match` on a number read when the process starts, so one build holds them all. A first run
 notes which functions each test reaches; a mutant then meets only the tests that reach its function. One left alive by
 all of them is printed, and the exit code is 1.
+
+A test program that takes too long or too much memory is stopped with all it started, and its mutant "ran away": that is
+printed with the reason and counted on its own, and it does not change the exit code. One that took too much memory and
+ended before it could be stopped ran away too, whether its tests passed or not. What still runs when this run is itself
+ended, by whatever signal, is stopped too.
 """
-import argparse, collections, concurrent.futures, fcntl, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time, tomllib
+import argparse, collections, concurrent.futures, ctypes, fcntl, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
+import threading, time, tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FLOOR_SECS = 20
+# The most one test program may hold, and the most all of them may at once, which leaves a 32 GB machine room for the rest.
+MEMORY_MB = 3072
+ALL_MEMORY_MB = 24576
+LOOK_SECS = 0.1
 # A mutant that divides by zero is for a test to find, not for a lint. Allowed here and not by RUSTFLAGS, which would
 # build every dependency anew.
 ALLOWED = "\n".join(f'{lint} = "allow"' for lint in ("arithmetic_overflow", "unconditional_panic", "overflowing_literals"))
@@ -43,6 +53,82 @@ pub mod mutant_switch {
 
 def sh(args, **kw):
     return subprocess.run(args, text=True, capture_output=True, **kw)
+
+
+class Sizes:
+    """How much memory a process group holds, with what the system compressed or swapped out, which a resident size misses."""
+
+    def __init__(self):
+        self.lock, self.groups, self.read_at = threading.Lock(), {}, -LOOK_SECS
+        if sys.platform == "darwin":
+            self.proc = ctypes.CDLL("/usr/lib/libproc.dylib")
+
+    def of(self, group):
+        """In MB."""
+        return sum(map(self.footprint if sys.platform == "darwin" else self.resident_and_swapped, self.members(group))) >> 20
+
+    def members(self, group):
+        if sys.platform == "darwin":
+            pids = (ctypes.c_int * 1024)()
+            self.proc.proc_listpgrppids(group, pids, ctypes.sizeof(pids))
+            return [pid for pid in pids if pid]
+        with self.lock:
+            # One reading of all processes takes some milliseconds, so every worker shares it.
+            if time.monotonic() - self.read_at > LOOK_SECS / 2:
+                self.groups = collections.defaultdict(list)
+                for pid in filter(str.isdigit, os.listdir("/proc")):
+                    stat = self.text(pid, "stat")
+                    if stat:
+                        self.groups[int(stat.rpartition(")")[2].split()[2])].append(pid)
+                self.read_at = time.monotonic()
+            return self.groups.get(group, [])
+
+    def footprint(self, pid):
+        # `struct rusage_info_v0`: 16 bytes of UUID, then `ri_phys_footprint` as the eighth of ten numbers.
+        info = (ctypes.c_uint64 * 12)()
+        return info[9] if self.proc.proc_pid_rusage(pid, 0, info) == 0 else 0
+
+    def resident_and_swapped(self, pid):
+        return 1024 * sum(map(int, re.findall(r"(?m)^Vm(?:RSS|Swap):\s*(\d+) kB$", self.text(pid, "status"))))
+
+    @staticmethod
+    def text(pid, name):
+        try:
+            return pathlib.Path("/proc", pid, name).read_text(errors="replace")
+        except OSError:
+            return ""
+
+
+def end(group):
+    """Kills every process of a group."""
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # None is left; macOS says the second of a group whose last process is dead and not yet waited for.
+
+
+def guard():
+    """Starts the process that outlives this one to end the groups it leaves, and returns the pipe that names them.
+
+    A group is named as `+pid` by its own first process before that turns into the test program, so none runs unnamed, and
+    as `-pid` once it is ended. The pipe closes when this process is gone, also by a signal it cannot catch.
+    """
+    names, pipe = os.pipe()
+    if os.fork():
+        os.close(names)
+        return pipe
+    os.setsid()
+    os.close(pipe)
+    nowhere = os.open(os.devnull, os.O_RDWR)
+    for stream in range(3):
+        os.dup2(nowhere, stream)
+    groups = set()
+    with open(names) as lines:
+        for name in map(int, lines):
+            groups.add(name) if name > 0 else groups.discard(-name)
+    for group in groups:
+        end(group)
+    os._exit(0)
 
 
 class Source:
@@ -286,15 +372,35 @@ class Crate:
         sys.exit("the mutants did not settle into a build")
 
     def run(self, exe, tests, env, limit, tree=None):
+        """Whether the tests pass, why their program ran away if it did, and its largest size in MB."""
+        named = ["/bin/sh", "-c", 'echo "+$$" >&0; exec "$@" </dev/null', "sh"]
+        over = f"memory: over {self.args.memory} MB"
+        away, size, nap = None, 0, 0.0005
         with tempfile.TemporaryFile("w+") as log:
-            child = subprocess.Popen([exe, "--exact", "--test-threads", "2", *tests], cwd=(tree or self.tree) / "crates" / self.name,
-                                     env={**self.env, **env}, stdout=log, stderr=log)
-            try:
-                return child.wait(timeout=limit) == 0
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
-                return False
+            child = subprocess.Popen([*named, exe, "--exact", "--test-threads", "2", *tests], cwd=(tree or self.tree) / "crates" / self.name,
+                                     env={**self.env, **env}, stdin=self.args.guard, stdout=log, stderr=log, process_group=0)
+            started = looked = time.monotonic()
+            while not (ended := os.wait4(child.pid, os.WNOHANG))[0]:
+                now = time.monotonic()
+                if now - looked >= LOOK_SECS:
+                    looked, size = now, max(size, self.args.sizes.of(child.pid))
+                if size > self.args.memory:
+                    away = over
+                elif now - started > limit:
+                    away = f"time: over {limit:.0f} s"
+                if away:
+                    end(child.pid)
+                    ended = os.wait4(child.pid, 0)
+                    break
+                time.sleep(nap)
+                nap = min(2 * nap, LOOK_SECS / 2)
+            child.returncode = os.waitstatus_to_exitcode(ended[1])
+            end(child.pid)
+            os.write(self.args.guard, b"-%d\n" % child.pid)
+        # The system keeps the peak of a program that ended between two looks: in bytes on macOS, in KB on Linux.
+        peak = ended[2].ru_maxrss >> (20 if sys.platform == "darwin" else 10)
+        size = max(size, peak)
+        return child.returncode == 0, away or (over if size > self.args.memory else None), size
 
     def trace(self, exes):
         """The tests that reach each function, quickest first."""
@@ -311,40 +417,46 @@ class Crate:
         def one(item):
             n, (exe, test) = item
             started = time.monotonic()
-            ok = self.run(exe, [test], {"MUTANT_TRACE": str(traces / str(n))}, 600)
-            return n, exe, test, ok, time.monotonic() - started
+            ok, away, size = self.run(exe, [test], {"MUTANT_TRACE": str(traces / str(n))}, 600)
+            if size > self.args.memory:
+                away = f"memory: {size} MB, and {self.args.memory} MB is the limit"
+            return n, exe, test, ok, time.monotonic() - started, away, size
 
         with concurrent.futures.ThreadPoolExecutor(self.args.jobs) as pool:
             done = list(pool.map(one, enumerate(found)))
-        broken = [test for _, _, test, ok, _ in done if not ok]
+        broken = [f"{test} ({away})" if away else test for _, _, test, ok, _, away, _ in done if away or not ok]
         if broken:
             sys.exit("fail with no mutant: " + ", ".join(broken))
-        for n, exe, test, _, secs in sorted(done, key=lambda d: d[4]):
+        for n, exe, test, _, secs, _, size in sorted(done, key=lambda d: d[4]):
             path = traces / str(n)
             for f in set(path.read_text().split()) if path.exists() else ():
-                reach[int(f)].append((exe, test, secs))
+                reach[int(f)].append((exe, test, secs, size))
         targets = dict(exes)
-        self.quickest = [(targets[exe], test, secs) for _, exe, test, _, secs in sorted(done, key=lambda d: d[4])]
+        self.quickest = [(targets[exe], test, secs, size) for _, exe, test, _, secs, _, size in sorted(done, key=lambda d: d[4])]
         self.slowest = max((d[4] for d in done), default=0)
+        self.largest = max((d[6] for d in done), default=0)
         return reach
 
-    def passes(self, tests, env, tree=None):
-        """Whether all of the tests pass, met quickest first and no more once one fails."""
+    def verdict(self, tests, env, tree=None):
+        """"alive" if all of the tests pass, met quickest first and no more once one does not, else "caught" or why it ran away."""
         while tests:
             exe = tests[0][0]
-            batch, spent = [], 0.0
+            batch, spent, held = [], 0.0, 0
             for t in tests:
-                if t[0] != exe or len(batch) == 12 or (batch and spent + t[2] > 2 * tests[0][2] + 0.5):
+                # Tests of one program hold their memory side by side, which must not look like a mutant that ran away.
+                if t[0] != exe or len(batch) == 12 or (batch and (spent + t[2] > 2 * tests[0][2] + 0.5 or held + t[3] > self.args.memory)):
                     break
                 batch.append(t)
                 spent += t[2]
+                held += t[3]
             tests = tests[len(batch):]
-            if not self.run(exe, [t[1] for t in batch], env, FLOOR_SECS + 10 * spent, tree):
-                return False
-        return True
+            ok, away, _ = self.run(exe, [t[1] for t in batch], env, FLOOR_SECS + 10 * spent, tree)
+            if away or not ok:
+                return away or "caught"
+        return "alive"
 
     def judge(self, m, reach):
-        return not self.passes(reach.get(m["fn"]["index"], []), {"MUTANT": str(m["id"])})
+        return self.verdict(reach.get(m["fn"]["index"], []), {"MUTANT": str(m["id"])})
 
     def alone(self, m):
         """A mutant of a constant, of a function a constant calls or of an `impl Trait` answer: one build for it."""
@@ -358,8 +470,8 @@ class Crate:
             sys.exit(f"cannot build {m['name']}:\n{done.stderr[-4000:]}")
         else:
             exes = {target: exe for exe, target in self.tests(messages)}
-            tests = [(exes[target], test, secs) for target, test, secs in self.quickest]
-            verdict = "alive" if self.passes(tests, {}, self.plain) else "caught"
+            tests = [(exes[target], test, secs, size) for target, test, secs, size in self.quickest]
+            verdict = self.verdict(tests, {}, self.plain)
         path.write_text(src.text)
         return verdict
 
@@ -391,32 +503,50 @@ def survivors(name, args):
     exes = crate.build()
     say(f"built; {len(crate.dropped)} do not compile")
     reach = crate.trace(exes)
-    say(f"traced; the slowest test takes {crate.slowest:.1f} s")
+    say(f"traced; the slowest test takes {crate.slowest:.1f} s, the largest {crate.largest} MB of the {args.memory} MB it may")
     lone = [m for m in crate.mutants.values() if m["fn"] is None or m["fn"]["lone"] or m["fn"]["name"] in crate.consts]
     judged = [m for m in crate.mutants.values() if m["id"] not in crate.dropped and m not in lone]
 
-    def lives(m, dead):
-        if not dead:
+    def told(m, verdict):
+        if verdict == "alive":
             print(("alive     " if m in lone or reach.get(m["fn"]["index"]) else "unreached ") + m["name"], flush=True)
-        return not dead
+        elif verdict not in ("caught", "unviable"):
+            print(f"ran away  {m['name']} ({verdict})", flush=True)
+            verdict = "ran away"
+        return verdict
 
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        alive = sum(pool.map(lambda m: lives(m, crate.judge(m, reach)), judged))
+        counts = collections.Counter(pool.map(lambda m: told(m, crate.judge(m, reach)), judged))
     if lone:
         crate.copy(crate.plain)
-    alive += sum(lives(m, crate.alone(m) != "alive") for m in lone)
-    say(f"{len(judged)} judged together and {len(lone)} alone: {alive} alive")
-    return alive
+    counts.update(told(m, crate.alone(m)) for m in lone)
+    say(f"{len(judged)} judged together and {len(lone)} alone: {counts['alive']} alive, {counts['ran away']} ran away")
+    return counts["alive"]
+
+
+def positive(word):
+    number = int(word)
+    if number < 1:
+        raise ValueError
+    return number
 
 
 def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("crates", nargs="+", metavar="crate")
     ask.add_argument("--only", default="", help="a regex over the mutants' names")
-    ask.add_argument("--jobs", type=int, default=4)
+    ask.add_argument("--jobs", type=positive, default=4)
+    ask.add_argument("--memory", type=positive, metavar="MB", help="the most one test program may hold "
+                     f"(default: {MEMORY_MB}, or less if that times the jobs is over {ALL_MEMORY_MB})")
     args = ask.parse_args()
+    args.memory = args.memory or min(MEMORY_MB, ALL_MEMORY_MB // args.jobs)
+    if args.memory * args.jobs > ALL_MEMORY_MB:
+        sys.exit(f"{args.jobs} jobs of {args.memory} MB may take more than {ALL_MEMORY_MB} MB together")
     for word in args.crates:
         refuse_what_is_not_there(word)
+    # Ctrl-C ends this process at once, as the other signals do, and the guard ends the rest.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    args.sizes, args.guard = Sizes(), guard()
     return int(sum([survivors(name, args) for name in args.crates]) > 0)
 
 

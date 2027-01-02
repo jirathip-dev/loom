@@ -1,0 +1,6 @@
+about = "ci/mutants stops a mutant that takes too long or too much memory with all it started, calls it `ran away` and not caught or alive, names a test that is too large with no mutant, and leaves nothing running when it is itself ended (ci/runaway)"
+fix = "ci/runaway names the promise that broke: mend it in ci/mutants"
+budget_secs = 60
+setup = ["rust"]
+paths = ["ci/mutants", "ci/runaway", "mise.toml"]
+run = "ci/runaway"

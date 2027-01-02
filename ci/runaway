@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""Tests what ci/mutants does with a mutant that runs away, on a small crate this file writes: ci/runaway [TEST]...
+
+A test of that crate calls here when it starts and its line closes only when its process is gone, so what is left running is
+seen without a guess at how long it takes to die. None of them trusts ci/mutants to stop it: each holds HELD_MB at most and
+ends by itself after LIFE, which is longer than a test here waits for it to be gone.
+"""
+import json, os, pathlib, re, shutil, signal, socket, subprocess, unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PLACE = ROOT / "target" / "runaway"
+PATIENCE_SECS = 20
+FUNCTIONS = ("grows", "hangs", "child_grows", "child_hangs", "left", "fails", "spikes", "child_spikes")
+LIB = "pub const STRIDE: u32 = 1;\n" + "".join(f"pub fn {name}(at: u32) -> u32 {{\n    at + 1\n}}\n" for name in FUNCTIONS) + """
+#[cfg(test)]
+mod tests;
+"""
+TESTS = """
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::{thread, time::Duration};
+
+const STEPS: u32 = 3;
+const HELD_MB: usize = 512;
+const SPIKE_MB: usize = 384;
+const LIFE: Duration = Duration::from_secs(120);
+
+fn call(test: &str) {
+    thread::spawn(|| {
+        thread::sleep(LIFE);
+        std::process::exit(1);
+    });
+    if let Ok(port) = std::env::var("CALL_AT") {
+        let mut line = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        writeln!(line, "{test} {}", std::env::var("MUTANT").unwrap_or_default()).unwrap();
+        std::mem::forget(line);
+    }
+}
+
+fn goes_on(test: &str, holds: usize, next: impl Fn(u32) -> u32) {
+    call(test);
+    println!("{test} is here");
+    let (mut at, mut held) = (0, Vec::new());
+    while at < STEPS {
+        if held.len() < holds {
+            held.push(vec![1_u8; 1 << 20]);
+        } else {
+            thread::sleep(Duration::from_millis(1));
+        }
+        at = next(at);
+    }
+}
+
+fn spike(test: &str, next: impl Fn(u32) -> u32) {
+    call(test);
+    let size = if next(0) == 1 { 0 } else { SPIKE_MB << 20 };
+    let held = std::hint::black_box(vec![1_u8; size]);
+    assert_eq!(held.len(), size);
+}
+
+fn child(test: &str) -> Command {
+    let mut own = Command::new(std::env::current_exe().unwrap());
+    own.args(["--exact", "--ignored", "--nocapture", &format!("tests::{test}")]);
+    own
+}
+
+#[test]
+fn grows() { goes_on("grows", HELD_MB, super::grows); }
+#[test]
+fn strides() { goes_on("strides", HELD_MB, |at| at + super::STRIDE); }
+#[test]
+fn hangs() { goes_on("hangs", 0, super::hangs); }
+#[test]
+fn has_a_child_that_grows() { assert!(child("child_grows").status().unwrap().success()); }
+#[test]
+#[ignore = "a child"]
+fn child_grows() { goes_on("child_grows", HELD_MB, super::child_grows); }
+#[test]
+fn has_a_child_that_hangs() { assert!(child("child_hangs").status().unwrap().success()); }
+#[test]
+#[ignore = "a child"]
+fn child_hangs() { goes_on("child_hangs", 0, super::child_hangs); }
+#[test]
+fn fails_and_leaves_a_child() {
+    let mut left = child("left").stdout(Stdio::piped()).spawn().unwrap();
+    let mut told = BufReader::new(left.stdout.take().unwrap()).lines();
+    assert!(told.any(|line| line.unwrap().ends_with("left is here")));
+    assert_eq!(super::left(0), 1, "and the child is left");
+    assert!(left.wait().unwrap().success());
+}
+#[test]
+#[ignore = "a child"]
+fn left() { goes_on("left", 0, super::left); }
+#[test]
+fn fails() {
+    call("fails");
+    assert_eq!(super::fails(0), 1);
+}
+#[test]
+fn spikes() { spike("spikes", super::spikes); }
+#[test]
+fn has_a_child_that_spikes() { assert!(child("child_spikes").status().unwrap().success()); }
+#[test]
+#[ignore = "a child"]
+fn child_spikes() { spike("child_spikes", super::child_spikes); }
+"""
+PACKAGE = '[package]\nname = "away"\nversion = "0.0.0"\nedition = "2024"\n'
+FILES = {
+    "Cargo.toml": '[workspace]\nmembers = ["crates/away"]\nresolver = "3"\n',
+    "Cargo.lock": 'version = 4\n\n[[package]]\nname = "away"\nversion = "0.0.0"\n',
+    ".gitignore": "/target\n",
+    ".cargo/mutants.toml": "exclude_re = []\n",
+    "bin/cargo-mutants": '#!/bin/sh\nexec cat "${0%/*}/listed.json"\n',
+    "crates/away/Cargo.toml": PACKAGE,
+    "crates/away/src/lib.rs": LIB,
+    "crates/away/src/tests.rs": TESTS,
+}
+
+
+def listed():
+    """What cargo-mutants would say: STRIDE as 0, and in each function `at * 1`, which never gets on from 0."""
+    def span(line, column, end_line, end_column):
+        return {"start": {"line": line, "column": column}, "end": {"line": end_line, "column": end_column}}
+
+    path = "crates/away/src/lib.rs"
+    yield {"file": path, "function": None, "name": "STRIDE", "replacement": "0", "span": span(1, 25, 1, 26)}
+    for n, name in enumerate(FUNCTIONS):
+        line = 2 + 3 * n
+        function = {"function_name": name, "return_type": "-> u32", "span": span(line, 1, line + 2, 2)}
+        yield {"file": path, "function": function, "name": f"in {name}", "replacement": "*", "span": span(line + 1, 8, line + 1, 9)}
+
+
+class Runaway(unittest.TestCase):
+    maxDiff = None
+
+    def setUp(self):
+        self.root = PLACE / self._testMethodName
+        shutil.rmtree(self.root, ignore_errors=True)
+        for name, text in {**FILES, "bin/listed.json": json.dumps(list(listed()))}.items():
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(text)
+        (self.root / "bin/cargo-mutants").chmod(0o755)
+        (self.root / "ci").mkdir()
+        shutil.copy2(ROOT / "ci" / "mutants", self.root / "ci")
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        self.calls = socket.create_server(("127.0.0.1", 0), backlog=128)
+        self.addCleanup(self.calls.close)
+
+    def swap(self, name, old, new):
+        text = (self.root / name).read_text()
+        self.assertEqual(text.count(old), 1, old)
+        (self.root / name).write_text(text.replace(old, new))
+
+    def start(self, *args):
+        env = dict(os.environ, PATH=f"{self.root / 'bin'}:{os.environ['PATH']}", CALL_AT=str(self.calls.getsockname()[1]))
+        return subprocess.Popen([self.root / "ci/mutants", *args, "away"], env=env, text=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def judged(self, *args):
+        run = self.start(*args)
+        said = run.communicate()[0]
+        return run.returncode, said
+
+    def call(self):
+        line = self.calls.accept()[0]
+        line.settimeout(PATIENCE_SECS)
+        name = line.makefile().readline().strip()
+        return name, line
+
+    def all_gone(self, *known):
+        """The names of all that called, once the run is over and if none of them still runs."""
+        calls = list(known)
+        self.calls.setblocking(False)
+        try:
+            while True:
+                calls.append(self.call())
+        except BlockingIOError:
+            self.calls.setblocking(True)
+        for name, line in calls:
+            try:
+                while line.recv(64):
+                    pass
+            except ConnectionResetError:
+                pass
+            except TimeoutError:
+                self.fail(f"{name} still runs")
+            line.close()
+        return [name for name, _ in calls]
+
+    def test_one_that_runs_away_is_stopped_with_all_it_started_and_told_apart_from_a_caught_one(self):
+        self.swap("ci/mutants", "FLOOR_SECS = 20", "FLOOR_SECS = 2")
+        code, said = self.judged("--memory", "256")
+        # The limit of time grows with what the tests took with no mutant, which is more on a busy machine.
+        memory, time = "(memory: over 256 MB)", "(time: over N s)"
+        told = [re.sub(r"\(time: over \d+ s\)$", time, line) for line in re.findall(r"(?m)^(?:ran away|alive|unreached) .*", said)]
+        self.assertEqual(sorted(told), sorted([
+            f"ran away  STRIDE {memory}", f"ran away  in grows {memory}", f"ran away  in child_grows {memory}",
+            f"ran away  in hangs {time}", f"ran away  in child_hangs {time}",
+            f"ran away  in spikes {memory}", f"ran away  in child_spikes {memory}"]), said)
+        self.assertIn("8 judged together and 1 alone: 0 alive, 7 ran away", said)
+        self.assertEqual(code, 0, said)
+        called = self.all_gone()
+        for name in ("grows 2", "hangs 3", "child_grows 4", "child_hangs 5", "left 6", "fails 7"):
+            self.assertIn(name, called)
+
+    def test_one_left_alive_still_fails_a_run_in_which_another_ran_away(self):
+        self.swap("crates/away/src/tests.rs", "assert_eq!(super::fails(0), 1);", "super::fails(0);")
+        code, said = self.judged("--memory", "256", "--only", "grows|fails")
+        self.assertIn("alive     in fails\n", said)
+        self.assertIn("3 judged together and 0 alone: 1 alive, 2 ran away", said)
+        self.assertEqual(code, 1, said)
+
+    def test_one_that_passes_the_limit_and_ends_between_two_looks_ran_away_too(self):
+        self.swap("ci/mutants", "LOOK_SECS = 0.1", "LOOK_SECS = 60")
+        ran_away = [f"ran away  in {name} (memory: over 256 MB)" for name in ("child_spikes", "spikes")]
+        alive = ["alive     in child_spikes", "alive     in spikes"]
+
+        def holds(memory, lines, counted, left):
+            code, said = self.judged("--memory", memory, "--only", "spikes")
+            self.assertEqual(sorted(re.findall(r"(?m)^(?:ran away|alive|unreached) .*", said)), lines, said)
+            self.assertIn(f"2 judged together and 0 alone: {counted}", said)
+            self.assertEqual(code, left, said)
+
+        holds("256", ran_away, "0 alive, 2 ran away", 0)
+        holds("1024", alive, "2 alive, 0 ran away", 1)
+        self.swap("crates/away/src/tests.rs", "assert_eq!(held.len(), size);", "assert_eq!(held.len(), 0);")
+        holds("256", ran_away, "0 alive, 2 ran away", 0)
+        holds("1024", [], "0 alive, 0 ran away", 0)
+
+    def test_a_test_over_the_limit_with_no_mutant_is_an_error_that_names_it(self):
+        self.swap("crates/away/src/tests.rs", "STEPS: u32 = 3;", "STEPS: u32 = 400;")
+        code, said = self.judged("--memory", "256")
+        broken = re.search(r"(?m)^fail with no mutant: (.*)", said)
+        self.assertTrue(broken, said)
+        named = re.findall(r"tests::(\w+) \(memory: \d+ MB, and 256 MB is the limit\)", broken[1])
+        self.assertEqual(sorted(named), ["grows", "has_a_child_that_grows", "strides"], said)
+        self.assertEqual(code, 1)
+        self.all_gone()
+
+    def test_a_run_that_is_ended_from_outside_leaves_nothing_running(self):
+        for end in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+            with self.subTest(end.name):
+                run, calls = self.start("--only", "in child_hangs"), []
+                while not calls or calls[-1][0] != "child_hangs 1":
+                    calls.append(self.call())
+                run.send_signal(end)
+                run.communicate()
+                self.assertEqual(run.returncode, -end)
+                self.all_gone(*calls)
+
+    def test_all_jobs_together_fit_a_machine_of_32_gb(self):
+        refused = "9 jobs of 3072 MB may take more than 24576 MB together\n"
+        self.assertEqual(self.judged("--jobs", "9", "--memory", "3072"), (1, refused))
+        code, said = self.judged("--jobs", "12", "--only", "fails")
+        self.assertIn("MB of the 2048 MB it may", said)
+        self.assertEqual(code, 0, said)
+
+    def test_a_number_of_jobs_or_of_mb_below_1_is_refused(self):
+        for option in ("--jobs", "--memory"):
+            for word in ("0", "-1", "x"):
+                with self.subTest(option=option, word=word):
+                    code, said = self.judged(option, word)
+                    self.assertIn(f"argument {option}: invalid positive value: '{word}'", said)
+                    self.assertEqual(code, 2, said)
+
+
+if __name__ == "__main__":
+    unittest.main()
