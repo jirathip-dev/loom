@@ -5,6 +5,7 @@ use super::swept::{Look, swept};
 use super::tree::{Room, Tree, both};
 use crate::Thing;
 use crate::soft::{Bound, Cover, SoftId};
+use crate::turn::Turn;
 use glam::{DVec3, Quat, Vec3};
 use std::cell::Cell;
 
@@ -393,7 +394,7 @@ impl Shell {
     /// Where something at `at`, whose nearest place this is, is after another share of the tick if it goes along, and how it has turned since.
     pub fn carries(&self, place: &Place, at: DVec3, [from, to]: [f32; 2]) -> (DVec3, Quat) {
         let [(was, before), (now, after)] = [from, to].map(|when| self.at(place, when));
-        let turn = Quat::from_rotation_arc(before, after);
-        (now + (turn * (at - was).as_vec3()).as_dvec3(), turn)
+        let turn = Quat::arc(before, after);
+        (now + turn.turns((at - was).as_vec3()).as_dvec3(), turn)
     }
 }

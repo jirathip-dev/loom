@@ -2,6 +2,7 @@ use super::ahead::goes;
 use super::{Ahead, Bound, Load, Soft, SoftId};
 use crate::shape::held_in;
 use crate::solve::End;
+use crate::turn::Turn;
 use crate::world::{index, number};
 use crate::{Kind, Piece, PieceId, World};
 use glam::{Quat, Vec3};
@@ -116,7 +117,7 @@ impl Seam {
 impl Piece {
     fn taken(&self, on: Vec3, ahead: &Ahead) -> Vec3 {
         if self.asleep() {
-            return self.at + self.turn * on;
+            return self.at + self.turn.turns(on);
         }
         let falls = if self.kind == Kind::Free {
             ahead.gravity * ahead.dt
@@ -124,7 +125,7 @@ impl Piece {
             Vec3::ZERO
         };
         let turned = Quat::from_scaled_axis(self.spin * ahead.dt) * self.turn;
-        self.at + (self.velocity + falls) * ahead.dt + turned * on
+        self.at + (self.velocity + falls) * ahead.dt + turned.turns(on)
     }
 }
 
@@ -173,7 +174,7 @@ impl World {
         Some(match thing {
             Thing::Piece(id) => {
                 let piece = self.piece(id)?;
-                Held::Piece(id, piece.turn.inverse() * (at - piece.at))
+                Held::Piece(id, piece.turn.inverse().turns(at - piece.at))
             }
             Thing::Soft(id) => Held::Soft(id, self.soft(id).map(|soft| soft.under(at))?),
         })

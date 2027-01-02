@@ -4,6 +4,7 @@ use crate::shape::{
     FIRMEST, FURTHEST, Part, Placed, Shape, at_most, finite_or, held_in, sound_part, unit,
 };
 use crate::solve::FASTEST;
+use crate::turn::Turn;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -159,7 +160,7 @@ impl Piece {
     pub(crate) fn put(&mut self, at: Vec3, turn: Quat) {
         if let Some(turn) = unit(turn).filter(|_| at.is_finite()) {
             self.turn = turn;
-            self.at = held_in(at + self.turn * self.middle);
+            self.at = held_in(at + self.turn.turns(self.middle));
             self.put = true;
             self.puts = puts::NONE;
         }
@@ -196,7 +197,7 @@ impl Piece {
     /// Where its own origin is, and how it is turned.
     #[must_use]
     pub fn place(&self) -> (Vec3, Quat) {
-        (self.at - self.turn * self.middle, self.turn)
+        (self.at - self.turn.turns(self.middle), self.turn)
     }
 
     /// `place` as the matrix a mesh in the piece's own space is drawn with.
@@ -274,7 +275,7 @@ impl Piece {
         let part = |part: &Part| {
             Placed::new(
                 part.shape,
-                self.at + self.turn * part.at,
+                self.at + self.turn.turns(part.at),
                 self.turn * part.turn,
             )
         };

@@ -1,4 +1,5 @@
 use crate::shape::{FURTHEST, finite_or, unit};
+use crate::turn::Turn;
 use crate::{Part, Piece, Shape};
 use glam::{Quat, Vec3};
 
@@ -81,7 +82,10 @@ impl From<Part> for Outline {
         let near = |at: f32| finite_or(at, 0.0).clamp(-FURTHEST, FURTHEST);
         let at = Vec3::from_array(part.at.to_array().map(near));
         Self {
-            points: points.into_iter().map(|point| at + turn * point).collect(),
+            points: points
+                .into_iter()
+                .map(|point| at + turn.turns(point))
+                .collect(),
             triangles,
             round,
         }

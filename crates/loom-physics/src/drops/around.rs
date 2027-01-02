@@ -9,6 +9,7 @@ use super::solid::{Solid, Way};
 use super::tree::{Room, Tree};
 use crate::ground::Height;
 use crate::soft::Thing;
+use crate::turn::Turn;
 use crate::{SoftId, World};
 use glam::{DVec3, Vec3};
 
@@ -328,7 +329,10 @@ impl<'a> View<'a> {
     fn leave(&self, from: DVec3) -> Option<Side> {
         let own = self.solids(from, from).flat_map(|solid| {
             let out = solid.side(from).out;
-            SIDES.map(|way| solid.turn * way).into_iter().chain([out])
+            SIDES
+                .map(|way| solid.turn.turns(way))
+                .into_iter()
+                .chain([out])
         });
         let soft = self.shells(from, from);
         let soft = soft.filter_map(|own| Some(own.nearest(from, from, self.when, 0.0)?.out));

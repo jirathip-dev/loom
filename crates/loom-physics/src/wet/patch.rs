@@ -2,6 +2,7 @@ use super::form::{Cast, Column, Form, Spot};
 use super::{COAT, KEEPS, Soak};
 use crate::ground::Height;
 use crate::soft::Bound;
+use crate::turn::Turn;
 use crate::{Quat, Thing, World};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -118,7 +119,7 @@ impl Place {
         let sides = [Vec2::X, Vec2::Y].map(|by| spot.along(by));
         let goes = match pose {
             Pose::Still => sides,
-            Pose::Hard(turn) => sides.map(|by| *turn * by),
+            Pose::Hard(turn) => sides.map(|by| turn.turns(by)),
             Pose::Soft(soft) => {
                 let binds = self.binds.get_or_insert_with(|| {
                     let near = |by: Vec3| spot.at.lerp(spot.at + by, grain);

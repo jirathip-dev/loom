@@ -3,6 +3,7 @@ use super::row::{Line, MOST, Row, Slice, steps};
 use super::sheet::{LAID, Sheet};
 use super::{Bound, Grip, POINTS};
 use crate::rod::Rod;
+use crate::turn::Turn;
 use crate::world::{index, number};
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -39,12 +40,12 @@ impl Flat {
     }
 
     fn aside(&self, lies: Quat) -> Vec3 {
-        lies * Vec3::X * self.aside.x + lies * Vec3::Z * self.aside.y
+        lies.turns(Vec3::X) * self.aside.x + lies.turns(Vec3::Z) * self.aside.y
     }
 
     fn out(&self, lies: Quat) -> Vec3 {
         let across = if self.aside.y > 0.0 { Vec3::X } else { Vec3::Z };
-        lies * across * self.radius
+        lies.turns(across) * self.radius
     }
 
     fn off(&self, other: &Self) -> f32 {
@@ -173,7 +174,7 @@ impl Row {
         let lies = |place: usize| self.sails.get(place).map(|sail| sail.lies);
         let own = lies(cut.place).unwrap_or(Quat::IDENTITY);
         let next = lies(cut.place + 1).filter(|_| cut.share > 0.0);
-        next.map_or(own, |next| own.lerp(next, cut.share))
+        next.map_or(own, |next| own.mixed(next, cut.share))
     }
 
     pub fn lay_rails(&mut self, line: &Line, places: &[Vec3]) {
@@ -209,7 +210,7 @@ impl Row {
             });
             let marks: Vec<Bead> = marks.collect();
             let sizes = [Vec3::ZERO, Vec3::X * slice.wide, Vec3::Z * slice.thick];
-            let rim = sizes.map(|size| fixed(lies * size * 0.5));
+            let rim = sizes.map(|size| fixed(lies.turns(size) * 0.5));
             let edges = [-1.0, 1.0].map(|end| fixed(side * end));
             self.marks.extend(marks);
             self.rims.push(rim);
@@ -355,7 +356,7 @@ impl Row {
             let middle = all.chunks(POINTS).nth(place);
             let middle = middle.map_or(at, |own| own.iter().sum::<Vec3>() * 0.25);
             let turn = self.turns.get(place).copied().unwrap_or(Quat::IDENTITY);
-            turn.inverse() * (at - middle)
+            turn.inverse().turns(at - middle)
         });
         let on = self.shared((place, place + 1), share, off);
         Some((Grip { on, roll }, held))

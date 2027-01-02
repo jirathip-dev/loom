@@ -1,5 +1,6 @@
 use crate::shape::{FIRMEST, FURTHEST, at_most, finite_or};
 use crate::solve::Pace;
+use crate::turn::Turn;
 use crate::world::{awake, index, number};
 use crate::{PieceId, World};
 use glam::{Quat, Vec3};
@@ -172,10 +173,10 @@ impl World {
             return None;
         }
         let places = [self.piece(one)?, self.piece(other)?].map(|piece| (piece.at, piece.turn));
-        let line = Quat::from_rotation_arc(Vec3::X, along.try_normalize().unwrap_or(Vec3::X));
-        let [first, second] = places.map(|(_, turn)| (turn.inverse() * line).normalize());
+        let line = Quat::arc(Vec3::X, along.try_normalize().unwrap_or(Vec3::X));
+        let [first, second] = places.map(|(_, turn)| (turn.inverse() * line).unit());
         let end = |(at, turn): (Vec3, Quat), end: Vec3| {
-            turn.inverse() * at_most(end - at, 4.0 * FURTHEST)
+            turn.inverse().turns(at_most(end - at, 4.0 * FURTHEST))
         };
         let joint = Joint {
             hold: hold.sound(),

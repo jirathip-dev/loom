@@ -3,6 +3,7 @@ use crate::drops::{Before, Motion, short};
 use crate::shape::{Placed, at_most};
 use crate::soft::Bound;
 use crate::solve::{Both, Six};
+use crate::turn::Turn;
 use crate::{Piece, PieceId, Soft, SoftId, Thing, World};
 use glam::{DMat3, DVec3, Quat, Vec3, Vec4};
 
@@ -275,7 +276,7 @@ impl Goer {
                 if let ([off, by], Weight::Hard(..)) = (self.off.as_slice(), &self.weight) {
                     own.at += *off;
                     if *by != Vec3::ZERO {
-                        own.turn = (Quat::from_scaled_axis(*by) * turn).normalize();
+                        own.turn = (Quat::from_scaled_axis(*by) * turn).unit();
                     }
                 }
             }
@@ -425,7 +426,7 @@ impl Goer {
             return (at, turn);
         };
         let turn = Quat::from_scaled_axis(*by) * turn;
-        (at + off.as_dvec3(), turn.normalize())
+        (at + off.as_dvec3(), turn.unit())
     }
 
     fn tugs(&mut self) {
@@ -498,7 +499,7 @@ impl Goer {
         for mark in &mut marks {
             match (&mark.hold, &self.way) {
                 (Hold::Hard(arm), _) => {
-                    let place = |(at, turn): (DVec3, Quat)| at + (turn * *arm).as_dvec3();
+                    let place = |(at, turn): (DVec3, Quat)| at + turn.turns(*arm).as_dvec3();
                     let was = place((self.middle[0], self.turned));
                     (mark.was, mark.now, mark.own) = (was, place(now), place(plain));
                 }

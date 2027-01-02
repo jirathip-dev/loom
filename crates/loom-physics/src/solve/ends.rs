@@ -1,5 +1,6 @@
 use super::body::Body;
 use super::{Motion, Motions};
+use crate::turn::Turn;
 use glam::Vec3;
 
 /// What one side of a push is.
@@ -94,7 +95,7 @@ impl Field<'_, '_> {
 
     fn piece(&self, at: usize, (on, roll): (Vec3, Vec3)) -> (Motion, Vec3) {
         let motion = self.motions.get(at);
-        (motion, motion.turn * on + roll)
+        (motion, motion.turn.turns(on) + roll)
     }
 
     pub fn place(&self, end: End) -> Stood {

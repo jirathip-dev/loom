@@ -3,6 +3,7 @@ use super::near::cell;
 use crate::drops::{Side, View, off};
 use crate::shape::{at_most, finite_or, held_in, sound_part};
 use crate::solve::FASTEST;
+use crate::turn::Turn;
 use crate::{Part, Shape};
 use glam::{DVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -163,7 +164,7 @@ pub fn filled(
                 if off(part.shape, own).0 > 0.0 {
                     continue;
                 }
-                let at = part.at - from + part.turn * own;
+                let at = part.at - from + part.turn.turns(own);
                 if is_free(view, from.as_dvec3() + at.as_dvec3(), Vec3::ZERO, grain) && !near(at) {
                     new.push(at);
                 }

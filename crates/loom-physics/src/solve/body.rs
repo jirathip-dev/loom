@@ -4,6 +4,7 @@ use super::{FASTEST, FASTEST_TURN, Step, over};
 use crate::Soft;
 use crate::shape::at_most;
 use crate::soft::{Bound, Grip};
+use crate::turn::Turn;
 use crate::world::index;
 use glam::{Mat3, Quat, Vec3};
 
@@ -251,7 +252,7 @@ impl<'a> Stuffed<'a> {
         let turn = Quat::from_scaled_axis(slowed * h);
         let on = each.zip(&self.arms).map(|((at, speed), arm)| {
             let bends = *speed - gone - spun.cross(*arm);
-            let turned = turn * *arm;
+            let turned = turn.turns(*arm);
             (
                 *at + (gone + bends) * h + (turned - *arm),
                 gone + bends + slowed.cross(turned),

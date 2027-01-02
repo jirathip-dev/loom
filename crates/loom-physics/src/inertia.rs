@@ -1,4 +1,5 @@
 use crate::shape::finite_or;
+use crate::turn::Turn;
 use glam::{Mat3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +27,7 @@ impl Ease {
 
     /// Twice the energy of a piece turned by `turn` that spins at `spin`.
     pub fn turning(&self, turn: Quat, spin: Vec3) -> f32 {
-        let spin = (turn * self.axes).normalize().inverse() * spin;
+        let spin = (turn * self.axes).unit().inverse().turns(spin);
         let each = spin.to_array().into_iter().zip(self.about.to_array());
         let each = each.filter(|(_, ease)| *ease > 0.0);
         each.map(|(spin, ease)| spin * spin / ease).sum()
@@ -122,7 +123,7 @@ impl Inertia {
         let [x, y, z] = axes.map(narrow);
         Ease {
             about: Vec3::from(about.to_array().map(|ease| finite_or(ease, 0.0))),
-            axes: Quat::from_mat3(&Mat3::from_cols(x, y, z)).normalize(),
+            axes: Quat::from_mat3(&Mat3::from_cols(x, y, z)).unit(),
         }
     }
 }

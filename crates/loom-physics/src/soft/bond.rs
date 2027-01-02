@@ -1,6 +1,7 @@
 use super::row::Row;
 use super::stretch::Firm;
 use super::{Bound, Soft, pick};
+use crate::turn::Turn;
 use crate::world::index;
 use glam::{Quat, Vec3};
 use std::collections::BTreeMap;
@@ -68,11 +69,11 @@ impl Row {
                 continue;
             };
             let [near, far] = [(first, link.arms[0]), (next, link.arms[1])];
-            let [near, far] = [near, far].map(|((at, turn), arm)| at + turn * arm);
+            let [near, far] = [near, far].map(|((at, turn), arm)| at + turn.turns(arm));
             let (joined, lies) = (near.midpoint(far), first.1 * link.lies);
             let mut bond = |off: Vec3, way: Option<Vec3>, firm: f32| {
                 let at = joined + off;
-                let arms = [first, next].map(|(middle, turn)| turn.inverse() * (at - middle));
+                let arms = [first, next].map(|(middle, turn)| turn.inverse().turns(at - middle));
                 let on = self.shared((one, one + 1), 0.5, arms);
                 let mut shares = on.shares.map(|share| share * 2.0);
                 for share in shares.iter_mut().skip(super::POINTS) {
@@ -90,9 +91,9 @@ impl Row {
             bond(Vec3::ZERO, None, f32::INFINITY);
             let far = self.size;
             let by = link.bends * (firmness / (far * far));
-            bond(lies * Vec3::Y * far, Some(lies * Vec3::Z), by.x);
-            bond(lies * Vec3::Z * far, Some(lies * Vec3::X), by.y);
-            bond(lies * Vec3::X * far, Some(lies * Vec3::Y), by.z);
+            bond(lies.turns(Vec3::Y) * far, Some(lies.turns(Vec3::Z)), by.x);
+            bond(lies.turns(Vec3::Z) * far, Some(lies.turns(Vec3::X)), by.y);
+            bond(lies.turns(Vec3::X) * far, Some(lies.turns(Vec3::Y)), by.z);
         }
         bonds
     }

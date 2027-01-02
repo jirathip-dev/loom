@@ -10,6 +10,7 @@ use super::shell::{Place, Shell};
 use super::trail::{Deed, Trail};
 use crate::Thing;
 use crate::ground::STEEP;
+use crate::turn::Turn;
 use glam::{DVec3, Quat, Vec3};
 
 const MOST: f32 = 8.0;
@@ -150,10 +151,10 @@ impl Air<'_> {
         let whens = [from, to].map(|left| self.when(left));
         let (at, turn) = ride.carries(one.at(), whens);
         one.put(at);
-        one.velocity = turn * one.velocity;
+        one.velocity = turn.turns(one.velocity);
         one.ride = ride.goes(at, whens[1])[0] / self.dt;
         one.bed = Some(Bed {
-            out: (turn * bed.out).normalize(),
+            out: turn.turns(bed.out).normalize(),
             ..*bed
         });
         one.asks = true;
@@ -217,7 +218,7 @@ impl Air<'_> {
         };
         let start = one.at() + middle.as_dvec3();
         let gone = |when: f32| {
-            let gone = after(when).map(|(at, turn)| at + (turn * middle).as_dvec3() - start);
+            let gone = after(when).map(|(at, turn)| at + turn.turns(middle).as_dvec3() - start);
             gone.unwrap_or(DVec3::ZERO).as_vec3()
         };
         let path = Path::through(

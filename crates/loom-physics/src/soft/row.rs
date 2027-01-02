@@ -5,6 +5,7 @@ use super::{Bound, FITS, Feel, Give, Laden, Soft};
 use crate::Surface;
 use crate::puts;
 use crate::shape::{at_most, finite_or, held_in, unit};
+use crate::turn::Turn;
 use crate::world::number;
 use glam::{Mat3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -179,7 +180,7 @@ impl Line {
         });
         let ends = [self.at(from), self.at(to)].into_iter();
         ends.chain(within).fold(Vec3::ZERO, |room, slice| {
-            let off = (lies.inverse() * (slice.at - middle)).abs();
+            let off = (lies.inverse().turns(slice.at - middle)).abs();
             room.max(off + Vec3::new(slice.wide, 0.0, slice.thick) * 0.5)
         })
     }
@@ -197,7 +198,7 @@ fn lying(along: Vec3, across: Vec3) -> Quat {
     let across = across
         .try_normalize()
         .unwrap_or_else(|| along.any_orthonormal_vector());
-    Quat::from_mat3(&Mat3::from_cols(across, along, across.cross(along))).normalize()
+    Quat::from_mat3(&Mat3::from_cols(across, along, across.cross(along))).unit()
 }
 
 fn corners(place: usize) -> impl Iterator<Item = (u32, Vec3)> {
@@ -300,7 +301,7 @@ impl Row {
         let size = self.size;
         CORNERS
             .into_iter()
-            .map(move |corner| at + turn * (corner * size))
+            .map(move |corner| at + turn.turns(corner * size))
     }
 
     /// The middles of its places, when its points are at `all`.
@@ -325,7 +326,7 @@ impl Row {
         let off = [link, link + 1].map(|place| {
             let middle = middles.get(place).copied().unwrap_or(at);
             let turn = turns.get(place).copied().unwrap_or(Quat::IDENTITY);
-            turn.inverse() * (at - middle)
+            turn.inverse().turns(at - middle)
         });
         self.shared((link, link + 1), share, off)
     }
@@ -484,6 +485,6 @@ impl Soft {
         let place = row.held.iter().position(|held| *held)?;
         let [from, at] = [&self.rest, &self.at].map(|all| Row::middles(all).nth(place));
         let turn = row.turns.get(place)?;
-        Some(at? + *turn * (rest - from?))
+        Some(at? + turn.turns(rest - from?))
     }
 }

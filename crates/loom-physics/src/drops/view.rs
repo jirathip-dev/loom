@@ -1,6 +1,7 @@
 use super::liquid::{Under, volume};
 use super::one::One;
 use crate::Thing;
+use crate::turn::Turn;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +44,7 @@ impl Bead {
     pub fn matrix(&self) -> Mat4 {
         let up = self.normal.unwrap_or(Vec3::Y);
         let size = Vec3::new(self.wide, self.high, self.wide);
-        Mat4::from_scale_rotation_translation(size, Quat::from_rotation_arc(Vec3::Y, up), self.at)
+        Mat4::from_scale_rotation_translation(size, Quat::arc(Vec3::Y, up), self.at)
     }
 
     /// Its cubic metres.

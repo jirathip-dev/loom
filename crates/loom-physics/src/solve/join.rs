@@ -1,6 +1,7 @@
 use super::pace::of_late;
 use super::{Motion, Motions, Soft, Step};
 use crate::joint::{Hold, Joint, Load};
+use crate::turn::Turn;
 use glam::{Mat3, Quat, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -22,12 +23,12 @@ struct Stop {
 }
 
 fn posed(joint: &Joint, a: &Motion, b: &Motion) -> Posed {
-    let arms = [a.turn * joint.at[0], b.turn * joint.at[1]];
+    let arms = [a.turn.turns(joint.at[0]), b.turn.turns(joint.at[1])];
     let frames = [a.turn * joint.frames[0], b.turn * joint.frames[1]];
     Posed {
         arms,
         apart: b.at + arms[1] - a.at - arms[0],
-        lines: frames.map(|frame| frame * Vec3::X),
+        lines: frames.map(|frame| frame.turns(Vec3::X)),
         turned: frames[1] * frames[0].inverse(),
     }
 }

@@ -4,6 +4,7 @@ use super::{
 };
 use crate::Soft;
 use crate::soft::{Against, Dab, Dabs, Grip, Seam, Softs};
+use crate::turn::Turn;
 use crate::world::index;
 use std::collections::BTreeSet;
 
@@ -274,7 +275,7 @@ impl<'a> Yielding<'a> {
                         Against::Piece(slot, _) => {
                             let motion = motions.get(index(slot));
                             let on = dab.ends[0] - dab.roll - motion.at;
-                            End::Piece(index(slot), motion.turn.inverse() * on, dab.roll)
+                            End::Piece(index(slot), motion.turn.inverse().turns(on), dab.roll)
                         }
                     };
                     let own = [other, hold(bodies, index(dabs.soft), dab.on[1])];

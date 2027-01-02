@@ -321,6 +321,43 @@ fn a_scene_without_effects_is_the_same_before_and_after_one_with_them() {
 }
 
 #[test]
+fn bug_364_glass_is_drawn_beside_any_of_the_other_effects() {
+    let Some(mut set) = set() else { return };
+    let ghost = glass(&mut set.gpu, [0.05, 0.05, 0.05, 0.9], [0.0; 3], 0.0);
+    let at = floor_at(2.5, 1.0);
+    for others in 0..64_u8 {
+        let has = |nth: u8| others >> nth & 1 == 1;
+        let [without, with] = [false, true].map(|glazed| {
+            let mut scene = set.scene(3.0, &[Vec3::Y]);
+            if glazed {
+                scene.translucent(set.ball, ghost, &once(at));
+            }
+            if has(0) {
+                scene.visibility(mask(vec![255; 4], (2, 2), -8.0, 16.0));
+            }
+            if has(1) {
+                scene.cutaway(stage::cut(Vec3::ZERO));
+            }
+            if has(2) {
+                scene.decal(Decal::ground(Vec3::ZERO, Vec2::ONE, 1.0, 0.0, RED));
+            }
+            if has(3) {
+                scene.point_light(stage::lamp(Vec3::new(0.5, 1.0, 1.0), [3.0; 3], 4.0));
+                scene.lamp_shadows(LampShadows::default());
+            }
+            if has(4) {
+                scene.emitter(puff(Vec3::Z * 3.0, [1.0; 4], Blend::Alpha));
+            }
+            if has(5) {
+                scene.look(stage::smooth());
+            }
+            set.shot(&scene)(at)
+        });
+        assert_brighter(sum(without), sum(with), 90, &format!("{others:06b}"));
+    }
+}
+
+#[test]
 fn a_seen_place_keeps_its_brightness_as_the_unseen_and_remembered_grow() {
     let Some(mut set) = set() else { return };
     let limits = Gpu::recording(SIZE).unwrap().modules.exposure;

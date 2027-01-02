@@ -1,4 +1,5 @@
 use super::{Bound, Row, Soft};
+use crate::turn::Turn;
 use crate::world::number;
 use crate::{Part, Shape};
 use glam::{Vec2, Vec3};
@@ -195,7 +196,7 @@ impl Soft {
         for rows in sheets {
             lay((&mut corners, &mut faces), rows, closed);
         }
-        let place = |at: Vec3| self.bound(part.at + part.turn * at);
+        let place = |at: Vec3| self.bound(part.at + part.turn.turns(at));
         Cover {
             corners: corners.into_iter().map(place).collect(),
             faces,

@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Refuses what glam does by other steps on ARM than on x86_64 (D11): ci/alike/run -p PACKAGE...
+
+`glam` has its own code for each processor behind `Quat`, `Vec4` and `Mat4`. Most of it gives the same bits; some of it adds
+in another order or joins two steps in one, and then a run that is the same on paper goes another way. rustc's MIR names every
+call in full, an operator too, so this reads the MIR of each package and refuses a call that is not in ALIKE. Then it does so
+for fixture.rs, and fails unless every function of it but the last is refused.
+"""
+import json, os, pathlib, re, subprocess, sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+PLACE = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", "target")).resolve() / "alike"
+# What is the same on every processor. A call goes in here with a line in the test `bug_364_what_glam_does_alike_*` of
+# crates/loom-physics/src/turn.rs, which holds its bits.
+ALIKE = {
+    "Quat": """as_dquat conjugate from_array from_axis_angle from_mat3 from_rotation_x from_rotation_y from_rotation_z
+        from_scaled_axis from_vec4 from_xyzw inverse is_finite is_nan to_array to_scaled_axis xyz""",
+    "Vec4": "abs cmplt from_array is_finite max max_element min new splat to_array truncate",
+    "Mat4": "from_cols from_rotation_translation from_scale_rotation_translation",
+    "BVec4A": "all any bitmask",
+    "Vec3A": "", "Mat2": "", "Mat3A": "", "Affine2": "", "Affine3": "", "Affine3A": "", "BVec3A": "",
+}
+SUMS = "Add Sub Mul Div Rem".split()
+UNLIKE = {"Vec3": "rotate_axis rotate_towards slerp"}
+PATH = r"(?:\w+::)*"
+METHOD = re.compile(rf"(?<![\w:<&]){PATH}(\w+)::([a-z]\w*)")
+TRAIT = re.compile(rf"<(?:&(?:'\w+ )?(?:mut )?)*{PATH}(\w+) as {PATH}(\w+)(?:<([^<>]*)>)?>::\w+")
+HEAD = re.compile(r"^(?:const |static )?(?:fn )?(\S.*?)(?:\(_1|\(\) ->|: .* = \{$)")
+
+
+def like(kind, trait, by):
+    """Whether an operator of a kind of number is the same everywhere: one that works on each part by itself, or Hamilton's."""
+    by = re.sub(rf"^&?(?:'\w+ )?{PATH}", "", by or kind)
+    if trait.removesuffix("Assign") not in SUMS:
+        return True
+    return trait != "Rem" and by in {kind, "f32"} | ({"Vec4"} if kind == "Mat4" else set())
+
+
+def unlike(mir):
+    """Each call in the MIR that is not the same everywhere, with the function that makes it."""
+    found, place = [], "?"
+    for line in mir.splitlines():
+        if line and not line[0].isspace() and line != "}":
+            head = HEAD.match(line)
+            place = head[1] if head else line
+            continue
+        for kind, name in METHOD.findall(line):
+            if (kind in ALIKE and name not in ALIKE[kind].split()) or name in UNLIKE.get(kind, "").split():
+                found.append((place, f"{kind}::{name}"))
+        for kind, trait, by in TRAIT.findall(line):
+            if kind in ALIKE and not like(kind, trait, by):
+                found.append((place, f"{kind} {trait} {by}"))
+    return found
+
+
+def start(*words):
+    done = subprocess.run(words, stdout=subprocess.PIPE, text=True)
+    if done.returncode:
+        sys.exit(done.returncode)
+    return done.stdout
+
+
+def mir_of(package):
+    """The MIR of a package, and where its build keeps glam. The build is in the same folder, so none is fresh without the other."""
+    PLACE.mkdir(parents=True, exist_ok=True)
+    mir = PLACE / f"{package}.mir"
+    told = start("cargo", "rustc", "--quiet", "--locked", "--lib", "-p", package, "--target-dir", str(PLACE),
+                 "--message-format", "json", "--", f"--emit=mir={mir}", "-C", "opt-level=0")
+    built = [one for one in map(json.loads, told.splitlines()) if one["reason"] == "compiler-artifact"]
+    files = [file for one in built for file in one["filenames"]]
+    glam = [file for one in built if one["target"]["name"] == "glam" for file in one["filenames"] if file.endswith(".rlib")]
+    return mir.read_text(), glam, sorted({os.path.dirname(file) for file in files})
+
+
+def fixture(glam, folders):
+    """What is wrong with the check itself: a call of fixture.rs that it lets through, or a good one that it refuses."""
+    mir, source = PLACE / "fixture.mir", HERE / "fixture.rs"
+    start("rustc", "--edition", "2024", "--crate-type", "lib", "--crate-name", "fixture", f"--emit=mir={mir}", "--extern",
+          f"glam={glam}", *(word for folder in folders for word in ("-L", f"dependency={folder}")), str(source))
+    names = re.findall(r"^pub fn (\w+)", source.read_text(), re.M)
+    refused = {place.split("::")[0] for place, _ in unlike(mir.read_text())}
+    wrong = [f"fixture.rs: {name} is let through" for name in names[:-1] if name not in refused]
+    return wrong + [f"fixture.rs: {names[-1]} is refused" for _ in range(names[-1] in refused)], len(names) - 1
+
+
+def main(words):
+    packages = words[1::2]
+    if not packages or len(words) % 2 or set(words[::2]) != {"-p"}:
+        sys.exit("usage: ci/alike/run -p PACKAGE...")
+    wrong, held = [], None
+    for package in packages:
+        mir, glam, folders = mir_of(package)
+        wrong += [f"{package}: {call} in {place}" for place, call in unlike(mir)]
+        held = (glam[0], folders) if glam else held
+    if held is None:
+        sys.exit("ci/alike: none of these packages is built with glam, so there is nothing to hold them to")
+    faults, count = fixture(*held)
+    for line in wrong + faults:
+        print(f"ci/alike: {line}", file=sys.stderr)
+    if wrong or faults:
+        sys.exit(1)
+    print(f"{len(packages)} packages do the same sums on every processor; {count} fixtures refused")
+
+
+main(sys.argv[1:])

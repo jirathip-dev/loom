@@ -431,10 +431,10 @@ fn raised_terrain_keeps_near_cascade_shadows() {
     let raised_eye = stage::eye(EYE + Vec3::Y * y, Vec3::Y * (y + 1.0), SIZE);
     let places = [y, y + RADIUS].map(|y| Mat4::from_translation(Vec3::Y * y));
     let towards = Vec3::new(-1.0, 1.0, 0.0);
-    let scene = shadowed(&mut gpu, raised_eye, towards, 1.0, places.into());
+    let scene = shadowed(&mut gpu, raised_eye, towards, 0.4, places.into());
 
     let frame = render_twice(&mut gpu, &scene, "raised terrain render");
     let sample = |x| seen_from(raised_eye, &frame, Vec3::new(x, y, 0.0));
     let (lit, shaded) = (sample(-1.6), sample(1.6));
-    assert_brighter(lit, shaded, 60, "near shadows of raised terrain");
+    assert_brighter(lit, shaded, 177, "near shadows of raised terrain");
 }

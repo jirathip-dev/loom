@@ -1,4 +1,5 @@
 use crate::shape::finite_or;
+use crate::turn::Turn;
 use crate::{Hold, Kind, Part, Piece, PieceId, Shape, World};
 use glam::{Quat, Vec3};
 
@@ -60,7 +61,7 @@ impl Rope {
                 density: self.density,
                 ..Part::from(shape)
             };
-            let turn = Quat::from_rotation_arc(Vec3::Y, along);
+            let turn = Quat::arc(Vec3::Y, along);
             let piece = Piece::new(Kind::Free, [part]).placed((from + to) * 0.5, turn);
             Some((piece, from, along))
         };

@@ -1,3 +1,4 @@
+use crate::turn::Turn;
 use glam::{DQuat, DVec3, Quat, Vec3};
 use std::f32::consts::TAU;
 
@@ -23,7 +24,7 @@ impl Motion {
     pub fn new(from: (Vec3, Quat), to: (Vec3, Quat), about: Vec3) -> Option<Self> {
         let by = to.1 * from.1.inverse();
         let by = if by.w < 0.0 { -by } else { by };
-        let by = by.normalize().to_scaled_axis();
+        let by = by.unit().to_scaled_axis();
         let turns = whole(by, about);
         (from != to || turns != by).then(|| Self {
             from: (from.0.as_dvec3(), from.1),
@@ -47,7 +48,7 @@ impl Motion {
         }
         let turn = Quat::from_scaled_axis(self.turns * when) * self.from.1;
         let at = self.from.0.lerp(self.to.0, when.into());
-        (at, turn.normalize())
+        (at, turn.unit())
     }
 
     /// How far a place of it that is at `at` then would go in the whole tick.

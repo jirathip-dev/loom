@@ -2,6 +2,7 @@ use super::walk::{Joint, covers, joints};
 use crate::drops::{Tree, front, near, off, upright};
 use crate::ground::Height;
 use crate::soft::Mould;
+use crate::turn::Turn;
 use crate::{Part, Piece, Shape, Soft, Thing, World};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 
@@ -120,8 +121,8 @@ impl Spot {
 
 /// How far `at` is from the outside of a part, less than nothing in it, and the way out.
 pub fn deep(part: &Part, at: Vec3) -> (f32, Vec3) {
-    let (far, out) = off(part.shape, part.turn.inverse() * (at - part.at));
-    (far, part.turn * out)
+    let (far, out) = off(part.shape, part.turn.inverse().turns(at - part.at));
+    (far, part.turn.turns(out))
 }
 
 fn onto(parts: &[Part], at: Vec3, reach: f32) -> Option<Spot> {

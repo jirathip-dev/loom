@@ -3,6 +3,7 @@ use super::one::{Bed, One};
 use super::shell::Shell;
 use crate::puts::put;
 use crate::soft::Mould;
+use crate::turn::Turn;
 use crate::{Kind, Piece, PieceId, Soft, SoftId, Thing, World};
 use glam::{DVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -172,7 +173,7 @@ impl Before {
             None => Some(at.as_vec3()),
             Some(Thing::Piece(id)) => {
                 let (from, turn) = world.piece(id)?.place();
-                Some(turn.inverse() * (at - from.as_dvec3()).as_vec3())
+                Some(turn.inverse().turns((at - from.as_dvec3()).as_vec3()))
             }
             Some(Thing::Soft(id)) => {
                 let soft = world.soft(id)?;

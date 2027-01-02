@@ -10,6 +10,7 @@ use super::trail::{Deed, Rest, Trail};
 use super::view::Landing;
 use crate::shape::{FURTHEST, at_most};
 use crate::solve::FASTEST;
+use crate::turn::Turn;
 use crate::water::Pool;
 use glam::{DVec3, Quat, Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -78,7 +79,7 @@ impl Air<'_> {
         let (at, turn) = held.unwrap_or((one.at(), Quat::IDENTITY));
         Rest {
             bed: Bed {
-                out: turn * bed.out,
+                out: turn.turns(bed.out),
                 ..*bed
             },
             at,
@@ -245,7 +246,7 @@ impl Air<'_> {
             impulse: self.liquid.mass(one.radius) * speed,
             burst: 0.0,
             after: left,
-            held: held.map(|(at, turn)| [at.as_vec3(), turn * met.out]),
+            held: held.map(|(at, turn)| [at.as_vec3(), turn.turns(met.out)]),
         };
         let mut burst = Vec::new();
         if let Some([_, share]) = self.liquid.bursts(one.radius, speed) {

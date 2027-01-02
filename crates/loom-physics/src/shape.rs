@@ -1,4 +1,5 @@
 use crate::rod::Rod;
+use crate::turn::Turn;
 use glam::{Mat3, Quat, Vec3, Vec4};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -75,8 +76,8 @@ pub fn at_most(of: Vec3, most: f32) -> Vec3 {
 /// `turn` made one long, without the overflow its square may meet; none if it is no turn.
 pub fn unit(turn: Quat) -> Option<Quat> {
     let big = Vec4::from(turn).abs().max_element();
-    let turn = Quat::from_vec4(Vec4::from(turn) / big).normalize();
-    turn.is_normalized().then_some(turn)
+    let turn = Quat::from_vec4(Vec4::from(turn) / big).unit();
+    turn.is_unit().then_some(turn)
 }
 
 pub fn held_in(at: Vec3) -> Vec3 {

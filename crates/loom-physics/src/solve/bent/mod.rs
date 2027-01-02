@@ -2,6 +2,7 @@ mod goal;
 mod going;
 mod held;
 
+use crate::turn::Turn;
 pub use goal::Path;
 pub use going::Leash;
 pub use held::Bends;
@@ -448,7 +449,7 @@ impl Body for Bent<'_> {
         };
         for ((turn, own), held) in row.turns.iter_mut().zip(&places).zip(&held) {
             if led || !held {
-                *turn = own.turn.as_quat().normalize();
+                *turn = own.turn.as_quat().unit();
             }
         }
         let corners: Vec<Vec3> = row.points(Vec3::ZERO, Quat::IDENTITY).collect();

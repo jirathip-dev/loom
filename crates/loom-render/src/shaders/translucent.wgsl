@@ -54,6 +54,8 @@ fn vs_main(v: In) -> Out {
 
 @fragment
 fn fs_main(o: Out) -> Sheer {
+    // First of all, and not where it is needed: lavapipe before Mesa 26 crashes if group 3 is first read behind a branch that only some pixels take.
+    let open_behind = bare(o.clip, textureLoad(scene_depth, vec2<i32>(o.clip.xy), 0));
     let n = normalize(o.normal);
     let v = normalize(frame.eye.xyz - o.world);
     let edge = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), 2.5);
@@ -62,5 +64,5 @@ fn fs_main(o: Out) -> Sheer {
     let sun = max(dot(n, towards_sun()), 0.0) * sun_reaches(o.world) / PI;
     let body = own.rgb * (frame.ambient.rgb + frame.light.rgb * sun);
     let glow = surface.glow_edge.rgb * mix(1.0, edge, surface.glow_edge.w);
-    return sheer(vec4<f32>(veiled(hazed(body * alpha + glow, alpha, o.world), o.world), alpha), o.clip);
+    return sheer(vec4<f32>(veiled(hazed(body * alpha + glow, alpha, o.world), o.world), alpha), open_behind);
 }

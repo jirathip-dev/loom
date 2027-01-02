@@ -6,6 +6,7 @@ use crate::shape::{at_most, finite_or, unit};
 use crate::sleep;
 use crate::soft::{Softs, Thing};
 use crate::solve::{Step, Touching, run};
+use crate::turn::Turn;
 use crate::water::Pool;
 use crate::{Kind, Piece, PieceId, Soft, Surface};
 use glam::{Quat, Vec2, Vec3};
@@ -237,7 +238,7 @@ impl World {
             return;
         }
         let dt = dt.min(LONGEST);
-        let to = at + turn * piece.middle;
+        let to = at + turn.turns(piece.middle);
         let off = to - piece.at;
         let there = off.length() <= ROUNDING * to.length().max(1.0);
         piece.velocity = if there { Vec3::ZERO } else { off / dt };

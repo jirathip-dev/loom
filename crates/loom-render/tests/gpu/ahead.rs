@@ -50,7 +50,7 @@ fn the_gpu_is_never_more_than_the_bound_behind() {
     let Some(mut gpu) = gpu(LARGE) else { return };
     let plush = plush::plush(&mut gpu);
     let finished = Arc::new(AtomicUsize::new(0));
-    let mut behind = false;
+    let (mut behind, mut unwaited) = (false, false);
     for frame in 0..60 {
         gpu.render_ahead(&passing(&plush, frame, LARGE)).unwrap();
         let unfinished = usize::from(frame) + 1 - finished.load(Ordering::SeqCst);
@@ -59,9 +59,14 @@ fn the_gpu_is_never_more_than_the_bound_behind() {
             unfinished <= FRAMES_IN_FLIGHT,
             "{unfinished} after frame {frame}"
         );
-        behind |= usize::from(frame) >= FRAMES_IN_FLIGHT && unfinished == FRAMES_IN_FLIGHT;
+        let waits = usize::from(frame) >= FRAMES_IN_FLIGHT;
+        behind |= waits && unfinished == FRAMES_IN_FLIGHT;
+        gpu.device.wgpu().poll(wgpu::PollType::Poll).unwrap();
+        unwaited |= waits && finished.load(Ordering::SeqCst) <= usize::from(frame);
     }
-    assert!(behind, "every frame was waited for");
+    assert!(unwaited, "every frame was waited for");
+    let draws_in_submit = gpu.device.wgpu().adapter_info().device_type == wgpu::DeviceType::Cpu;
+    assert!(behind || draws_in_submit, "never the whole bound behind");
 }
 
 #[test]

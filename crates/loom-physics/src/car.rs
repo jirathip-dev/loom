@@ -1,5 +1,6 @@
 use crate::ground::{Height, upward};
 use crate::shape::finite_or;
+use crate::turn::Turn;
 use crate::world::{LONGEST, NOTHING, SHORTEST, index};
 use crate::{Kind, Piece, PieceId, World};
 use glam::{Mat4, Quat, Vec2, Vec3};
@@ -55,7 +56,7 @@ impl Wheel {
 
     fn column(&self, body: &Piece, travel: f32) -> (Vec3, f32) {
         let (at, turn) = body.place();
-        let hub = at + turn * self.at + Vec3::Y * travel;
+        let hub = at + turn.turns(self.at) + Vec3::Y * travel;
         (hub, travel * 2.0 + self.radius)
     }
 
@@ -206,7 +207,7 @@ impl Car {
             wheel.sane();
             let from = body.place();
             let (hub, reach) = wheel.column(body, self.travel);
-            let upright = (from.1 * Vec3::Y).y > UPRIGHT;
+            let upright = from.1.turns(Vec3::Y).y > UPRIGHT;
             let under = below(world, self.body, hub, reach, ground).filter(|_| upright);
             wheel.steered = if wheel.steers { ask.steer } else { 0.0 };
             wheel.grounded = under.is_some();
@@ -294,7 +295,7 @@ impl Tyre<'_> {
         let (at, normal, dt) = (self.under.at, self.under.normal, self.share.dt);
         let turn = self.body.place().1 * Quat::from_rotation_y(wheel.steered);
         let flat = |way: Vec3| (way - normal * way.dot(normal)).normalize_or_zero();
-        let ahead = flat(turn * Vec3::Z);
+        let ahead = flat(turn.turns(Vec3::Z));
         let aside = normal.cross(ahead);
         let speed = self.speed();
         let stop = |way: Vec3| {

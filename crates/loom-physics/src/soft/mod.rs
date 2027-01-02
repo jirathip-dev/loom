@@ -33,6 +33,7 @@ mod view;
 mod web;
 mod world;
 
+use crate::turn::Turn;
 pub use ahead::{Ahead, Gust};
 pub use apart::{Cross, On, crosses};
 pub use bind::{Bound, Grip};
@@ -213,8 +214,12 @@ impl Soft {
         let Some(turn) = unit(turn).filter(|_| at.is_finite()) else {
             return;
         };
-        let from = held_in(at + turn * self.origin);
-        self.at = self.rest.iter().map(|own| from + turn * *own).collect();
+        let from = held_in(at + turn.turns(self.origin));
+        self.at = self
+            .rest
+            .iter()
+            .map(|own| from + turn.turns(*own))
+            .collect();
         self.speeds.fill(Vec3::ZERO);
         self.turn = turn;
         for cell in &mut self.cells {
@@ -270,7 +275,7 @@ impl Soft {
     #[must_use]
     pub fn place(&self) -> (Vec3, Quat) {
         let middle = self.origin + self.middle;
-        (self.centre() - self.turn * middle, self.turn)
+        (self.centre() - self.turn.turns(middle), self.turn)
     }
 
     /// Its weight in kilograms.
@@ -350,7 +355,7 @@ impl Soft {
             on.blend(&led.to)
         } else {
             let rest = on.blend(&self.rest);
-            let free = || self.centre() + self.turn * (rest - self.middle);
+            let free = || self.centre() + self.turn.turns(rest - self.middle);
             self.beside_held(rest).unwrap_or_else(free)
         };
         self.at(on) - whole

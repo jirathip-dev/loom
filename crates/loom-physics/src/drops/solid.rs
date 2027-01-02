@@ -6,6 +6,7 @@ use super::path::{Flight, Path};
 use super::swept::{Look, swept};
 use super::tree::{Room, both};
 use crate::soft::Thing;
+use crate::turn::Turn;
 use crate::{Part, Piece, PieceId, Shape};
 use glam::{DVec3, Mat3, Quat, Vec3};
 
@@ -30,7 +31,7 @@ pub type Way = (Motion, Part);
 
 impl Solid {
     pub fn new(id: PieceId, piece: &Piece, part: &Part, way: Option<(usize, Motion)>) -> Self {
-        let at = piece.at + piece.turn * part.at;
+        let at = piece.at + piece.turn.turns(part.at);
         let turn = piece.turn * part.turn;
         let axes = Mat3::from_quat(turn);
         let far = extent(part.shape, [axes.x_axis, axes.y_axis, axes.z_axis]).as_dvec3();
@@ -53,25 +54,25 @@ impl Solid {
     pub fn after(&self, (goes, part): &Way, when: f32) -> Self {
         let (at, turn) = goes.at(when);
         Self {
-            at: at + (turn * part.at).as_dvec3(),
+            at: at + turn.turns(part.at).as_dvec3(),
             turn: turn * part.turn,
             ..*self
         }
     }
 
     pub fn own(&self, at: DVec3) -> Vec3 {
-        self.turn.inverse() * (at - self.at).as_vec3()
+        self.turn.inverse().turns((at - self.at).as_vec3())
     }
 
     pub fn faces(&self, at: DVec3, out: Vec3) -> Option<Vec3> {
         let (_, now) = off(self.shape, self.own(at + (out * TRIED).as_dvec3()));
-        let now = (self.turn * now).normalize();
+        let now = self.turn.turns(now).normalize();
         (now.dot(out) > ALIKE).then_some(now)
     }
 
     pub fn side(&self, at: DVec3) -> Side {
         let (off, out) = off(self.shape, self.own(at));
-        let out = (self.turn * out).normalize();
+        let out = self.turn.turns(out).normalize();
         Side {
             on: Some(Thing::Piece(self.id)),
             at: at - (out * off).as_dvec3(),
@@ -84,11 +85,11 @@ impl Solid {
         let inverse = self.turn.inverse();
         let own = Path {
             from: self.own(path.from).as_dvec3(),
-            first: inverse * path.first,
-            bend: inverse * path.bend,
+            first: inverse.turns(path.first),
+            bend: inverse.turns(path.bend),
         };
         let (share, off, out) = first(self.shape, &own, radius)?;
-        let out = (self.turn * out).normalize();
+        let out = self.turn.turns(out).normalize();
         Some(Met {
             share,
             at: path.at(share) - (out * off).as_dvec3(),

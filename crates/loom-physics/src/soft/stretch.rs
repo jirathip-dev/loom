@@ -1,4 +1,5 @@
 use super::{Cell, pick};
+use crate::turn::Turn;
 use glam::{Mat3, Quat, Vec3};
 
 const BULK: f32 = 5.0;
@@ -94,14 +95,14 @@ fn straight(off: Mat3) -> Option<Quat> {
     let sides = Mat3::from_cols(y.cross(z), z.cross(x), x.cross(y));
     let (by, flat) = (sides * about(off), x.dot(y.cross(z)));
     let far = (by.length_squared() + flat * flat).sqrt();
-    (far > FAINT).then(|| Quat::from_xyzw(by.x, by.y, by.z, far + flat).normalize())
+    (far > FAINT).then(|| Quat::from_xyzw(by.x, by.y, by.z, far + flat).unit())
 }
 
 fn slowly(off: Mat3) -> Option<Quat> {
     let about = about(off);
     let far = along(off).abs().max(about.length() * 0.5);
     let by = about * (0.5 / far);
-    (far > f32::MIN_POSITIVE).then(|| Quat::from_xyzw(by.x, by.y, by.z, 1.0).normalize())
+    (far > f32::MIN_POSITIVE).then(|| Quat::from_xyzw(by.x, by.y, by.z, 1.0).unit())
 }
 
 /// The turn that is nearest to `form`, looked for from the one it last had, which it keeps if the form has none.
@@ -115,7 +116,7 @@ pub fn turned(form: Mat3, from: Quat, tries: u8) -> Quat {
     let (mut turn, mut off) = (from, seen(from));
     for _ in 0..tries {
         let after = |by: Quat| {
-            let turn = (turn * by).normalize();
+            let turn = (turn * by).unit();
             (by, turn, seen(turn))
         };
         if let Some(half) = half_turn(off) {

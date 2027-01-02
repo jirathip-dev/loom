@@ -2,6 +2,7 @@ use super::pace::{Pace, of_late};
 use super::{Motion, Motions, Soft, Step};
 use crate::Surface;
 use crate::meet::Spot;
+use crate::turn::Turn;
 use glam::{Mat3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -75,7 +76,10 @@ pub fn over(give: f32) -> f32 {
 impl Live {
     fn turn(&mut self, a: &Motion, b: &Motion) {
         let [one, other] = self.local;
-        self.arms = [a.turn * one + self.rolls[0], b.turn * other + self.rolls[1]];
+        self.arms = [
+            a.turn.turns(one) + self.rolls[0],
+            b.turn.turns(other) + self.rolls[1],
+        ];
     }
 
     fn gap(&self, normal: Vec3, a: &Motion, b: &Motion) -> f32 {
@@ -217,8 +221,8 @@ impl Touching {
             point.live = Live {
                 arms,
                 local: [
-                    a.turn.inverse() * (arms[0] - rolls[0]),
-                    b.turn.inverse() * (arms[1] - rolls[1]),
+                    a.turn.inverse().turns(arms[0] - rolls[0]),
+                    b.turn.inverse().turns(arms[1] - rolls[1]),
                 ],
                 rest: point.gap - (b.at + arms[1] - a.at - arms[0]).dot(normal),
                 mass: 0.0,

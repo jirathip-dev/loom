@@ -1,5 +1,6 @@
 use super::grid::{Corners, Grid, Shares};
 use crate::shape::at_most;
+use crate::turn::Turn;
 use crate::water::{Goers, Grip};
 use crate::world::{index, number};
 use crate::{Thing, World};
@@ -51,7 +52,7 @@ impl Plane {
             let (at, turn) = goers.place(grip);
             let back = turn.inverse();
             let arm = (from + self.foot.as_dvec3() - at).as_vec3();
-            self.own = [back * self.out, back * arm];
+            self.own = [back.turns(self.out), back.turns(arm)];
         }
         self
     }
@@ -75,7 +76,7 @@ impl Plane {
             return;
         }
         let (at, turn) = goers.place(grip);
-        let [out, arm] = self.own.map(|own| turn * own);
+        let [out, arm] = self.own.map(|own| turn.turns(own));
         self.out = out;
         self.foot = (at - from).as_vec3() + arm;
         grip.arm = arm / goers.grain;

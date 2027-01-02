@@ -1,6 +1,7 @@
 use super::stretch::turned;
 use super::{FITS, Soft};
 use crate::shape::FURTHEST;
+use crate::turn::Turn;
 use glam::{Mat3, Quat, Vec3};
 
 const PINS: f32 = 1000.0;
@@ -44,7 +45,7 @@ impl Poise {
     }
 
     pub fn place(&self, rest: Vec3) -> Vec3 {
-        self.at + self.turn * (rest - self.from)
+        self.at + self.turn.turns(rest - self.from)
     }
 }
 

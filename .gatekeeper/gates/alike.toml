@@ -1,0 +1,6 @@
+about = "loom-core, loom-streams, loom-physics and loom-procgen call nothing of glam that gives other bits on ARM than on x86_64; every fixture refused (ci/alike)"
+fix = "use the call of crates/loom-physics/src/turn.rs that does the same; a call that is the same everywhere goes in ALIKE of ci/alike/run with a line in the test that holds its bits"
+budget_secs = 180
+setup = ["rust"]
+paths = ["crates/loom-core/**", "crates/loom-streams/**", "crates/loom-physics/**", "crates/loom-procgen/**", "ci/alike/**", "Cargo.toml", "Cargo.lock", "mise.toml"]
+run = "ci/alike/run -p loom-core -p loom-streams -p loom-physics -p loom-procgen"

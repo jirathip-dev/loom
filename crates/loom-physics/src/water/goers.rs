@@ -5,6 +5,7 @@ use super::leave::{EASES, Forces, force_on};
 use super::walls::Walls;
 use crate::drops::{Around, Before, Hung};
 use crate::soft::Bound;
+use crate::turn::Turn;
 use crate::world::index;
 use crate::{Kind, Thing, World};
 use glam::{DVec3, Quat, Vec3, Vec4};
@@ -463,7 +464,7 @@ impl Goers {
             (Some(grip), _) => self.at_rest(grip, world),
             (None, Some(Thing::Piece(id))) => world.piece(id).map(|own| {
                 let (from, turn) = own.place();
-                turn.inverse() * (place - from.as_dvec3()).as_vec3()
+                turn.inverse().turns((place - from.as_dvec3()).as_vec3())
             }),
             (None, _) => Some(place.as_vec3()),
         }
@@ -475,8 +476,8 @@ impl Goers {
             Thing::Piece(id) => {
                 let piece = world.piece(id)?;
                 let (origin, turn) = piece.place();
-                let middle = turn.inverse() * (piece.at - origin);
-                Some(middle + goer.turned.inverse() * (grip.arm * self.grain))
+                let middle = turn.inverse().turns(piece.at - origin);
+                Some(middle + goer.turned.inverse().turns(grip.arm * self.grain))
             }
             Thing::Soft(id) => {
                 let soft = world.soft(id)?;

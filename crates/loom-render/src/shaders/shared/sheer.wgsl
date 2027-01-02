@@ -35,9 +35,11 @@ struct Sheer {
     @location(1) light: vec4<f32>,
 }
 
-fn sheer(colour: vec4<f32>, at: vec4<f32>) -> Sheer {
-    let pixel = vec2<i32>(at.xy);
-    let painted = textureLoad(open, min(pixel, vec2<i32>(textureDimensions(open)) - 1), 0).r > 0.5;
-    let bare = painted || textureLoad(scene_depth, pixel, 0) >= 1.0;
+fn bare(at: vec4<f32>, depth: f32) -> bool {
+    let pixel = min(vec2<i32>(at.xy), vec2<i32>(textureDimensions(open)) - 1);
+    return textureLoad(open, pixel, 0).r > 0.5 || depth >= 1.0;
+}
+
+fn sheer(colour: vec4<f32>, bare: bool) -> Sheer {
     return Sheer(colour, select(vec4<f32>(0.0), colour, bare));
 }

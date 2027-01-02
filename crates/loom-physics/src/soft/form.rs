@@ -1,5 +1,6 @@
 use super::Bound;
 use crate::shape::Placed;
+use crate::turn::Turn;
 use crate::{Part, Shape};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -72,7 +73,7 @@ pub fn thinnest(shape: Shape) -> f32 {
 }
 
 fn distance(part: &Part, at: Vec3) -> f32 {
-    let at = part.turn.inverse() * (at - part.at);
+    let at = part.turn.inverse().turns(at - part.at);
     match part.shape {
         Shape::Ball { radius } => at.length() - radius,
         Shape::Capsule { half, radius } => {

@@ -16,6 +16,7 @@ mod touch;
 mod woven;
 mod yielding;
 
+use crate::turn::Turn;
 pub use bent::Path;
 pub use dab::Live;
 pub use ends::End;
@@ -194,7 +195,7 @@ fn go(motion: &mut Motion, piece: &Piece, h: f32) -> Vec3 {
     }
     motion.at += motion.velocity * h;
     let by = motion.spin * h;
-    motion.turn = (Quat::from_scaled_axis(by) * motion.turn).normalize();
+    motion.turn = (Quat::from_scaled_axis(by) * motion.turn).unit();
     if motion.lightness > 0.0 {
         motion.ease = piece.eased_at(motion.turn);
     }
@@ -219,7 +220,7 @@ fn solve(
 fn settle(piece: &mut Piece, (motion, turned): (&Motion, Vec3)) {
     piece.let_go();
     let sound = motion.at.is_finite()
-        && motion.turn.is_normalized()
+        && motion.turn.is_unit()
         && motion.velocity.is_finite()
         && motion.spin.is_finite();
     if sound {
