@@ -9,9 +9,51 @@ refuse() {
     echo "gatekeeper wrapper: $*" >&2
     exit 2
 }
+sha() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$@"
+    else
+        shasum -a 256 "$@"
+    fi | cut -d' ' -f1
+}
+checkout_key() {
+    [ -z "${GATEKEEPER_BUILD:-}${RUSTFLAGS:-}${CARGO_ENCODED_RUSTFLAGS:-}${CARGO_BUILD_RUSTFLAGS:-}${RUSTC:-}${RUSTC_WRAPPER:-}${RUSTC_WORKSPACE_WRAPPER:-}" ] \
+        && [ -e "$root/.git" ] \
+        && status=$(git status --porcelain -unormal --ignored -- Cargo.toml Cargo.lock crates packs release.pub release-backup.pub 2>/dev/null) \
+        && [ -z "$status" ] \
+        && objs=$(git rev-parse HEAD:Cargo.toml HEAD:Cargo.lock HEAD:crates HEAD:packs HEAD:release.pub HEAD:release-backup.pub 2>/dev/null) \
+        && rv=$(rustc -vV 2>/dev/null) \
+        && printf '%s\n%s\n' "$rv" "$objs" | sha
+}
+unset GATEKEEPER_CHECKOUT
 if grep -Eq '^pin *= *"checkout"' "$config"; then
+    export GATEKEEPER_CHECKOUT="$root"
+    cache=${XDG_CACHE_HOME:-$HOME/.cache}/gatekeeper/checkout
+    key=
+    if k=$(checkout_key) && [ -n "$k" ]; then
+        key=$k
+        bin=$cache/$key/gatekeeper
+        if [ -x "$bin" ]; then
+            touch "$cache/$key" 2>/dev/null || true
+            exec "$bin" "$@"
+        fi
+    fi
     cargo build --quiet --locked -p gatekeeper
-    exec "${CARGO_TARGET_DIR:-$root/target}/debug/gatekeeper" "$@"
+    built="${CARGO_TARGET_DIR:-$root/target}/debug/gatekeeper"
+    if [ -n "$key" ] && [ -z "${CARGO_TARGET_DIR:-}" ] \
+        && after=$(checkout_key) && [ "$after" = "$key" ] \
+        && mkdir -p "$cache/$key" 2>/dev/null; then
+        if cp "$built" "$cache/$key/gatekeeper.$$" 2>/dev/null; then
+            chmod +x "$cache/$key/gatekeeper.$$" 2>/dev/null || true
+            mv -f "$cache/$key/gatekeeper.$$" "$cache/$key/gatekeeper" 2>/dev/null || rm -f "$cache/$key/gatekeeper.$$"
+        else
+            rm -f "$cache/$key/gatekeeper.$$"
+        fi
+        ls -1t "$cache" 2>/dev/null | tail -n +9 | while IFS= read -r old; do
+            [ -n "$old" ] && rm -rf -- "${cache:?}/$old" 2>/dev/null || true
+        done || true
+    fi
+    exec "$built" "$@"
 fi
 field() { sed -n "/^\[pin\]/,/^\[/s/^$1 *= *\"\([^\"]*\)\".*/\1/p" "$config"; }
 case "$(uname -s)-$(uname -m)" in
@@ -22,7 +64,6 @@ esac
 version=$(field version)
 sum=$(field "$target")
 [ -n "$version" ] && [ -n "$sum" ] || refuse "$config: [pin] needs version and $target"
-sha() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
 dir=${XDG_CACHE_HOME:-$HOME/.cache}/gatekeeper/bin/$sum
 bin=$dir/gatekeeper
 if [ ! -f "$bin" ]; then
