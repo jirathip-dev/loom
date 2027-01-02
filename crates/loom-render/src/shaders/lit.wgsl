@@ -37,6 +37,29 @@ const WATER: u32 = 16u;
 const BRIGHTEST: f32 = 0.13;
 const SPARKLE: f32 = 0.12;
 const FINE_SLOPE: f32 = 0.17;
+// The far ripples, fine to wide, and the shortest of the near ones: how long in metres. Then how steep the far ones are.
+const LONG: vec3<f32> = vec3<f32>(0.5, 1.1, 2.5);
+const EVEN_LONG: f32 = 0.33;
+const UNEVEN_SLOPE: vec3<f32> = vec3<f32>(0.175, 0.20, 0.25);
+// The mean square slope along one axis, of the even ripples, of an uneven sheet with a slope of 1, and of a faint glint of one flat place. The last was settled by trying it: a far glint is about as bright as its sparkles were together, from high up and along the water.
+const FINE_SPREAD: f32 = 0.0289;
+const SHEET_SPREAD: f32 = 0.219;
+const GLINT_SPREAD: f32 = 0.0028;
+// A wave this many pixels long or less is gone, and one of WHOLE is all there. Tried at 20 to 300 m with the eye moved a quarter of a pixel a frame: with a WHOLE of 12 far water flickers more than water at 10 m does, with 14 less.
+const GONE: f32 = 2.0;
+const WHOLE: f32 = 14.0;
+// Up to EVEN_TO metres water is made of waves that repeat and fades nothing. From UNEVEN_FROM, where many repeats would be in view, it is made of waves that do not.
+const EVEN_TO: f32 = 10.0;
+const FADING_FROM: f32 = 15.0;
+const UNEVEN_FROM: f32 = 30.0;
+const CELLS: f32 = 256.0;
+const WAVE_1: vec2<f32> = vec2<f32>(0.82, 0.57);
+const WAVE_2: vec2<f32> = vec2<f32>(-0.54, 0.84);
+const WAVE_3: vec2<f32> = vec2<f32>(0.31, -0.95);
+const WAVE_4: vec2<f32> = vec2<f32>(-0.91, -0.41);
+// How many radians of each wave there are to a metre, at a wave scale of 1, and how steep it is.
+const OFTEN: vec4<f32> = vec4<f32>(1.15, 1.95, 3.40, 5.70);
+const STEEP: vec4<f32> = vec4<f32>(0.052, 0.042, 0.028, 0.016);
 const PBR_SURFACE: u32 = 32u;
 const BEND: f32 = 0.35;
 const FADE_FROM: f32 = 0.15;
@@ -249,16 +272,91 @@ fn wave_phase(u: f32, rate: f32) -> f32 {
     return fract(u * cycles) * TWO_PI;
 }
 
-// The ripples too small to see but in the light's own reflection, which they break into sparkles.
-fn finer(at: vec2<f32>, u: f32, speed: f32, away: f32) -> vec3<f32> {
+// Two numbers from 0 to 1 for a corner, which come again only after CELLS of them.
+fn lot(corner: vec2<i32>) -> vec2<f32> {
+    let cell = vec2<u32>(corner) & vec2<u32>(u32(CELLS) - 1u);
+    var drawn = (cell.x * 1597334677u) ^ (cell.y * 3812015801u);
+    drawn = (drawn ^ (drawn >> 15u)) * 2654435769u;
+    return unpack2x16unorm(drawn ^ ((drawn >> 13u) & 0xffffu)).yx;
+}
+
+// A smooth field between the lots of the corners of even triangles, as squares would show their own rows. `at` counts along two sides of a triangle.
+fn uneven(at: vec2<f32>) -> vec2<f32> {
+    let low = floor(at);
+    let f = at - low;
+    let corner = vec2<i32>(low);
+    let side = select(vec2<i32>(0, 1), vec2<i32>(1, 0), f.x > f.y);
+    let one = f - (f.x + f.y) * 0.21132;
+    let two = one - vec2<f32>(side) + 0.21132;
+    let three = one - 0.57736;
+    let near = max(0.5 - vec3<f32>(dot(one, one), dot(two, two), dot(three, three)), vec3<f32>(0.0));
+    let share = near * near;
+    let sum = lot(corner) * share.x + lot(corner + side) * share.y + lot(corner + 1) * share.z;
+    return sum * (2.0 / (share.x + share.y + share.z)) - 1.0;
+}
+
+fn left_of(pixels: vec4<f32>) -> vec4<f32> {
+    return smoothstep(vec4<f32>(GONE), vec4<f32>(WHOLE), pixels);
+}
+
+// The ripples too small to see but in the light's own reflection, which they break into sparkles: near by, where nobody sees that they repeat.
+fn even_ripples(at: vec2<f32>, u: f32, speed: f32) -> vec2<f32> {
     let slow = dot(at, vec2<f32>(1.7, -2.3)) + wave_phase(u, speed * 1.1);
     let bent = at + 0.16 * vec2<f32>(sin(slow + 2.1 * at.y), cos(slow - 4.0 * at.x));
     let a = dot(bent, vec2<f32>(9.1, 4.3)) + wave_phase(u, speed * 3.7);
     let b = dot(bent, vec2<f32>(-5.7, 11.9)) - wave_phase(u, speed * 4.3);
     let c = dot(bent, vec2<f32>(15.3, -10.9)) + wave_phase(u, speed * 5.1);
-    let slope = vec2<f32>(cos(a + 1.3 * sin(b)) + cos(c), cos(b + 1.1 * sin(c)) - cos(a));
-    let held = slope * FINE_SLOPE / (1.0 + away * away * 0.0003);
-    return vec3<f32>(held.x, 0.0, held.y);
+    return vec2<f32>(cos(a + 1.3 * sin(b)) + cos(c), cos(b + 1.1 * sin(c)) - cos(a)) * FINE_SLOPE;
+}
+
+// The same for far water: three sheets that drift across each other, each with what is left of it. Each wider one bends the next, and all three are turned differently.
+fn uneven_ripples(at: vec2<f32>, u: f32, speed: f32, left: vec3<f32>) -> vec2<f32> {
+    let drift = vec3<f32>(wave_phase(u, speed * 0.032), wave_phase(u, speed * 0.018), wave_phase(u, speed * 0.008)) * (CELLS / TWO_PI);
+    let wide = uneven(mat2x2<f32>(1.030, 0.468, 0.054, 0.919) * at + drift.zz);
+    let middle = uneven(mat2x2<f32>(1.065, -1.277, 2.089, 1.967) * at - drift.yz + wide * 0.7);
+    let steep = UNEVEN_SLOPE * left;
+    let broad = middle * steep.y + wide * steep.z;
+    if steep.x <= 0.0 {
+        return broad;
+    }
+    return broad + uneven(mat2x2<f32>(2.885, 5.146, -4.277, 0.360) * at + drift.xy + middle.yx * 0.7) * steep.x;
+}
+
+struct Waves {
+    slope: vec2<f32>,
+    crest: f32,
+    bed: f32,
+}
+
+fn along_waves(p: vec2<f32>) -> vec4<f32> {
+    return vec4<f32>(dot(p, WAVE_1), dot(p, WAVE_2), dot(p, WAVE_3), dot(p, WAVE_4)) * OFTEN;
+}
+
+fn waves(sp: vec4<f32>, u: f32, speed: f32, left: vec4<f32>, shallow: f32) -> Waves {
+    let ph1 = sp.x + wave_phase(u, speed * 1.35);
+    let ph2 = sp.y - wave_phase(u, speed * 1.85);
+    let ph3 = sp.z + wave_phase(u, speed * 2.45);
+    let ph4 = sp.w - wave_phase(u, speed * 3.05);
+    let steep = STEEP * left;
+    let slope = WAVE_1 * (cos(ph1) * steep.x)
+        + WAVE_2 * (cos(ph2) * steep.y)
+        + WAVE_3 * (cos(ph3) * steep.z)
+        + WAVE_4 * (cos(ph4) * steep.w);
+
+    let w2 = sp.y * 0.75 - wave_phase(u, speed * 1.3875);
+    let w3 = sp.z * 0.85 + wave_phase(u, speed * 2.0825);
+    let w4 = sp.w * 0.45 - wave_phase(u, speed * 1.3725);
+    let crest = 0.5 + 0.28 * left.x * sin(ph1 + sin(w2)) + 0.22 * left.z * sin(w3 + w4);
+
+    // No light reaches the bed of deep water.
+    if shallow <= 0.0 {
+        return Waves(slope, crest, 0.0);
+    }
+    let c1 = sp.x * 1.1 + wave_phase(u, speed * 1.485);
+    let c2 = sp.y * 1.2 - wave_phase(u, speed * 2.22);
+    let c3 = sp.z * 0.9 + wave_phase(u, speed * 2.205);
+    let c4 = sp.w * 0.7 - wave_phase(u, speed * 2.135);
+    return Waves(slope, crest, sin(c2 + sin(c3)) * sin(c1 - cos(c4)));
 }
 
 fn water_surface(o: Out) -> vec4<f32> {
@@ -266,31 +364,54 @@ fn water_surface(o: Out) -> vec4<f32> {
     let speed = surface.water_foam.w;
     let k = max(surface.water_deep.w, 0.05);
     let p = o.world.xz * k;
+    let shallow_factor = clamp(o.colour.a, 0.0, 1.0);
 
-    let d1 = vec2<f32>(0.82, 0.57);
-    let d2 = vec2<f32>(-0.54, 0.84);
-    let d3 = vec2<f32>(0.31, -0.95);
-    let d4 = vec2<f32>(-0.91, -0.41);
-
-    let sp1 = dot(p, d1) * 1.15;
-    let sp2 = dot(p, d2) * 1.95;
-    let sp3 = dot(p, d3) * 3.40;
-    let sp4 = dot(p, d4) * 5.70;
-
-    let ph1 = sp1 + wave_phase(u, speed * 1.35);
-    let ph2 = sp2 - wave_phase(u, speed * 1.85);
-    let ph3 = sp3 + wave_phase(u, speed * 2.45);
-    let ph4 = sp4 - wave_phase(u, speed * 3.05);
-
-    let slope = d1 * (cos(ph1) * 0.052)
-        + d2 * (cos(ph2) * 0.042)
-        + d3 * (cos(ph3) * 0.028)
-        + d4 * (cos(ph4) * 0.016);
+    let right = dpdx(o.world.xz);
+    let down = dpdy(o.world.xz);
+    let away = distance(o.world, frame.eye.xyz);
+    let far = smoothstep(EVEN_TO, UNEVEN_FROM, away);
     let rough = 1.0 + min(frame.sky.w * 0.15, 2.0);
+    var left = vec4<f32>(1.0);
+    var fine_left = vec4<f32>(1.0);
+    var lost = 0.0;
+    // Near by nothing fades, so nothing is worked out for it.
+    if away > EVEN_TO {
+        let fading = smoothstep(EVEN_TO, FADING_FROM, away);
+        let across = vec2<f32>(dot(right, right), dot(down, down));
+        let pixels = inverseSqrt(sqrt(max(across.x * across.y, 1e-24)));
+        fine_left = mix(vec4<f32>(1.0), left_of(vec4<f32>(LONG, EVEN_LONG) * pixels), fading);
+        // Where the shortest large wave is WHOLE, so are the others.
+        let turn = TWO_PI / WHOLE;
+        if (across.x + across.y) * k * k * OFTEN.w * OFTEN.w > turn * turn {
+            let over_right = along_waves(right * k);
+            let over_down = along_waves(down * k);
+            let turns = max(over_right * over_right + over_down * over_down, vec4<f32>(1e-12));
+            left = mix(vec4<f32>(1.0), left_of(TWO_PI * inverseSqrt(turns)), fading);
+        }
+        let gone = 1.0 - fine_left * fine_left;
+        lost = dot(STEEP * STEEP, 1.0 - left * left) * 0.25 * rough * rough
+            + mix(FINE_SPREAD * gone.w, SHEET_SPREAD * dot(UNEVEN_SLOPE * UNEVEN_SLOPE, gone.xyz), far);
+    }
+    var wave = Waves(vec2<f32>(0.0), 0.0, 0.0);
+    var ripple = vec2<f32>(0.0);
+    if far < 1.0 {
+        wave = waves(along_waves(p), u, speed, left, shallow_factor);
+        ripple = even_ripples(o.world.xz, u, speed) * fine_left.w;
+    }
+    if far > 0.0 {
+        let stray = uneven(mat2x2<f32>(0.1298, 0.0348, 0.0348, 0.1298) * p);
+        let other = waves(along_waves(p) + stray.xyyx * vec4<f32>(5.0, 6.0, -7.5, 9.0), u, speed, left, shallow_factor);
+        // Two slopes that know nothing of each other keep their spread by these shares, and not by shares that add up to 1.
+        let share = vec2<f32>(cos(far * PI * 0.5), sin(far * PI * 0.5));
+        wave.slope = wave.slope * share.x + other.slope * share.y;
+        wave.crest = mix(wave.crest, other.crest + 0.1 * abs(stray.x) - 0.04, far);
+        wave.bed = mix(wave.bed, other.bed, far);
+        ripple = ripple * share.x + uneven_ripples(o.world.xz, u, speed, fine_left.xyz) * share.y;
+    }
 
     let base_n = normalize(o.normal);
     let ring = dappled(o.world);
-    let bent = slope * rough + ring;
+    let bent = wave.slope * rough + ring;
     let n = normalize(vec3<f32>(base_n.x - bent.x, base_n.y, base_n.z - bent.y));
     let v = normalize(frame.eye.xyz - o.world);
     let l = safe_sun_dir();
@@ -299,16 +420,10 @@ fn water_surface(o: Out) -> vec4<f32> {
     let n_v = clamp(dot(n, v), 1e-4, 1.0);
     let n_h = max(dot(n, h), 0.0);
 
-    let shallow_factor = clamp(o.colour.a, 0.0, 1.0);
     let bed_tint = mix(vec3<f32>(1.0), vec3<f32>(1.16, 1.08, 0.86), shallow_factor * shallow_factor);
     let body = painted(mix(surface.water_deep.rgb, surface.colour_roughness.rgb, pow(shallow_factor, 0.72)) * bed_tint, o.clip.xy);
     let clarity = surface.rim.w;
-    let c1 = sp1 * 1.1 + wave_phase(u, speed * 1.485);
-    let c2 = sp2 * 1.2 - wave_phase(u, speed * 2.22);
-    let c3 = sp3 * 0.9 + wave_phase(u, speed * 2.205);
-    let c4 = sp4 * 0.7 - wave_phase(u, speed * 2.135);
-    let caustic_net = sin(c2 + sin(c3)) * sin(c1 - cos(c4));
-    let caustic = pow(max(0.5 + 0.5 * caustic_net, 0.0), 3.0) * shallow_factor * clarity * 0.34;
+    let caustic = pow(max(0.5 + 0.5 * wave.bed, 0.0), 3.0) * shallow_factor * clarity * 0.34;
 
     let refl = reflect(-v, n);
     let sky_t = pow(1.0 - clamp(refl.y, 0.0, 1.0), 2.4);
@@ -317,18 +432,24 @@ fn water_surface(o: Out) -> vec4<f32> {
 
     let fresnel = 0.03 + 0.76 * pow(1.0 - n_v, 4.4);
     let shade = sunlit(o.world, base_n) * contact_shade(o.clip.xy);
-    let sharp_h = max(dot(normalize(n + finer(o.world.xz, u, speed, o.clip.w)), h), 0.0);
-    let spec = ggx(sharp_h, 0.055) * smith(n_v, n_l, 0.055) * fresnel * n_l;
+    let gloss = smith(n_v, n_l, 0.055) * fresnel * n_l;
+    let aim = max(dot(normalize(n + vec3<f32>(ripple.x, 0.0, ripple.y)), h), 0.0);
+    var sharp = 1.0;
+    var sharp_h = aim;
+    if lost > 0.0 {
+        // The slopes that are too small to draw spread the glint by as much as they would have scattered its sparkles. One that BRIGHTEST cuts off is wider by itself.
+        let peak = (ggx(1.0, 0.055) * gloss + 1.65) * SPARKLE / BRIGHTEST;
+        let spread = GLINT_SPREAD * (1.0 + peak) * log(1.0 + peak) / peak;
+        sharp = spread / (spread + lost);
+        sharp_h = aim * inverseSqrt(mix(aim * aim, 1.0, sharp));
+    }
+    let spec = ggx(sharp_h, 0.055) * gloss;
     let glint = pow(sharp_h, 240.0) * 1.65;
     let bright = (spec + glint) * SPARKLE;
-    let shine = bright / (1.0 + bright / BRIGHTEST) * shade;
+    let shine = bright / (1.0 + bright / BRIGHTEST) * sharp * shade;
 
-    let w2 = sp2 * 0.75 - wave_phase(u, speed * 1.3875);
-    let w3 = sp3 * 0.85 + wave_phase(u, speed * 2.0825);
-    let w4 = sp4 * 0.45 - wave_phase(u, speed * 1.3725);
-    let wave_crest = 0.5 + 0.28 * sin(ph1 + sin(w2)) + 0.22 * sin(w3 + w4);
-    let shore_band = smoothstep(0.79, 0.985, shallow_factor + wave_crest * 0.075);
-    let ripple_foam = smoothstep(0.91, 0.995, wave_crest) * (0.04 + 0.26 * shallow_factor);
+    let shore_band = smoothstep(0.79, 0.985, shallow_factor + wave.crest * 0.075);
+    let ripple_foam = smoothstep(0.91, 0.995, wave.crest) * (0.04 + 0.26 * shallow_factor);
     let foam_mix = clamp(shore_band * 0.82 + ripple_foam, 0.0, 0.90);
 
     let diffuse = (body + vec3<f32>(caustic)) * (frame.ambient.rgb * 0.72 + frame.light.rgb * (0.26 + 0.74 * n_l) * (0.30 + 0.70 * shade) / PI);

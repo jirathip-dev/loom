@@ -684,7 +684,7 @@ untouched). `Scene::with_night` brings out stars, darkens the clouds and fades t
 however its axes are scaled, for its height as far as its `sway` times what the speed gives, on top of its own swing by `wobble`; gusts cross the ground as waves, so a
 field moves in bands. They follow `Scene::with_time`. The device works each lean out once a frame at the instance's origin,
 before anything is drawn, so the image, the shadows and the culling agree and a mesh of many plants leans as one. Particles
-drift with it by their `drag`, and water's waves grow steeper. Water breaks the light's own reflection into sparkles whose brightness levels off, so a low sun never whites it out. The waves' and the clouds' own direction does not follow the
+drift with it by their `drag`, and water's waves grow steeper. Water breaks the light's own reflection into sparkles whose brightness levels off, so a low sun never whites it out. Up to 10 metres its waves and ripples repeat; from 30, where many repeats would be in view, they are drawn from a hash and do not. Past 10 metres a wave fades by its own length in pixels, from 14 down to 2, and what fades widens and softens the glint by as much, so its light changes by no more than about a quarter with distance. The waves' and the clouds' own direction does not follow the
 wind: turning it would swing the whole pattern round the world's origin.
 
 `Scene::weather` lets it rain and snow and shows what has fallen. `rain` and `snow` are what is in the air: at most

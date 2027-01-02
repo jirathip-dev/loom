@@ -1,6 +1,7 @@
 mod ahead;
 mod cut;
 mod effects;
+mod far_water;
 mod figures;
 mod handout;
 mod keep;

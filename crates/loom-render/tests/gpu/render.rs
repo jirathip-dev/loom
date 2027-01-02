@@ -27,7 +27,7 @@ fn eye() -> Eye {
     stage::eye(EYE, EYE.with_z(0.0), SIZE)
 }
 
-fn aimed(from: Vec3, to: Vec3, across: f32, far: f32) -> Eye {
+pub fn aimed(from: Vec3, to: Vec3, across: f32, far: f32) -> Eye {
     let view = look_at_mat4(from, to, Vec3::Y);
     let proj = directx::perspective(across, 16.0 / 9.0, far / 1000.0, far);
     Eye { view, proj }
@@ -341,14 +341,15 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
     let [shore_mesh, mid_mesh, deep_mesh] = [255, 128, 0].map(|alpha| water_plane(&mut gpu, alpha));
     let water = gpu.water(&loom_render::Water::default());
     let light = stage::light(Vec3::new(-0.4, 0.7, -0.6).normalize(), [3.0; 3]);
-    let view = stage::eye(Vec3::new(0.0, 4.0, 9.0), Vec3::ZERO, SIZE);
-    let draw_water = |mesh, time| {
+    let draw_water_from = |away: f32, mesh, time| {
+        let view = stage::eye(Vec3::new(0.0, 4.0, 9.0) * away, Vec3::ZERO, SIZE);
         let mut s = Scene::new(view, light, SKY, [0.2; 3])
             .with_atmosphere(Atmosphere::clear_day())
             .with_time(time);
         s.draw(mesh, water, &once(Vec3::ZERO));
         s
     };
+    let draw_water = |mesh, time| draw_water_from(1.0, mesh, time);
 
     let first = render_twice(&mut gpu, &draw_water(mid_mesh, 0.0), "fixed-time water");
     let moved = shot(&mut gpu, &draw_water(mid_mesh, 2.5));
@@ -358,6 +359,8 @@ fn water_animates_with_time_and_matches_at_fixed_time() {
         "advancing time should animate water ripples ({changed} bytes changed)"
     );
     assert_water_wraps_smoothly(&mut gpu, |t| draw_water(mid_mesh, t), &first);
+    let far = shot(&mut gpu, &draw_water_from(4.0, mid_mesh, 0.0));
+    assert_water_wraps_smoothly(&mut gpu, |t| draw_water_from(4.0, mid_mesh, t), &far);
 
     let shore = shot(&mut gpu, &draw_water(shore_mesh, 0.0));
     let deep = shot(&mut gpu, &draw_water(deep_mesh, 0.0));
