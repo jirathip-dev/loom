@@ -1280,6 +1280,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-solid"
+version = "0.0.0"
+dependencies = [
+ "libm",
+ "proptest",
+]
+
+[[package]]
 name = "loom-streams"
 version = "0.0.0"
 dependencies = [

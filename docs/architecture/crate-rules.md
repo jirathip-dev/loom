@@ -20,6 +20,7 @@ flowchart TD
     game -.-> procgen
     game -.-> audio
     game -.-> physics[loom-physics]
+    game -.-> solid[loom-solid]
     game -.-> ui
     game -.-> film
     game -.-> brush
@@ -45,6 +46,7 @@ that does not name it does not build it. No arrow points from loom to a game: `d
 asked (`../decisions/006-audio-output-dependency.md`, `../decisions/007-ios-and-linux-devices.md`); the mixer itself knows no device.
 `loom-physics` depends on no loom crate and none depends on it, so a game that does not name it does not build it
 (`../decisions/009-physics.md`).
+`loom-solid` makes exact solids for a 3D printer (`../decisions/028-solid-shapes.md`). It too depends on no loom crate and none depends on it.
 `loom-film` turns shots into a video with sound and starts no process itself (`../decisions/010-film.md`). Its example
 names `loom-procgen` for its shapes, as a game does.
 `loom-trace` traces a film's light on the GPU's ray hardware (`../decisions/011-ray-tracing.md`). The crate names `loom-render`,

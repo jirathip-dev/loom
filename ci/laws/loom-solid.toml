@@ -1,0 +1,10 @@
+[held]
+"axis.rs" = ["prop_any_solid_has_a_closed_skin_that_holds_its_volume"]
+"list.rs" = ["prop_any_solid_has_a_closed_skin_that_holds_its_volume"]
+"solid.rs" = [
+  "prop_an_outline_is_filled_exactly_or_refused",
+  "prop_any_solid_has_a_closed_skin_that_holds_its_volume",
+]
+
+[open]
+"number.rs" = "turns one kind of number into another and nothing else; the properties of `wide.rs` and of whole solids run through it"

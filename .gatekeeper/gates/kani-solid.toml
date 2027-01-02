@@ -1,0 +1,7 @@
+about = "every Kani proof of loom-solid (sums and signs of the wide numbers that corners are kept in)"
+fix = "fix the violated invariant or proof harness reported by Kani; rerun with -Z concrete-playback --concrete-playback=print for counterexamples"
+budget_secs = 120
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/loom-solid/**", "Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-solid -j 4 --output-format terse"

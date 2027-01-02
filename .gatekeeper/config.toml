@@ -37,6 +37,7 @@ paths = [
   "crates/loom-procgen/**",
   "crates/loom-rays/**",
   "crates/loom-render/**",
+  "crates/loom-solid/**",
   "crates/loom-streams/**",
   "crates/loom-ui/**",
   "Cargo.toml",
@@ -111,6 +112,10 @@ platform = "linux"
 setup = ["rust"]
 
 [legs.mutants-render]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-solid]
 platform = "linux"
 setup = ["rust"]
 

@@ -56,6 +56,7 @@ exclude_globs = [
   "crates/loom-render/src/pbr_proofs.rs",
   "crates/loom-render/src/pick/direction.rs",
   "crates/loom-render/src/rays/proofs.rs",
+  "crates/loom-solid/src/wide/proofs.rs",
   "crates/loom-streams/src/kani_proofs.rs",
   "crates/loom-trace/src/grain/proofs.rs",
   "crates/loom-trace/src/keep/proofs.rs",
