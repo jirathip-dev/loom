@@ -120,7 +120,7 @@ proptest! {
                 is_sound(&stl, mesh.volume());
                 for (way, far) in ways {
                     let hits = crossings(&stl, [by[0] + far * way.cos(), by[1] + far * way.sin()]);
-                    prop_assert!(hits.len() % 2 == 0);
+                    prop_assert!(hits.len().is_multiple_of(2));
                     for (at, two) in hits.windows(2).enumerate() {
                         prop_assert!(two[0].0 < two[1].0, "{:?}", hits);
                         prop_assert_eq!([two[0].1, two[1].1], [at % 2 == 0, at % 2 == 1]);

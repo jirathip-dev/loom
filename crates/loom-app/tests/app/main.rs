@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod actions;
 mod camera;
 #[path = "../../../loom-core/tests/core/cases.rs"]

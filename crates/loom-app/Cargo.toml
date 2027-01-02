@@ -22,6 +22,10 @@ gilrs = "0.11.2"
 [target.'cfg(windows)'.dependencies]
 gilrs-windows = { package = "gilrs", version = "0.11.2", git = "https://gitlab.com/gilrs-project/gilrs", rev = "6d8c47cc69d9e0faa51b0ab76a89e00aff089bbc" } # one gilrs again with the next release (decision 003)
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "UIApplication", "UIResponder", "UIScene", "UISceneDefinitions", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 web-time = "1.1.0"
 
@@ -35,5 +39,22 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 name = "app"
 path = "tests/app/main.rs"
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(linux_devices)'] }
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+indexing_slicing = "deny"
+as_conversions = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+allow_attributes_without_reason = "deny"
+let_underscore_must_use = "deny"

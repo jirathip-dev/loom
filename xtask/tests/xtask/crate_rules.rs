@@ -9,14 +9,17 @@ const R5_LIFTED: &[(&str, &str)] = &[
     ("loom-render", "#![deny(unsafe_code)]"),
     ("loom-trace", "#![deny(unsafe_code)]"),
     ("loom-rays", "#![deny(unsafe_code)]"),
+    ("loom-app", "#![deny(unsafe_code)]"),
 ];
 const TRACERS: [(&str, &str); 2] = [("loom-trace", "R11"), ("loom-rays", "R13")];
+const APP: &str = "loom-app";
 const PLAY: &str = "loom-play";
 const ECS: &str = "bevy_ecs";
 const CORE: &str = "loom-core";
 const JSON: &str = "serde_json";
 const EXACT: &str = "float_roundtrip";
 const TRACER_UNSAFE: &str = "unsafe { wgpu::ExperimentalFeatures::enabled() }";
+const APP_UNSAFE: &str = "unsafe { handle.ui_view.cast::<UIView>().as_ref() }";
 
 fn r5_root_attribute(name: &str) -> &'static str {
     R5_LIFTED
@@ -44,14 +47,18 @@ fn times(text: &str, word: &str) -> usize {
         .count()
 }
 
-fn tracer_violations(name: &str, dir: &Path, roots: &[PathBuf]) -> Vec<String> {
-    let files = files(dir);
-    let read = |path: &PathBuf| {
-        let text = std::fs::read(path).unwrap();
-        String::from_utf8_lossy(&text).into_owned() + "\n"
-    };
-    let source: String = files.iter().map(read).collect();
-    let count = times(&source, "unsafe");
+fn read_lossy(path: &Path) -> String {
+    let text = std::fs::read(path).unwrap();
+    String::from_utf8_lossy(&text).into_owned() + "\n"
+}
+
+fn outside_folder_violations(
+    name: &str,
+    files: &[PathBuf],
+    roots: &[PathBuf],
+    source: &str,
+    path_checked: &str,
+) -> Vec<String> {
     let mut found = Vec::new();
     for root in roots.iter().filter(|root| !files.contains(root)) {
         found.push(format!(
@@ -59,22 +66,77 @@ fn tracer_violations(name: &str, dir: &Path, roots: &[PathBuf]) -> Vec<String> {
             root.display()
         ));
     }
-    if times(&source, "include") > 0 {
+    if times(source, "include") > 0 {
         found.push(format!(
             "R5: {name} says `include`, which may bring in code from outside its folder"
         ));
     }
-    let manifest = dir.join("Cargo.toml");
-    let code = files.iter().filter(|path| **path != manifest);
-    let code: String = code.map(read).collect();
-    if path_attribute::may_be_in(&code) {
+    if path_attribute::may_be_in(path_checked) {
         found.push(format!(
             "R5: {name} may have a `path` attribute, which may bring in code from outside its folder"
         ));
     }
+    found
+}
+
+fn tracer_violations(name: &str, dir: &Path, roots: &[PathBuf]) -> Vec<String> {
+    let files = files(dir);
+    let source: String = files.iter().map(|path| read_lossy(path)).collect();
+    let manifest = dir.join("Cargo.toml");
+    let code: String = files
+        .iter()
+        .filter(|path| **path != manifest)
+        .map(|path| read_lossy(path))
+        .collect();
+    let mut found = outside_folder_violations(name, &files, roots, &source, &code);
+    let count = times(&source, "unsafe");
     if count != 1 || !source.contains(TRACER_UNSAFE) {
         found.push(format!(
             "R5: {name} says `unsafe` {count} times; it may once, as `{TRACER_UNSAFE}`"
+        ));
+    }
+    found
+}
+
+fn app_scene_is_ios_only(lib_rs: &str) -> bool {
+    let lines: Vec<&str> = lib_rs
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let Some(pos) = lines.iter().position(|line| *line == "mod scene;") else {
+        return false;
+    };
+    pos > 0 && lines[pos - 1] == r#"#[cfg(target_os = "ios")]"#
+}
+
+fn app_violations(dir: &Path, roots: &[PathBuf], non_lib_roots: &[PathBuf]) -> Vec<String> {
+    let files = files(dir);
+    let source: String = files.iter().map(|path| read_lossy(path)).collect();
+    let src_dir = dir.join("src");
+    let src_code: String = files
+        .iter()
+        .filter(|path| path.starts_with(&src_dir))
+        .map(|path| read_lossy(path))
+        .collect();
+    let mut found = outside_folder_violations(APP, &files, roots, &source, &src_code);
+    for root in non_lib_roots {
+        let text = std::fs::read_to_string(root).unwrap();
+        if !text.lines().any(|line| line.trim() == FORBID_UNSAFE) {
+            found.push(format!("R5: {} lacks {FORBID_UNSAFE}", root.display()));
+        }
+    }
+    let scene_rs = std::fs::read_to_string(src_dir.join("scene.rs")).unwrap_or_default();
+    let lib_rs = std::fs::read_to_string(src_dir.join("lib.rs")).unwrap_or_default();
+    let count = times(&source, "unsafe");
+    if count != 1 || !scene_rs.contains(APP_UNSAFE) {
+        found.push(format!(
+            "R5: {APP} says `unsafe` {count} times; it may once, in src/scene.rs as `{APP_UNSAFE}`"
+        ));
+    }
+    if !app_scene_is_ios_only(&lib_rs) {
+        found.push(format!(
+            "R5: {APP}'s scene module is not gated by #[cfg(target_os = \"ios\")]"
         ));
     }
     found
@@ -126,44 +188,8 @@ impl Graph {
     fn violations(&self) -> Vec<String> {
         let mut found = Vec::new();
         for id in &self.members {
-            let name = self.name(id);
-            let r4 = ["loom-core", "loom-streams"].contains(&name);
-            for dep in strings(&self.nodes[id]["dependencies"]) {
-                if r4 && self.members.contains(dep) && self.name(dep) != "loom-streams" {
-                    found.push(format!("R4: {name} depends on {}", self.name(dep)));
-                }
-            }
-            for (tracer, rule) in TRACERS {
-                if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == tracer) {
-                    found.push(format!("{rule}: {name} depends on {tracer}"));
-                }
-            }
-            if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == PLAY) {
-                found.push(format!("R12: {name} depends on {PLAY}"));
-            }
-            if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == ECS) {
-                found.push(format!("R6: {name} depends on {ECS}"));
-            }
-            if name == CORE && !self.reads_floats_exactly_in_every_build(id) {
-                found.push(format!(
-                    "D10: {CORE} may be built with a {JSON} that lacks {EXACT}"
-                ));
-            }
-            if TRACERS.iter().any(|(tracer, _)| *tracer == name) {
-                let manifest = Path::new(self.packages[id]["manifest_path"].as_str().unwrap());
-                let dir = manifest.parent().unwrap();
-                found.extend(tracer_violations(name, dir, &self.sources(id, |_| true)));
-            }
-            if name.starts_with("loom-") {
-                let attribute = r5_root_attribute(name);
-                let is_root = |kind: &str| ["lib", "bin", "proc-macro"].contains(&kind);
-                for root in self.sources(id, is_root) {
-                    let text = std::fs::read_to_string(&root).unwrap();
-                    if !text.lines().any(|line| line.trim() == attribute) {
-                        found.push(format!("R5: {} lacks {attribute}", root.display()));
-                    }
-                }
-            }
+            found.extend(self.member_violations(id));
+            found.extend(self.r5_violations(id));
         }
         for id in self.nodes.keys() {
             let features: Vec<&str> = strings(&self.nodes[id]["features"]).collect();
@@ -173,6 +199,72 @@ impl Graph {
                     found.push("R6: glam is built without libm".to_owned());
                 }
                 _ => {}
+            }
+        }
+        found
+    }
+
+    fn member_violations(&self, id: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let name = self.name(id);
+        let r4 = ["loom-core", "loom-streams"].contains(&name);
+        for dep in strings(&self.nodes[id]["dependencies"]) {
+            if r4 && self.members.contains(dep) && self.name(dep) != "loom-streams" {
+                found.push(format!("R4: {name} depends on {}", self.name(dep)));
+            }
+        }
+        for (tracer, rule) in TRACERS {
+            if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == tracer) {
+                found.push(format!("{rule}: {name} depends on {tracer}"));
+            }
+        }
+        if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == PLAY) {
+            found.push(format!("R12: {name} depends on {PLAY}"));
+        }
+        if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == ECS) {
+            found.push(format!("R6: {name} depends on {ECS}"));
+        }
+        if name == CORE && !self.reads_floats_exactly_in_every_build(id) {
+            found.push(format!(
+                "D10: {CORE} may be built with a {JSON} that lacks {EXACT}"
+            ));
+        }
+        found
+    }
+
+    fn r5_violations(&self, id: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let name = self.name(id);
+        let manifest = Path::new(self.packages[id]["manifest_path"].as_str().unwrap());
+        let dir = manifest.parent().unwrap();
+        if TRACERS.iter().any(|(tracer, _)| *tracer == name) {
+            found.extend(tracer_violations(name, dir, &self.sources(id, |_| true)));
+        }
+        if name == APP {
+            let is_lib = |kind: &str| kind == "lib";
+            let lib_forbids = self.sources(id, is_lib).iter().all(|root| {
+                std::fs::read_to_string(root)
+                    .unwrap()
+                    .lines()
+                    .any(|line| line.trim() == FORBID_UNSAFE)
+            });
+            if !lib_forbids {
+                let non_lib = self.sources(id, |kind| kind != "lib" && kind != "custom-build");
+                found.extend(app_violations(dir, &self.sources(id, |_| true), &non_lib));
+            }
+        }
+        if name.starts_with("loom-") {
+            let attribute = r5_root_attribute(name);
+            let is_root = |kind: &str| ["lib", "bin", "proc-macro"].contains(&kind);
+            for root in self.sources(id, is_root) {
+                let text = std::fs::read_to_string(&root).unwrap();
+                let ok = text.lines().any(|line| {
+                    let trimmed = line.trim();
+                    trimmed == attribute || (name == APP && trimmed == FORBID_UNSAFE)
+                });
+                if !ok {
+                    found.push(format!("R5: {} lacks {attribute}", root.display()));
+                }
             }
         }
         found
@@ -287,6 +379,23 @@ fn code_from_outside_the_folder_of_a_crate_that_traces_is_refused_by_r5() {
         refused("path-outside", "may have a `path` attribute");
         refused("root-outside", "is built from");
     }
+}
+
+#[test]
+fn loom_app_holds_only_its_one_ios_unsafe_block_under_r5() {
+    assert_refused("app-unsafe-twice", "R5: loom-app says `unsafe` 2");
+    assert_refused("app-unsafe-other", "R5: loom-app says `unsafe` 1");
+    assert_refused("app-unsafe-in-target", "R5: loom-app says `unsafe` 2");
+    assert_refused(
+        "app-unsafe-not-ios",
+        "R5: loom-app's scene module is not gated",
+    );
+    assert_refused("app-includes-outside", "R5: loom-app says `include`");
+    assert_refused(
+        "app-path-outside",
+        "R5: loom-app may have a `path` attribute",
+    );
+    assert_refused("app-root-outside", "R5: loom-app is built from");
 }
 
 #[test]

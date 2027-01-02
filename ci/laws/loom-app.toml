@@ -8,4 +8,5 @@
 [open]
 "lib.rs" = "the defaults of a trait: each returns one constant or does nothing"
 "no_pads.rs" = "it has no pads and does nothing"
+"scene.rs" = "it joins winit's UIWindow to a UIKit scene, which only iOS has"
 "web.rs" = "it speaks to a page, which only a browser has; `ci/web` builds it"

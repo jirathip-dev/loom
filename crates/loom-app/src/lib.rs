@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod actions;
 mod camera;
@@ -7,6 +7,12 @@ mod curves;
 mod follow;
 #[cfg(kani)]
 mod invariant_proofs;
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", linux_devices)
+)))]
+mod no_pads;
 mod pacer;
 #[cfg(any(
     target_os = "macos",
@@ -19,10 +25,11 @@ mod pads;
     target_os = "windows",
     all(target_os = "linux", linux_devices)
 )))]
-#[path = "no_pads.rs"]
-mod pads;
+use no_pads as pads;
 mod rest;
 mod run;
+#[cfg(target_os = "ios")]
+mod scene;
 mod screen;
 mod touch;
 #[cfg(target_family = "wasm")]

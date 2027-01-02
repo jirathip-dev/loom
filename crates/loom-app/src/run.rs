@@ -95,6 +95,8 @@ pub fn run_on<G: App>(
 ) -> ExitCode {
     let mut runner = Runner::new(move |events: &ActiveEventLoop| {
         let window = Arc::new(events.create_window(asked(&window))?);
+        #[cfg(target_os = "ios")]
+        crate::scene::join(&window);
         let device = open(Arc::clone(&window), canvas(&window));
         let (gpu, app) = started(device, start)?;
         Ok(Live::new(window, gpu, app, binds))
@@ -491,6 +493,10 @@ impl<G: App, B: FnOnce(&ActiveEventLoop) -> Result<Live<G>, Box<dyn Error>>> App
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        #[cfg(target_os = "ios")]
+        if let Some(live) = &self.live {
+            crate::scene::join(&live.window);
+        }
         let live = self.live.as_ref().filter(|live| live.shown());
         let left = live.and_then(|live| live.rest.left(live.start.elapsed()));
         events.set_control_flow(left.map_or(ControlFlow::Wait, ControlFlow::wait_duration));

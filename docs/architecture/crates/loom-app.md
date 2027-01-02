@@ -6,7 +6,7 @@ rate is handed in. It runs on macOS, Windows, Linux and iOS. Gamepads are read t
 on Linux when built with `--cfg linux_devices`; without it the layer has no device there, so CI needs no system package
 (`../../decisions/007-ios-and-linux-devices.md`). iOS has no gamepad yet. It carries a strategy camera rig steered by those actions.
 
-May use: `winit`, `gilrs`, `glam`, `loom-render`, and `web-time` in a browser. Never: any type of a game; the tick length is handed in.
+May use: `winit`, `gilrs`, `glam`, `loom-render`, `web-time` in a browser, and on iOS `objc2` and `objc2-ui-kit` until `winit` handles scenes. Never: any type of a game; the tick length is handed in.
 
 ## Shapes
 
@@ -220,15 +220,30 @@ A game builds with `cargo build --release --target aarch64-apple-ios` and puts t
 `CADisableMinimumFrameDurationOnPhone` for more than 60 frames a second. A phone gives a program no font by path, so the
 game carries its own, and it may write only under `$HOME/Documents`.
 
-iOS stops an app at launch when it was linked with the iOS 27 SDK or later and does not use the scene life cycle, and
-`winit` does not use it yet (rust-windowing/winit#4224). Until a `winit` release does, mark the binary as linked with an
-earlier SDK before signing it:
+iOS 27 and later require the scene life cycle for any app linked with the iOS 27 SDK. Include `UIApplicationSceneManifest`
+in the app's `Info.plist`; `loom-app` joins `winit`'s window to the connected `UIWindowScene` automatically, and does nothing
+if `winit` or an older SDK already attached it:
 
-```sh
-vtool -set-build-version ios 17.0 26.0 -replace -output "$APP/$NAME" "$BINARY"
+```xml
+<key>UIApplicationSceneManifest</key>
+<dict>
+    <key>UIApplicationSupportsMultipleScenes</key>
+    <false/>
+    <key>UISceneConfigurations</key>
+    <dict>
+        <key>UIWindowSceneSessionRoleApplication</key>
+        <array>
+            <dict>
+                <key>UISceneConfigurationName</key>
+                <string>Default Configuration</string>
+            </dict>
+        </array>
+    </dict>
+</dict>
 ```
 
-The App Store may refuse such a build, so this is for running on a device, not for a release.
+A game whose own `deny.toml` refuses two copies of a crate adds `objc2-ui-kit@0.2.2` to `skip` until `winit` handles scenes
+itself (`../../decisions/003-app-dependencies.md`).
 
 ## In a browser
 
