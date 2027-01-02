@@ -140,6 +140,12 @@ with no boxes or text, or whose `prepare` failed) records no pass. If glyphon fa
 with no font loaded, or a non-positive/non-finite text size or line height, text takes no space and draws
 nothing. loom ships no font.
 
+Text is drawn with the default family: that of the first font given to `new`, or the database's sans-serif one. Its
+weight nearest to normal is taken, a variable font counting as near as its axis reaches, and the heavier of two as
+near. The other fonts are used only for letters it lacks. `cosmic-text` takes a default family only at exactly the
+weight asked for, and picks the fonts for other scripts by that weight too. So text is always asked for at normal
+weight, and a default family without one has its nearest face registered as normal in the database `Fonts` keeps.
+
 ## The dev overlay
 
 `--features dev` adds `Dev`: an `egui` context and `egui-wgpu`'s renderer, drawn in its own pass into the
@@ -154,7 +160,8 @@ layer. egui ships no font here either: `Dev::new` takes one.
 `src/layout/tests.rs` needs no GPU: where a row puts its children, which widget a point hits (gaps, rounded corners, any
 floats, any scale), what covers the HUD and what lets a click through, and a click and a button's looks from press to
 release. `src/layout/tests/text.rs` checks that text lies in the box it was measured for, with the synthetic font
-`tests/fixtures/block.ttf`. `src/hud/tests.rs` checks that a `prepare` that fails midway leaves `record` safe, that the
+`tests/fixtures/block.ttf`. `src/look/tests/fonts.rs` checks which font draws a text, with fonts it makes from that one:
+other names, weights, letters and a weight axis. `src/hud/tests.rs` checks that a `prepare` that fails midway leaves `record` safe, that the
 vertex buffer only grows, and the glyph colour mode of each target format.
 
 `tests/hud.rs` records the HUD after `Tone` on the recording device (decision 004), then on a GPU reads back a card, a skin's

@@ -1,5 +1,7 @@
 use super::{Fonts, Look, Rgba, TextStyle, Theme, srgb_byte};
 
+mod fonts;
+
 const TEST_FONT: &[u8] = include_bytes!("../../tests/fixtures/block.ttf");
 
 fn light(channel: u8) -> f64 {

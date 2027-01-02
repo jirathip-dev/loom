@@ -1,3 +1,6 @@
+use std::cmp::Reverse;
+
+use glyphon::cosmic_text::skrifa::{FontRef, MetadataProvider, Tag};
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache};
 
 pub use glyphon::fontdb;
@@ -108,7 +111,7 @@ pub struct Fonts {
 }
 
 impl Fonts {
-    /// The caller's fonts, from their files' bytes (TrueType or OpenType); the first is the default face.
+    /// The caller's fonts, from their files' bytes (TrueType or OpenType); the first one's family is the default.
     #[must_use]
     pub fn new(fonts: impl IntoIterator<Item = Vec<u8>>) -> Self {
         let mut db = fontdb::Database::new();
@@ -126,9 +129,10 @@ impl Fonts {
         Self::from_db(db)
     }
 
-    /// Fonts from a caller-built `fontdb::Database`.
+    /// Fonts from a caller-built `fontdb::Database`; its sans-serif family is the default, in the weight nearest to normal.
     #[must_use]
-    pub fn from_db(db: fontdb::Database) -> Self {
+    pub fn from_db(mut db: fontdb::Database) -> Self {
+        keep_default_as_normal(&mut db);
         Self {
             system: FontSystem::new_with_locale_and_db("en-US".to_owned(), db),
             glyphs: SwashCache::new(),
@@ -193,6 +197,50 @@ impl Fonts {
         self.shape(text, style, scale, width)
             .map_or([0.0, 0.0], |(_, size)| size)
     }
+}
+
+fn keep_default_as_normal(db: &mut fontdb::Database) {
+    let family = db.family_name(&Family::SansSerif);
+    let nearest = db
+        .faces()
+        .filter(|face| face.families.iter().any(|(name, _)| name == family))
+        .map(|face| (from_normal(db, face), face))
+        .min_by(|(a, one), (b, other)| a.total_cmp(b).then_with(|| oddity(one).cmp(&oddity(other))))
+        .filter(|(away, _)| *away > 0.0)
+        .map(|(_, face)| face.clone());
+    if let Some(mut face) = nearest {
+        db.remove_face(face.id);
+        face.weight = fontdb::Weight::NORMAL;
+        db.push_face_info(face);
+    }
+}
+
+fn from_normal(db: &fontdb::Database, face: &fontdb::FaceInfo) -> f32 {
+    let normal = f32::from(fontdb::Weight::NORMAL.0);
+    let registered = (f32::from(face.weight.0) - normal).abs();
+    let reached = db.with_face_data(face.id, |data, index| {
+        let axis = FontRef::from_index(data, index)
+            .ok()?
+            .axes()
+            .get_by_tag(Tag::new(b"wght"))?;
+        Some(
+            (axis.min_value() - normal)
+                .max(normal - axis.max_value())
+                .max(0.0),
+        )
+    });
+    reached
+        .flatten()
+        .map_or(registered, |away| away.min(registered))
+}
+
+fn oddity(face: &fontdb::FaceInfo) -> (u16, bool, Reverse<u16>) {
+    let normal = fontdb::Stretch::Normal.to_number();
+    (
+        face.stretch.to_number().abs_diff(normal),
+        face.style != fontdb::Style::Normal,
+        Reverse(face.weight.0),
+    )
 }
 
 /// The looks the widgets of a `Ui` take.
