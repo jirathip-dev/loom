@@ -1,4 +1,5 @@
 mod ahead;
+mod casters;
 mod cut;
 mod effects;
 mod far_water;
@@ -26,6 +27,7 @@ mod stage;
 mod steady;
 mod stream;
 mod stylised;
+mod traced;
 mod vectors;
 mod view;
 mod water;

@@ -19,7 +19,7 @@ permissions:
 jobs:
   linux:
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    timeout-minutes: 105
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - shell: bash
@@ -129,7 +129,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [mutants-app, mutants-audio, mutants-brush, mutants-film, mutants-physics, mutants-play, mutants-procgen, mutants-render, mutants-trace, mutants-ui]
+        leg: [mutants-app, mutants-audio, mutants-brush, mutants-film, mutants-physics, mutants-play, mutants-procgen, mutants-rays, mutants-render, mutants-trace, mutants-ui]
     steps:
       - uses: actions/checkout@v4
       - shell: bash

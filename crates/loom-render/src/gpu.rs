@@ -22,11 +22,16 @@ macro_rules! default_modules {
                 $(let $name = $module::new($($given),*)$(.with_effects($($more),*))?;)*
                 Self { $($name),* }
             }
+
+            fn each(&mut self) -> impl Iterator<Item = (&'static str, &mut dyn Module)> {
+                let all: [(_, &mut dyn Module); _] = [$((stringify!($name), &mut self.$name)),*];
+                all.into_iter()
+            }
         }
 
         impl Module for DefaultModules {
             fn record(&mut self, frame: &mut Frame<'_>) {
-                $(self.$name.record(frame);)*
+                self.each().for_each(|(_, module)| module.record(frame));
             }
         }
     };
@@ -62,6 +67,16 @@ default_modules! {
 }
 
 impl DefaultModules {
+    /// Records the list with `more` just before its lit pass, for a pass that `Lit` is to read.
+    pub fn record_around(&mut self, frame: &mut Frame<'_>, mut more: impl FnMut(&mut Frame<'_>)) {
+        for (name, module) in self.each() {
+            if name == "lit" {
+                more(frame);
+            }
+            module.record(frame);
+        }
+    }
+
     pub fn new(device: &mut Device) -> Self {
         let mut made = Self::chained(device);
         made.shafts = made.shafts.with_effects(made.transparent.light);

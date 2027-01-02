@@ -33,6 +33,7 @@ pub trait Module { fn record(&mut self, frame: &mut Frame<'_>); }
 
 impl Device {
     pub fn on_window(..) / offscreen(size) / recording(size) -> Result<Self, GpuError>;
+    pub fn on_window_with(.., asks) / offscreen_with(size, asks) / recording_with(size, asks) -> Result<Self, GpuError>;
     pub async fn on_window_async(..) / offscreen_async(size) -> Result<Self, GpuError>;
     pub fn wgpu(&self) -> &wgpu::Device;
     pub fn queue(&self) -> &wgpu::Queue;
@@ -43,6 +44,7 @@ impl Device {
     pub fn output(&self) -> Target;
     pub fn blank(&self) -> Target;
     pub fn format(&self, target: Target) -> wgpu::TextureFormat;
+    pub fn holds(&self, mesh: MeshId) -> bool;           // uploaded and not freed
     pub fn resize(&mut self, size: (u32, u32));
     pub fn cut(&mut self);                               // the next frame is drawn as a new device's first
     pub fn render_scale(&mut self, share: f32);          // 0.5 to 1 of each side; the output keeps its size
@@ -104,6 +106,8 @@ impl Frame<'_> {
     pub fn swap(&mut self, from: Target, to: Target);    // no copy: each holds what the other did
     pub fn keep(&mut self, image: Target, history: Target); // the next frame finds it there; copied only if drawn over
     pub fn sunlit(&mut self) -> impl Iterator<Item = usize>; // the shadow map's layers this frame draws
+    pub fn casters(&self) -> Vec<Caster>;                // each mesh of the shadow map, its buffers and its places
+    pub fn caster_coats(&self) -> Vec<CasterCoat>;       // the fibres this frame draws, which are in no map
     pub fn submit(self) -> Result<FrameStats, GpuError>;
     pub fn submit_ahead(self) -> Result<FrameStats, GpuError>;
 }
@@ -341,7 +345,7 @@ scene.figure(Figure { mesh: body, material: cloth, at: Instance::new(place, tint
   ones would need sorting among themselves, and would miss the depth that contact shadows, occlusion, decals, focus and
   smooth edges read. Opaque ones cost one shaded layer a pixel, and each stays about a pixel wide or more, so the edges
   hold without smoothing and grow soft with `look.edges`. They run the lit shader's own fragment entry with their body's material.
-  They take shadows but cast none: the body under them does.
+  They take shadows but cast none: the body under them does. With `loom-rays` they cast them too, on hardware that traces.
 - **Levels** follow a fibre's length on the screen: all of them from 14 pixels, fewer and wider below, none under
   1.5 or off the screen. That length is a middling fibre's. Whether a coat is off the screen goes by the furthest that any fibre
   of it may reach: the longest stray, arched, on skin pulled as far as its place and bones stretch it. Only where three bones
@@ -539,6 +543,10 @@ no pass, no target and no pipeline is made for an effect before its first use, a
 `Lit::with_effects` hands the lit pass the targets it then reads; a list that leaves it out draws no decal,
 lamp shadow, contact shadow, environment light or mask. The effects uniform is written every frame, so a module of
 the caller's that binds it (`Pass::bind_effects`) reads zero counts when the scene asks for nothing.
+`Lit::with_traced` takes the sun's shadow from a target of the caller's in each frame that wrote it before the lit pass, and from the map in every other
+frame. Nothing in `Look` turns it on or off. It replaces the contact shadows, and the shadow map as well where the frame also cleared the small map it is given for that; otherwise
+a surface has the shadows of both. `DefaultModules::record_around` runs such a pass just before `Lit`. Shafts and translucent things go on reading the map,
+and so does skin for the sunlight that goes round it or through a thin part.
 `Exposure::with_effects` takes the depth, so the exposure measures only what a mask shows in sight;
 `Tone::with_effects` takes `Transparent::light` and `Sky::share`, without which effects before the sky are neither
 exposed nor tone mapped.
@@ -697,6 +705,9 @@ passes are not in `recorded()`.
 `Gpu::recording` is the same code on `wgpu`'s noop backend (decision 004): no GPU, every pipeline, bind group
 and pass still validated, and `device.recorded()` the last frame's passes, their targets and draw counts in
 order; its `pixels` is an error.
+`Device::offscreen_with`, `on_window_with` and `recording_with` open a device with what a function makes of the GPU and of what this crate would ask. On one with ray queries a
+mesh's buffers can also build a shape. This crate never turns them on: only `loom-trace` and `loom-rays` can (R5). What both need to know lies here, as one list for both: `has_ray_hardware` and
+`radv_emulates` (`src/rays.rs`) tell a GPU with ray hardware from one that traces in software, by the sign of each maker (decision 011).
 `Gpu::offscreen_linear` tone maps into 16-bit floats and not into eight bits of sRGB, for a film's master: `linear` reads that image, and
 `develop_linear` finishes light into it. Each kind of device reads its own image alone; the other call is an error.
 
@@ -1007,6 +1018,9 @@ Kani proves that what a caller hands in is safe to draw: `Coat`, `Root`, `Skin`,
 `src/invariant_proofs.rs` and `src/kani_proofs.rs`. Their model of `posed` takes any share of a lean along z, so what
 they prove holds for a lean in every direction. The nightly `kani-render` gate runs them. Properties hold a `Streamer` to its bands,
 what is seen through to its order, and a shadow that is not drawn again to a near and recent one.
+
+`tests/gpu/traced.rs` gives the lit pass a made-up shade, so it runs on every GPU: dark, it is the picture under a wall that hides the sun; light, that of a scene with no shadow; not written, today's. It does so for
+the default look, a decal, wet ground and contact shadows, on plain, metal, water, stylised and coated surfaces. Skin and hair behind a wall are dark under it too, and skin keeps the light that goes round and through it. `tests/gpu/casters.rs` holds what a frame lends and what a device is opened with.
 
 `tests/gpu/sdf.rs` bakes the test shape from its WGSL module and from Rust and compares them; `tests/gpu/stylised.rs`
 draws each term alone and all off against a copy of the plain lit shader (`tests/gpu/today/lit.wgsl`).

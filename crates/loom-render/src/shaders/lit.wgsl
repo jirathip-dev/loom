@@ -181,13 +181,17 @@ fn softened(map: texture_depth_2d_array, uv: vec2<f32>, layer: u32, depth: f32) 
 }
 
 fn sunlit(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    return sunlit_by(shadow_map, world, n);
+}
+
+fn sunlit_by(map: texture_depth_2d_array, world: vec3<f32>, n: vec3<f32>) -> f32 {
     let bias_scale = select(1.0, max(frame.ambient.w, 0.1), frame.ambient.w > 0.0);
     for (var c = 0; c < 3; c++) {
         let offset = n * (0.02 * bias_scale * f32(1 << u32(c)));
         let at = frame.cascades[c] * vec4<f32>(world + offset, 1.0);
         let uv = vec2<f32>(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
         if all(uv > vec2<f32>(0.01)) && all(uv < vec2<f32>(0.99)) && at.z > 0.0 && at.z < 1.0 {
-            return softened(shadow_map, uv, u32(c), at.z);
+            return softened(map, uv, u32(c), at.z);
         }
     }
     return 1.0;

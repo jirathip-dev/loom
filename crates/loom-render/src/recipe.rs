@@ -62,6 +62,12 @@ pub const LIT_PLAIN: &str = include_str!("shaders/shared/lit_plain.wgsl");
 /// What the lit pass calls for a scene with effects, after `EFFECTS`: decals, lamp shadows and the mask.
 pub const LIT_EFFECTS: &str = include_str!("shaders/shared/lit_effects.wgsl");
 
+/// The sun's contact shadows, which `LIT_EFFECTS` needs beside it unless it has `LIT_TRACED`.
+pub const LIT_CONTACT: &str = include_str!("shaders/shared/lit_contact.wgsl");
+
+/// The sun's whole shadow read from a target as large as the screen, in place of `LIT_CONTACT`, with the shadow map at binding 9 for the light that goes round or through skin.
+pub const LIT_TRACED: &str = include_str!("shaders/shared/lit_traced.wgsl");
+
 /// What the lit pass calls for a scene without weather: every hook returns what it was given.
 pub const WEATHER_NONE: &str = include_str!("shaders/shared/weather_none.wgsl");
 

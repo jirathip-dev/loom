@@ -1,3 +1,4 @@
+mod casters;
 mod clock;
 mod cut;
 mod effects;
@@ -17,11 +18,13 @@ mod target;
 mod turns;
 mod uniform;
 
+pub use casters::{Caster, CasterCoat};
 pub use clock::PassTime;
 pub use effects::{EffectsUniform, Features, LAMP_AXES};
 pub use face::Face;
 pub use frame::{Attach, FRAMES_IN_FLIGHT, Frame, FrameTarget, Load, Module, Recorded};
 pub use handout::{Finish, HandedCoat, HandedDraw, HandedFall, HandedTexture, Handout};
+pub use open::{Asks, Wanted};
 pub use pass::Pass;
 pub use target::{Extent, Target, TargetSpec};
 pub use uniform::{CASCADES, MAX_POINT_LIGHTS, SHADOW_SIDE, SceneUniform};
@@ -52,6 +55,7 @@ struct Mesh {
     count: u32,
     bound: face::Bound,
     corners: u32,
+    whole: bool,
     skins: Option<wgpu::Buffer>,
     hull: Hull,
 }
@@ -150,8 +154,7 @@ fn configure(
 impl Device {
     /// A device that renders into an image of `size` pixels, with no window.
     pub fn offscreen(size: (u32, u32)) -> Result<Self, GpuError> {
-        let instance = wgpu::InstanceDescriptor::new_without_display_handle();
-        open::waited(Self::open(instance, None, size))
+        Self::offscreen_with(size, |_, ours| ours)
     }
 
     /// `offscreen` with an image in linear light, 16-bit floats that `linear` reads and `pixels` does not: for the frames of a film's master.
@@ -163,10 +166,15 @@ impl Device {
 
     /// A device on wgpu's noop backend: no GPU, every call still validated, every pass logged.
     pub fn recording(size: (u32, u32)) -> Result<Self, GpuError> {
+        Self::recording_with(size, |_, ours| ours)
+    }
+
+    /// `recording` opened with what `asks` makes of this crate's wishes: the noop backend offers every feature.
+    pub fn recording_with(size: (u32, u32), asks: open::Asks) -> Result<Self, GpuError> {
         let mut instance = wgpu::InstanceDescriptor::new_without_display_handle();
         instance.backends = wgpu::Backends::NOOP;
         instance.backend_options.noop = wgpu::NoopBackendOptions::enabled();
-        let mut device = open::waited(Self::open(instance, None, size))?;
+        let mut device = open::waited(Self::open(instance, None, size, asks))?;
         device.recording = true;
         Ok(device)
     }
@@ -176,14 +184,14 @@ impl Device {
         window: impl Into<wgpu::SurfaceTarget<'static>>,
         size: (u32, u32),
     ) -> Result<Self, GpuError> {
-        let instance = wgpu::InstanceDescriptor::new_without_display_handle();
-        open::waited(Self::open(instance, Some(window.into()), size))
+        Self::on_window_with(window, size, |_, ours| ours)
     }
 
     async fn open(
         instance: wgpu::InstanceDescriptor,
         window: Option<wgpu::SurfaceTarget<'static>>,
         size: (u32, u32),
+        asks: Asks,
     ) -> Result<Self, GpuError> {
         open::supported(&instance).await?;
         let instance = wgpu::Instance::new(instance);
@@ -191,7 +199,7 @@ impl Device {
             .map(|window| instance.create_surface(window))
             .transpose()
             .map_err(|e| GpuError::NoSurface(e.to_string()))?;
-        let (adapter, gpu, queue) = open::found(&instance, surface.as_ref()).await?;
+        let (adapter, gpu, queue) = open::found(&instance, surface.as_ref(), asks).await?;
         let window = surface
             .map(|surface| configure(surface, &adapter, &gpu, size))
             .transpose()?;
@@ -356,23 +364,32 @@ impl Device {
         hull: Hull,
     ) -> MeshId {
         let read = BufferUsages::STORAGE.union(BufferUsages::COPY_SRC);
+        let read = read.union(casters::shaped(&self.wgpu));
         let kept = |label, bytes, usage| filled(&self.wgpu, label, bytes, usage);
         let (corners, order) = (
             bytemuck::cast_slice(vertices),
             bytemuck::cast_slice(indices),
         );
         let ordered = BufferUsages::INDEX.union(BufferUsages::COPY_SRC);
+        let ordered = ordered.union(casters::shaped(&self.wgpu));
         let mesh = Mesh {
             vertices: kept("vertices", corners, BufferUsages::VERTEX.union(read)),
             indices: kept("indices", order, ordered),
             count: indices.len().try_into().unwrap_or(u32::MAX),
             bound: face::Bound::of(vertices),
             corners: vertices.len().try_into().unwrap_or(u32::MAX),
+            whole: casters::whole(vertices.len(), indices),
             skins: skins.map(|skins| kept("skins", bytemuck::cast_slice(skins), read)),
             hull,
         };
         self.meshes.push(Some(mesh));
         MeshId(self.meshes.len() - 1)
+    }
+
+    /// Whether `mesh` is on this device and was not freed.
+    #[must_use]
+    pub fn holds(&self, mesh: MeshId) -> bool {
+        self.uploaded(mesh).is_some()
     }
 
     pub fn free(&mut self, mesh: MeshId) {

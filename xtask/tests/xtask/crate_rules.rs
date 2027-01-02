@@ -8,11 +8,12 @@ const FORBID_UNSAFE: &str = "#![forbid(unsafe_code)]";
 const R5_LIFTED: &[(&str, &str)] = &[
     ("loom-render", "#![deny(unsafe_code)]"),
     ("loom-trace", "#![deny(unsafe_code)]"),
+    ("loom-rays", "#![deny(unsafe_code)]"),
 ];
-const TRACE: &str = "loom-trace";
+const TRACERS: [(&str, &str); 2] = [("loom-trace", "R11"), ("loom-rays", "R13")];
 const PLAY: &str = "loom-play";
 const ECS: &str = "bevy_ecs";
-const TRACE_UNSAFE: &str = "unsafe { wgpu::ExperimentalFeatures::enabled() }";
+const TRACER_UNSAFE: &str = "unsafe { wgpu::ExperimentalFeatures::enabled() }";
 
 fn r5_root_attribute(name: &str) -> &'static str {
     R5_LIFTED
@@ -40,7 +41,7 @@ fn times(text: &str, word: &str) -> usize {
         .count()
 }
 
-fn trace_violations(dir: &Path, roots: &[PathBuf]) -> Vec<String> {
+fn tracer_violations(name: &str, dir: &Path, roots: &[PathBuf]) -> Vec<String> {
     let files = files(dir);
     let read = |path: &PathBuf| {
         let text = std::fs::read(path).unwrap();
@@ -51,13 +52,13 @@ fn trace_violations(dir: &Path, roots: &[PathBuf]) -> Vec<String> {
     let mut found = Vec::new();
     for root in roots.iter().filter(|root| !files.contains(root)) {
         found.push(format!(
-            "R5: {TRACE} is built from {}, outside its folder",
+            "R5: {name} is built from {}, outside its folder",
             root.display()
         ));
     }
     if times(&source, "include") > 0 {
         found.push(format!(
-            "R5: {TRACE} says `include`, which may bring in code from outside its folder"
+            "R5: {name} says `include`, which may bring in code from outside its folder"
         ));
     }
     let manifest = dir.join("Cargo.toml");
@@ -65,12 +66,12 @@ fn trace_violations(dir: &Path, roots: &[PathBuf]) -> Vec<String> {
     let code: String = code.map(read).collect();
     if path_attribute::may_be_in(&code) {
         found.push(format!(
-            "R5: {TRACE} may have a `path` attribute, which may bring in code from outside its folder"
+            "R5: {name} may have a `path` attribute, which may bring in code from outside its folder"
         ));
     }
-    if count != 1 || !source.contains(TRACE_UNSAFE) {
+    if count != 1 || !source.contains(TRACER_UNSAFE) {
         found.push(format!(
-            "R5: {TRACE} says `unsafe` {count} times; it may once, as `{TRACE_UNSAFE}`"
+            "R5: {name} says `unsafe` {count} times; it may once, as `{TRACER_UNSAFE}`"
         ));
     }
     found
@@ -129,8 +130,10 @@ impl Graph {
                     found.push(format!("R4: {name} depends on {}", self.name(dep)));
                 }
             }
-            if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == TRACE) {
-                found.push(format!("R11: {name} depends on {TRACE}"));
+            for (tracer, rule) in TRACERS {
+                if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == tracer) {
+                    found.push(format!("{rule}: {name} depends on {tracer}"));
+                }
             }
             if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == PLAY) {
                 found.push(format!("R12: {name} depends on {PLAY}"));
@@ -138,10 +141,10 @@ impl Graph {
             if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == ECS) {
                 found.push(format!("R6: {name} depends on {ECS}"));
             }
-            if name == TRACE {
+            if TRACERS.iter().any(|(tracer, _)| *tracer == name) {
                 let manifest = Path::new(self.packages[id]["manifest_path"].as_str().unwrap());
                 let dir = manifest.parent().unwrap();
-                found.extend(trace_violations(dir, &self.sources(id, |_| true)));
+                found.extend(tracer_violations(name, dir, &self.sources(id, |_| true)));
             }
             if name.starts_with("loom-") {
                 let attribute = r5_root_attribute(name);
@@ -233,29 +236,36 @@ fn a_crate_root_without_forbid_unsafe_is_refused_by_r5() {
 }
 
 #[test]
-fn a_second_unsafe_block_in_loom_trace_is_refused_by_r5() {
-    assert_refused("trace-unsafe-twice", "R5");
+fn a_second_unsafe_block_in_a_crate_that_traces_is_refused_by_r5() {
+    assert_refused("trace-unsafe-twice", "R5: loom-trace says `unsafe` 2");
+    assert_refused("rays-unsafe-twice", "R5: loom-rays says `unsafe` 2");
 }
 
 #[test]
-fn another_call_in_loom_traces_unsafe_block_is_refused_by_r5() {
-    assert_refused("trace-unsafe-other", "R5");
+fn another_call_in_the_unsafe_block_of_a_crate_that_traces_is_refused_by_r5() {
+    assert_refused("trace-unsafe-other", "R5: loom-trace says `unsafe` 1");
+    assert_refused("rays-unsafe-other", "R5: loom-rays says `unsafe` 1");
 }
 
 #[test]
-fn unsafe_code_in_any_file_of_loom_traces_folder_is_refused_by_r5() {
-    assert_refused(
-        "trace-unsafe-in-target",
-        "R5: loom-trace says `unsafe` 2 times",
-    );
+fn unsafe_code_in_any_file_of_a_tracers_folder_is_refused_by_r5() {
+    assert_refused("trace-unsafe-in-target", "R5: loom-trace says `unsafe` 2");
+    assert_refused("rays-unsafe-in-target", "R5: loom-rays says `unsafe` 2");
 }
 
 #[test]
-fn code_from_outside_loom_traces_folder_is_refused_by_r5() {
-    assert_refused("trace-includes-outside", "R5: loom-trace says `include`");
-    let path = "R5: loom-trace may have a `path` attribute";
-    assert_refused("trace-path-outside", path);
-    assert_refused("trace-root-outside", "R5: loom-trace is built from");
+fn code_from_outside_the_folder_of_a_crate_that_traces_is_refused_by_r5() {
+    for short in ["trace", "rays"] {
+        let refused = |fixture: &str, why: &str| {
+            assert_refused(
+                &format!("{short}-{fixture}"),
+                &format!("R5: loom-{short} {why}"),
+            );
+        };
+        refused("includes-outside", "says `include`");
+        refused("path-outside", "may have a `path` attribute");
+        refused("root-outside", "is built from");
+    }
 }
 
 #[test]
@@ -269,6 +279,12 @@ fn a_crate_that_depends_on_loom_play_always_by_a_feature_or_in_its_tests_is_refu
     assert_refused("app-uses-play", "R12");
     assert_refused("app-may-use-play", "R12");
     assert_refused("app-tests-with-play", "R12");
+}
+
+#[test]
+fn a_crate_that_depends_on_loom_rays_always_or_by_a_feature_is_refused_by_r13() {
+    assert_refused("film-uses-rays", "R13");
+    assert_refused("film-may-use-rays", "R13");
 }
 
 #[test]

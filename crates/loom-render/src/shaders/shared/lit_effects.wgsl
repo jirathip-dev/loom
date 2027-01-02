@@ -39,13 +39,6 @@ fn lamp_shade(lamp: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
     return softened(lamp_map, uv, layer, clip.z / clip.w);
 }
 
-fn contact_shade(at: vec2<f32>) -> f32 {
-    if effects.near_light.y <= 0.0 {
-        return 1.0;
-    }
-    return textureLoad(contact, vec2<i32>(at), 0).r;
-}
-
 fn around(along: vec3<f32>, rough: f32) -> vec3<f32> {
     let horizon = select(frame.sky.rgb, frame.horizon.rgb, any(frame.horizon.rgb > vec3<f32>(0.0)));
     let above = mix(horizon, frame.sky.rgb, sqrt(clamp(along.y, 0.0, 1.0)));

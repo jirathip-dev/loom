@@ -434,6 +434,10 @@ impl Frame<'_> {
         write(&self.queue, self.targets.texture(target), texels);
     }
 
+    pub(super) fn stood(&self) -> &Stood {
+        &self.content.stood
+    }
+
     fn attached(&self, attach: Attach) -> (wgpu::TextureView, Load) {
         let view = match attach.layer {
             Some(layer) => self.layer(attach.target, layer),

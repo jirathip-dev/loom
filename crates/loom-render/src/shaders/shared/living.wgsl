@@ -135,13 +135,14 @@ fn flesh(o: Out) -> vec4<f32> {
     let l = safe_sun_dir();
     let facing = dot(soft, l);
     let curve = own_curve(o);
-    // On the far side a short ray over the screen only meets the body itself.
-    let near = mix(1.0, contact_shade(o.clip.xy), smoothstep(0.0, FADE_FROM, facing));
+    // On the far side a ray from the skin only meets the body itself.
+    let direct = smoothstep(0.0, FADE_FROM, facing);
+    let reached = sunlit_past(o.clip.xy, round_body(o.world, soft, l, 0.0, curve), soft, direct);
     var beyond = 0.0;
     if behind_thin(s, l) > 0.0 {
-        beyond = sunlit(o.world + l * THICKEST, l);
+        beyond = sunlit_past(o.clip.xy, o.world + l * THICKEST, l, 0.0);
     }
-    var colour = skin_light(s, l, frame.light.rgb, sunlit(round_body(o.world, soft, l, 0.0, curve), soft) * near, beyond);
+    var colour = skin_light(s, l, frame.light.rgb, reached, beyond);
     let count = min(u32(max(frame.light.w, 0.0) + 0.5), 16u);
     for (var i = 0u; i < count; i++) {
         let fall = lamp_fall(i, o.world);

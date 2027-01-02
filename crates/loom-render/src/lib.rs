@@ -26,6 +26,7 @@ mod pace;
 #[cfg(kani)]
 mod pbr_proofs;
 mod pick;
+mod rays;
 pub mod recipe;
 mod scene;
 mod sdf;
@@ -49,6 +50,7 @@ pub use material::*;
 pub use modules::*;
 pub use pace::*;
 pub use pick::*;
+pub use rays::*;
 pub use scene::*;
 pub use sdf::*;
 pub use stream::*;

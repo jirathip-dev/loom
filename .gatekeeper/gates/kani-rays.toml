@@ -1,0 +1,7 @@
+about = "every Kani proof of loom-rays (when a shape is done, waited for or dropped)"
+fix = "fix the violated invariant or proof harness reported by Kani; rerun with -Z concrete-playback --concrete-playback=print for counterexamples"
+budget_secs = 300
+when = "nightly"
+setup = ["rust"]
+paths = ["crates/loom-rays/**", "Cargo.toml", "Cargo.lock"]
+run = "{tool:kani} kani -p loom-rays -j 4 --output-format terse"

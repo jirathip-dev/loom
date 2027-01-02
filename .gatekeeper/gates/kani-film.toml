@@ -1,4 +1,4 @@
-about = "every Kani proof of loom-film and loom-trace (frames, sides and samples, the shutter, a camera's move, the end of the sound, titles, what is read from bytes, a saved frame, the rounds of samples and the choice of a GPU)"
+about = "every Kani proof of loom-film and loom-trace (frames, sides and samples, the shutter, a camera's move, the end of the sound, titles, what is read from bytes, a saved frame, the rounds of samples and the choice of the fastest GPU)"
 fix = "fix the violated invariant or proof harness reported by Kani; rerun with -Z concrete-playback --concrete-playback=print for counterexamples"
 budget_secs = 900
 when = "nightly"

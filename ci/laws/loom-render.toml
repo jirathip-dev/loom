@@ -22,6 +22,7 @@
 
 [open]
 "develop.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
+"device/casters.rs" = "it only lends what a frame holds; `tests/gpu/casters.rs` holds what"
 "device/clock.rs" = "it only makes and records GPU work; `tests/gpu` holds what comes of it"
 "device/cut.rs" = "no law yet; the tests in the file hold which instances are cut"
 "device/effects.rs" = "no law yet; the examples in its own `tests.rs` hold it"

@@ -1,7 +1,7 @@
 use loom_render::SceneUniform;
 use loom_render::recipe::{
-    COAT, EFFECTS, HEAVENS, LIT_EFFECTS, LIT_PLAIN, LIVING, MEASURE, MOTION, PLACE, SCREEN, SHEER,
-    STYLE, TENT, WEATHER, WEATHER_NONE,
+    COAT, EFFECTS, HEAVENS, LIT_CONTACT, LIT_EFFECTS, LIT_PLAIN, LIT_TRACED, LIVING, MEASURE,
+    MOTION, PLACE, SCREEN, SHEER, STYLE, TENT, WEATHER, WEATHER_NONE,
 };
 use std::path::Path;
 use wgpu::naga;
@@ -112,14 +112,15 @@ fn every_figure_shader_validates_with_the_parts_it_runs_with() {
     let lit = [read("lit.wgsl"), own("lit_figures")].join("\n");
     let effects = [EFFECTS, LIT_EFFECTS, "const HOLDS: f32 = 1.0;", WEATHER].join("\n");
     let (figure, depth) = (own("figure"), own("depth"));
-    let sources: [&[&str]; 7] = [
+    let sources: [&[&str]; 8] = [
         &[&figure, &own("skin")],
         &[&figure, PLACE, &own("dress"), &own("comb")],
         &[EFFECTS, MOTION, COAT, &own("motion")],
         &[&own("depth_whole"), COAT, &depth],
         &[EFFECTS, &own("depth_cut"), COAT, &depth],
         &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, LIVING, COAT, &lit],
-        &[PLACE, STYLE, &effects, LIVING, COAT, &lit],
+        &[PLACE, STYLE, &effects, LIT_CONTACT, LIVING, COAT, &lit],
+        &[PLACE, STYLE, &effects, LIT_TRACED, LIVING, COAT, &lit],
     ];
     for source in sources {
         let packs = naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;

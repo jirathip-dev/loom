@@ -18,8 +18,8 @@ pub enum TraceError { NoAdapter(String), NoRays(String), NoDevice(String) }
   discrete one before an integrated one, then the first found. It opens no window, asks for all of that GPU's limits, and
   waits for the answer.
 - **`TraceError::NoRays`** names the GPUs found when none has ray hardware we know. Ray queries alone are not enough: some
-  drivers answer them in software. `src/pick.rs` holds the sign we ask of each maker, and refuses an AMD GPU whose Mesa driver
-  is told to emulate its ray hardware (decision 011).
+  drivers answer them in software. `loom_render::has_ray_hardware` holds the sign we ask of each maker, and refuses an AMD GPU whose Mesa driver
+  is told to emulate its ray hardware (decision 011). `src/pick.rs` takes the fastest of those that have it.
 - **Shapes before their scene:** the caller submits the shapes, waits until the GPU has finished them, and only then builds the
   scene. Otherwise a shape can go missing on Metal without an error, also when one call builds both (decision 011).
   Making a shape smaller counts as building it: `Queue::compact_blas` only notes the work down, and a wait does not start it. Submit

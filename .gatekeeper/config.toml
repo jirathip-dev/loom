@@ -15,7 +15,7 @@ ignore = ["docs/**", "**/*.md"]
 watch = [".cargo/config.toml", ".gatekeeper/config.toml"]
 
 [rust]
-unsafe_crates = ["loom-render", "loom-trace"]
+unsafe_crates = ["loom-render", "loom-trace", "loom-rays"]
 
 [rust.exported]
 "crates/loom-*/src/**" = "public library engine API consumed by external games"
@@ -35,6 +35,7 @@ paths = [
   "crates/loom-film/**",
   "crates/loom-play/**",
   "crates/loom-procgen/**",
+  "crates/loom-rays/**",
   "crates/loom-render/**",
   "crates/loom-streams/**",
   "crates/loom-ui/**",
@@ -102,6 +103,10 @@ platform = "linux"
 setup = ["rust"]
 
 [legs.mutants-procgen]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-rays]
 platform = "linux"
 setup = ["rust"]
 
