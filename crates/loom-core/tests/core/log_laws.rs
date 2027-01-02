@@ -1,4 +1,5 @@
 use loom_core::{FORMAT, InputLog, LogHeader, Refused, Stamped, Tick};
+use proptest::prelude::*;
 use serde::Serialize;
 
 use crate::cases::Cases;
@@ -40,13 +41,17 @@ fn a_log_reads_back_when_it_ascends_and_names_the_first_line_that_does_not() {
         }
         let key = |i: usize| (entries[i].tick, entries[i].seq);
         let first_bad = (1..entries.len()).find(|&i| key(i) <= key(i - 1));
-        let read = Log::parse(&written(&HEADER, &entries), 3);
+        let header = HEADER;
+        let log = InputLog { header, entries };
+        let read = Log::parse(&written(&log.header, &log.entries), 3);
+        assert_eq!(log.check(3), read.clone().map(|_| ()), "seed {seed}");
+        let (found, expected) = (3, 4);
+        assert_eq!(log.check(4), Err(Refused::Sim { found, expected }));
         if let Some(i) = first_bad {
             assert_eq!(read, Err(Refused::Unsorted { line: i + 2 }), "seed {seed}");
             refused += 1;
         } else {
-            let header = HEADER;
-            assert_eq!(read, Ok(InputLog { header, entries }), "seed {seed}");
+            assert_eq!(read, Ok(log), "seed {seed}");
             sorted += 1;
         }
     }
@@ -109,4 +114,32 @@ fn a_refusal_says_what_was_found_and_where() {
             "line 5: not after the line before in (tick, seq)",
         ]
     );
+}
+
+fn read_back<T: Copy + Serialize + serde::de::DeserializeOwned>(number: T) -> [T; 2] {
+    let header = LogHeader {
+        format: FORMAT,
+        sim: 3,
+        setup: number,
+    };
+    let entry = Stamped {
+        tick: Tick(0),
+        seq: 0,
+        cmd: number,
+    };
+    let read = InputLog::<T, T>::parse(&written(&header, &[entry]), 3).unwrap();
+    [read.header.setup, read.entries[0].cmd]
+}
+
+proptest! {
+    #[test]
+    fn prop_a_float_in_a_log_is_read_to_its_last_bit(
+        wide in prop::num::f64::NORMAL | prop::num::f64::SUBNORMAL | prop::num::f64::ZERO,
+        slim in prop::num::f32::NORMAL | prop::num::f32::SUBNORMAL | prop::num::f32::ZERO,
+    ) {
+        for number in [wide, 7.0 / 60.0] {
+            prop_assert_eq!(read_back(number).map(f64::to_bits), [number.to_bits(); 2]);
+        }
+        prop_assert_eq!(read_back(slim).map(f32::to_bits), [slim.to_bits(); 2]);
+    }
 }

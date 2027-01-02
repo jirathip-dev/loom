@@ -33,6 +33,7 @@ paths = [
   "crates/loom-brush/**",
   "crates/loom-core/**",
   "crates/loom-film/**",
+  "crates/loom-play/**",
   "crates/loom-procgen/**",
   "crates/loom-render/**",
   "crates/loom-streams/**",
@@ -93,6 +94,10 @@ platform = "linux"
 setup = ["rust"]
 
 [legs.mutants-physics]
+platform = "linux"
+setup = ["rust"]
+
+[legs.mutants-play]
 platform = "linux"
 setup = ["rust"]
 

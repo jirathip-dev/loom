@@ -33,6 +33,7 @@ A generic 3D engine in Rust: perspective cameras, meshes, streamed terrain, ligh
 | [`loom-film`](docs/architecture/crates/loom-film.md) | a list of shots to a video with sound: the frames, the mixed sound, a storyboard, a lossless master with the record to make it again, and the arguments for `ffmpeg` |
 | [`loom-trace`](docs/architecture/crates/loom-trace.md) | the GPU's ray hardware, for the final frames of a film; no game, app or page builds it |
 | [`loom-brush`](docs/architecture/crates/loom-brush.md) | stock shapes and surfaces made by code, gathered and drawn in batches: blocks, stones, plants, wood, cloth |
+| [`loom-play`](docs/architecture/crates/loom-play.md) | for a game's tests and tools: an agent or a CI plays it without a window, replays a log, looks for faults by chance and takes pictures |
 | [`loom-app`](docs/architecture/crates/loom-app.md) | the window, or a web page's canvas, and its event loop through `winit`, the tick pacer, input actions |
 
 ## Docs

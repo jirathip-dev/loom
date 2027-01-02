@@ -1,0 +1,7 @@
+[package]
+name = "loom-app"
+version = "0.0.0"
+edition = "2024"
+
+[dev-dependencies]
+loom-play = { path = "../loom-play" }

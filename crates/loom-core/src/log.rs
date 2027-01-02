@@ -112,6 +112,14 @@ fn unsorted<C>(entries: &[Stamped<C>]) -> Option<usize> {
         .position(|pair| matches!(pair, [a, b] if (a.tick, a.seq) >= (b.tick, b.seq)))
 }
 
+impl<S, C> InputLog<S, C> {
+    /// Checks `format`, `sim` and the order of the entries, in that order.
+    pub fn check(&self, sim: u32) -> Result<(), Refused> {
+        versions(self.header.format, self.header.sim, sim)?;
+        unsorted(&self.entries).map_or(Ok(()), |at| Err(Refused::Unsorted { line: at + 3 }))
+    }
+}
+
 impl<S: DeserializeOwned, C: DeserializeOwned> InputLog<S, C> {
     /// Reads a JSON-lines log, refusing a wrong `format`, a wrong `sim` or entries out of order.
     pub fn parse(text: &str, sim: u32) -> Result<Self, Refused> {
@@ -124,10 +132,9 @@ impl<S: DeserializeOwned, C: DeserializeOwned> InputLog<S, C> {
             .enumerate()
             .map(|(i, line)| json::<Stamped<C>>(i + 2, line))
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(i) = unsorted(&entries) {
-            return Err(Refused::Unsorted { line: i + 3 });
-        }
-        Ok(Self { header, entries })
+        let log = Self { header, entries };
+        log.check(sim)?;
+        Ok(log)
     }
 }
 

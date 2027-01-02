@@ -40,6 +40,7 @@ exclude_globs = [
   "crates/loom-film/src/shutter/proofs.rs",
   "crates/loom-film/src/sound/proofs.rs",
   "crates/loom-film/src/title/proofs.rs",
+  "crates/loom-play/src/png/proofs.rs",
   "crates/loom-procgen/src/blocks/point/proofs.rs",
   "crates/loom-procgen/src/day/proofs.rs",
   "crates/loom-procgen/src/invariant_proofs.rs",

@@ -44,6 +44,6 @@ one list and it lives here. A new banned call is a new list entry and a fixture 
 | `Runner` | every system once a step, in the listed order, on one thread; then `Tick` advances by one |
 | `canonical` | the canonical bytes of any `Serialize` value: fixed-width little-endian numbers, floats by their bits, lengths before contents |
 | `Registry`, `State`, `HashReport` | the world's state captured by name, entities in `SimId` order; restored into a new world; hashed per section and in total |
-| `InputLog`, `Stamped`, `LogHeader`, `SaveHeader` | commands stamped `(tick, seq)`; a log out of order, a wrong `format` or a wrong `sim` version is `Refused` |
+| `InputLog`, `Stamped`, `LogHeader`, `SaveHeader` | commands stamped `(tick, seq)`; a log out of order, a wrong `format` or a wrong `sim` version is `Refused`, also one made in code, by `InputLog::check`; a float is read to its last bit (`float_roundtrip` of `serde_json`) |
 | `NavGrid`, `LayeredNav`, `Explored`, `step_crowd`, `TransportNetwork`, `DispatchQueue`, `ReservationLedger`, `Workstation` | plain values in the caller's state: ordered collections only, ties broken by id, no clock or randomness of their own; the same inputs and calls give the same bits |
 | `cheapest_route`, `reach_within` | the same answer whatever order a node's steps come in, as long as the caller's steps and estimate are the same for the same node: ties go by cost, estimate and the node's own order |

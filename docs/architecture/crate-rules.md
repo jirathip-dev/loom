@@ -26,6 +26,9 @@ flowchart TD
     game -.-> core
     filmproject[a film project] -.-> trace[loom-trace]
     trace --> render
+    tools[a game's tests and tools] -.-> play[loom-play]
+    play --> render
+    play --> core
 ```
 
 An arrow is "may depend on"; no arrow, no dependency. `loom-render` knows no terrain and `loom-procgen` knows
@@ -46,6 +49,9 @@ names `loom-procgen` for its shapes, as a game does.
 for the scene, the materials and the camera a shot is written in, and no other loom crate; no loom crate may ever name it (R11).
 Its examples name `loom-film`, as a film project does, and `loom-streams` for their chances. The proof scene in
 `examples/wool/proof` also names `loom-physics`, `loom-audio`, `loom-procgen` and `loom-app`, as a film project that uses the whole toolbox does.
+`loom-play` lets an agent or a CI play a game without a window, look at it and get its faults reported
+(`../decisions/026-play-testing.md`). Only a game's tests and tools name it, so its playable build does not build it, and no loom crate may
+depend on it, not even in its tests (R12).
 `loom-ui`, the in-game UI, came with its decision (`../decisions/005-ui-dependencies.md`). A crate in the graph is created by the first change
 that needs it, and its doc file with it, never before. Its rules below hold from the day it exists.
 
@@ -61,10 +67,11 @@ Rule numbers are given once and never reused; a gap is a rule that does not appl
 | R7 | A source file is at most 600 lines | `.drover/arch.toml` `[[size]]` on `crates/*/src/**/*.rs` and `xtask/src/**/*.rs` |
 | R10 | Only binaries touch files: no `std::fs` in a library | `.drover/arch.toml` `[[ban]]` of `std::fs` in `crates/*/src/**` |
 | R11 | No other crate in this repo depends on `loom-trace`, and it does not compile for the web or for iOS. Only a film project names it. | the graph test, on every dependency a manifest declares, optional ones too; fixtures `film-uses-trace`, `film-may-use-trace`. `ci/films-only` builds the crate for the web and for iOS and sees each refused; fixtures `trace-everywhere`, `trace-on-ios` |
+| R12 | No crate in this repo depends on `loom-play`. Only the tests and tools of a game name it. | the graph test, on every dependency a manifest declares, those of tests and optional ones too; fixtures `app-uses-play`, `app-may-use-play`, `app-tests-with-play` |
 
 **The graph test** is `xtask/tests/xtask/crate_rules.rs`. It reads `cargo metadata --locked` twice, with the default
 features and with every feature on, so that an optional dependency is seen with all it brings. It walks each resolved
-graph, and for R6 and R11 the declared dependencies, and checks R4, R5, R6 and R11. Each rule is proven by a tiny workspace under
+graph, and for R6, R11 and R12 the declared dependencies, and checks R4, R5, R6, R11 and R12. Each rule is proven by a tiny workspace under
 `xtask/tests/fixtures/crate-rules/` that must fail it and nothing else, and `clean` must pass. It runs in
 `local/test` on every pull request. A text search cannot see a dependency or a feature that arrives through
 another crate; the resolved graph can.

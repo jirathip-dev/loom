@@ -10,6 +10,7 @@ const R5_LIFTED: &[(&str, &str)] = &[
     ("loom-trace", "#![deny(unsafe_code)]"),
 ];
 const TRACE: &str = "loom-trace";
+const PLAY: &str = "loom-play";
 const ECS: &str = "bevy_ecs";
 const TRACE_UNSAFE: &str = "unsafe { wgpu::ExperimentalFeatures::enabled() }";
 
@@ -130,6 +131,9 @@ impl Graph {
             }
             if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == TRACE) {
                 found.push(format!("R11: {name} depends on {TRACE}"));
+            }
+            if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == PLAY) {
+                found.push(format!("R12: {name} depends on {PLAY}"));
             }
             if items(&self.packages[id]["dependencies"]).any(|dep| dep["name"] == ECS) {
                 found.push(format!("R6: {name} depends on {ECS}"));
@@ -258,6 +262,13 @@ fn code_from_outside_loom_traces_folder_is_refused_by_r5() {
 fn a_crate_that_depends_on_loom_trace_always_or_by_a_feature_is_refused_by_r11() {
     assert_refused("film-uses-trace", "R11");
     assert_refused("film-may-use-trace", "R11");
+}
+
+#[test]
+fn a_crate_that_depends_on_loom_play_always_by_a_feature_or_in_its_tests_is_refused_by_r12() {
+    assert_refused("app-uses-play", "R12");
+    assert_refused("app-may-use-play", "R12");
+    assert_refused("app-tests-with-play", "R12");
 }
 
 #[test]
