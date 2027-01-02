@@ -4,6 +4,7 @@
     reason = "one doc line a public item; each error type names its failures"
 )]
 
+mod cel;
 mod clock;
 mod coat;
 mod develop;
@@ -35,6 +36,7 @@ mod touch;
 mod weather;
 mod wind;
 
+pub use cel::{Cel, outline};
 pub use coat::*;
 pub use develop::{Exposed, Settings};
 pub use device::*;

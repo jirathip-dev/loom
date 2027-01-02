@@ -27,7 +27,10 @@ fn a_scene_with_no_effect_has_only_its_eyes_axes() {
     want.right = back.transform_vector3(Vec3::X).extend(0.0).to_array();
     want.up = back.transform_vector3(Vec3::Y).extend(0.0).to_array();
     assert_eq!(made, want);
-    assert_eq!(made.features(false, Look::default()), Features::default());
+    assert_eq!(
+        made.features(false, 0, Look::default()),
+        Features::default()
+    );
     assert!(!Features::default().relit());
 }
 
@@ -41,7 +44,7 @@ fn water_reflections_are_handed_on_and_relight_the_scene() {
     });
     let made = made(&scene);
     assert_eq!(made.mirror, [strength, reach, 0.0, 0.0]);
-    assert!(made.features(false, scene.look).relit());
+    assert!(made.features(false, 0, scene.look).relit());
 }
 
 #[test]

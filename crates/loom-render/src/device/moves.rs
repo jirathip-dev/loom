@@ -21,6 +21,7 @@ pub struct Stood {
     pub balls: Vec<Ball>,
     pub still: Vec<bool>,
     pub draws: Vec<Span>,
+    pub painted: usize,
     pub coats: Vec<Coated>,
     pub bones: Vec<Mat4>,
 }

@@ -6,8 +6,8 @@ use super::{Device, Mesh, Target};
 use crate::half::from_half;
 use crate::recipe::{STRAND_BYTES, buffer, failed, read_texture, readback};
 use crate::{
-    Decal, Eye, Flesh, GpuError, Hair, Instance, LampShadows, Look, Material, MaterialId, MeshId,
-    Particle, PbrSurface, Scene, TextureId, Translucent, Vertex, Water, Weather,
+    Cel, Decal, Eye, Flesh, GpuError, Hair, Instance, LampShadows, Look, Material, MaterialId,
+    MeshId, Particle, PbrSurface, Scene, TextureId, Translucent, Vertex, Water, Weather,
 };
 use glam::{Vec3, Vec4};
 use std::f32::consts::{PI, TAU};
@@ -25,6 +25,7 @@ pub enum Finish {
     Surface(PbrSurface),
     Flesh(Flesh),
     Hair(Hair),
+    Cel(Cel),
     Water(Water),
     Translucent(Translucent),
 }

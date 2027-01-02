@@ -4,7 +4,7 @@ use glam::camera::rh::{proj::directx, view::look_at_mat4};
 use loom_core::Seed;
 use loom_procgen::fibre_map;
 use loom_render::recipe::{
-    Binding, LIT_PLAIN, LIVING, PLACE, STYLE, Surface, SurfacePass, WEATHER_NONE, read_texture,
+    Binding, CEL, LIT_PLAIN, LIVING, PLACE, STYLE, Surface, SurfacePass, WEATHER_NONE, read_texture,
 };
 use loom_render::wgpu::{CompareFunction, Texture, TextureFormat};
 use loom_render::{
@@ -218,7 +218,13 @@ fn checked() -> Surface {
         .replace("normalize(", "checked_normalize(");
     Surface {
         label: "checked lit",
-        solid: vec![&*lit.leak(), LIVING, include_str!("today/checked.wgsl")].leak(),
+        solid: vec![
+            &*lit.leak(),
+            LIVING,
+            CEL,
+            include_str!("today/checked.wgsl"),
+        ]
+        .leak(),
         ..TODAY
     }
 }

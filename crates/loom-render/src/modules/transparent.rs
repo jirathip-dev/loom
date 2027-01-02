@@ -12,11 +12,12 @@ const SPARE: [u8; 48] = [0; 48];
 
 /// Translucent meshes and soft particles over the lit scene, farthest first. Records nothing for a scene with neither.
 pub struct Transparent {
-    /// The light that stands before the sky, without the sky behind it, so `Tone` can expose the one and not the other.
+    /// The light that stands before the sky or a `Cel`, without what is behind it, so `Tone` can expose the one and not the other.
     pub light: Target,
     hdr: Target,
     depth: Target,
     map: Target,
+    open: Target,
     format: TextureFormat,
     particles: BindGroupLayout,
     around: BindGroupLayout,
@@ -29,18 +30,30 @@ impl Transparent {
         let format = device.format(hdr);
         let light = device.target(TargetSpec::screen("sheer", format));
         let gpu = device.wgpu();
-        let around = [Binding::Depth, Binding::DepthLayers, Binding::Compare];
+        let around = [
+            Binding::Depth,
+            Binding::DepthLayers,
+            Binding::Compare,
+            Binding::Texels,
+        ];
         Self {
             light,
             hdr,
             depth,
             map,
+            open: device.blank(),
             format,
             particles: layout(gpu, "particles", &[Binding::Storage]),
             around: layout(gpu, "around", &around),
             sampler: shadow_sampler(gpu),
             pipelines: None,
         }
+    }
+
+    /// Takes a pixel for the sky's where `open`, a `Sky`'s, says so, and not only where the depth is clear.
+    #[must_use]
+    pub fn with_open(self, open: Target) -> Self {
+        Self { open, ..self }
     }
 
     fn pipelines(&self, device: &Device) -> [RenderPipeline; 2] {
@@ -80,10 +93,16 @@ impl Module for Transparent {
         let gpu = frame.wgpu();
         let rows = filled(gpu, "particles", rows, BufferUsages::STORAGE);
         let particles = group(gpu, &self.particles, &[rows.as_entire_binding()]);
+        let open = if frame.wrote(self.open) {
+            self.open
+        } else {
+            frame.blank()
+        };
         let around = [
             frame.read(self.depth),
             frame.read(self.map),
             BindingResource::Sampler(&self.sampler),
+            frame.read(open),
         ];
         let around = group(gpu, &self.around, &around);
         let to = [Attach::keep(self.hdr), frame.onto(self.light)];

@@ -36,8 +36,8 @@ use crate::recipe::{
     uniform, upload_2d, upload_levels,
 };
 use crate::{
-    Flesh, GpuError, Hair, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent,
-    Vertex, Water,
+    Cel, Flesh, GpuError, Hair, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId,
+    Translucent, Vertex, Water,
 };
 
 use std::collections::VecDeque;
@@ -434,6 +434,11 @@ impl Device {
         self.bind_material(Finish::Hair(hair.sanitized()), &hair.uniform(), None)
     }
 
+    /// Registers a surface coloured as a drawing is.
+    pub fn cel(&mut self, cel: &Cel) -> MaterialId {
+        self.bind_material(Finish::Cel(cel.sanitized()), &cel.uniform(), None)
+    }
+
     /// Uploads an animated water surface material (mesh vertex alpha × `tint[3]` encodes shallowness: `0` deep, `1` shoreline foam).
     pub fn water(&mut self, water: &Water) -> MaterialId {
         self.bind_material(Finish::Water(water.sanitized()), &water.uniform(), None)
@@ -443,6 +448,16 @@ impl Device {
     pub fn translucent(&mut self, surface: &Translucent) -> MaterialId {
         let from = Finish::Translucent(surface.sanitized());
         self.bind_material(from, &surface.uniform(), None)
+    }
+
+    fn throws(&self, material: MaterialId) -> bool {
+        let finish = self.materials.get(material.0).map(|(_, finish)| finish);
+        !matches!(finish, Some(Finish::Cel(Cel { casts: false, .. })))
+    }
+
+    fn painted(&self, material: MaterialId) -> bool {
+        let finish = self.materials.get(material.0).map(|(_, finish)| finish);
+        matches!(finish, Some(Finish::Cel(_)))
     }
 
     fn bind_material(

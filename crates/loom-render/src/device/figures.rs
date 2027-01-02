@@ -64,6 +64,7 @@ struct Plan<'a> {
     figure: &'a Figure,
     at: Instance,
     reach: f32,
+    casts: bool,
     skin: Option<Bend<'a>>,
     growth: Option<Growth<'a>>,
 }
@@ -249,7 +250,7 @@ impl Plan<'_> {
                 reach: self.reach,
                 bones: bend.bones,
             }),
-            casts: true,
+            casts: self.casts,
         }
     }
 }
@@ -353,6 +354,7 @@ impl Device {
             figure,
             at: view.air.bends(figure.at),
             reach: bounds.min.abs().max(bounds.max.abs()).length(),
+            casts: self.throws(figure.material),
             skin,
             growth: None,
         };

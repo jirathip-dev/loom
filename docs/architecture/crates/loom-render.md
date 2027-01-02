@@ -259,6 +259,24 @@ vertex by `life.y y²` along `(sin(life.x), 0, cos(life.x))`, so along x and z. 
 times 25 cm, alpha the vertex colour's. Every pass that draws the scene calls the same `posed`
 (`recipe::PLACE`), so shadows and depth follow. A hop or a squash is the caller's, in `place`.
 
+## Drawn surfaces
+
+`Cel` is a material of the lit pass for things that should look drawn by hand: one flat colour where the light falls, another in the shade, and
+a clean edge between them that is one pixel wide at any distance, or `soft` wide. It works on a mesh and on a figure. Its function is
+`recipe::CEL` (`src/shaders/shared/cel.wgsl`).
+
+- **Colours are shown as they are painted.** The exposure and the tone curve leave a cel surface alone, as they do the sky. Where the sun's colour
+  divided by pi and the ambient light add up to 1, a lit place has exactly the mesh's colour times `Cel::colour`. What glows or smokes before it is exposed, as before the sky.
+- **Shade** is where the surface turns from the sun, by `wrap`, and where a shadow falls. It multiplies the colour by `Cel::shade`, which may have a hue of its own.
+  Below a twentieth of all the light the sun's own share fades: the edge goes round to the far side and shadows clear, so under a sun that is out everything is lit,
+  whichever way it points.
+- **Lamps** add a hard-edged patch of their light, and with `rim` a line of it along the far edge.
+- **The vertices steer it.** `uv[0]` moves the edge of the shade: 1 keeps a place in the light, as an eye or a painted sky, and -1 in the
+  shade, whatever `wrap` and `soft` are. `uv[1]` is the share of the ink line that is left out there. Normals that are smoother than the mesh give a smoother shade, as on a face.
+- **Ink** is a mesh of its own: `outline` gives the same shape `width` metres larger and inside out, drawn with `Cel::ink`. It takes the same
+  skins as the mesh it was made from and blinks with it. It throws no shadow (`Cel::casts`), which would fall on the shape inside it. A shape with hard corners needs one normal a corner, or its line has gaps there.
+- Rain, snow and the environment light do not show on a cel surface. A traced film draws it as a plain matte one and says so (`Missing::DrawnShade`).
+
 ## Skin and hair
 
 `Flesh` and `Hair` are materials of the lit pass for a body seen close by. Both work on a mesh and on a figure, and
@@ -515,9 +533,9 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Ao` | depth, normal | `occlusion` | `ao`, one draw; with `look.soft_occlusion`, one at half the size and one that blurs it back up |
 | `Lit` | depth, the shadow map, occlusion | `hdr` | `lit`, the scene's draws, then its fibres: the material model with sheen, fibre and normal map |
 | `Bounce` | hdr, depth, normal | its own two targets, one the screen quartered | `bounce` three times: gather, spread, add into hdr; nothing without `look.bounce` |
-| `Sky` | hdr, depth | `share`: the sky's part of the hdr, written only by a pass that blends pixels | `sky`, one draw where the depth is clear |
-| `Shafts` | hdr, depth, the shadow map, the `light` before the sky when given | its own, the screen halved | `shafts` twice: march, add into hdr and, before the sky, into `light`; nothing without `look.shafts` |
-| `Transparent` | hdr, depth, the shadow map | `light`: what stands before the sky, without the sky | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
+| `Sky` | hdr, depth | `share`: the sky's part of the hdr, written only by a pass that blends pixels; `open`: which pixels are shown as they are painted, the sky's and a `Cel`'s | `sky`, one draw where the depth is clear; with a `Cel` and something translucent or shafts also `open sky`, from the hdr's alpha into `open` |
+| `Shafts` | hdr, depth, the shadow map, the `light` before the sky and the sky's `open` when given | its own, the screen halved | `shafts` twice: march, add into hdr and, before the sky, into `light`; nothing without `look.shafts` |
+| `Transparent` | hdr, depth, the shadow map, the sky's `open` when given | `light`: what stands before the sky or a `Cel`, without what is behind it | `transparent`, into hdr and `light` at once, one draw a translucent instance and a run of particles; nothing without either |
 | `Reflections` | hdr | `seen`: the image as the frame leaves it here, for the water of the next frame's `Lit` (`Lit::with_reflections`) | no pass: `Frame::keep`; nothing without `look.reflections` |
 | `Motion` | depth | `moved`: how far each pixel went since the last frame beyond what the eye's movement explains, as a part of the image's sides | `motion`, the instances the eye sees that moved, then their fibres, where the depth is equal; nothing without `look.edges`, or in a frame in which nothing moved |
 | `Settle` | hdr, depth, the sky's `share`, `light` and `moved` when given | a settled image and the history of each | `settle`, one draw into all of them at once, each swapped with its image and kept as the next frame's history, `light` only when the frame has any; nothing without `look.edges` |
@@ -529,9 +547,10 @@ Built, in the default list's order (`DefaultModules`, the list `render` records)
 | `Tone` | hdr, the output, `ev`, `lut`, `light` and the sky's `share` when given | | `tone` twice: exposure, tone mapping and the grade in sRGB, then FXAA; under a render scale also `enlarge`, into the output |
 
 A list may leave bloom, exposure or grade out: bloom leaves its image in hdr, and a `Tone` given no `ev` or no
-`lut` reads a zero target, which is no exposure change and no grade. The sky's pixels (hdr alpha 0) are not
+`lut` reads a zero target, which is no exposure change and no grade. The pixels of the sky and of a `Cel` (hdr alpha 0) are not
 measured, exposed or tone mapped; bloom and the grade reach them. What the transparent pass, the shafts and the
-weather put before the sky is exposed and tone mapped as it is before a surface, and the sky behind it is not. Exposure
+weather put before them is exposed and tone mapped as it is before a surface, and what is behind it is not. A list of the caller's own hands `Sky::open` to
+`Shafts::with_open` and `Transparent::with_open`, without which they know only the sky. Exposure
 adapts per frame, not per second.
 
 ## Effects

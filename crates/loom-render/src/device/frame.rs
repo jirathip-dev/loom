@@ -201,6 +201,7 @@ impl Device {
         let moves = self.moves(past.is_some() && smooth, scene, &stood, &seen);
         let content = Content {
             scene: uniform,
+            features: effects.features(!sheer.runs.is_empty(), stood.painted, scene.look),
             eyed,
             seen,
             sunlit: OnceLock::new(),
@@ -208,7 +209,6 @@ impl Device {
             stood,
             moves,
             instances,
-            features: effects.features(!sheer.runs.is_empty(), scene.look),
             effects,
             decals: scene.effects.decals.clone(),
             sheer,
@@ -249,7 +249,9 @@ impl Device {
         let cast = self.figures(scene, &mut placed, encoder)?;
         draws.extend(cast.draws);
         let (balls, still) = self.balls(&draws, &placed);
+        let painted = draws.iter().filter(|span| self.painted(span.material));
         let stood = Stood {
+            painted: painted.count(),
             balls,
             still,
             placed,
@@ -297,7 +299,7 @@ impl Device {
                 material,
                 instances: first..end(placed),
                 bent: None,
-                casts: draw.casts,
+                casts: draw.casts && self.throws(material),
             })
         };
         draws.iter().map(span).collect()

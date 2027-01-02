@@ -79,7 +79,10 @@ impl DefaultModules {
 
     pub fn new(device: &mut Device) -> Self {
         let mut made = Self::chained(device);
-        made.shafts = made.shafts.with_effects(made.transparent.light);
+        made.shafts = (made.shafts)
+            .with_effects(made.transparent.light)
+            .with_open(made.sky.open);
+        made.transparent = made.transparent.with_open(made.sky.open);
         made.lit = (made.lit)
             .with_reflections(made.reflections.seen)
             .with_weather(made.cover.map);

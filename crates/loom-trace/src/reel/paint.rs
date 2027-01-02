@@ -3,7 +3,7 @@ use crate::take::{
     Body, Copied, Decal, Kind, Laid, Mesh, Picture, StrandLook, Strands, Surface, Thing,
 };
 use loom_render::{
-    Device, Finish, Flesh, GpuError, Hair, HandedCoat, HandedFall, Handout, Mat4, Material,
+    Cel, Device, Finish, Flesh, GpuError, Hair, HandedCoat, HandedFall, Handout, Mat4, Material,
     MaterialId, Particle, PbrSurface, Stylised, Vec3, Vertex, Water,
 };
 
@@ -71,6 +71,7 @@ impl Reel {
             Finish::Surface(own) => self.solid(device, &own)?,
             Finish::Flesh(own) => self.flesh(device, &own)?,
             Finish::Hair(own) => self.hair(&own),
+            Finish::Cel(own) => self.cel(&own),
             Finish::Water(own) => water(own),
             Finish::Translucent(own) => {
                 let [r, g, b, opacity] = own.colour;
@@ -162,6 +163,15 @@ impl Reel {
             bump: own.depth,
             ..Surface::default()
         })
+    }
+
+    fn cel(&mut self, own: &Cel) -> Surface {
+        self.lacks([(true, Missing::DrawnShade)]);
+        Surface {
+            colour: own.colour,
+            roughness: 1.0,
+            ..Surface::default()
+        }
     }
 
     fn hair(&mut self, own: &Hair) -> Surface {

@@ -49,6 +49,8 @@ pub const STYLE: &str = include_str!("shaders/shared/style.wgsl");
 
 /// Skin and hair as the lit pass draws them: `flesh` and `hair`, after the lit shader, whose light and shadow they use.
 pub const LIVING: &str = include_str!("shaders/shared/living.wgsl");
+/// Surfaces coloured as a drawing is.
+pub const CEL: &str = include_str!("shaders/shared/cel.wgsl");
 
 /// The exposure's measurement as WGSL, over the `in_view` a shader gives it: how much each pixel counts.
 pub const MEASURE: &str = include_str!("shaders/shared/measure.wgsl");

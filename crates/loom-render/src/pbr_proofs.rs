@@ -2,7 +2,7 @@ use glam::Vec3;
 
 use crate::material::SurfaceUniform;
 use crate::scene::{sanitize_shadow_range, sanitize_time};
-use crate::{Atmosphere, Flesh, Hair, Material, PbrSurface, PointLight, Water};
+use crate::{Atmosphere, Cel, Flesh, Hair, Material, PbrSurface, PointLight, Water};
 
 fn unit(value: f32) -> bool {
     (0.0..=1.0).contains(&value)
@@ -33,6 +33,13 @@ fn skin_and_hair_uniforms_clamped_and_nan_free() {
     assert!(skin.sheen_fuzz.iter().all(|way| *way <= 1.5));
     let hair = clean(kani::any::<Hair>().uniform(), 128);
     assert!(unit(hair.colour_roughness[3]));
+}
+
+#[kani::proof]
+fn cel_uniforms_clamped_and_nan_free() {
+    let cel = clean(kani::any::<Cel>().uniform(), 256);
+    assert!(unit(cel.colour_roughness[3]) && unit(cel.warm_wrap[1]));
+    assert!(cel.sheen_fuzz.into_iter().all(unit));
 }
 
 #[kani::proof]

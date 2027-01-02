@@ -1,4 +1,5 @@
 [held]
+"cel.rs" = ["cel_uniforms_clamped_and_nan_free"]
 "living.rs" = ["skin_and_hair_uniforms_clamped_and_nan_free"]
 "material.rs" = [
   "material_uniform_clamped_and_nan_free",

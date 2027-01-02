@@ -140,7 +140,7 @@ impl Reel {
     pub fn moment(&mut self, device: &mut Device, scene: &Scene) -> Result<Moment, GpuError>;
     pub fn frame(&mut self, device: &Device, moments: Vec<Moment>, (number, samples): (u32, u32)) -> Frame;
 }
-pub enum Missing { Cutaway, Visibility, WrappedLight, TintedAmbient, Rim, WeatherOnFibres, PatternOnFibres, GlowOnFibres, ShineOnFibres, StretchedView, SkewedView, MirrorStrength, LightInSkin, ShineAlongHair }
+pub enum Missing { Cutaway, Visibility, WrappedLight, TintedAmbient, Rim, WeatherOnFibres, PatternOnFibres, GlowOnFibres, ShineOnFibres, StretchedView, SkewedView, MirrorStrength, LightInSkin, ShineAlongHair, DrawnShade }
 ```
 
 A shot is written once. `Film::open` (`loom-film.md`) gives the scenes that a frame's shutter sees, one at a time; `Reel::moment` takes all

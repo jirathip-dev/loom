@@ -1,6 +1,6 @@
 use loom_render::SceneUniform;
 use loom_render::recipe::{
-    COAT, EFFECTS, HEAVENS, LIT_CONTACT, LIT_EFFECTS, LIT_PLAIN, LIT_TRACED, LIVING, MEASURE,
+    CEL, COAT, EFFECTS, HEAVENS, LIT_CONTACT, LIT_EFFECTS, LIT_PLAIN, LIT_TRACED, LIVING, MEASURE,
     MOTION, PLACE, SCREEN, SHEER, STYLE, TENT, WEATHER, WEATHER_NONE,
 };
 use std::path::Path;
@@ -36,7 +36,7 @@ fn every_shader_validates_without_a_gpu() {
     let shaders = shaders();
     for (name, own) in &shaders {
         let shared: &[&str] = match name.as_str() {
-            "lit" => &[LIT_PLAIN, WEATHER_NONE, LIVING],
+            "lit" => &[LIT_PLAIN, WEATHER_NONE, LIVING, CEL],
             "exposure" => &[GRID, MEASURE],
             "exposure_seen" => &[GRID, EFFECTS, MEASURE],
             "bloom_up" | "bloom_glow" => &[TENT],
@@ -118,9 +118,18 @@ fn every_figure_shader_validates_with_the_parts_it_runs_with() {
         &[EFFECTS, MOTION, COAT, &own("motion")],
         &[&own("depth_whole"), COAT, &depth],
         &[EFFECTS, &own("depth_cut"), COAT, &depth],
-        &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, LIVING, COAT, &lit],
-        &[PLACE, STYLE, &effects, LIT_CONTACT, LIVING, COAT, &lit],
-        &[PLACE, STYLE, &effects, LIT_TRACED, LIVING, COAT, &lit],
+        &[
+            PLACE,
+            STYLE,
+            LIT_PLAIN,
+            WEATHER_NONE,
+            LIVING,
+            CEL,
+            COAT,
+            &lit,
+        ],
+        &[PLACE, STYLE, &effects, LIT_CONTACT, LIVING, CEL, COAT, &lit],
+        &[PLACE, STYLE, &effects, LIT_TRACED, LIVING, CEL, COAT, &lit],
     ];
     for source in sources {
         let packs = naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;

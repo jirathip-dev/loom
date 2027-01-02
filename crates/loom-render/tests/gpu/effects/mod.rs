@@ -7,7 +7,7 @@ use crate::stage::{
     self, SIZE, alike, assert_alike, assert_brighter, glass, mask, once, pane, shot, sum,
 };
 use loom_render::{
-    Blend, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Mat4, MaterialId, MeshId, Scene,
+    Blend, Cel, Decal, Emitter, Eye, Gpu, Instance, LampShadows, Mat4, MaterialId, MeshId, Scene,
     SunShafts, Vec2, Vec3, Visibility,
 };
 use std::f32::consts::FRAC_PI_2;
@@ -389,8 +389,9 @@ const AIR: SunShafts = SunShafts {
 };
 
 #[test]
-fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
+fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall_or_ink() {
     let Some(mut set) = set() else { return };
+    let ink = set.gpu.cel(&Cel::ink([0.0; 3]));
     let ghost = glass(&mut set.gpu, [0.0, 0.0, 0.0, 0.2], [0.5, 0.2, 0.05], 0.0);
     let facing = pane(Vec3::Z * -10.0, FRAC_PI_2, Vec3::splat(3.0));
     let flame = puff(Vec3::ZERO, [2.0, 0.7, 0.2, 0.6], Blend::Additive);
@@ -412,25 +413,25 @@ fn a_glow_has_the_same_colour_over_the_sky_as_over_a_dark_wall() {
         .iter()
         .flat_map(|gain| glows.iter().map(move |glow| (*gain, glow)))
     {
-        let mut shot = |walled: bool| {
+        let mut shot = |wall: Option<MaterialId>| {
             let mut scene = under(*sun, 0.0, emitters);
             let shafts = (*sun > 0.0).then_some(AIR);
             scene.look(stage::look(|look| look.shafts = shafts));
-            if walled {
-                scene.draw(set.floor, set.grey, &[facing]);
+            if let Some(wall) = wall {
+                scene.draw(set.floor, wall, &[facing]);
             }
             if *haunted {
                 scene.translucent(set.ball, ghost, &once(Vec3::ZERO));
             }
             exposed(&mut set.gpu, &scene, gain)
         };
-        let (sky, wall) = (shot(false), shot(true));
-        assert!(sum(wall(0.0)) > 60, "{what} shows");
+        let (sky, grey, inked) = (shot(None), shot(Some(set.grey)), shot(Some(ink)));
+        assert!(sum(grey(0.0)) > 60, "{what} shows");
         for x in [0.0, 0.2, 0.4] {
-            let (sky, wall) = (sky(x), wall(x));
+            let (sky, walls) = (sky(x), [grey(x), inked(x)]);
             assert!(
-                sky.iter().zip(wall).all(|(a, b)| a.abs_diff(b) <= 2),
-                "{what}, gain {gain}, {x}: {sky:?} over the sky, {wall:?} over a wall"
+                (walls.iter()).all(|wall| sky.iter().zip(wall).all(|(a, b)| a.abs_diff(*b) <= 2)),
+                "{what}, gain {gain}, {x}: {sky:?} over the sky, {walls:?} over a grey wall and ink"
             );
         }
     }

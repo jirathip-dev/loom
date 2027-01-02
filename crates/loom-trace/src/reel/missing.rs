@@ -20,6 +20,7 @@ pub enum Missing {
     MirrorStrength,
     LightInSkin,
     ShineAlongHair,
+    DrawnShade,
 }
 
 impl std::fmt::Display for Missing {
@@ -41,6 +42,7 @@ impl std::fmt::Display for Missing {
             Self::MirrorStrength => "how strongly the environment light is mirrored, other than 1",
             Self::LightInSkin => "what sets skin apart: the light that goes into it, its oil and its wet places",
             Self::ShineAlongHair => "what sets hair drawn as strips apart: light and shine along its strands, and its dark roots",
+            Self::DrawnShade => "what sets a cel surface apart: its flat shade with a clean edge, and a colour that no exposure changes",
         })
     }
 }

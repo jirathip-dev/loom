@@ -55,6 +55,8 @@ pub struct Features {
     pub visibility: bool,
     pub lamps: usize,
     pub transparent: bool,
+    /// How many draws are of a `Cel`: their pixels are shown as the sky's are, though the depth holds a surface there.
+    pub painted: usize,
     pub look: Look,
     pub weather: Weather,
 }
@@ -166,7 +168,7 @@ impl EffectsUniform {
         self
     }
 
-    pub(super) fn features(&self, transparent: bool, look: Look) -> Features {
+    pub(super) fn features(&self, transparent: bool, painted: usize, look: Look) -> Features {
         let [points, lamps, mask, decals] = self.counts;
         let [rain, snow, wet, lying] = self.weather;
         let of = |count| usize::try_from(count).unwrap_or(0);
@@ -176,6 +178,7 @@ impl EffectsUniform {
             visibility: mask > 0,
             lamps: of(lamps),
             transparent,
+            painted,
             look,
             weather: Weather {
                 rain,

@@ -4,6 +4,7 @@
 @group(3) @binding(0) var scene_depth: texture_depth_2d;
 @group(3) @binding(1) var shadow_map: texture_depth_2d_array;
 @group(3) @binding(2) var shadow_sampler: sampler_comparison;
+@group(3) @binding(3) var open: texture_2d<f32>;
 
 fn towards_sun() -> vec3<f32> {
     let len2 = dot(frame.towards.xyz, frame.towards.xyz);
@@ -35,6 +36,8 @@ struct Sheer {
 }
 
 fn sheer(colour: vec4<f32>, at: vec4<f32>) -> Sheer {
-    let sky = textureLoad(scene_depth, vec2<i32>(at.xy), 0) >= 1.0;
-    return Sheer(colour, select(vec4<f32>(0.0), colour, sky));
+    let pixel = vec2<i32>(at.xy);
+    let painted = textureLoad(open, min(pixel, vec2<i32>(textureDimensions(open)) - 1), 0).r > 0.5;
+    let bare = painted || textureLoad(scene_depth, pixel, 0) >= 1.0;
+    return Sheer(colour, select(vec4<f32>(0.0), colour, bare));
 }

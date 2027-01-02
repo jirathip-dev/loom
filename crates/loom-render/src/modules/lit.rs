@@ -1,7 +1,7 @@
 use crate::recipe::Binding::{Compare, Depth, DepthLayers, Filtered, Texels};
 use crate::recipe::{
-    Binding, COAT, EFFECTS, HDR, LIT_CONTACT, LIT_EFFECTS, LIT_PLAIN, LIT_TRACED, LIVING, PLACE,
-    STYLE, Surface, SurfacePass, WEATHER, WEATHER_NONE,
+    Binding, CEL, COAT, EFFECTS, HDR, LIT_CONTACT, LIT_EFFECTS, LIT_PLAIN, LIT_TRACED, LIVING,
+    PLACE, STYLE, Surface, SurfacePass, WEATHER, WEATHER_NONE,
 };
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::CompareFunction;
@@ -39,7 +39,7 @@ const PLAIN: Surface = Surface {
     depth: CompareFunction::Equal,
     reads: Some(READS.split_at(3).0),
     effects: false,
-    solid: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER, LIVING],
+    solid: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER, LIVING, CEL],
     coat: &[
         PLACE,
         STYLE,
@@ -47,6 +47,7 @@ const PLAIN: Surface = Surface {
         WEATHER_NONE,
         SHADER,
         LIVING,
+        CEL,
         COAT,
         FIGURES,
     ],
@@ -66,6 +67,7 @@ macro_rules! relit {
                     WEATHER_NONE,
                     SHADER,
                     LIVING,
+                    CEL,
                 ],
                 coat: &[
                     PLACE,
@@ -76,6 +78,7 @@ macro_rules! relit {
                     WEATHER_NONE,
                     SHADER,
                     LIVING,
+                    CEL,
                     COAT,
                     FIGURES,
                 ],
@@ -94,6 +97,7 @@ macro_rules! relit {
                     WEATHER,
                     SHADER,
                     LIVING,
+                    CEL,
                 ],
                 coat: &[
                     PLACE,
@@ -105,6 +109,7 @@ macro_rules! relit {
                     WEATHER,
                     SHADER,
                     LIVING,
+                    CEL,
                     COAT,
                     FIGURES,
                 ],

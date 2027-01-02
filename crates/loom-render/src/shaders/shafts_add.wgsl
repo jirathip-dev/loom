@@ -1,5 +1,6 @@
 @group(0) @binding(0) var gathered: texture_2d<f32>;
 @group(0) @binding(1) var depth: texture_depth_2d;
+@group(0) @binding(2) var open: texture_2d<f32>;
 
 struct Out {
     @location(0) hdr: vec4<f32>,
@@ -26,5 +27,6 @@ fn fs_main(@builtin(position) at: vec4<f32>) -> Out {
     }
     let seen = select(smoothstep(0.0, 0.5, sight_at(world)), 1.0, d >= 1.0);
     let light = vec4<f32>(sum / weight * seen, 0.0);
-    return Out(light, select(vec4<f32>(0.0), light, d >= 1.0));
+    let bare = d >= 1.0 || textureLoad(open, within(vec2<i32>(at.xy), textureDimensions(open)), 0).r > 0.5;
+    return Out(light, select(vec4<f32>(0.0), light, bare));
 }
