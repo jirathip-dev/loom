@@ -6,8 +6,8 @@ use super::{Device, Mesh, Target};
 use crate::half::from_half;
 use crate::recipe::{STRAND_BYTES, buffer, failed, read_texture, readback};
 use crate::{
-    Decal, Eye, GpuError, Instance, LampShadows, Look, Material, MaterialId, MeshId, Particle,
-    PbrSurface, Scene, TextureId, Translucent, Vertex, Water, Weather,
+    Decal, Eye, Flesh, GpuError, Hair, Instance, LampShadows, Look, Material, MaterialId, MeshId,
+    Particle, PbrSurface, Scene, TextureId, Translucent, Vertex, Water, Weather,
 };
 use glam::{Vec3, Vec4};
 use std::f32::consts::{PI, TAU};
@@ -23,6 +23,8 @@ pub use falling::HandedFall;
 pub enum Finish {
     Material(Material),
     Surface(PbrSurface),
+    Flesh(Flesh),
+    Hair(Hair),
     Water(Water),
     Translucent(Translucent),
 }

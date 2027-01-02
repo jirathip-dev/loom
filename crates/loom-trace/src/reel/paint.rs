@@ -3,8 +3,8 @@ use crate::take::{
     Body, Copied, Decal, Kind, Laid, Mesh, Picture, StrandLook, Strands, Surface, Thing,
 };
 use loom_render::{
-    Device, Finish, GpuError, HandedCoat, HandedFall, Handout, Mat4, Material, MaterialId,
-    Particle, PbrSurface, Stylised, Vec3, Vertex, Water,
+    Device, Finish, Flesh, GpuError, Hair, HandedCoat, HandedFall, Handout, Mat4, Material,
+    MaterialId, Particle, PbrSurface, Stylised, Vec3, Vertex, Water,
 };
 
 const FLEECE_BEND: f32 = 0.35;
@@ -69,6 +69,8 @@ impl Reel {
         let made = match device.finish(id)? {
             Finish::Material(own) => self.cloth(device, &own)?,
             Finish::Surface(own) => self.solid(device, &own)?,
+            Finish::Flesh(own) => self.flesh(device, &own)?,
+            Finish::Hair(own) => self.hair(&own),
             Finish::Water(own) => water(own),
             Finish::Translucent(own) => {
                 let [r, g, b, opacity] = own.colour;
@@ -148,6 +150,27 @@ impl Reel {
             bump,
             ..Surface::default()
         })
+    }
+
+    fn flesh(&mut self, device: &Device, own: &Flesh) -> Result<Surface, GpuError> {
+        self.lacks([(true, Missing::LightInSkin)]);
+        Ok(Surface {
+            colour: own.colour,
+            roughness: own.roughness,
+            picture: self.picture(device, own.pores)?,
+            laid: Laid::Own(own.tiles),
+            bump: own.depth,
+            ..Surface::default()
+        })
+    }
+
+    fn hair(&mut self, own: &Hair) -> Surface {
+        self.lacks([(true, Missing::ShineAlongHair)]);
+        Surface {
+            colour: own.colour,
+            roughness: 1.0,
+            ..Surface::default()
+        }
     }
 
     fn shade(&mut self, own: &Surface) -> f32 {

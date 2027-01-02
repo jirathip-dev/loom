@@ -33,7 +33,8 @@ use crate::recipe::{
     uniform, upload_2d,
 };
 use crate::{
-    GpuError, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent, Vertex, Water,
+    Flesh, GpuError, Hair, Material, MaterialId, MeshId, PbrSurface, Skin, TextureId, Translucent,
+    Vertex, Water,
 };
 
 use std::collections::VecDeque;
@@ -396,6 +397,17 @@ impl Device {
     pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId {
         let from = Finish::Surface(surface.sanitized());
         self.bind_material(from, &surface.uniform(), Some(surface.texture))
+    }
+
+    /// Registers skin that light goes into.
+    pub fn flesh(&mut self, flesh: &Flesh) -> MaterialId {
+        let from = Finish::Flesh(flesh.sanitized());
+        self.bind_material(from, &flesh.uniform(), Some(flesh.pores))
+    }
+
+    /// Registers hair drawn as strips.
+    pub fn hair(&mut self, hair: &Hair) -> MaterialId {
+        self.bind_material(Finish::Hair(hair.sanitized()), &hair.uniform(), None)
     }
 
     /// Uploads an animated water surface material (mesh vertex alpha × `tint[3]` encodes shallowness: `0` deep, `1` shoreline foam).

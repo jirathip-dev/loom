@@ -18,6 +18,7 @@ mod half;
 mod invariant_proofs;
 #[cfg(kani)]
 mod kani_proofs;
+mod living;
 mod look;
 mod material;
 mod modules;
@@ -42,6 +43,7 @@ pub use fibres::*;
 pub use figure::*;
 pub use glam::{Mat4, Vec2, Vec3};
 pub use gpu::*;
+pub use living::*;
 pub use look::*;
 pub use material::*;
 pub use modules::*;

@@ -1,8 +1,8 @@
 use crate::stage::{self, assert_alike, ball, fix_exposure, gpu, plush, shot, texel};
 use loom_render::{
-    Atmosphere, Attach, Decal, Emitter, Exposed, Figure, Finish, Gpu, GpuError, HandedCoat, Mat4,
-    Material, MeshId, PbrSurface, Scene, Stylised, SunShafts, Target, TargetSpec, Translucent,
-    Triplanar, Vec2, Vec3, Vertex, Water, Weather, Wind, wgpu::TextureFormat,
+    Atmosphere, Attach, Decal, Emitter, Exposed, Figure, Finish, Flesh, Gpu, GpuError, Hair,
+    HandedCoat, Mat4, Material, MeshId, PbrSurface, Scene, Stylised, SunShafts, Target, TargetSpec,
+    Translucent, Triplanar, Vec2, Vec3, Vertex, Water, Weather, Wind, wgpu::TextureFormat,
 };
 use plush::{BEND, Plush};
 use std::f32::consts::{PI, TAU};
@@ -271,7 +271,7 @@ fn small(n: usize) -> f32 {
     f32::from(u16::try_from(n).unwrap())
 }
 
-fn half(bits: [u8; 2]) -> f32 {
+pub fn half(bits: [u8; 2]) -> f32 {
     let bits = u32::from(u16::from_ne_bytes(bits));
     if bits & 0x7C00 == 0 {
         return 0.0;
@@ -433,6 +433,31 @@ fn a_cloth_and_a_surface_come_back_as_they_are_drawn() {
     let own = gpu.surface(&surface(WILD, [f32::INFINITY, -1.0, f32::NAN, 9.0]));
     let wanted = surface(LIT, [0.0, 0.0, 0.0, 1.0]);
     assert_eq!(gpu.finish(own), Ok(Finish::Surface(wanted)));
+}
+
+#[test]
+fn skin_and_hair_come_back_as_they_are_drawn() {
+    let Some(mut gpu) = gpu(SIZE) else { return };
+    let pores = gpu.texture(&[128, 128, 255, 255], (1, 1));
+    let skin = |colour, scatter, [roughness, oil, tiles, depth]: [f32; 4]| Flesh {
+        colour,
+        scatter,
+        roughness,
+        oil,
+        pores,
+        tiles,
+        depth,
+    };
+    let own = gpu.flesh(&skin(WILD, WILD, [f32::NAN, 7.0, -1.0, 2.0]));
+    let wanted = skin(LIT, [0.0, 0.0, 1.5], [0.0, 1.0, 0.0, 1.0]);
+    assert_eq!(gpu.finish(own), Ok(Finish::Flesh(wanted)));
+    let hair = |colour, roughness, shine| Hair {
+        colour,
+        roughness,
+        shine,
+    };
+    let own = gpu.hair(&hair(WILD, 3.0, f32::NAN));
+    assert_eq!(gpu.finish(own), Ok(Finish::Hair(hair(LIT, 1.0, 0.0))));
 }
 
 #[test]

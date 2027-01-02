@@ -359,6 +359,8 @@ fn what_a_frame_does_not_show_is_told() {
         Missing::Rim,
         Missing::WeatherOnFibres,
         Missing::MirrorStrength,
+        Missing::LightInSkin,
+        Missing::ShineAlongHair,
     ];
     assert_eq!(told, wanted);
     assert!(told.iter().all(|what| what.to_string().len() > 10));
@@ -379,6 +381,15 @@ fn what_a_frame_does_not_show_is_told() {
         reel.moment(&mut gpu, scene).unwrap();
         assert_eq!(reel.missing, BTreeSet::from([what]));
         assert!(what.to_string().len() > 10);
+    }
+    let plainest = yard::plainest(&mut gpu, &yard, now);
+    for (scene, what) in plainest
+        .iter()
+        .zip([Missing::LightInSkin, Missing::ShineAlongHair])
+    {
+        let mut reel = Reel::default();
+        reel.moment(&mut gpu, scene).unwrap();
+        assert_eq!(reel.missing, BTreeSet::from([what]), "at no strength");
     }
     for scene in yard::skewed(now) {
         let mut reel = Reel::default();

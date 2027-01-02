@@ -66,6 +66,8 @@ impl Device {
     pub fn material(&mut self, material: &Material) -> MaterialId;
     pub fn surface(&mut self, surface: &PbrSurface) -> MaterialId;
     pub fn water(&mut self, water: &Water) -> MaterialId;
+    pub fn flesh(&mut self, flesh: &Flesh) -> MaterialId;
+    pub fn hair(&mut self, hair: &Hair) -> MaterialId;
     pub fn translucent(&mut self, surface: &Translucent) -> MaterialId;
     pub fn effects_layout(&self) -> &wgpu::BindGroupLayout;
     pub fn frame(&mut self, scene: &Scene) -> Result<Option<Frame<'_>>, GpuError>;
@@ -120,6 +122,8 @@ pub struct Hemisphere { pub warm: [f32; 3], pub cool: [f32; 3] }
 pub struct Rim { pub colour: [f32; 3], pub strength: f32 }
 pub struct Triplanar { pub tiles: f32 }
 pub struct PbrSurface { pub colour: [f32; 3], pub roughness: f32, pub metallic: f32, pub emissive: [f32; 3], pub texture: TextureId, pub world_tiles: f32, pub bump: f32, pub hemisphere: Option<Hemisphere> }
+pub struct Flesh { pub colour: [f32; 3], pub scatter: [f32; 3], pub roughness: f32, pub oil: f32, pub pores: TextureId, pub tiles: f32, pub depth: f32 }
+pub struct Hair { pub colour: [f32; 3], pub roughness: f32, pub shine: f32 }
 pub struct Water { pub shallow: [f32; 3], pub deep: [f32; 3], pub foam: [f32; 3], pub wave_scale: f32, pub wave_speed: f32, pub clarity: f32 }
 pub struct Instance { pub place: Mat4, pub tint: [f32; 4], pub wobble: f32, pub sway: f32, pub blink: f32, pub pad: f32 }
 impl Instance { pub fn new(place: Mat4, tint: [f32; 4]) -> Self; }
@@ -249,6 +253,36 @@ vertex by `life.y y²` along `(sin(life.x), 0, cos(life.x))`, so along x and z. 
 `life`, not the `wobble` and `sway` the caller set. An instance's `blink`, 0 to 1, moves each vertex in against its normal by `(1 - alpha) blink`
 times 25 cm, alpha the vertex colour's. Every pass that draws the scene calls the same `posed`
 (`recipe::PLACE`), so shadows and depth follow. A hop or a squash is the caller's, in `place`.
+
+## Skin and hair
+
+`Flesh` and `Hair` are materials of the lit pass for a body seen close by. Both work on a mesh and on a figure, and
+take the sun, the lamps, the shadows, the occlusion, the environment light and the atmosphere as any other surface does.
+Their functions are `recipe::LIVING` (`src/shaders/shared/living.wgsl`).
+
+What changes from place to place is given by the mesh's vertices:
+
+| Vertex | `Flesh` | `Hair` |
+|---|---|---|
+| `colour` rgb | the skin's colour in linear light | the strand's colour |
+| `colour` alpha | the blink, as on any mesh: 0 an eyelid, 1 what stays in place | the same |
+| `uv[0]` | how thin: 1 lets light from behind shine through, as an ear does. Such a part is taken to be at most 4 cm thick | nothing |
+| `uv[1]` | above 0 how deep the pores are; below 0 how wet: -1 is a lip or the corner of an eye, where water fills the pores | 0 at the root, 1 at the tip |
+| `normal` | the skin's | that of the head or the lock that the strand lies on |
+
+- **Light in skin:** `scatter` says for red, green and blue how far light goes past the edge of a shadow or of the lit side. It is
+  worked out at each point from the angle of the light, with no pass of its own, so a hard shadow that falls across
+  skin is softened in colour and not in width. What stands before the sun or a lamp with a shadow blocks the light that goes round a body
+  and the light that shines through a thin part, and the body's own far side blocks neither, for a round body up to 1 m in radius.
+  How round a body is comes from how its normals turn over each triangle, so skin needs smooth normals. Light does not go round flat or hollow skin.
+  A sheet that lies less than about 6 cm behind a thin part is taken for the part itself.
+- **Shine:** a dull lobe and, by `oil`, a tighter one. It fades where the occlusion is deep, as in a nostril. A wet place is as
+  smooth as water, or as the skin where that is smoother.
+- **Pores** are read on three planes of the mesh at rest, so that they stay put when the body bends.
+- **Hair** has a white highlight and a coloured one beside it, across the strand's direction. That comes from how `uv[1]` climbs
+  over the strip's own plane, so strips need no tangents and shine alike from both sides. Strips show one side: give each triangle both ways round.
+- **Weather** shows on both as on any surface: rain darkens them and sharpens their shine, and snow that lies on them is plain snow.
+- A traced film draws both as plain surfaces and says so (`Missing::LightInSkin`, `Missing::ShineAlongHair`).
 
 ## Figures and coats
 

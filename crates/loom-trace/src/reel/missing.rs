@@ -18,6 +18,8 @@ pub enum Missing {
     StretchedView,
     SkewedView,
     MirrorStrength,
+    LightInSkin,
+    ShineAlongHair,
 }
 
 impl std::fmt::Display for Missing {
@@ -37,6 +39,8 @@ impl std::fmt::Display for Missing {
                 "a view that is mirrored, or whose middle or ends are not straight before the eye"
             }
             Self::MirrorStrength => "how strongly the environment light is mirrored, other than 1",
+            Self::LightInSkin => "what sets skin apart: the light that goes into it, its oil and its wet places",
+            Self::ShineAlongHair => "what sets hair drawn as strips apart: light and shine along its strands, and its dark roots",
         })
     }
 }

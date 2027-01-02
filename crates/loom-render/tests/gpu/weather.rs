@@ -8,14 +8,14 @@ use loom_render::{
 use std::f32::consts::{FRAC_PI_2, PI};
 
 const TICK: f32 = 1.0 / 1_024.0;
-const DRY: Weather = Weather {
+pub const DRY: Weather = Weather {
     rain: 0.0,
     snow: 0.0,
     wet: 0.0,
     lying: 0.0,
 };
-const WET: Weather = Weather { wet: 1.0, ..DRY };
-const SNOWY: Weather = Weather { lying: 1.0, ..DRY };
+pub const WET: Weather = Weather { wet: 1.0, ..DRY };
+pub const SNOWY: Weather = Weather { lying: 1.0, ..DRY };
 const BALL: Vec3 = Vec3::new(-2.0, 0.0, 0.0);
 const ROOF: Vec3 = Vec3::new(3.0, 2.5, 0.0);
 

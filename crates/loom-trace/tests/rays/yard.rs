@@ -1,9 +1,10 @@
 use loom_film::{Camera, Film, Moment, Shot};
 use loom_render::{
     Atmosphere, Coat, CoatId, Cutaway, Decal, Dressed, Emitter, EnvironmentLight, Eye, Fibres,
-    Figure, Gpu, Hemisphere, Instance, LampShadows, Light, Look, Mat4, Material, MaterialId,
-    MeshId, PbrSurface, PointLight, Rim, Scene, Skin, Stylised, SunShafts, TextureId, Translucent,
-    Triplanar, Vec2, Vec3, Vertex, Visibility, Water, WaterReflections, Weather, Wind, Worn,
+    Figure, Flesh, Gpu, Hair, Hemisphere, Instance, LampShadows, Light, Look, Mat4, Material,
+    MaterialId, MeshId, PbrSurface, PointLight, Rim, Scene, Skin, Stylised, SunShafts, TextureId,
+    Translucent, Triplanar, Vec2, Vec3, Vertex, Visibility, Water, WaterReflections, Weather, Wind,
+    Worn,
 };
 use std::f32::consts::{PI, TAU};
 
@@ -33,6 +34,8 @@ pub struct Yard {
     pond: MaterialId,
     glass: MaterialId,
     drawn: MaterialId,
+    flesh: MaterialId,
+    hair: MaterialId,
     ward: MaterialId,
     rim: MaterialId,
     lit: MaterialId,
@@ -223,6 +226,20 @@ impl Yard {
             pond: gpu.water(&Water::default()),
             glass: gpu.translucent(&clear([0.2, 0.5, 0.9, 0.5], [0.0; 3], 0.3)),
             drawn: gpu.material(&stylised(flat)),
+            flesh: gpu.flesh(&Flesh {
+                colour: [0.5, 0.3, 0.2],
+                scatter: [0.3, 0.1, 0.05],
+                roughness: 0.5,
+                oil: 0.2,
+                pores: flat,
+                tiles: 20.0,
+                depth: 0.5,
+            }),
+            hair: gpu.hair(&Hair {
+                colour: [0.1; 3],
+                roughness: 0.3,
+                shine: 0.5,
+            }),
             ward: gpu.translucent(&clear([0.0; 4], [0.2, 0.5, 0.9], 0.0)),
             rim: gpu.translucent(&clear([0.0; 4], [1.0, 0.8, 0.6], 1.0)),
             lit: gpu.surface(&lit(flat)),
@@ -305,6 +322,30 @@ fn close_to(now: Moment) -> Scene {
 pub fn odd_wools(yard: &Yard, now: Moment) -> [Scene; 5] {
     let odd = [yard.striped, yard.bumpy, yard.lit, yard.gold, yard.pond];
     odd.map(|material| coated(empty(now), yard, (material, now.at)))
+}
+
+/// The ball in skin and the ball in hair, neither of which has any strength of its own.
+pub fn plainest(gpu: &mut Gpu, yard: &Yard, now: Moment) -> [Scene; 2] {
+    let pores = gpu.texture(&[128, 128, 255, 255], (1, 1));
+    let skin = gpu.flesh(&Flesh {
+        colour: [0.5; 3],
+        scatter: [0.0; 3],
+        roughness: 0.5,
+        oil: 0.0,
+        pores,
+        tiles: 0.0,
+        depth: 0.0,
+    });
+    let hair = gpu.hair(&Hair {
+        colour: [0.5; 3],
+        roughness: 0.5,
+        shine: 0.0,
+    });
+    [skin, hair].map(|own| {
+        let mut scene = empty(now);
+        scene.draw(yard.ball, own, &at(Vec3::Y, Vec3::ONE));
+        scene
+    })
 }
 
 /// The ball in fur, pressed and wet on the side of the eye.
@@ -556,7 +597,9 @@ pub fn lacking(scene: Scene, yard: &Yard, now: Moment) -> Scene {
         wet: 0.5,
         ..Weather::default()
     });
-    scene.draw(yard.ball, yard.drawn, &at(Vec3::Y, Vec3::ONE));
+    for own in [yard.drawn, yard.flesh, yard.hair] {
+        scene.draw(yard.ball, own, &at(Vec3::Y, Vec3::ONE));
+    }
     scene.cutaway(Cutaway {
         points: vec![Vec3::ZERO],
         ..Cutaway::default()

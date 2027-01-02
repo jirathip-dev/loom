@@ -655,6 +655,12 @@ fn fs_main(o: Out) -> @location(0) vec4<f32> {
     if on(PBR_SURFACE) {
         return pbr_surface(o);
     }
+    if on(FLESH) {
+        return flesh(o);
+    }
+    if on(HAIR) {
+        return hair(o);
+    }
     if surface.terms.x == 0u {
         return plain(o);
     }

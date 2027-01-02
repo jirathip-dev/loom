@@ -2,7 +2,7 @@ use glam::Vec3;
 
 use crate::material::SurfaceUniform;
 use crate::scene::{sanitize_shadow_range, sanitize_time};
-use crate::{Atmosphere, Material, PbrSurface, PointLight, Water};
+use crate::{Atmosphere, Flesh, Hair, Material, PbrSurface, PointLight, Water};
 
 fn unit(value: f32) -> bool {
     (0.0..=1.0).contains(&value)
@@ -24,6 +24,15 @@ fn clean(words: [u32; 32], terms: u32) -> SurfaceUniform {
     }
     assert_eq!(surface.terms, [terms, 0, 0, 0]);
     surface
+}
+
+#[kani::proof]
+fn skin_and_hair_uniforms_clamped_and_nan_free() {
+    let skin = clean(kani::any::<Flesh>().uniform(), 64);
+    assert!(unit(skin.colour_roughness[3]) && unit(skin.sheen_fuzz[3]) && unit(skin.warm_wrap[3]));
+    assert!(skin.sheen_fuzz.iter().all(|way| *way <= 1.5));
+    let hair = clean(kani::any::<Hair>().uniform(), 128);
+    assert!(unit(hair.colour_roughness[3]));
 }
 
 #[kani::proof]

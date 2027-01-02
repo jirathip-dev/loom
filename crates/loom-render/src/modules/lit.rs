@@ -1,7 +1,7 @@
 use crate::recipe::Binding::{Compare, Depth, DepthLayers, Filtered, Texels};
 use crate::recipe::{
-    Binding, COAT, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, PLACE, STYLE, Surface, SurfacePass,
-    WEATHER, WEATHER_NONE,
+    Binding, COAT, EFFECTS, HDR, LIT_EFFECTS, LIT_PLAIN, LIVING, PLACE, STYLE, Surface,
+    SurfacePass, WEATHER, WEATHER_NONE,
 };
 use crate::{Attach, Device, Frame, Module, Target, TargetSpec};
 use wgpu::CompareFunction;
@@ -27,13 +27,30 @@ const PLAIN: Surface = Surface {
     depth: CompareFunction::Equal,
     reads: Some(READS.split_at(3).0),
     effects: false,
-    solid: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER],
-    coat: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER, COAT, FIGURES],
+    solid: &[PLACE, STYLE, LIT_PLAIN, WEATHER_NONE, SHADER, LIVING],
+    coat: &[
+        PLACE,
+        STYLE,
+        LIT_PLAIN,
+        WEATHER_NONE,
+        SHADER,
+        LIVING,
+        COAT,
+        FIGURES,
+    ],
 };
 const RELIT: Surface = Surface {
     reads: Some(READS.split_at(8).0),
     effects: true,
-    solid: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, WEATHER_NONE, SHADER],
+    solid: &[
+        PLACE,
+        STYLE,
+        EFFECTS,
+        LIT_EFFECTS,
+        WEATHER_NONE,
+        SHADER,
+        LIVING,
+    ],
     coat: &[
         PLACE,
         STYLE,
@@ -41,6 +58,7 @@ const RELIT: Surface = Surface {
         LIT_EFFECTS,
         WEATHER_NONE,
         SHADER,
+        LIVING,
         COAT,
         FIGURES,
     ],
@@ -48,7 +66,16 @@ const RELIT: Surface = Surface {
 };
 const WEATHERED: Surface = Surface {
     reads: Some(&READS),
-    solid: &[PLACE, STYLE, EFFECTS, LIT_EFFECTS, ALL, WEATHER, SHADER],
+    solid: &[
+        PLACE,
+        STYLE,
+        EFFECTS,
+        LIT_EFFECTS,
+        ALL,
+        WEATHER,
+        SHADER,
+        LIVING,
+    ],
     coat: &[
         PLACE,
         STYLE,
@@ -57,6 +84,7 @@ const WEATHERED: Surface = Surface {
         DUSTED,
         WEATHER,
         SHADER,
+        LIVING,
         COAT,
         FIGURES,
     ],

@@ -1,4 +1,5 @@
 [held]
+"living.rs" = ["skin_and_hair_uniforms_clamped_and_nan_free"]
 "material.rs" = [
   "material_uniform_clamped_and_nan_free",
   "stylised_lighting_terms_bounded_and_nan_free",
